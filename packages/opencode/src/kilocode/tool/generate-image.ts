@@ -9,6 +9,7 @@ import { InstanceState } from "@/effect/instance-state"
 import * as Log from "@opencode-ai/core/util/log"
 import { assertExternalDirectoryEffect } from "../../tool/external-directory"
 import { Config } from "@/config/config"
+import { MAX_BASE64_BYTES } from "@/image/image"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 import { serveAccount } from "@/kilocode/account/serve"
@@ -192,6 +193,8 @@ export const GenerateImageTool = Tool.define(
           })
 
           const paths = params.images ?? (params.image ? [params.image] : [])
+          const limit = cfg.attachment?.image?.max_base64_bytes ?? MAX_BASE64_BYTES
+          const max = Math.floor(limit / 4) * 3
           const input = yield* Effect.forEach(paths, (name) =>
             Effect.gen(function* () {
               const file = path.resolve(instance.directory, name)
@@ -206,7 +209,12 @@ export const GenerateImageTool = Tool.define(
               const mime = `image/${ext === "jpg" ? "jpeg" : ext}`
               if (custom && mime !== "image/png" && mime !== "image/jpeg")
                 throw new Error("Custom image edits support PNG and JPEG reference images")
-              const bytes = yield* Effect.tryPromise(() => Bun.file(file).bytes())
+              const blob = Bun.file(file)
+              const error = () =>
+                new Error(`Reference image ${name} exceeds the image attachment limit (${limit} base64 bytes)`)
+              if (blob.size > max) return yield* Effect.fail(error())
+              const bytes = yield* Effect.tryPromise(() => blob.slice(0, max + 1).bytes())
+              if (bytes.byteLength > max) return yield* Effect.fail(error())
               return { bytes, mime, name: path.basename(file) }
             }),
           )

@@ -94,6 +94,15 @@ async function setGlobal(dir: string, value: Config.Info) {
 }
 
 describe("config overlay routes", () => {
+  test("reports malformed custom image endpoints as bad requests", async () => {
+    await using global = await tmpdir()
+    await using project = await tmpdir()
+    await setGlobal(global.path, { experimental: { image_generation_base_url: "localhost:8080/v1" } })
+
+    const response = await req(project.path, "/kilo/models/images")
+    expect(response.status).toBe(400)
+  })
+
   test("saving an experimental flag refreshes cached tools without restarting the server", async () => {
     await using global = await tmpdir()
     await using project = await tmpdir()
