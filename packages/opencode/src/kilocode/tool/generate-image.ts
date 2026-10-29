@@ -15,6 +15,7 @@ import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
 import DESCRIPTION from "./generate-image.txt"
 import * as Images from "../image-generation"
+import { Options } from "@opencode-ai/core/kilocode/image-generation"
 
 const log = Log.create({ service: "tool.generate_image" })
 
@@ -117,6 +118,7 @@ function buildRequest(resolved: ResolvedProvider, prompt: string, model: string,
 }
 
 const Parameters = Schema.Struct({
+  ...Options.fields,
   prompt: Schema.String.annotate({ description: "Text description of the image to generate or the edits to apply" }),
   path: Schema.String.annotate({
     description: "Filesystem path (relative to the workspace) where the resulting image should be saved",
@@ -161,6 +163,14 @@ export const GenerateImageTool = Tool.define(
           if (params.image != null && params.images != null) throw new Error("Provide either image or images, not both")
           const cfg = yield* configSvc.get()
           const custom = Images.source(yield* configSvc.getGlobal())
+          const options = {
+            size: params.size ?? custom?.options?.size,
+            background: params.background ?? custom?.options?.background,
+            seed: params.seed ?? custom?.options?.seed,
+            steps: params.steps ?? custom?.options?.steps,
+          }
+          if (!custom && Object.values(options).some((value) => value != null))
+            throw new Error("Image size, background, seed, and steps options require a custom Images API endpoint")
           const account = custom ? undefined : yield* Effect.promise(() => serveAccount.read())
           const resolved: ResolvedProvider | null = custom
             ? null
@@ -214,6 +224,7 @@ export const GenerateImageTool = Tool.define(
               prompt: params.prompt,
               model,
               images: input,
+              options,
               signal: ctx.abort,
             })
           } else if (resolved) {
