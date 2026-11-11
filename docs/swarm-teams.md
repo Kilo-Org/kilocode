@@ -660,15 +660,23 @@ Each PR: tests under `packages/opencode/test/kilocode/swarm/` (store tests plus 
 ## Open questions
 
 1. **Default autonomy for non-team sessions.** This draft keeps today's behaviour unless a client or `swarm.autonomy` opts in. Should every root session with Swarm on become a `checkpoints` team instead? That would change behaviour for all VS Code and CLI users.
+   *Kilo Desktop:* keep it opt-in. Desktop sets the mode at kickoff through `PUT …/team`; the CLI and VS Code stay unchanged.
 2. **Children proposing checkpoints.** Excluded in v1. Should workers be able to ask for a `decision` that routes to the user through the coordinator's queue?
+   *Kilo Desktop:* not needed for v1; `attention` plus the open-worker question covers it.
 3. **Client-spawned workers.** Should a client be able to start a worker directly (`POST …/team/workers {agent, prompt, directory, model}`) instead of asking the coordinator?
+   *Kilo Desktop:* yes, as a later milestone. Desktop's "add an agent in another workspace" needs it; until then Desktop asks the coordinator.
 4. **Step gating.** Is server-side refusal of `task` calls in `checkpoints`/`step` modes wanted, or should gating be instructions-only to avoid surprising failures?
+   *Kilo Desktop:* keep server-side refusal, in `checkpoints` and `step` only. The multi-workspace prototype showed instructions alone don't stop a model coding before the contract is agreed.
 5. **Abort scope.** Abort cancels the root turn, all running workers and open work items. Should it instead only stop the coordinator and leave running workers?
+   *Kilo Desktop:* stop everything by default, so Abort means what it says; a "stop the coordinator only" option can come later.
 6. **Worker question timeout.** 120 s without a viewer dismisses a worker's question. Is that right, or should questions wait indefinitely and only show in `attention`?
+   *Kilo Desktop:* don't dismiss after 120 s; keep the question pending and flagged in `attention`. Desktop shows "needs you" even when the worker's pane is closed.
 7. **Coordinator model choice enforcement.** Per-call models outside `swarm.worker_models` stay allowed (they may be user-requested). Should the server reject them when the list is set?
+   *Kilo Desktop:* don't reject; reporting `source` (K9a) is enough.
 8. **Cross-project sessions in lists.** A worker in another repository belongs to that repository's project. It is a child, so root-session lists hide it, but should project views show it anywhere?
 9. **User edits to work items** beyond cancel (reorder, reassign, add).
 10. **Doc placement.** This contract lives in `docs/`. The repo also has feature proposals under `packages/kilo-docs/pages/contributing/features/` (published); move a summary there once shipped?
+11. **Visibility without cloud presence.** K7 makes a worker's questions depend on `POST /session/viewed`, but `KiloViewers` forwards the viewed session IDs to Kilo's cloud event service whenever the user is signed in. Kilo Desktop doesn't send viewed sessions today and would be adding a new kind of data leaving the machine. Proposal: a local-only visibility signal (a flag on the viewed snapshot, or a separate route) that K7 uses and presence ignores.
 
 ## Shipped
 
