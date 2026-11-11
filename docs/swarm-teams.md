@@ -680,4 +680,15 @@ Each PR: tests under `packages/opencode/test/kilocode/swarm/` (store tests plus 
 
 ## Shipped
 
-Nothing yet. Each milestone appends its shipped paths, events and SDK type names here.
+Each milestone appends its shipped paths, events and SDK type names here.
+
+### K2 roster, first slice (branch `feat/swarm-team-roster`)
+
+- `GET /kilocode/session/{sessionID}/team` → `Team` (SDK `kilocode.team.get`, types `Team`, `TeamMember`, `WorkerModel`), with session-path routing like the board routes. Errors as in [Shared conventions](#shared-conventions); a worker's ID fails with "Open the team from its owning session."
+- `GET /experimental/capabilities` gains `swarm: KiloSwarmCapabilities` (`team: true` while Kilo Swarm is on; the other flags `false`).
+- Differences from K2 as specified, to close in the rest of PR 2:
+  - The roster is **derived on read** (`src/kilocode/swarm/team.ts`): the board's lineage, the process's jobs and statuses, pending questions and permissions, and each worker's last assistant turn. There is no `kilo_team_member` table yet. A worker whose last turn never finished and that nothing runs is `offline`; one that never ran is `unknown`.
+  - `revision` is the newest session or job timestamp in the team, not a stored counter.
+  - `WorkerModel` carries `providerID`, `modelID`, `variant` from the worker session; `source` and `skipped` come with K9a.
+  - No `team.updated` event yet; clients refetch when a member's session status changes.
+  - Members in other directories are not listed (K5/K6).

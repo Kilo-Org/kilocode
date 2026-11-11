@@ -5,6 +5,8 @@ import { Config } from "@/config/config"
 import { EffectBridge } from "@/effect/bridge" // kilocode_change
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { BoardEnabled } from "@/kilocode/board/enabled" // kilocode_change
+import { KiloSwarmCapabilities } from "@/kilocode/swarm/capabilities" // kilocode_change
 import { MCP } from "@/mcp"
 import { Project } from "@/project/project"
 import { Provider } from "@/provider/provider" // kilocode_change
@@ -54,7 +56,12 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
     const flags = yield* RuntimeFlags.Service
 
     const capabilities = Effect.fn("ExperimentalHttpApi.capabilities")(function* () {
-      return { backgroundSubagents: flags.experimentalBackgroundSubagents }
+      // kilocode_change start - Kilo Swarm capabilities
+      return {
+        backgroundSubagents: flags.experimentalBackgroundSubagents,
+        swarm: KiloSwarmCapabilities.of(BoardEnabled.on(yield* config.get(), flags)),
+      }
+      // kilocode_change end
     })
 
     const getConsole = Effect.fn("ExperimentalHttpApi.console")(function* () {

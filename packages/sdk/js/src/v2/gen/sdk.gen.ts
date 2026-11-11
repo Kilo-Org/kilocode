@@ -238,6 +238,8 @@ import type {
   KilocodeSessionModelUsageResponses,
   KilocodeSnapshotPrepareErrors,
   KilocodeSnapshotPrepareResponses,
+  KilocodeTeamGetErrors,
+  KilocodeTeamGetResponses,
   KilocodeTeardownWorktreeErrors,
   KilocodeTeardownWorktreeResponses,
   KilocodeWakeupsErrors,
@@ -7471,6 +7473,40 @@ export class Kilo extends HeyApiClient {
   }
 }
 
+export class Team extends HeyApiClient {
+  /**
+   * Read a root session's Kilo Swarm team
+   *
+   * The workers below a root session: state, pending user prompts, agent, directory and resolved model.
+   */
+  public get<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<KilocodeTeamGetResponses, KilocodeTeamGetErrors, ThrowOnError>({
+      url: "/kilocode/session/{sessionID}/team",
+      ...options,
+      ...params,
+    })
+  }
+}
+
 export class Heap extends HeyApiClient {
   /**
    * Write heap snapshot
@@ -9158,6 +9194,11 @@ export class Kilocode extends HeyApiClient {
       ...options,
       ...params,
     })
+  }
+
+  private _team?: Team
+  get team(): Team {
+    return (this._team ??= new Team({ client: this.client }))
   }
 
   private _heap?: Heap

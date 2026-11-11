@@ -47,6 +47,8 @@ import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { ConflictError, InvalidRequestError, UnknownError } from "@/server/routes/instance/httpapi/errors"
 import { Database } from "@opencode-ai/core/database/database"
 import { BoardStore } from "@/kilocode/board/store"
+import { BoardEnabled } from "@/kilocode/board/enabled"
+import { SwarmTeam } from "@/kilocode/swarm/team"
 import { Skill } from "@/skill"
 import { BackgroundJob } from "@/background/job"
 import { SessionRunState } from "@/session/run-state"
@@ -134,6 +136,29 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
           sessionID: ctx.params.sessionID,
           directory: yield* InstanceState.directory,
         }),
+      )
+    })
+
+    const sessionTeam = Effect.fn("KilocodeHttpApi.sessionTeam")(function* (ctx: {
+      params: { sessionID: SessionID }
+    }) {
+      yield* mapStorageNotFound(sessions.get(ctx.params.sessionID))
+      const attention = new Map<string, Set<SwarmTeam.Attention>>()
+      const flag = (sessionID: string | undefined, kind: SwarmTeam.Attention) => {
+        if (!sessionID) return
+        attention.set(sessionID, (attention.get(sessionID) ?? new Set()).add(kind))
+      }
+      for (const request of yield* permission.list()) flag(request.sessionID, "permission")
+      for (const request of yield* question.list()) flag(request.sessionID, "question")
+      return yield* SwarmTeam.read({
+        sessionID: ctx.params.sessionID,
+        enabled: BoardEnabled.on(yield* config.get(), flags),
+        snapshot: yield* SwarmTeam.executions(background, status),
+        jobs: yield* background.list(),
+        attention,
+      }).pipe(
+        Effect.provideService(Database.Service, database),
+        Effect.mapError((error) => new InvalidRequestError({ message: error.message })),
       )
     })
 
@@ -606,6 +631,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       .handle("drainSession", drainSession)
       .handle("sessionBoard", sessionBoard)
       .handle("resetSessionBoard", resetSessionBoard)
+      .handle("sessionTeam", sessionTeam)
       .handle("heapSnapshot", heapSnapshot)
       .handle("commandFiles", commandFiles)
       .handle("removeCommand", removeCommand)

@@ -31,6 +31,7 @@ import {
   UnknownError,
 } from "@/server/routes/instance/httpapi/errors"
 import { BoardStore } from "@/kilocode/board/store"
+import { SwarmTeam } from "@/kilocode/swarm/team"
 import {
   MarketplaceInstallPayload,
   MarketplaceInstallResult,
@@ -167,6 +168,7 @@ export const KilocodePaths = {
   drainSession: `${root}/session/:sessionID/drain`,
   sessionBoard: `${root}/session/:sessionID/board`,
   resetSessionBoard: `${root}/session/:sessionID/board/reset`,
+  sessionTeam: `${root}/session/:sessionID/team`,
   backgroundJobs: `${root}/background-jobs`,
   backgroundJobCancel: `${root}/background-jobs/:jobID/cancel`,
   backgroundJobPromote: `${root}/background-jobs/:jobID/promote`,
@@ -231,6 +233,19 @@ export const KilocodeApi = HttpApi.make("kilocode")
             identifier: "kilocode.resetSessionBoard",
             summary: "Clear a session's shared board",
             description: "Clear visible messages without changing conversations or running tasks.",
+          }),
+        ),
+        HttpApiEndpoint.get("sessionTeam", KilocodePaths.sessionTeam, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: described(SwarmTeam.Team, "Kilo Swarm team roster"),
+          error: [ApiNotFoundError, InvalidRequestError, UnknownError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "kilocode.team.get",
+            summary: "Read a root session's Kilo Swarm team",
+            description:
+              "The workers below a root session: state, pending user prompts, agent, directory and resolved model.",
           }),
         ),
         HttpApiEndpoint.post("heapSnapshot", KilocodePaths.heapSnapshot, {

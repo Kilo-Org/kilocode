@@ -15487,6 +15487,96 @@
         ]
       }
     },
+    "/kilocode/session/{sessionID}/team": {
+      "get": {
+        "tags": ["kilocode"],
+        "operationId": "kilocode.team.get",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses.*"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kilo Swarm team roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "UnknownError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownError1"
+                }
+              }
+            }
+          }
+        },
+        "description": "The workers below a root session: state, pending user prompts, agent, directory and resolved model.",
+        "summary": "Read a root session's Kilo Swarm team",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.kilocode.team.get({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/kilocode/heap/snapshot": {
       "post": {
         "tags": ["kilocode"],
@@ -39082,11 +39172,42 @@
         "required": ["id", "name", "source", "env", "options", "models"],
         "additionalProperties": false
       },
+      "KiloSwarmCapabilities": {
+        "type": "object",
+        "properties": {
+          "boardEvents": {
+            "type": "boolean"
+          },
+          "team": {
+            "type": "boolean"
+          },
+          "checkpoints": {
+            "type": "boolean"
+          },
+          "steer": {
+            "type": "boolean"
+          },
+          "crossDirectory": {
+            "type": "boolean"
+          },
+          "workItems": {
+            "type": "boolean"
+          },
+          "backgroundWorkers": {
+            "type": "boolean"
+          }
+        },
+        "required": ["boardEvents", "team", "checkpoints", "steer", "crossDirectory", "workItems", "backgroundWorkers"],
+        "additionalProperties": false
+      },
       "ExperimentalCapabilities": {
         "type": "object",
         "properties": {
           "backgroundSubagents": {
             "type": "boolean"
+          },
+          "swarm": {
+            "$ref": "#/components/schemas/KiloSwarmCapabilities"
           }
         },
         "required": ["backgroundSubagents"],
@@ -43238,6 +43359,196 @@
         "required": ["_tag", "message"],
         "additionalProperties": false
       },
+      "WorkerModel": {
+        "type": "object",
+        "properties": {
+          "providerID": {
+            "type": "string"
+          },
+          "modelID": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          }
+        },
+        "required": ["providerID", "modelID"],
+        "additionalProperties": false
+      },
+      "TeamMember": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "parentID": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "projectID": {
+            "type": "string"
+          },
+          "background": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["running", "busy", "retry", "offline", "completed", "error", "cancelled", "unknown"]
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "attention": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["question", "permission"]
+            }
+          },
+          "model": {
+            "$ref": "#/components/schemas/WorkerModel"
+          },
+          "timeStarted": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["NaN"]
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity"]
+              },
+              {
+                "type": "string",
+                "enum": ["-Infinity"]
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "timeCompleted": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["NaN"]
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity"]
+              },
+              {
+                "type": "string",
+                "enum": ["-Infinity"]
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionID",
+          "parentID",
+          "agent",
+          "title",
+          "directory",
+          "projectID",
+          "background",
+          "state",
+          "live",
+          "attention",
+          "timeStarted"
+        ],
+        "additionalProperties": false
+      },
+      "Team": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "team": {
+            "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["NaN"]
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity"]
+              },
+              {
+                "type": "string",
+                "enum": ["-Infinity"]
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "autonomy": {
+            "type": "string",
+            "enum": ["autonomous", "checkpoints", "step"]
+          },
+          "directories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": ["path"],
+              "additionalProperties": false
+            }
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMember"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["sessionID", "enabled", "team", "revision", "autonomy", "directories", "members", "truncated"],
+        "additionalProperties": false
+      },
       "CommandFile": {
         "type": "object",
         "properties": {
@@ -45992,9 +46303,6 @@
             "type": "string",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
             "format": "uuid"
-          },
-          "organizationID": {
-            "$ref": "#/components/schemas/SessionHostOrganizationID"
           }
         },
         "required": ["id"],

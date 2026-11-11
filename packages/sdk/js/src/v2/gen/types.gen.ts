@@ -2875,8 +2875,19 @@ export type Provider = {
   }
 }
 
+export type KiloSwarmCapabilities = {
+  boardEvents: boolean
+  team: boolean
+  checkpoints: boolean
+  steer: boolean
+  crossDirectory: boolean
+  workItems: boolean
+  backgroundWorkers: boolean
+}
+
 export type ExperimentalCapabilities = {
   backgroundSubagents: boolean
+  swarm?: KiloSwarmCapabilities
 }
 
 export type ConsoleState = {
@@ -4224,6 +4235,43 @@ export type UnknownError1 = {
   ref?: string
 }
 
+export type WorkerModel = {
+  providerID: string
+  modelID: string
+  variant?: string
+}
+
+export type TeamMember = {
+  sessionID: string
+  parentID: string
+  agent: string
+  title: string
+  directory: string
+  projectID: string
+  background: boolean
+  state: "running" | "busy" | "retry" | "offline" | "completed" | "error" | "cancelled" | "unknown"
+  live: boolean
+  attention: Array<"question" | "permission">
+  model?: WorkerModel
+  timeStarted: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+  timeCompleted?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+  error?: string
+}
+
+export type Team = {
+  sessionID: string
+  enabled: boolean
+  team: boolean
+  revision: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+  autonomy: "autonomous" | "checkpoints" | "step"
+  directories: Array<{
+    path: string
+    label?: string
+  }>
+  members: Array<TeamMember>
+  truncated: boolean
+}
+
 export type CommandFile = {
   name: string
   description?: string
@@ -5127,7 +5175,6 @@ export type SessionHostWorkspaceProfilePage = {
 
 export type SessionHostWorkspaceProfileDefaultInput = {
   id: string
-  organizationID?: SessionHostOrganizationId
 }
 
 export type SessionHostWorkspaceProfileDefaultResult = {
@@ -17622,6 +17669,44 @@ export type KilocodeResetSessionBoardResponses = {
 
 export type KilocodeResetSessionBoardResponse =
   KilocodeResetSessionBoardResponses[keyof KilocodeResetSessionBoardResponses]
+
+export type KilocodeTeamGetData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/kilocode/session/{sessionID}/team"
+}
+
+export type KilocodeTeamGetErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * UnknownError
+   */
+  500: UnknownError1
+}
+
+export type KilocodeTeamGetError = KilocodeTeamGetErrors[keyof KilocodeTeamGetErrors]
+
+export type KilocodeTeamGetResponses = {
+  /**
+   * Kilo Swarm team roster
+   */
+  200: Team
+}
+
+export type KilocodeTeamGetResponse = KilocodeTeamGetResponses[keyof KilocodeTeamGetResponses]
 
 export type KilocodeHeapSnapshotData = {
   body?: never
