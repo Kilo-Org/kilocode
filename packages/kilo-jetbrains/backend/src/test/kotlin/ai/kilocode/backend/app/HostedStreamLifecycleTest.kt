@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -1007,6 +1008,78 @@ class HostedStreamLifecycleTest {
                 }
             }
         }.toString()
+
+    @Test
+    fun `conversation v2 source message and events project into the hosted transcript`() = runBlocking(Dispatchers.Default) {
+        ready()
+        open()
+        fence()
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.source","properties":{"sessionID":"ses_cloud","source":{"version":"v2","session":{"id":"ses_cloud","location":{"directory":"/w"},"time":{"created":1,"updated":1}}}}}""",
+        )
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_u1","type":"user","time":{"created":10},"text":"hello"}}}""",
+        )
+        val user = next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_u1" } as ChatEventDto.MessageUpdated
+        assertEquals(session, user.sessionID)
+        assertEquals("user", user.info.role)
+        val userText = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_u1_000000" } as ChatEventDto.PartUpdated
+        assertEquals("hello", userText.part.text)
+        assertEquals(session, userText.sessionID)
+
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"id":"e1","type":"session.text.delta","data":{"assistantMessageID":"msg_a1","ordinal":0,"delta":"par"}}}}""",
+        )
+        // A delta before any message announces a minimal assistant message first.
+        next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_a1" }
+        val first = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a1_000000" } as ChatEventDto.PartUpdated
+        assertEquals("par", first.part.text)
+        assertEquals("text", first.part.type)
+        assertEquals(session, first.sessionID)
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"id":"e2","type":"session.text.delta","data":{"assistantMessageID":"msg_a1","ordinal":0,"delta":"tial"}}}}""",
+        )
+        val streamed = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a1_000000" } as ChatEventDto.PartUpdated
+        assertEquals("partial", streamed.part.text)
+
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_a1","type":"assistant","time":{"created":11,"completed":12},"content":[{"type":"text","text":"partial"}]}}}""",
+        )
+        val assistant = next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_a1" } as ChatEventDto.MessageUpdated
+        assertEquals(session, assistant.sessionID)
+        assertEquals("assistant", assistant.info.role)
+        val settled = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a1_000000" } as ChatEventDto.PartUpdated
+        assertEquals("partial", settled.part.text)
+    }
+
+    @Test
+    fun `conversation v2 rows from another hosted session never reach this transcript`() = runBlocking(Dispatchers.Default) {
+        ready()
+        open()
+        fence()
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_other","message":{"id":"msg_x","type":"user","time":{"created":1},"text":"leak"}}}""",
+        )
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_keep","type":"user","time":{"created":2},"text":"mine"}}}""",
+        )
+        next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_keep" }
+        val drain = mutableListOf<ChatEventDto>()
+        withTimeoutOrNull(500) {
+            while (true) drain.add(events.receive())
+        }
+        assertFalse(drain.any { it is ChatEventDto.MessageUpdated && it.info.id == "msg_x" }, "foreign session leaked into transcript")
+        assertFalse(drain.any { it is ChatEventDto.PartUpdated && it.part.id == "msg_x_000000" }, "foreign part leaked into transcript")
+    }
 
     private fun snapshots(): List<String> = listOf(ATTEMPT) + (1..16).map {
         """{"type":"preparing","properties":{"preparation":{"version":2,"attemptId":"e718c48d-eae1-451a-a773-c84ddff94d59","triggerMessageId":"msg_01a1a792125boXEU3GPUHuh0eH","revision":$it,"timestamp":$it,"step":"cloning","message":"Preparation snapshot","action":"step_snapshot","stepId":"clone:$it","stepSnapshot":{"id":"clone:$it","key":"cloning","kind":"phase","label":"Clone step $it","status":"completed","revision":$it}}}}"""
