@@ -158,3 +158,30 @@ test(
   }),
   30_000,
 )
+
+test(
+  "autoModel.preview returns an illustrative Auto Model routing preview and rejects empty prompts",
+  boot({}, async (gateway) => {
+    const preview = await gateway.rpc["autoModel.preview"](
+      {
+        prompt: "Refactor the authentication helper to handle expired tokens and add tests.",
+        agent: "code",
+        currentModel: { providerID: "kilo", id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6" },
+      },
+      gateway.options,
+    )
+    expect(preview.profile).toBe("efficient")
+    expect(preview.task.category).toBe("Code refactoring & tests")
+    expect(preview.attributes.risk).toEqual({ level: "high", detail: "authentication" })
+    expect(preview.selection.modelName).toBe("Claude Sonnet")
+    expect(preview.candidates.some((item) => item.predicted && item.modelName === "Claude Sonnet")).toBe(true)
+    expect(preview.candidates.some((item) => item.current && item.modelName === "Claude Opus")).toBe(true)
+    expect(preview.recommendation?.suggestedProfile).toBe("frontier")
+    expect(preview.illustrative).toBe(true)
+
+    await expect(gateway.rpc["autoModel.preview"]({ prompt: "   " }, gateway.options)).rejects.toMatchObject({
+      type: "failed",
+    })
+  }),
+  30_000,
+)

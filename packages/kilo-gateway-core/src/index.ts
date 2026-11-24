@@ -1,4 +1,5 @@
 export * as KiloAccount from "./account.js"
+export * as KiloAutoPreview from "./auto-preview.js"
 export * as KiloClientContext from "./client-context.js"
 export * as KiloCredential from "./credential.js"
 export * as KiloCustomRouter from "./custom-router.js"

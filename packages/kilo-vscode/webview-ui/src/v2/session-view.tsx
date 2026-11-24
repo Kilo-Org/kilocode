@@ -47,6 +47,12 @@ import { createSelection, Selectors } from "./selectors"
 import type { ManagerContext } from "./shortcut-hint"
 import { settledLoader, startingLoader } from "./session-loading"
 import { createAutoApprove } from "./auto-approve"
+import { AutoModelPreviewButton, AutoModelPreviewDock } from "./auto-model-preview"
+import {
+  createAutoModelPreview,
+  type AutoModelPreviewController,
+  type ComposerDraftState,
+} from "./auto-model-preview-state"
 import { createSandbox } from "./sandbox"
 import { createBackgroundJobs } from "./background-jobs"
 import { createWorking } from "./working"
@@ -59,6 +65,13 @@ import { createSlashCatalog } from "./slash-catalog"
 import { dispatchSlash } from "./slash-dispatch"
 import { TranscriptSearchProvider } from "./transcript-search"
 import { freezeMemo, sameArray, useViewActive } from "./view-active"
+
+function dismissAutoPreviewOnEscape(event: KeyboardEvent, controller: AutoModelPreviewController): boolean {
+  if (!controller.open()) return false
+  event.preventDefault()
+  controller.close()
+  return true
+}
 
 export function SessionView(props: {
   session: string | undefined
@@ -278,6 +291,16 @@ export function SessionView(props: {
     if (selection.agents().length === 0) return
     markedInteractive = true
     if (typeof performance !== "undefined") performance.mark("kilo.startup.interactive")
+  })
+  const [composerDraft, setComposerDraft] = createSignal<ComposerDraftState>({ text: "", goal: false })
+  const autoPreview = createAutoModelPreview({
+    api: v2.api,
+    directory: v2.directory,
+    draft: composerDraft,
+    model: selection.model,
+    models: () => v2.data.location.model.list(),
+    agent: () => selection.agent()?.id,
+    disabled: () => v2.connection.status() !== "connected" || Boolean(v2.handshake()),
   })
   const preferences = useModelPreferences()
   const autoApprove = createAutoApprove()
@@ -612,6 +635,7 @@ export function SessionView(props: {
     const handler = (event: KeyboardEvent) => {
       if (!viewActive() || props.readOnly) return
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+      if (dismissAutoPreviewOnEscape(event, autoPreview)) return
       if (!running() && !working.submitting() && !goal.active()) return
       event.preventDefault()
       stop()
@@ -697,11 +721,13 @@ export function SessionView(props: {
                 goal={goal}
                 connected={v2.connection.status() === "connected"}
               />
+              <AutoModelPreviewDock controller={autoPreview} />
               <Show when={draftKey()} keyed>
                 {(key) => (
                   <PromptInput
                     draftKey={key}
                     session={session()}
+                    model={selection.model()}
                     // An active goal keeps working between its runs, so the composer offers Stop as main did.
                     running={running() || goal.active()}
                     disabled={v2.connection.status() !== "connected" || !!v2.handshake()}
@@ -726,7 +752,9 @@ export function SessionView(props: {
                     manager={props.manager}
                     focusOnDraftChange={props.focusOnDraftChange}
                     onFocusChange={props.onFocusChange}
+                    onDraftChange={setComposerDraft}
                     selectors={<Selectors selection={selection} blocked={blocked()} />}
+                    pinnedActions={<AutoModelPreviewButton controller={autoPreview} />}
                     autoApprove={{ enabled: autoApprove.enabled(), onToggle: autoApprove.toggle }}
                     sandbox={sandboxControl}
                     worktrees={props.worktrees}
