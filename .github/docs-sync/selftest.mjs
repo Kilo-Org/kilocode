@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url"
 import { sleepSync } from "./lib.mjs"
 import { mergeOrFallback, DEFAULT_BRANCH } from "./prepare-branch.mjs"
 import { isSurfaceBranch, surfaceNameFromBranch } from "./surfaces.mjs"
-import { applyCap, pickWatermark } from "./watermark.mjs"
+import { applyCap, findWatermark, pickWatermark } from "./watermark.mjs"
 import {
   computeUncovered,
   computeProcessedThrough,
@@ -4131,7 +4131,7 @@ function case17_learnAllSurfaces() {
 // ---------------------------------------------------------------------------
 // Case 19 — watermark pick and processed-through refresh helpers
 // ---------------------------------------------------------------------------
-function case19_watermarkAndMarkerHelpers() {
+async function case19_watermarkAndMarkerHelpers() {
   console.log("case 19 — watermark pick and processed-through refresh")
 
   const mk = (iso, number) => ({
@@ -4140,27 +4140,65 @@ function case19_watermarkAndMarkerHelpers() {
     body: `x\n<!-- docs-sync: processed-through ${iso} -->\n`,
   })
 
-  assert.equal(pickWatermark([]), null)
+  const noLookup = {
+    isSurfacePr: () => {
+      throw new Error("a github-actions[bot] or untrusted PR must not be looked up")
+    },
+  }
+  assert.equal(await pickWatermark([], noLookup), null)
   assert.equal(
-    pickWatermark([
-      { number: 1, user: { login: "human" }, body: "<!-- docs-sync: processed-through 2026-01-01T00:00:00.000Z -->" },
-    ]),
+    await pickWatermark(
+      [{ number: 1, user: { login: "human" }, body: "<!-- docs-sync: processed-through 2026-01-01T00:00:00.000Z -->" }],
+      noLookup,
+    ),
     null,
     "an untrusted author's marker must be ignored",
   )
 
   // The search is updated-desc, so the first trusted entry is the latest run's
-  // marker even when a later entry carries a larger (stale) one.
-  const picked = pickWatermark([mk("2026-08-01T00:00:00.000Z", 2), mk("2026-09-01T00:00:00.000Z", 1)])
+  // marker even when a later entry carries a larger (stale) one. Legacy
+  // github-actions[bot] markers are trusted without a head lookup.
+  const picked = await pickWatermark([mk("2026-08-01T00:00:00.000Z", 2), mk("2026-09-01T00:00:00.000Z", 1)], noLookup)
   assert.equal(picked.number, 2)
   assert.equal(picked.marker.toISOString(), "2026-08-01T00:00:00.000Z")
 
-  // kilo-maintainer[bot] opened the surface PRs once the publish job moved to
-  // its installation token, so its markers are trusted like github-actions[bot]'s.
-  const appPicked = pickWatermark([
-    { ...mk("2026-10-01T00:00:00.000Z", 3), user: { login: "kilo-maintainer[bot]" } },
-  ])
-  assert.equal(appPicked?.number, 3, "a kilo-maintainer[bot] PR marker must be trusted")
+  // kilo-maintainer[bot] also opens release and pin PRs, and anyone with triage
+  // access can label one auto-docs: only an app PR on this repository's
+  // docs/auto-sync/<surface> head may set the watermark. A newer non-docs app
+  // PR with a planted marker sits ahead of the genuine surface PR.
+  const app = (iso, number) => ({ ...mk(iso, number), user: { login: "kilo-maintainer[bot]" } })
+  const items = [
+    { number: 10, user: { login: "kilo-maintainer[bot]" }, body: "release notes, no marker" },
+    app("2026-11-20T00:00:00.000Z", 9),
+    app("2026-11-15T00:00:00.000Z", 8),
+    app("2026-10-01T00:00:00.000Z", 3),
+  ]
+  const heads = {
+    9: { ref: "release/v7.3.0", repo: { full_name: "acme/repo" } },
+    8: { ref: "docs/auto-sync/cli", repo: { full_name: "fork/repo" } },
+    3: { ref: "docs/auto-sync/cli", repo: { full_name: "acme/repo" } },
+  }
+  const lookups = []
+  const queries = []
+  const since = await findWatermark({
+    r: "acme/repo",
+    search: async (query) => {
+      queries.push(query)
+      return items
+    },
+    get: async (url) => {
+      lookups.push(url)
+      const n = Number(url.match(/^\/repos\/acme\/repo\/pulls\/(\d+)$/)?.[1])
+      return { number: n, head: heads[n] }
+    },
+  })
+  assert.equal(since?.toISOString(), "2026-10-01T00:00:00.000Z", "only the genuine surface PR's marker may count")
+  assert.deepEqual(
+    lookups,
+    ["/repos/acme/repo/pulls/9", "/repos/acme/repo/pulls/8", "/repos/acme/repo/pulls/3"],
+    "only app PRs with a marker are looked up, newest first, stopping at the first surface PR",
+  )
+  assert.equal(queries.length, 1, "the open search already found the watermark")
 
   // patchProcessedThrough replaces in place, appends when absent, exactly one marker.
   const replaced = patchProcessedThrough(
@@ -4904,7 +4942,7 @@ function case31_refusedCloudMintStillPublishes() {
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
-function main() {
+async function main() {
   const cases = [
     case1_mergeOrFallback,
     case2_defectB,
@@ -4948,7 +4986,7 @@ function main() {
   let failed = 0
   for (const fn of cases) {
     try {
-      fn()
+      await fn()
       console.log(`  ok: ${fn.name}`)
     } catch (err) {
       failed++
@@ -4965,4 +5003,4 @@ function main() {
   console.log("\nselftest: all cases passed")
 }
 
-main()
+await main()

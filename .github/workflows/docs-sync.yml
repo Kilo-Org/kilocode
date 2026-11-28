@@ -333,9 +333,11 @@ jobs:
     timeout-minutes: 15
     # The publish job: no LLM, no package install, and no file from the handoff
     # is ever run. handoff.mjs check validates the handoff before the first step
-    # that holds a credential. The ci-kilocode-app-key STS policy names this file
-    # on main for the schedule and workflow_dispatch events, so a run off main
-    # stops at the environment. Read the security posture at the top first.
+    # that holds a credential. The ci-kilocode-app-key STS policy must name this
+    # file on main for the schedule and workflow_dispatch events. Environment
+    # automation also admits v2, so a run off main stops at environment agent,
+    # at "Require main", or at the STS ref check. Read the security posture at
+    # the top first.
     environment: automation
     permissions:
       contents: read # checkout github.sha
@@ -412,9 +414,11 @@ jobs:
 
       - name: Upsert rolling PR
         env:
-          # Installation tokens, not the job token: the PRs and their commits are
-          # authored by kilo-maintainer[bot], so CI runs on them. Empty on a
-          # report-only run, which makes no GitHub call.
+          # An installation token, not the job token, so its pushes and PRs
+          # trigger CI. The surface commits made here carry the
+          # kilo-maintainer[bot] identity; the integration commit the agent job
+          # made keeps github-actions[bot]. Empty on a report-only run, which
+          # makes no GitHub call.
           GH_TOKEN: ${{ steps.committer.outputs.token }}
           # metadata: read on Kilo-Org/cloud for reviewer ranking; empty on a
           # markers-only run or a refused mint, where a cloud surface falls back

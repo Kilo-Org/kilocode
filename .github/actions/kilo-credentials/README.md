@@ -2,13 +2,14 @@
 
 Reads the job's secret bundle from Kilo STS and sets each requested secret as a step output.
 
-**Callers.** Seven jobs read an STS bundle. Each takes only the keys in its `secrets:` input.
+**Callers.** Eight jobs read an STS bundle. Each takes only the keys in its `secrets:` input.
 
 | Workflow | Job | Workload and environment | Use |
 |---|---|---|---|
 | `.github/workflows/nix-hashes.yml` | `update-hashes` | `ci-kilocode-app-key`, `automation` | Pushes the updated `nix/hashes.json` to `main`; reads the bundle only when that file changed |
 | `.github/workflows/nix-hashes.yml` | `sts-check` | `ci-kilocode-app-key`, `automation` | Manual check (`gh workflow run nix-hashes.yml -f sts_check=true` on `main`) that mints an app token with metadata read only |
 | `.github/workflows/prepare-jetbrains-release.yml` | `prepare` | `ci-kilocode-app-key`, `automation` | Creates the JetBrains release tag, branch and pull request; installs no packages, so the release script imports none |
+| `.github/workflows/docs-sync.yml` | `publish` | `ci-kilocode-app-key`, `automation` | After `handoff.mjs check` accepts the agent job's handoff, pushes the docs branches and opens or updates the docs surface pull requests and their markers with a kilocode app token (contents and pull requests write), and ranks cloud reviewers with an optional `Kilo-Org/cloud` token (metadata read); reads the bundle only when the handoff has a docs commit or a marker; installs no packages, runs only `.github/docs-sync/handoff.mjs` and `upsert-pr.mjs` on Node |
 | `.github/workflows/kilo-v2.yml` (branch `v2`) | `progress-commit` | `ci-kilocode-app-key-v2`, `automation` | Commits the v2 progress update on `v2` (app key) |
 | `.github/workflows/publish.yml` | `release-push` | `ci-kilocode-release`, `release-keys` | Checks the release commit that the `release-commit` job bundled (see [Release commit check](#release-commit-check)), writes the release commit from the checked tree and pushes it to `main` with its tag (app key); installs no packages, runs only `script/kilocode/release-push.ts` on Bun |
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key) and the Homebrew formula in `Kilo-Org/homebrew-tap` (app key) after a stable release; installs no packages, runs only `script/kilocode/package-managers.ts` on Node |
