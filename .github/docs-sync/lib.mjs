@@ -32,6 +32,20 @@ export function repo() {
   return r
 }
 
+/**
+ * Logins whose docs-sync PRs and commits this bot trusts as its own: the Kilo
+ * Maintainer app that opens the surface PRs, and github-actions[bot] for the
+ * PRs and commits it made before the switch, which stay trusted until the last
+ * of them closes. A PR body marker holds the tips of every surface branch
+ * already learned, so a body written by anyone else is never read.
+ */
+export const BOT_LOGINS = ["kilo-maintainer[bot]", "github-actions[bot]"]
+/** Commit author emails of BOT_LOGINS, as GitHub generates them (the Actions bot keeps its user id). */
+export const BOT_EMAILS = [
+  "kilo-maintainer[bot]@users.noreply.github.com",
+  "41898282+github-actions[bot]@users.noreply.github.com",
+]
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // `maxRetryAfter` (seconds) is the longest rate-limit wait the caller accepts;

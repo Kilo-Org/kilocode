@@ -369,7 +369,10 @@ export function checkBundle({ bundle, baseMain, runSha, git }) {
 
 /**
  * Check the handoff in `HANDOFF_DIR` and stage the data files where
- * upsert-pr.mjs reads them. Returns the step outputs.
+ * upsert-pr.mjs reads them. Returns the step outputs; `writes` is "true" when
+ * the publish job writes to GitHub (a docs commit to push or a marker to
+ * patch). A report-only handoff writes only the job summary and warnings, so
+ * the workflow reads no credential for it.
  */
 export function check({ cwd = process.cwd(), env = process.env } = {}) {
   const git = gitRunner(cwd)
@@ -414,6 +417,7 @@ export function check({ cwd = process.cwd(), env = process.env } = {}) {
     branch: manifest.branch,
     verified: manifest.verified,
     has_edits: manifest.has_edits,
+    writes: manifest.has_edits === "true" || manifest.marker_patch !== "" ? "true" : "false",
     integration_sha: integrationSha,
     base_main: manifest.base_main,
     durable_base: manifest.durable_base,

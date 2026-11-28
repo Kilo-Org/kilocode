@@ -11,7 +11,7 @@
  */
 
 import { pathToFileURL } from "node:url"
-import { appendOutput, appendSummary, repo, searchIssues } from "./lib.mjs"
+import { appendOutput, appendSummary, BOT_LOGINS, repo, searchIssues } from "./lib.mjs"
 
 const FALLBACK_HOURS = 72
 const CAP_DAYS = 14
@@ -34,7 +34,7 @@ export function pickWatermark(prs) {
   for (const pr of Array.isArray(prs) ? prs : []) {
     // Only trust markers on PRs authored by the bot itself: bodies are
     // editable and the label can be applied by anyone with triage access.
-    if (pr.user?.login !== "github-actions[bot]") continue
+    if (!BOT_LOGINS.includes(pr.user?.login)) continue
     const marker = extractMarker(pr.body)
     if (marker) return { number: pr.number, marker }
   }
