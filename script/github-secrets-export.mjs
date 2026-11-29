@@ -2,31 +2,31 @@
 // Step 1 of the secrets cutover: copy one GitHub Actions secret scope into Infisical.
 //
 // The workflow passes the job's whole `secrets` context as one JSON env value (`toJSON(secrets)`).
-// For every name in it this script makes one Create-only request to Infisical EU, reads the stored
-// value back, compares it with the source value in memory, and prints a names-only receipt:
-// { source, repo, scope, name, outcome }. No value, prefix, length or digest is printed, written to
-// disk or uploaded as an artifact.
+// For every name in it this script creates the secret below EXPORT_ROOT with the shared writer,
+// which reads the stored value back and compares it with the source in memory, and prints a
+// names-only receipt: { source, repo, scope, name, outcome }. No value, prefix, length or digest is
+// printed, written to disk or uploaded as an artifact.
 //
-// Outcomes: created_equal, exists_equal, exists_differs, failed. A name is never overwritten; an
-// existing value is only read and compared.
+// Outcomes: created_equal, exists_equal, exists_differs, failed (all from the shared writer), plus
+// `excluded` for a name this exporter does not write: the platform token, the writer token and the
+// STS/UTS keys. A name is never overwritten.
 //
 // Credential: STEP1_WRITER_TOKEN, the access token of the one temporary machine identity that may
 // create and read under /migration-temp/** in the production environment. Its name is excluded from
 // the copy, as is GITHUB_TOKEN.
 //
-// Infisical EU project "kilo", environment `production` (the slug the cloud one-shot CI copiers
-// and the runtime copier already write to). The destination of a name is
-// /migration-temp/ci/<repo>/<scope>/<NAME> with scope `repo` or `env-<environment>`.
+// Destination of a name: /migration-temp/ci/<repo>/<scope>/<NAME> with scope `repo` or
+// `env-<environment>`. The operator creates /migration-temp; the exporter creates the folders below
+// it through the writer's createFolders.
 //
 // Run: node script/github-secrets-export.mjs  (see main() for the env it reads).
 
 import { appendFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-export const API_BASE = "https://eu.infisical.com"
-export const PROJECT_ID = "8cf601df-1c5a-4c8f-9e21-7e9af6728b06" // EU project "kilo"
-export const INFISICAL_ENVIRONMENT = "production"
-export const SCOPE_ROOT = "/migration-temp/ci"
+import { EXPORT_ROOT, SECRET_NAME, createFolders, exportSecret, summarizeOutcomes } from "./infisical-writer.mjs"
+
+export const SCOPE_ROOT = `${EXPORT_ROOT}/ci`
 export const WRITER_TOKEN_NAME = "STEP1_WRITER_TOKEN"
 
 // Design 4.1 / M3. Excluded names are skipped and receipted as `excluded` with a fixed reason.
@@ -45,6 +45,8 @@ export const STS_UTS_KEY_NAMES = Object.freeze([
 ])
 export const EXCLUDED_NAMES = Object.freeze([...PLATFORM_NAMES, WRITER_TOKEN_NAME, ...STS_UTS_KEY_NAMES])
 
+const SEGMENT = /^[a-z0-9][a-z0-9_.-]{0,99}$/
+
 /** The exclusion reason of a name, or null when the name is copied. */
 export function exclusionReason(name) {
   if (PLATFORM_NAMES.includes(name)) return "platform_injected"
@@ -53,87 +55,26 @@ export function exclusionReason(name) {
   return null
 }
 
-const MAX_VALUE_BYTES = 65_536
-const MAX_RESPONSE_BYTES = 1_048_576
-const FETCH_TIMEOUT_MS = 15_000
-const REPOSITORY_NAME = /^[A-Za-z0-9._-]{1,100}$/
-const ENVIRONMENT_NAME = /^[^\p{Cc}/\\]{1,100}$/u
-const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/
-
-// Infisical's v4 create schema stores `val.at(-1) === "\n" ? `${val.trim()}\n` : val.trim()`.
-// A value that rule would change is refused, never normalized.
-export const infisicalStoredForm = (value) => (value.at(-1) === "\n" ? `${value.trim()}\n` : value.trim())
-
-// Infisical parses `${...}` as a secret reference at create time.
-const INFISICAL_REFERENCE = /\$\{[a-zA-Z0-9-_.]+\}/
-
 /** The destination folder of one scope: /migration-temp/ci/<repo>/repo or .../env-<environment>. */
 export function scopePath({ repo, environment = null }) {
-  if (typeof repo !== "string" || !REPOSITORY_NAME.test(repo)) {
+  if (typeof repo !== "string" || !SEGMENT.test(repo)) {
     throw new Error("invalid repository name")
   }
   if (environment === null) return `${SCOPE_ROOT}/${repo}/repo`
-  if (
-    typeof environment !== "string" ||
-    !ENVIRONMENT_NAME.test(environment) ||
-    environment.trim() !== environment ||
-    environment === ""
-  ) {
+  if (typeof environment !== "string" || !SEGMENT.test(environment)) {
     throw new Error("invalid environment name")
   }
   return `${SCOPE_ROOT}/${repo}/env-${environment}`
 }
 
-/** The folder chain of a destination path, root first: [{ name, path }] for POST /api/v2/folders. */
-export function folderChain(secretPath) {
-  const chain = []
-  let parent = "/"
-  for (const name of secretPath.split("/").filter(Boolean)) {
-    chain.push({ name, path: parent })
-    parent = parent === "/" ? `/${name}` : `${parent}/${name}`
-  }
-  return chain
-}
-
 /**
- * Infisical does not auto-create folders on a secret create, and the temporary identity may only
- * create them under /migration-temp/**. Creates the chain root first and tolerates an existing
- * folder (the API answers 400 "already exists"). Returns false on any other answer.
+ * The names this exporter writes for one scope, in order: every listed secret except the excluded
+ * names. Nothing is filtered by value.
  */
-export async function ensureFolders({ secretPath, accessToken, fetchImpl }) {
-  for (const { name, path } of folderChain(secretPath)) {
-    const answer = await request(fetchImpl, `${API_BASE}/api/v2/folders`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        projectId: PROJECT_ID,
-        environment: INFISICAL_ENVIRONMENT,
-        name,
-        path,
-      }),
-    })
-    if (answer.redirected) return false
-    if (answer.status === 200) continue
-    if (
-      (answer.status === 400 || answer.status === 422) &&
-      typeof answer.body?.message === "string" &&
-      /already exists/i.test(answer.body.message)
-    ) {
-      continue
-    }
-    return false
-  }
-  return true
-}
-
-/** Why a source value cannot be stored and served back byte for byte, or null when it can. */
-export function valueProblem(value) {
-  if (value.length === 0) return "empty"
-  if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) return "too_large"
-  if (Buffer.from(value, "utf8").toString("utf8") !== value) return "not_utf8"
-  if (INFISICAL_REFERENCE.test(value)) return "reference_syntax"
-  if (infisicalStoredForm(value) !== value) return "would_be_trimmed"
-  return null
+export function exportNames(secrets) {
+  return Object.keys(secrets)
+    .filter((name) => exclusionReason(name) === null)
+    .sort()
 }
 
 /** The `::add-mask::` commands that redact every line of every value before anything else runs. */
@@ -151,163 +92,17 @@ export function maskCommands(secrets) {
 }
 
 /**
- * The names this exporter writes for one scope, in order: every listed secret except the excluded
- * names. Nothing is filtered by value.
- */
-export function exportNames(secrets) {
-  return Object.keys(secrets)
-    .filter((name) => exclusionReason(name) === null)
-    .sort()
-}
-
-async function readBoundedJson(response) {
-  const body = response.body
-  if (!body) return undefined
-  const reader = body.getReader()
-  const decoder = new TextDecoder("utf-8", { fatal: true })
-  let size = 0
-  let text = ""
-  let complete = false
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) {
-        complete = true
-        return JSON.parse(text + decoder.decode())
-      }
-      size += value.byteLength
-      if (size > MAX_RESPONSE_BYTES) return undefined
-      text += decoder.decode(value, { stream: true })
-      value.fill(0)
-    }
-  } finally {
-    if (!complete) void reader.cancel().catch(() => {})
-    reader.releaseLock()
-  }
-}
-
-async function request(fetchImpl, url, init) {
-  const response = await fetchImpl(url, {
-    ...init,
-    redirect: "manual",
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  })
-  const body = await readBoundedJson(response)
-  return { status: response.status, redirected: response.redirected, body }
-}
-
-async function readBack(fetchImpl, accessToken, name, secretPath) {
-  const query = new URLSearchParams({
-    projectId: PROJECT_ID,
-    environment: INFISICAL_ENVIRONMENT,
-    secretPath,
-    type: "shared",
-    viewSecretValue: "true",
-    expandSecretReferences: "false",
-    includeImports: "false",
-  })
-  const answer = await request(fetchImpl, `${API_BASE}/api/v4/secrets/${encodeURIComponent(name)}?${query}`, {
-    method: "GET",
-    headers: { authorization: `Bearer ${accessToken}` },
-  })
-  if (answer.redirected || answer.status !== 200 || typeof answer.body !== "object") return null
-  const secret = answer.body?.secret
-  if (
-    secret === null ||
-    typeof secret !== "object" ||
-    secret.secretKey !== name ||
-    secret.secretPath !== secretPath ||
-    secret.environment !== INFISICAL_ENVIRONMENT ||
-    typeof secret.secretValue !== "string"
-  ) {
-    return null
-  }
-  return secret.secretValue
-}
-
-/**
- * One row: Create-only, then read back and compare in memory. Never overwrites and never retries.
- * The returned receipt carries the four contract outcomes only.
- */
-export async function copyOne({ repo, environment, name, value, accessToken, fetchImpl, foldersChecked = false }) {
-  const receipt = {
-    source: "github-actions",
-    repo,
-    scope: environment === null ? "repo" : `env-${environment}`,
-    name,
-    outcome: "failed",
-  }
-  const secretPath = scopePath({ repo, environment })
-  // SECRET_NAME is checked by the caller; a source value that Infisical cannot store losslessly is
-  // refused before any request.
-  const problem = valueProblem(value)
-  if (problem !== null) return { ...receipt, reason: problem }
-
-  if (!foldersChecked) {
-    let ready = false
-    try {
-      ready = await ensureFolders({ secretPath, accessToken, fetchImpl })
-    } catch {
-      ready = false
-    }
-    if (!ready) return { ...receipt, reason: "folder_failed" }
-  }
-
-  const body = JSON.stringify({
-    projectId: PROJECT_ID,
-    environment: INFISICAL_ENVIRONMENT,
-    secretPath,
-    type: "shared",
-    secretValue: value,
-  })
-  let created = false
-  try {
-    const answer = await request(fetchImpl, `${API_BASE}/api/v4/secrets/${encodeURIComponent(name)}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-      body,
-    })
-    if (answer.redirected) return { ...receipt, reason: "create_unconfirmed" }
-    if (answer.status === 200) {
-      created = true
-    } else if (
-      answer.status !== 400 ||
-      typeof answer.body?.message !== "string" ||
-      !/already exists/i.test(answer.body.message)
-    ) {
-      return { ...receipt, reason: "create_refused" }
-    }
-  } catch {
-    return { ...receipt, reason: "create_unconfirmed" }
-  }
-
-  let stored
-  try {
-    stored = await readBack(fetchImpl, accessToken, name, secretPath)
-  } catch {
-    stored = null
-  }
-  if (stored === null) return { ...receipt, reason: "readback_failed" }
-  if (stored !== value) {
-    // A created value that reads back different was not stored losslessly; an existing value that
-    // differs is reported, never overwritten.
-    return created ? { ...receipt, reason: "readback_differs" } : { ...receipt, outcome: "exists_differs" }
-  }
-  return { ...receipt, outcome: created ? "created_equal" : "exists_equal" }
-}
-
-/**
  * Writes one scope. Every row is attempted; one row's failure never stops the next. `log` receives
  * names-only lines. `skipNames` are names the repository scope already exported: an environment job
  * passes them so it copies only that environment's own names. Returns
- * { names, receipts, skipped, failed } where `failed` counts outcome 'failed'.
+ * { names, receipts, skipped, counts, complete, failed }.
  */
 export async function exportScope({
   repo,
   environment = null,
   secrets,
   accessToken,
-  fetchImpl = fetch,
+  fetchImpl,
   log = () => {},
   skipNames = [],
 }) {
@@ -317,19 +112,21 @@ export async function exportScope({
   const base = { source: "github-actions", repo, scope }
   const receipts = []
   const skipped = []
+  const written = {}
+  let folderFailed = false
 
-  // One folder chain per scope; each row then skips its own check. A scope whose chain cannot be
-  // created has no writable destination, so every row is failed without a create.
-  let foldersReady = false
+  // One folder chain per scope; each row then writes into an existing folder. A scope whose chain
+  // cannot be created has no writable destination, so every row is failed without a create.
   try {
-    foldersReady = await ensureFolders({
-      secretPath: scopePath({ repo, environment }),
+    await createFolders({
+      paths: [scopePath({ repo, environment })],
       accessToken,
       fetchImpl,
     })
   } catch {
-    foldersReady = false
+    folderFailed = true
   }
+
   for (const name of Object.keys(secrets).sort()) {
     const exclusion = exclusionReason(name)
     if (exclusion !== null) {
@@ -346,24 +143,24 @@ export async function exportScope({
       log(`RECEIPT ${JSON.stringify(receipt)}`)
       continue
     }
-    const receipt = !SECRET_NAME.test(name)
-      ? { ...base, name, outcome: "failed", reason: "invalid_name" }
-      : !foldersReady
-        ? { ...base, name, outcome: "failed", reason: "folder_failed" }
-        : await copyOne({
-            repo,
-            environment,
-            name,
-            value: secrets[name],
-            accessToken,
-            fetchImpl,
-            foldersChecked: true,
-          })
+    const outcome = folderFailed
+      ? "failed"
+      : await exportSecret({
+          name,
+          secretPath: scopePath({ repo, environment }),
+          value: secrets[name],
+          accessToken,
+          fetchImpl,
+        })
+    written[name] = outcome
+    const receipt = folderFailed ? { ...base, name, outcome, reason: "folder_failed" } : { ...base, name, outcome }
     receipts.push(receipt)
     log(`RECEIPT ${JSON.stringify(receipt)}`)
   }
-  const failed = receipts.filter((receipt) => receipt.outcome === "failed").length
-  return { names, receipts, skipped, failed }
+
+  const { counts, complete } = summarizeOutcomes(written)
+  const failed = counts.failed
+  return { names, receipts, skipped, counts, complete, failed }
 }
 
 // ---- CLI -------------------------------------------------------------------------------------
@@ -431,7 +228,7 @@ async function main(env = process.env) {
     }
   }
 
-  const { names, receipts, skipped, failed } = await exportScope({
+  const { names, receipts, skipped, counts, complete, failed } = await exportScope({
     repo: env.SCOPE_REPO,
     environment,
     secrets,
@@ -452,11 +249,11 @@ async function main(env = process.env) {
     write("::error::the writer token name reached the receipt set")
     return 1
   }
+  const excluded = receipts.filter((receipt) => receipt.outcome === "excluded").length
   write(
-    `scope=${scope} rows=${receipts.length} created_equal=${receipts.filter((r) => r.outcome === "created_equal").length}` +
-      ` exists_equal=${receipts.filter((r) => r.outcome === "exists_equal").length}` +
-      ` exists_differs=${receipts.filter((r) => r.outcome === "exists_differs").length}` +
-      ` excluded=${receipts.filter((r) => r.outcome === "excluded").length} failed=${failed}`,
+    `scope=${scope} rows=${receipts.length - excluded} created_equal=${counts.created_equal}` +
+      ` exists_equal=${counts.exists_equal} exists_differs=${counts.exists_differs}` +
+      ` failed=${failed} excluded=${excluded} complete=${complete}`,
   )
 
   if (typeof env.GITHUB_STEP_SUMMARY === "string" && env.GITHUB_STEP_SUMMARY !== "") {

@@ -1,0 +1,193 @@
+// The four helpers below are inlined verbatim from the cloud repository's
+// scripts/secrets-migration/runtime-copy/src/core.mjs so this copy is self-contained; the rest of
+// the file is the cloud scripts/secrets-migration/batch-copy/infisical-writer.mjs.
+const API_BASE = "https://eu.infisical.com"
+const PROJECT_ID = "8cf601df-1c5a-4c8f-9e21-7e9af6728b06" // EU project "kilo"
+// Infisical parses `${...}` as a secret reference at create time.
+const INFISICAL_REFERENCE = /\$\{[a-zA-Z0-9-_.]+\}/
+// Infisical's v4 create schema stores `val.at(-1) === "\n" ? `${val.trim()}\n` : val.trim()`.
+// A value that rule would change is refused, never normalized.
+const infisicalStoredForm = (v) => (v.at(-1) === "\n" ? `${v.trim()}\n` : v.trim())
+
+// Shared Infisical writer for the step 1 exporters (Cloudflare Workers and Secrets Store, Vercel,
+// GitHub). Every exporter writes under EXPORT_ROOT in the production environment with the one
+// temporary identity: secrets Create + Read and folder Create on EXPORT_ROOT/**. EXPORT_ROOT itself
+// is created by the operator. Per value: create (never overwrite), read back, compare in memory.
+// Nothing here logs or returns a value, prefix, length or digest; callers report outcome names.
+
+export const INFISICAL_ENVIRONMENT = "production"
+export const EXPORT_ROOT = "/migration-temp"
+export const EXPORT_OUTCOMES = Object.freeze(["created_equal", "exists_equal", "exists_differs", "failed"])
+export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+const FOLDER_PATH = /^\/migration-temp(?:\/[a-z0-9][a-z0-9_.-]{0,99})+$/
+const MAX_VALUE_BYTES = 65_536
+const MAX_RESPONSE_BYTES = 1_048_576
+const FETCH_TIMEOUT_MS = 15_000
+
+// Keep the receiver unbound for runtimes that reject a detached `fetch`.
+const globalFetch = (url, init) => fetch(url, init)
+
+async function readJson(response) {
+  if (!response.body) return undefined
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  let text = ""
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return JSON.parse(text + decoder.decode())
+      size += value.byteLength
+      if (size > MAX_RESPONSE_BYTES) return undefined
+      text += decoder.decode(value, { stream: true })
+    }
+  } finally {
+    // Do not let a stalled cancellation delay the verdict.
+    void reader.cancel().catch(() => {})
+  }
+}
+
+async function call(fetchImpl, accessToken, method, path, body) {
+  const response = await fetchImpl(`${API_BASE}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "manual",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
+  return { status: response.status, json: await readJson(response).catch(() => undefined) }
+}
+
+function storable(value) {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    new TextEncoder().encode(value).length <= MAX_VALUE_BYTES &&
+    // Infisical trims stored values and parses `${...}` as a reference; neither copy is faithful.
+    infisicalStoredForm(value) === value &&
+    !INFISICAL_REFERENCE.test(value)
+  )
+}
+
+async function create(fetchImpl, accessToken, name, secretPath, value) {
+  const { status, json } = await call(fetchImpl, accessToken, "POST", `/api/v4/secrets/${encodeURIComponent(name)}`, {
+    projectId: PROJECT_ID,
+    environment: INFISICAL_ENVIRONMENT,
+    secretPath,
+    secretValue: value,
+    type: "shared",
+  })
+  if (status === 200) {
+    // An `approval` reply means nothing was written yet.
+    return json?.secret?.secretKey === name && !Object.hasOwn(json, "approval") ? "created" : "failed"
+  }
+  // Infisical refuses a duplicate with 400; the readback decides whether the name exists.
+  return status === 400 ? "refused" : "failed"
+}
+
+async function readBack(fetchImpl, accessToken, name, secretPath) {
+  const query = new URLSearchParams({
+    projectId: PROJECT_ID,
+    environment: INFISICAL_ENVIRONMENT,
+    secretPath,
+    type: "shared",
+    viewSecretValue: "true",
+    expandSecretReferences: "false",
+    includeImports: "false",
+  })
+  const { status, json } = await call(
+    fetchImpl,
+    accessToken,
+    "GET",
+    `/api/v4/secrets/${encodeURIComponent(name)}?${query}`,
+  )
+  const secret = json?.secret
+  if (
+    status !== 200 ||
+    secret?.secretKey !== name ||
+    secret.secretValueHidden === true ||
+    typeof secret.secretValue !== "string"
+  ) {
+    return undefined
+  }
+  return secret.secretValue
+}
+
+/**
+ * Create `name` at `secretPath` without overwriting, then read it back and compare it with `value`
+ * in memory. Returns one of EXPORT_OUTCOMES and never throws.
+ */
+export async function exportSecret({ name, secretPath, value, accessToken, fetchImpl = globalFetch }) {
+  try {
+    if (
+      typeof name !== "string" ||
+      !SECRET_NAME.test(name) ||
+      typeof secretPath !== "string" ||
+      !FOLDER_PATH.test(secretPath) ||
+      typeof accessToken !== "string" ||
+      accessToken.length === 0 ||
+      !storable(value)
+    ) {
+      return "failed"
+    }
+    const created = await create(fetchImpl, accessToken, name, secretPath, value)
+    if (created === "failed") return "failed"
+    const stored = await readBack(fetchImpl, accessToken, name, secretPath)
+    if (stored === undefined) return "failed"
+    if (created === "created") return stored === value ? "created_equal" : "failed"
+    return stored === value ? "exists_equal" : "exists_differs"
+  } catch {
+    // Fetch and parse errors can quote request or response data.
+    return "failed"
+  }
+}
+
+/**
+ * Create each missing folder below EXPORT_ROOT, parents first. EXPORT_ROOT itself must exist.
+ * Returns `created` or `present` per folder path; throws on any other reply (status only).
+ */
+export async function createFolders({ paths, accessToken, fetchImpl = globalFetch }) {
+  if (typeof accessToken !== "string" || accessToken.length === 0) {
+    throw new Error("Writer token unset")
+  }
+  const results = new Map()
+  for (const path of paths) {
+    if (typeof path !== "string" || !FOLDER_PATH.test(path)) throw new Error("Invalid folder path")
+    const segments = path.slice(EXPORT_ROOT.length + 1).split("/")
+    let parent = EXPORT_ROOT
+    for (const name of segments) {
+      const folder = `${parent}/${name}`
+      if (!results.has(folder)) {
+        const { status } = await call(fetchImpl, accessToken, "POST", "/api/v2/folders", {
+          projectId: PROJECT_ID,
+          environment: INFISICAL_ENVIRONMENT,
+          name,
+          path: parent,
+        })
+        // Infisical answers a folder that already exists with 400.
+        if (status !== 200 && status !== 400) {
+          throw new Error(`Folder ${folder} refused (HTTP ${status})`)
+        }
+        results.set(folder, status === 200 ? "created" : "present")
+      }
+      parent = folder
+    }
+  }
+  return results
+}
+
+/**
+ * Names-only receipt summary for `{ NAME: outcome }` rows: the count per outcome and whether every
+ * row holds an equal copy.
+ */
+export function summarizeOutcomes(rows) {
+  const counts = Object.fromEntries(EXPORT_OUTCOMES.map((outcome) => [outcome, 0]))
+  for (const outcome of Object.values(rows)) {
+    counts[EXPORT_OUTCOMES.includes(outcome) ? outcome : "failed"] += 1
+  }
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
+  return { counts, complete: total > 0 && counts.created_equal + counts.exists_equal === total }
+}
