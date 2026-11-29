@@ -10,9 +10,14 @@ name: docs-sync
 # environment `agent`, which admits only main, with a read-only job token and
 # no secret beyond the gateway credentials. `publish` (environment
 # `automation`) downloads its output, checks it with handoff.mjs before any
-# step holds a credential, and only then pushes the docs branches and updates
-# the surface PRs with a write job token. It calls no LLM, installs no package
-# and runs no file from the handoff. PR runs (paths-limited to this workflow and
+# step holds a credential, and only then, when the handoff writes (a docs
+# commit or a learned-through marker), reads the Kilo Maintainer app key from
+# Kilo STS and mints short-lived installation tokens: `contents: write` and
+# `pull_requests: write` on this repository for the docs branches and surface
+# PRs, and, for a docs commit, an optional `metadata: read` on Kilo-Org/cloud to
+# rank their reviewers from its history. A report-only handoff reads no
+# credential. It calls no LLM, installs no package and runs no file from the
+# handoff. PR runs (paths-limited to this workflow and
 # .github/docs-sync/**) execute branch code only in a read-only, secretless
 # `selftest` job that never pushes, comments, or calls an LLM. `pull_request`
 # (not `pull_request_target`) keeps fork tokens read-only.
@@ -26,8 +31,9 @@ name: docs-sync
 # .github/docs-sync/agent-permissions.json (exported as KILO_CONFIG_CONTENT), so
 # the CLI itself bounds the agent's tools and write paths. Each pass carries only
 # the gateway credentials it calls, and no checkout persists a git credential:
-# the publish step that pushes gets the token from its own environment through
-# the credential helper installed in that job.
+# setup-git-committer in `publish` registers a credential helper outside the
+# workspace for this repository alone, and the two app tokens live only inside
+# that job.
 #
 # State is derived from the bot's own PRs (watermark marker in the PR body), so
 # missed or failed runs self-heal on the next run.
@@ -327,12 +333,15 @@ jobs:
     timeout-minutes: 15
     # The publish job: no LLM, no package install, and no file from the handoff
     # is ever run. handoff.mjs check validates the handoff before the first step
-    # that holds a credential. Read the security posture at the top first.
+    # that holds a credential. The ci-kilocode-app-key STS policy must name this
+    # file on main for the schedule and workflow_dispatch events. Environment
+    # automation also admits v2, so a run off main stops at environment agent,
+    # at "Require main", or at the STS ref check. Read the security posture at
+    # the top first.
     environment: automation
     permissions:
-      contents: write # push the docs branches, create the auto-docs label
-      pull-requests: write # create and update the surface PRs
-      issues: write # labels, assignees and the PR bodies' markers
+      contents: read # checkout github.sha
+      id-token: write # the OIDC token the STS bundle read exchanges for the app key
     steps:
       - name: Require main
         run: |
@@ -345,7 +354,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0 # the handoff bundle's base and the docs branches
-          persist-credentials: false # the upsert step authenticates from its own environment
+          persist-credentials: false # setup-git-committer registers the helper the upsert step pushes with
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -365,32 +374,56 @@ jobs:
           HANDOFF_DIR: ${{ runner.temp }}/docs-sync-handoff
         run: node .github/docs-sync/handoff.mjs check
 
-      - name: Install git credential helper
-        # Written outside the worktree, so upsert-pr's worktrees cannot replace
-        # it. The helper reads the token from the calling step's own environment,
-        # so no credential is written to .git/config.
-        run: |
-          cat > "$RUNNER_TEMP/docs-sync-credential.sh" <<'HELPER'
-          test "$1" = get || exit 0
-          test -n "$GH_TOKEN" || exit 0
-          printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN"
-          HELPER
-          chmod +x "$RUNNER_TEMP/docs-sync-credential.sh"
+      - name: Read the STS bundle
+        id: creds
+        # A report-only handoff writes only the job summary and warnings.
+        if: steps.check.outputs.writes == 'true'
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-app-key
+          secrets: KILOCODE_MAINTAINER_APP_KEY
 
-      - name: Configure git identity
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Mint the Kilo-Org/cloud token
+        id: cloud
+        # A markers-only run ranks no reviewers, so it mints nothing for cloud.
+        if: steps.check.outputs.has_edits == 'true'
+        # Ranking only: a refused mint leaves the token empty, and the cloud
+        # surfaces fall back to the fixed `other` reviewers while the docs
+        # branches and surface PRs still publish with the committer token.
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
+          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: cloud
+          # The permission check needs exactly this; the commits read works
+          # because Kilo-Org/cloud is public. Contents read is not needed.
+          permission-metadata: read
+
+      - name: Setup Git Committer
+        id: committer
+        if: steps.check.outputs.writes == 'true'
+        uses: ./.github/actions/setup-git-committer
+        with:
+          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
+          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
+          repositories: kilocode
+          permission-contents: write # the docs and surface branch pushes
+          permission-pull-requests: write # labels, assignees, reviewers, the PRs
 
       - name: Upsert rolling PR
         env:
-          GH_TOKEN: ${{ github.token }}
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: credential.helper
-          GIT_CONFIG_VALUE_0: ${{ runner.temp }}/docs-sync-credential.sh
-          # Read-only token for the Kilo-Org/cloud history; a cloud surface
-          # falls back to the fixed `other` reviewers when it is unset.
-          CLOUD_REPO_TOKEN: ${{ secrets.CROSS_REPO_ACCESS_TOKEN }}
+          # An installation token, not the job token, so its pushes and PRs
+          # trigger CI. The surface commits made here carry the
+          # kilo-maintainer[bot] identity; the integration commit the agent job
+          # made keeps github-actions[bot]. Empty on a report-only run, which
+          # makes no GitHub call.
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          # metadata: read on Kilo-Org/cloud for reviewer ranking; empty on a
+          # markers-only run or a refused mint, where a cloud surface falls back
+          # to the fixed `other` reviewers.
+          CLOUD_REPO_TOKEN: ${{ steps.cloud.outputs.token }}
           # Every value below comes from the checked handoff, never straight
           # from the agent job.
           HAS_EDITS: ${{ steps.check.outputs.has_edits }}

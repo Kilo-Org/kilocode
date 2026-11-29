@@ -6,8 +6,8 @@
  * credentials sit on the steps that call the CLI, no checkout keeps a
  * credential on disk, and the workflow keeps its job split: the agent job holds
  * a read-only token and only the gateway credentials, and the publish job,
- * which holds the write token, runs no agent step and checks the handoff
- * before any step holds a credential.
+ * which mints its installation tokens only after the handoff check, holds no
+ * repository secret, no write scope of its own and no agent step.
  *
  * Not covered here, by design: the agent job still has the Actions cache write
  * that every job of a run gets, and its entries land in main's cache scope.
@@ -179,7 +179,6 @@ check("env withholds credentials and the git credential helper", () => {
   const base = {
     GH_TOKEN: "gh-token-value",
     GITHUB_TOKEN: "github-token-value",
-    CROSS_REPO_ACCESS_TOKEN: "cross-value",
     CLOUD_REPO_TOKEN: "cloud-value",
     SOME_BUILD_TOKEN: "build-token-value",
     AWS_SECRET_ACCESS_KEY: "aws-value",
@@ -197,7 +196,6 @@ check("env withholds credentials and the git credential helper", () => {
   const withheld = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
-    "CROSS_REPO_ACCESS_TOKEN",
     "CLOUD_REPO_TOKEN",
     "SOME_BUILD_TOKEN",
     "AWS_SECRET_ACCESS_KEY",
@@ -409,30 +407,32 @@ for (const [label, block] of [
   })
 }
 
-check('the publish step "Upsert rolling PR" authenticates git from its own environment', () => {
+check("the upsert step publishes with the committer installation token", () => {
   const block = step("Upsert rolling PR", publishJob())
-  assert.ok(block.includes("GH_TOKEN: ${{ github.token }}"), "the upsert step needs the token for its git calls")
   assert.ok(
-    block.includes("GIT_CONFIG_VALUE_0: ${{ runner.temp }}/docs-sync-credential.sh"),
-    "the upsert step must use the env credential helper",
+    block.includes("GH_TOKEN: ${{ steps.committer.outputs.token }}"),
+    "the upsert step must use the Kilo Maintainer installation token",
+  )
+  assert.ok(!block.includes("GIT_CONFIG_"), "setup-git-committer already registered the credential helper")
+  assert.ok(
+    block.includes("CLOUD_REPO_TOKEN: ${{ steps.cloud.outputs.token }}"),
+    "reviewer ranking must use the metadata-read cloud token",
   )
 })
 
-check("the helper step writes the credential helper outside the worktree", () => {
-  const block = step("Install git credential helper", publishJob())
-  assert.ok(block.includes('"$RUNNER_TEMP/docs-sync-credential.sh"'), "helper must live in RUNNER_TEMP")
-  assert.ok(!/git config/.test(block), "helper install must not touch git config")
-})
-
-check("the helper reads the token from the calling step's environment", () => {
-  const block = step("Install git credential helper", publishJob())
-  assert.match(block, /test -n "\$GH_TOKEN" \|\| exit 0/, "the helper must fail closed without a token")
-  assert.match(block, /printf 'username=x-access-token\\npassword=%s\\n' "\$GH_TOKEN"/, "the helper must supply the token")
+check("setup-git-committer mints the write token for this repository only", () => {
+  const block = step("Setup Git Committer", publishJob())
+  assert.match(block, /kilo-maintainer-app-secret: \$\{\{ steps\.creds\.outputs\.KILOCODE_MAINTAINER_APP_KEY \}\}/)
+  assert.match(block, /^ {10}repositories: kilocode$/m)
+  assert.match(block, /permission-contents: write/)
+  assert.match(block, /permission-pull-requests: write/)
+  assert.ok(!block.includes("permission-workflows"), "the token must not carry the workflows permission")
 })
 
 // 6. The agent job holds no write scope and no secret beyond the gateway
-//    credentials; the publish job holds the write scopes and runs no step that
-//    executes the agent or anything the agent produced.
+//    credentials; the publish job mints its installation tokens after the
+//    handoff check and runs no step that executes the agent or anything the
+//    agent produced.
 const INFERENCE_SECRETS = new Set(agentKeys)
 const PUBLISH_SCRIPTS = [".github/docs-sync/handoff.mjs", ".github/docs-sync/upsert-pr.mjs"]
 
@@ -486,8 +486,8 @@ check("the publish job runs in environment automation after the agent job", () =
   assert.match(head, /^ {4}environment: automation$/m)
   assert.deepEqual(
     permissions(publishJob()),
-    { contents: "write", "pull-requests": "write", issues: "write" },
-    "publish holds exactly the write scopes the rolling PRs need",
+    { contents: "read", "id-token": "write" },
+    "publish holds only the read scope the checkout needs and the OIDC it exchanges for the app key",
   )
 })
 
@@ -508,7 +508,11 @@ check("the publish job holds no agent-run step", () => {
   const scripts = [...publishJob().matchAll(/\bnode (\S+)/g)].map((m) => m[1])
   assert.deepEqual([...new Set(scripts)].sort(), PUBLISH_SCRIPTS, "publish runs only the handoff check and the upsert")
   for (const m of publishJob().matchAll(/^\s+uses: (\S+)/gm)) {
-    assert.match(m[1], /@[0-9a-f]{40}$/, `publish action ${m[1]} must be pinned to a commit`)
+    assert.match(
+      m[1],
+      /^(?:\.\/[^@\s]+|[^@\s]+@[0-9a-f]{40})$/,
+      `publish action ${m[1]} must be a local action or pinned to a commit`,
+    )
   }
 })
 
@@ -516,7 +520,9 @@ check("the publish job checks the handoff before any step holds a credential", (
   const blocks = steps(publishJob())
   const checkIdx = blocks.findIndex((b) => b.startsWith("Check the handoff"))
   assert.ok(checkIdx >= 0, "the publish job must check the handoff")
-  const credIdx = blocks.findIndex((b) => /secrets\.|github\.token/.test(b))
+  const credIdx = blocks.findIndex((b) =>
+    /KILOCODE_MAINTAINER_APP_KEY|steps\.committer\.outputs|steps\.cloud\.outputs|secrets\.|github\.token/.test(b),
+  )
   assert.ok(credIdx > checkIdx, "no step before the check may hold a credential")
   assert.match(blocks[checkIdx], /node \.github\/docs-sync\/handoff\.mjs check/)
   assert.match(step("Download the handoff", publishJob()), /path: \$\{\{ runner\.temp \}\}\/docs-sync-handoff/)
@@ -549,9 +555,49 @@ check("the posture comment records the agent job's cache scope", () => {
   assert.match(workflow, /^# trust cache entries as security state/m)
 })
 
-check("CROSS_REPO_ACCESS_TOKEN reaches only the publish upsert step", () => {
-  assert.equal(workflow.split("secrets.CROSS_REPO_ACCESS_TOKEN").length - 1, 1, "one read of the cloud token")
-  assert.ok(step("Upsert rolling PR", publishJob()).includes("secrets.CROSS_REPO_ACCESS_TOKEN"))
+check("the publish job takes its credentials from STS, not a repository secret", () => {
+  assert.ok(!workflow.includes("CROSS_REPO_ACCESS_TOKEN"), "the classic PAT secret must be gone")
+  assert.ok(!publishJob().includes("secrets."), "publish must not read a repository secret")
+  const creds = step("Read the STS bundle", publishJob())
+  assert.match(creds, /uses: \.\/\.github\/actions\/kilo-credentials/)
+  assert.match(creds, /^ {10}workload: ci-kilocode-app-key$/m)
+  assert.match(creds, /^ {10}secrets: KILOCODE_MAINTAINER_APP_KEY$/m)
+})
+
+check("the cloud token is metadata read on Kilo-Org/cloud, minted only when docs changed, and optional", () => {
+  const block = step("Mint the Kilo-Org/cloud token", publishJob())
+  assert.match(block, /private-key: \$\{\{ steps\.creds\.outputs\.KILOCODE_MAINTAINER_APP_KEY \}\}/)
+  assert.match(block, /^ {10}repositories: cloud$/m)
+  assert.match(block, /^ {10}permission-metadata: read$/m)
+  assert.match(block, /^ {8}if: steps\.check\.outputs\.has_edits == 'true'$/m)
+  // Ranking only: a refused mint must not stop the durability push or the
+  // surface PRs, which fall back to the fixed reviewers on an empty token.
+  assert.match(block, /^ {8}continue-on-error: true$/m, "a refused cloud mint must not fail the publish job")
+  for (const other of steps(publishJob())) {
+    if (other === block) continue
+    const name = other.split("\n")[0]
+    assert.ok(!/continue-on-error/.test(other), `publish step "${name}" must fail the job when it fails`)
+    assert.ok(!/^ {8}if: .*steps\.cloud\./m.test(other), `publish step "${name}" must not depend on the cloud mint`)
+  }
+  assert.ok(!/^ {8}if:/m.test(step("Upsert rolling PR", publishJob())), "the upsert runs whatever the cloud mint did")
+})
+
+check("the writer credentials are read only when the checked handoff writes", () => {
+  const blocks = steps(publishJob())
+  const checkIdx = blocks.findIndex((b) => b.startsWith("Check the handoff"))
+  for (const name of ["Read the STS bundle", "Setup Git Committer"]) {
+    const idx = blocks.findIndex((b) => b.startsWith(name))
+    assert.ok(idx > checkIdx, `"${name}" must run after the handoff check`)
+    assert.match(
+      blocks[idx],
+      /^ {8}if: steps\.check\.outputs\.writes == 'true'$/m,
+      `"${name}" must be skipped for a report-only handoff`,
+    )
+  }
+  // The upsert step itself runs for the report: on that path it gets no token
+  // and upsert-pr.mjs makes no GitHub call.
+  const upsert = step("Upsert rolling PR", publishJob())
+  assert.match(upsert, /GH_TOKEN: \$\{\{ steps\.committer\.outputs\.token \}\}/, "the writer token is never downgraded")
 })
 
 if (failures.length > 0) {

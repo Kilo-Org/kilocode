@@ -35,6 +35,7 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { isSurfaceBranch } from "./surfaces.mjs"
+import { BOT_EMAILS, BOT_LOGINS } from "./lib.mjs"
 
 const LEARNINGS_FILE = "packages/kilo-docs/LEARNINGS.md"
 const OUT_DIR = "docs-sync-out"
@@ -527,12 +528,12 @@ async function extract() {
   // these two files are all triage and edit read.
   writePromptArtifacts(existing)
 
-  // Step 3: parse each PR's marker. Trust only when authored by
-  // github-actions[bot] (like watermark.mjs:35). A marker holds the tips of every
-  // surface branch learned so far, comma-separated.
+  // Step 3: parse each PR's marker. Trust only when authored by a docs-sync bot
+  // (like watermark.mjs pickWatermark). A marker holds the tips of every surface
+  // branch learned so far, comma-separated.
   for (const t of targets) {
-    if (t.prData.user?.login !== "github-actions[bot]") {
-      log(`PR #${t.prNumber} author is not github-actions[bot]; ignoring body marker`)
+    if (!BOT_LOGINS.includes(t.prData.user?.login)) {
+      log(`PR #${t.prNumber} author is not a docs-sync bot; ignoring body marker`)
       t.tips = []
       t.commentWm = null
       continue
@@ -565,7 +566,6 @@ async function extract() {
   const learnedCommit = currentTips.join(",") || null
 
   // Step 5: candidate commits from every surface branch.
-  const botEmail = "41898282+github-actions[bot]@users.noreply.github.com"
   const candidates = []
   const candidateSources = []
   const deletedInWindow = []
@@ -611,7 +611,7 @@ async function extract() {
     for (const line of rawCommits) {
       const [sha, email, dateIso] = line.split("|")
       // Drop commits authored by the sync job itself (criterion 5).
-      if (email === botEmail) continue
+      if (BOT_EMAILS.includes(email)) continue
       if (seenSha.has(sha)) continue
       // Everything reachable from main is already excluded by the range (criterion 6).
       seenSha.add(sha)
