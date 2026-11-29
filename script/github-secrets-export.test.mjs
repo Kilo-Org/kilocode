@@ -3,15 +3,15 @@ import test from "node:test"
 
 import { INFISICAL_ENVIRONMENT } from "./infisical-writer.mjs"
 import {
-  MAX_SECRETS_JSON_BYTES,
   ORG_FOLDER,
+  PREFIX_INCLUDE,
   SCOPE_ROOT,
   exclusionReason,
   exportScope,
+  namesFor,
   orgPath,
   readScopeList,
   scopePath,
-  secretsJsonProblem,
 } from "./github-secrets-export.mjs"
 
 const PROJECT_ID = "8cf601df-1c5a-4c8f-9e21-7e9af6728b06" // EU project "kilo"
@@ -21,12 +21,14 @@ const TOKEN = "writer-token"
 const SCOPE_PATH = `/migration-temp/ci/repo-${REPOSITORY_ID}-repo`
 const ENV_PATH = `/migration-temp/ci/repo-${REPOSITORY_ID}-env-${ENVIRONMENT_ID}`
 
-const LIST = {
-  repository: ["ALPHA", "BAD"],
-  environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
-}
+const LIST = readScopeList(
+  JSON.stringify({
+    repository: ["ALPHA", "BAD", "STS_WATCH_CLOUDFLARE_TOKEN"],
+    environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
+    org: ["ORG_ONE"],
+  }),
+)
 
-// A stand-in for Infisical EU holding `{ "<path>/<name>": value }`, with folders tracked separately.
 function fakeInfisical({ exists = {}, folders = [], fail = {} } = {}) {
   const store = new Map(Object.entries(exists).map(([key, value]) => [key, value]))
   const createdFolders = new Set(folders)
@@ -82,47 +84,47 @@ test("scopePath uses the ci-copy-admission folder shape", () => {
   }
 })
 
-test("exclusionReason covers the control names and every STS_/UTS_ name", () => {
+test("exclusionReason refuses control names and STS_/UTS_ keys, with the committed include list", () => {
   assert.equal(exclusionReason("GITHUB_TOKEN"), "platform_injected")
   assert.equal(exclusionReason("STEP1_WRITER_TOKEN"), "writer_token")
   for (const name of ["STS_DEPLOY_TOKEN", "STS_ANYTHING_NEW", "UTS_SIGNING_KEY"]) {
     assert.equal(exclusionReason(name), "token_service_prefix")
   }
+  // A deployment-watcher read credential on the explicit include list is copied.
+  assert.deepEqual(PREFIX_INCLUDE, ["STS_WATCH_CLOUDFLARE_TOKEN"])
+  assert.equal(exclusionReason("STS_WATCH_CLOUDFLARE_TOKEN"), null)
   assert.equal(exclusionReason("CLOUDFLARE_API_TOKEN"), null)
   assert.equal(exclusionReason("MY_STS_TOKEN"), null)
 })
 
-test("readScopeList accepts only the reviewed shape", () => {
-  assert.deepEqual(readScopeList(JSON.stringify(LIST)), {
-    repository: ["ALPHA", "BAD"],
+test("readScopeList accepts only the reviewed shape, including the org list", () => {
+  assert.deepEqual(LIST, {
+    repository: ["ALPHA", "BAD", "STS_WATCH_CLOUDFLARE_TOKEN"],
     environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
+    org: ["ORG_ONE"],
   })
+  assert.deepEqual(namesFor(LIST, null), LIST.repository)
+  assert.deepEqual(namesFor(LIST, "production"), ["BETA", "SHARED_WITH_REPO"])
+  assert.throws(() => namesFor(LIST, "staging"))
   for (const bad of [
     "{}",
-    '{"repository":[]}',
-    '{"repository":{},"environments":{}}',
-    '{"repository":[],"environments":[],"x":1}',
-    '{"repository":["bad-name"],"environments":{}}',
-    '{"repository":[1],"environments":{}}',
+    '{"repository":[],"environments":{}}',
+    '{"repository":{},"environments":{},"org":[]}',
+    '{"repository":[],"environments":{},"org":[],"x":1}',
+    '{"repository":["bad-name"],"environments":{},"org":[]}',
+    '{"repository":[1],"environments":{},"org":[]}',
   ]) {
     assert.throws(() => readScopeList(bad), undefined, bad)
   }
 })
 
-test("secretsJsonProblem refuses an oversized or missing payload before parsing", () => {
-  assert.equal(secretsJsonProblem('{"A":"b"}'), null)
-  assert.equal(secretsJsonProblem(undefined), "missing")
-  assert.equal(secretsJsonProblem("x".repeat(MAX_SECRETS_JSON_BYTES + 1)), "too_large")
-  assert.equal(MAX_SECRETS_JSON_BYTES, 102_400)
-})
-
-test("the repository job copies only the reviewed repository names", async () => {
+test("the repository job copies its listed names and reports the rest", async () => {
   const { fetchImpl, store, calls } = fakeInfisical()
   const lines = []
   const { receipts, failing } = await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: LIST,
-    secrets: { ALPHA: "alpha-value", GITHUB_TOKEN: "t", STEP1_WRITER_TOKEN: "t", STS_SIGNING_KEY: "t" },
+    names: LIST.repository,
+    secrets: { ALPHA: "alpha-value", STS_WATCH_CLOUDFLARE_TOKEN: "watch-token" },
     accessToken: TOKEN,
     fetchImpl,
     log: (line) => lines.push(line),
@@ -130,62 +132,43 @@ test("the repository job copies only the reviewed repository names", async () =>
 
   const rows = byName(receipts)
   assert.equal(rows.ALPHA.outcome, "created_equal")
-  assert.equal(rows.ALPHA.scope, "repo")
-  assert.equal(rows.GITHUB_TOKEN.reason, "platform_injected")
-  assert.equal(rows.STEP1_WRITER_TOKEN.reason, "writer_token")
-  assert.equal(rows.STS_SIGNING_KEY.reason, "token_service_prefix")
-  assert.equal(store.get(`${SCOPE_PATH}/ALPHA`), "alpha-value")
-  // BAD is on the list but not in the context: fail closed.
+  assert.equal(rows.STS_WATCH_CLOUDFLARE_TOKEN.outcome, "created_equal")
   assert.equal(rows.BAD.outcome, "failed")
   assert.equal(rows.BAD.reason, "missing_source")
+  assert.equal(store.get(`${SCOPE_PATH}/STS_WATCH_CLOUDFLARE_TOKEN`), "watch-token")
   assert.equal(failing, 1)
-  assert.equal(folderCalls(calls).length, 2, "the exporter creates /migration-temp/ci and the scope folder")
-  assert.equal(lines.filter((line) => line.startsWith("RECEIPT ")).length, receipts.length)
+  // One createFolders call for the scope: /migration-temp/ci is created exactly once.
+  assert.equal(folderCalls(calls).filter((call) => JSON.parse(call.body).name === "ci").length, 1)
+  assert.equal(
+    lines.every((line) => line.startsWith("RECEIPT ")),
+    true,
+  )
 })
 
-test("an organization name is skipped here and copied only by the cloud repository job", async () => {
-  const skipped = fakeInfisical()
-  const first = await exportScope({
+test("the organization list is copied to the org folder by one job", async () => {
+  const { fetchImpl, store, calls } = fakeInfisical()
+  const { receipts } = await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: LIST,
-    secrets: { ORG_NAME: "org-value" },
+    names: [],
+    orgNames: LIST.org,
+    secrets: { ORG_ONE: "org-value" },
     accessToken: TOKEN,
-    fetchImpl: skipped.fetchImpl,
+    fetchImpl,
   })
-  assert.equal(byName(first.receipts).ORG_NAME.outcome, "excluded")
-  assert.equal(byName(first.receipts).ORG_NAME.reason, "org_inherited_skipped")
-  assert.equal(secretCalls(skipped.calls).length, 0)
-
-  const copied = fakeInfisical()
-  const second = await exportScope({
-    repositoryId: REPOSITORY_ID,
-    list: LIST,
-    secrets: { ORG_NAME: "org-value" },
-    accessToken: TOKEN,
-    fetchImpl: copied.fetchImpl,
-    copyOrgInherited: true,
-  })
-  assert.equal(byName(second.receipts).ORG_NAME.outcome, "created_equal")
-  assert.equal(byName(second.receipts).ORG_NAME.scope, "org")
-  assert.equal(copied.store.get(`${orgPath()}/ORG_NAME`), "org-value")
+  assert.deepEqual(receipts, [{ source: "github-actions", scope: "org", name: "ORG_ONE", outcome: "created_equal" }])
+  assert.equal(store.get(`${orgPath()}/ORG_ONE`), "org-value")
+  assert.equal(folderCalls(calls).filter((call) => JSON.parse(call.body).name === "ci").length, 1)
 })
 
-test("an environment job copies its own names, including one that shadows a repository name", async () => {
+test("an environment job copies its own list, including a name that shadows a repository name", async () => {
   const { fetchImpl, store } = fakeInfisical({
     exists: { [`${ENV_PATH}/SHARED_WITH_REPO`]: "repo-level-value" },
   })
   const { receipts } = await exportScope({
     repositoryId: REPOSITORY_ID,
     environmentId: ENVIRONMENT_ID,
-    environmentName: "production",
-    list: LIST,
-    secrets: {
-      ALPHA: "alpha-value",
-      BAD: "bad-value",
-      BETA: "beta-value",
-      SHARED_WITH_REPO: "env-level-value",
-      ORG_NAME: "org-value",
-    },
+    names: namesFor(LIST, "production"),
+    secrets: { BETA: "beta-value", SHARED_WITH_REPO: "env-level-value" },
     accessToken: TOKEN,
     fetchImpl,
   })
@@ -194,34 +177,39 @@ test("an environment job copies its own names, including one that shadows a repo
   assert.equal(rows.BETA.outcome, "created_equal")
   assert.equal(rows.BETA.scope, `env-${ENVIRONMENT_ID}`)
   assert.equal(store.get(`${ENV_PATH}/BETA`), "beta-value")
-  // The environment value is what the job sees; it is written under the environment path.
   assert.equal(rows.SHARED_WITH_REPO.outcome, "exists_differs")
-  assert.equal(rows.ALPHA.outcome, "excluded")
-  assert.equal(rows.ALPHA.reason, "repository_scope")
-  assert.equal(rows.ORG_NAME.reason, "org_inherited_skipped")
-  assert.equal(store.get(`${ENV_PATH}/ALPHA`), undefined)
+  assert.equal(receipts.length, 2, "no name outside the environment list is touched")
 })
 
-test("a listed name missing from the context fails closed", async () => {
-  const { fetchImpl } = fakeInfisical()
-  const { receipts, failing } = await exportScope({
+test("excluded names are receipted and never written", async () => {
+  const { fetchImpl, store } = fakeInfisical()
+  const { receipts } = await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: LIST,
-    secrets: { ALPHA: "alpha-value" },
+    names: ["GITHUB_TOKEN", "STEP1_WRITER_TOKEN", "STS_SIGNING_KEY"],
+    secrets: {
+      GITHUB_TOKEN: "t",
+      STEP1_WRITER_TOKEN: "t",
+      STS_SIGNING_KEY: "t",
+    },
     accessToken: TOKEN,
     fetchImpl,
   })
-  const rows = byName(receipts)
-  assert.equal(rows.BAD.outcome, "failed")
-  assert.equal(rows.BAD.reason, "missing_source")
-  assert.equal(failing >= 1, true)
+  assert.deepEqual(
+    receipts.map((row) => [row.name, row.outcome, row.reason]),
+    [
+      ["GITHUB_TOKEN", "excluded", "platform_injected"],
+      ["STEP1_WRITER_TOKEN", "excluded", "writer_token"],
+      ["STS_SIGNING_KEY", "excluded", "token_service_prefix"],
+    ],
+  )
+  assert.deepEqual([...store.keys()], [])
 })
 
 test("exists_differs and failed rows make the scope fail", async () => {
   const differs = fakeInfisical({ exists: { [`${SCOPE_PATH}/ALPHA`]: "old" } })
   const first = await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: { repository: ["ALPHA"], environments: {} },
+    names: ["ALPHA"],
     secrets: { ALPHA: "new" },
     accessToken: TOKEN,
     fetchImpl: differs.fetchImpl,
@@ -229,23 +217,23 @@ test("exists_differs and failed rows make the scope fail", async () => {
   assert.equal(byName(first.receipts).ALPHA.outcome, "exists_differs")
   assert.equal(first.failing, 1)
 
-  const refused = fakeInfisical({ fail: { "POST ALPHA": 500 } })
+  const refused = fakeInfisical({ fail: { "POST ALPHA": 403 } })
   const second = await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: { repository: ["ALPHA"], environments: {} },
+    names: ["ALPHA"],
     secrets: { ALPHA: "new" },
     accessToken: TOKEN,
     fetchImpl: refused.fetchImpl,
   })
   assert.equal(byName(second.receipts).ALPHA.outcome, "failed")
-  assert.equal(second.failing >= 1, true)
+  assert.equal(second.failing, 1)
 })
 
 test("an unreachable folder chain fails every copied row without a secret request", async () => {
-  const { fetchImpl, calls } = fakeInfisical({ fail: { "POST folders": 500 } })
+  const { fetchImpl, calls } = fakeInfisical({ fail: { "POST folders": 403 } })
   const { receipts } = await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: { repository: ["ALPHA", "BAD"], environments: {} },
+    names: ["ALPHA", "BAD"],
     secrets: { ALPHA: "a", BAD: "b" },
     accessToken: TOKEN,
     fetchImpl,
@@ -258,27 +246,29 @@ test("an unreachable folder chain fails every copied row without a secret reques
     ],
   )
   assert.deepEqual(secretCalls(calls), [])
+  // A 403 is not retried; one folder request is enough to fail the chain.
+  assert.equal(folderCalls(calls).length, 1)
 })
 
 test("receipts carry names and fixed reasons only", async () => {
   const { fetchImpl } = fakeInfisical()
   const lines = []
-  const secrets = { ALPHA: "alpha-secret-value", ORG_NAME: "org-secret-value" }
+  const secrets = { ALPHA: "alpha-secret-value", ORG_ONE: "org-secret-value" }
   await exportScope({
     repositoryId: REPOSITORY_ID,
-    list: { repository: ["ALPHA"], environments: {} },
+    names: ["ALPHA"],
+    orgNames: ["ORG_ONE"],
     secrets,
     accessToken: TOKEN,
     fetchImpl,
     log: (line) => lines.push(line),
   })
-  assert.equal(
-    lines.every((line) => line.startsWith("RECEIPT ")),
-    true,
-  )
+  assert.equal(lines.length, 2)
   for (const line of lines) {
     for (const value of Object.values(secrets)) {
       assert.equal(line.includes(value), false, "a receipt line carried a value")
     }
   }
+  assert.equal(PROJECT_ID.length > 0, true)
+  assert.equal(INFISICAL_ENVIRONMENT, "production")
 })
