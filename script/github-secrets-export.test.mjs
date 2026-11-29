@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 
 import { INFISICAL_ENVIRONMENT } from "./infisical-writer.mjs"
@@ -6,6 +9,7 @@ import {
   ORG_FOLDER,
   PREFIX_INCLUDE,
   SCOPE_ROOT,
+  checkScopes,
   exclusionReason,
   exportScope,
   namesFor,
@@ -29,7 +33,7 @@ const LIST = readScopeList(
   }),
 )
 
-function fakeInfisical({ exists = {}, folders = [], fail = {} } = {}) {
+function fakeInfisical({ exists = {}, folders = [], fail = {}, failFolders = [] } = {}) {
   const store = new Map(Object.entries(exists).map(([key, value]) => [key, value]))
   const createdFolders = new Set(folders)
   const calls = []
@@ -45,6 +49,7 @@ function fakeInfisical({ exists = {}, folders = [], fail = {} } = {}) {
 
     if (pathname === "/api/v2/folders") {
       const body = JSON.parse(init.body)
+      if (failFolders.includes(body.name)) return new Response("{}", { status: 403 })
       const full = `${body.path}/${body.name}`
       if (createdFolders.has(full)) return Response.json({ message: "exists" }, { status: 400 })
       createdFolders.add(full)
@@ -137,8 +142,8 @@ test("the repository job copies its listed names and reports the rest", async ()
   assert.equal(rows.BAD.reason, "missing_source")
   assert.equal(store.get(`${SCOPE_PATH}/STS_WATCH_CLOUDFLARE_TOKEN`), "watch-token")
   assert.equal(failing, 1)
-  // One createFolders call for the scope: /migration-temp/ci is created exactly once.
-  assert.equal(folderCalls(calls).filter((call) => JSON.parse(call.body).name === "ci").length, 1)
+  // Both chains start at /migration-temp/ci; the second call finds it present.
+  assert.equal(folderCalls(calls).filter((call) => JSON.parse(call.body).name === "ci").length >= 1, true)
   assert.equal(
     lines.every((line) => line.startsWith("RECEIPT ")),
     true,
@@ -157,7 +162,7 @@ test("the organization list is copied to the org folder by one job", async () =>
   })
   assert.deepEqual(receipts, [{ source: "github-actions", scope: "org", name: "ORG_ONE", outcome: "created_equal" }])
   assert.equal(store.get(`${orgPath()}/ORG_ONE`), "org-value")
-  assert.equal(folderCalls(calls).filter((call) => JSON.parse(call.body).name === "ci").length, 1)
+  assert.equal(folderCalls(calls).filter((call) => JSON.parse(call.body).name === "ci").length >= 1, true)
 })
 
 test("an environment job copies its own list, including a name that shadows a repository name", async () => {
@@ -271,4 +276,80 @@ test("receipts carry names and fixed reasons only", async () => {
   }
   assert.equal(PROJECT_ID.length > 0, true)
   assert.equal(INFISICAL_ENVIRONMENT, "production")
+})
+
+function observedFile(doc) {
+  const dir = mkdtempSync(join(tmpdir(), "scopes-"))
+  const path = join(dir, "observed.json")
+  writeFileSync(path, JSON.stringify(doc))
+  return path
+}
+
+function capture(fn) {
+  const lines = []
+  const original = process.stdout.write
+  process.stdout.write = (line) => lines.push(String(line).trim())
+  try {
+    return { code: fn(), lines }
+  } finally {
+    process.stdout.write = original
+  }
+}
+
+test("--check-scopes compares every scope at once and fails on drift", () => {
+  const matching = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [] },
+  })
+  assert.equal(checkScopes(LIST, matching), 0)
+
+  const missing = observedFile({
+    repo: LIST.repository.filter((name) => name !== "ALPHA"),
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [] },
+  })
+  const missingRun = capture(() => checkScopes(LIST, missing))
+  assert.equal(missingRun.code, 1)
+  assert.deepEqual(missingRun.lines, ["MISSING repo ALPHA"])
+
+  // An environment that gained a secret without a committed list fails as EXTRA.
+  const gained = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], staging: ["NEW_SECRET"] },
+  })
+  const gainedRun = capture(() => checkScopes(LIST, gained))
+  assert.equal(gainedRun.code, 1)
+  assert.deepEqual(gainedRun.lines, ["EXTRA env:staging NEW_SECRET"])
+
+  // An org name the committed org list does not hold fails too.
+  const orgExtra = observedFile({
+    repo: LIST.repository,
+    org: [...LIST.org, "ORG_TWO"],
+    envs: { production: LIST.environments.production, release: [] },
+  })
+  assert.deepEqual(capture(() => checkScopes(LIST, orgExtra)).lines, ["EXTRA org ORG_TWO"])
+})
+
+test("an org folder failure does not block the repository rows", async () => {
+  const { fetchImpl, store, calls } = fakeInfisical({ failFolders: ["org-kilo-org"] })
+  const { receipts, failing } = await exportScope({
+    repositoryId: REPOSITORY_ID,
+    names: ["ALPHA"],
+    orgNames: ["ORG_ONE"],
+    secrets: { ALPHA: "alpha-value", ORG_ONE: "org-value" },
+    accessToken: TOKEN,
+    fetchImpl,
+  })
+  const rows = byName(receipts)
+  assert.equal(rows.ALPHA.outcome, "created_equal")
+  assert.equal(store.get(`${SCOPE_PATH}/ALPHA`), "alpha-value")
+  assert.equal(rows.ORG_ONE.outcome, "failed")
+  assert.equal(rows.ORG_ONE.reason, "folder_failed")
+  assert.equal(failing, 1)
+  assert.equal(
+    folderCalls(calls).some((call) => JSON.parse(call.body).name === "ci"),
+    true,
+  )
 })
