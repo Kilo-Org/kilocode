@@ -50,6 +50,8 @@ export const TOKEN_SERVICE_PREFIXES = Object.freeze(["STS_", "UTS_"])
 export const PREFIX_INCLUDE = Object.freeze(["STS_WATCH_CLOUDFLARE_TOKEN"])
 
 const DECIMAL_ID = /^[1-9][0-9]{0,19}$/
+// The committed list sits next to this file; the preflight reads it there, never from the environment.
+const COMMITTED_LIST = fileURLToPath(new URL("./github-secret-scopes.json", import.meta.url))
 
 /** The exclusion reason of a name, or null when the name is copied. */
 export function exclusionReason(name) {
@@ -258,7 +260,7 @@ async function main(env = process.env, argv = process.argv.slice(2)) {
   // The preflight needs no run-time credential or scope: handle it before any other input.
   if (argv[0] === "--check-scopes") {
     try {
-      return checkScopes(readScopeList(readFileSync(env.SCOPE_LIST ?? "", "utf8")), argv[1])
+      return checkScopes(readScopeList(readFileSync(COMMITTED_LIST, "utf8")), argv[1])
     } catch {
       write("::error::--check-scopes needs the committed list and an observed names file")
       return 1

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import test from "node:test"
 
 import { INFISICAL_ENVIRONMENT } from "./infisical-writer.mjs"
@@ -352,4 +354,75 @@ test("an org folder failure does not block the repository rows", async () => {
     folderCalls(calls).some((call) => JSON.parse(call.body).name === "ci"),
     true,
   )
+})
+
+// A fake `gh` on PATH: it answers the three calls the builder makes from one synthetic document, so
+// the builder and the preflight can be exercised from a clean environment.
+function fakeGh({ repo, org, envs }) {
+  const dir = mkdtempSync(join(tmpdir(), "gh-"))
+  const data = join(dir, "gh.json")
+  writeFileSync(data, JSON.stringify({ repo, org, envs }))
+  const gh = join(dir, "gh")
+  writeFileSync(
+    gh,
+    `#!${process.execPath}
+const { readFileSync } = require('node:fs');
+const data = JSON.parse(readFileSync(process.env.FAKE_GH_DATA, 'utf8'));
+const args = process.argv.slice(2);
+const joined = args.join(' ');
+if (joined.includes('/environments')) {
+  process.stdout.write(data.envs.map(([name]) => name).join('\\n') + '\\n');
+} else if (joined.includes('orgs/')) {
+  process.stdout.write(data.org.join('\\n') + (data.org.length ? '\\n' : ''));
+} else if (args.includes('--env')) {
+  const name = args[args.indexOf('--env') + 1];
+  const hit = data.envs.find(([environment]) => environment === name);
+  const names = hit ? hit[1] : [];
+  process.stdout.write(names.join('\\n') + (names.length ? '\\n' : ''));
+} else {
+  process.stdout.write(data.repo.join('\\n') + '\\n');
+}
+`,
+  )
+  chmodSync(gh, 0o755)
+  return { dir, data }
+}
+
+const BUILDER = join(dirname(fileURLToPath(import.meta.url)), "observe-github-scopes.mjs")
+function observe(fake) {
+  return execFileSync(process.execPath, [BUILDER], {
+    encoding: "utf8",
+    env: { PATH: `${fake.dir}:/usr/bin:/bin`, FAKE_GH_DATA: fake.data },
+  })
+}
+
+test("the builder and the preflight agree with the committed lists from a clean environment", () => {
+  const fake = fakeGh({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: [
+      ["production", LIST.environments.production],
+      ["release", LIST.environments.release],
+    ],
+  })
+  const observed = JSON.parse(observe(fake))
+  assert.deepEqual(observed.envs.production, LIST.environments.production)
+  assert.deepEqual(observed.repo, [...LIST.repository].sort())
+  const path = observedFile(observed)
+  assert.equal(checkScopes(LIST, path), 0)
+
+  // An environment that was omitted from the committed list but now holds a secret fails as EXTRA.
+  const drift = fakeGh({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: [
+      ["production", LIST.environments.production],
+      ["release", []],
+      ["staging", ["NEW_SECRET"]],
+    ],
+  })
+  const drifted = observedFile(JSON.parse(observe(drift)))
+  const run = capture(() => checkScopes(LIST, drifted))
+  assert.equal(run.code, 1)
+  assert.deepEqual(run.lines, ["EXTRA env:staging NEW_SECRET"])
 })
