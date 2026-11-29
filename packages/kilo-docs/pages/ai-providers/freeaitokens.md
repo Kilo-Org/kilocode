@@ -6,7 +6,7 @@ sidebar_label: FreeAITokens
 
 # Using FreeAITokens With Kilo Code
 
-[FreeAITokens](https://github.com/timchosen/freeaitokens) is an open-source (MIT) local gateway that puts the free tiers of many AI providers behind one OpenAI-compatible address (default `http://127.0.0.1:4949/v1`), using your own keys. It picks a free model for each request, only among models with tool calling when the request has tools, and moves to another when one runs out.
+[FreeAITokens](https://github.com/timchosen/freeaitokens) is an open-source (MIT) local gateway that puts the free tiers of many AI providers behind one OpenAI-compatible address (default `http://127.0.0.1:4949/v1`), using your own keys plus some providers that need no key. It picks a free model for each request, only among models with tool calling when the request has tools, and moves to another when one runs out.
 
 **Website:** [https://freeaitokens.co](https://freeaitokens.co)  
 **Repository:** [https://github.com/timchosen/freeaitokens](https://github.com/timchosen/freeaitokens)
@@ -82,5 +82,6 @@ Then set `FREEAITOKENS_TOKEN` to the token from the startup banner.
 ## Tips and Notes
 
 - **One model name:** `free` lets the gateway choose. To keep to one provider, use the provider's id as the model (for example `groq`); `npx freeaitokens list` shows them.
-- **Your own keys:** requests go from your machine to each provider with your own key, one account per provider.
+- **Keys:** requests go from your machine to each provider, with your own key where the provider needs one (one account per provider).
+- **Privacy:** Providers that need no key can be used even after you add keys. Some free tiers may train on prompts and answers (Kilo Gateway, which needs no key, is one), so check the providers' terms before sending anything sensitive.
 - **Keep it running:** the gateway must be running while you use Kilo Code.
