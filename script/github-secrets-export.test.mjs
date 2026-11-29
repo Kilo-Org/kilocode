@@ -491,3 +491,12 @@ test("a repository that does not own the org scope ignores the observed org list
   assert.equal(run.code, 0)
   assert.deepEqual(run.lines, ["NOTE org scope owned by Kilo-Org/cloud (2 names ignored)"])
 })
+
+test("automation is a production scope: a secret there fails", () => {
+  const observed = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], automation: ["NEW"] },
+  })
+  assert.deepEqual(capture(() => checkScopes(LIST, observed)).lines, ["EXTRA env:automation NEW"])
+})
