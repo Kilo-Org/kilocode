@@ -28,7 +28,7 @@ Use a standard Studio API key. You do not need a separate Codestral key. See Mis
 6. Click **Save**.
 
 {% callout type="note" %}
-If you previously added a **Legacy Codestral-only key**, Kilo Gateway gives that entry precedence over your Mistral AI key. Remove an obsolete legacy entry before retrying with your standard Mistral key.
+If you have both a **Mistral AI** key and a **Legacy Codestral-only key**, Kilo Gateway uses the one ranked higher on the BYOK page. To use your standard Mistral account, move its key above the legacy key.
 {% /callout %}
 
 For more details, see the [Bring Your Own Key documentation](/docs/getting-started/byok).
@@ -40,7 +40,7 @@ For more details, see the [Bring Your Own Key documentation](/docs/getting-start
 3. Start typing in a code file and check for inline suggestions.
 4. Press `Tab` to accept a suggestion.
 
-Kilo Gateway uses your saved Mistral AI key for these requests. Check usage in your Mistral account to confirm requests use that account's allowance or billing.
+Check usage in the Mistral account associated with the selected key to confirm which account's allowance or billing applies.
 
 ## How it works
 
@@ -53,7 +53,7 @@ Kilo Gateway sends autocomplete requests to Mistral using your BYOK key. Standar
 ## Troubleshooting
 
 - **Autocomplete not appearing?** Check that autocomplete is enabled in Kilo Code settings and that you are signed in. Confirm the autocomplete model is Codestral under Kilo Gateway.
-- **Key not working?** Check that you saved your standard Studio API key under **Mistral AI** in Kilo BYOK. Check for an expired key, account usage limits, or an obsolete legacy Codestral entry.
+- **Key not working?** Check that you saved your standard Studio API key under **Mistral AI** in Kilo BYOK. Check for an expired key or account usage limits, and check the BYOK key order when both entries are present.
 - **Seeing charges on your Kilo balance?** Confirm you added the key to the same Kilo account or organization used by the extension.
 
 ## Next steps
