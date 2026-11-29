@@ -35,6 +35,11 @@ function jobBlocks(text) {
 function secretEnvKeys(block) {
   const keys = []
   for (const match of block.matchAll(/^ {10}([A-Za-z0-9_]+): \$\{\{ secrets\.([A-Za-z0-9_]+) \}\}$/gm)) {
+    // Both sides of `NAME: ${{ secrets.NAME }}` agree; the debug guard's two keys are the exception
+    // (they read the runner's own debug secrets, not a copy target).
+    if (match[1] !== "STEP_DEBUG_SECRET" && match[1] !== "RUNNER_DEBUG_SECRET") {
+      assert.equal(match[1], match[2], `${match[1]} passes secrets.${match[2]}`)
+    }
     keys.push(match[1])
   }
   return keys

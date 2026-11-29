@@ -256,7 +256,12 @@ export function checkScopes(list, observedPath) {
   }
 
   compare("repo", list.repository, names(observed.repo))
-  compare("org", list.org, names(observed.org))
+  if (list.org.length > 0) {
+    compare("org", list.org, names(observed.org))
+  } else if (names(observed.org).length > 0) {
+    // Only the cloud repository owns the org scope; another repository states that and moves on.
+    process.stdout.write(`NOTE org scope owned by Kilo-Org/cloud (${names(observed.org).length} names ignored)\n`)
+  }
 
   // A non-production environment is not a migration scope: its secrets are ignored, whatever they
   // are. An environment in neither list that holds a secret is not ignored, so it fails as EXTRA.

@@ -30,7 +30,7 @@ const ENV_PATH = `/migration-temp/ci/repo-${REPOSITORY_ID}-env-${ENVIRONMENT_ID}
 const LIST = readScopeList(
   JSON.stringify({
     repository: ["ALPHA", "BAD", "STS_WATCH_CLOUDFLARE_TOKEN"],
-    environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
+    environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [], "scheduled-deploy-production": [] },
     nonProduction: ["staging"],
     org: ["ORG_ONE"],
   }),
@@ -108,7 +108,7 @@ test("exclusionReason refuses control names and STS_/UTS_ keys, with the committ
 test("readScopeList accepts only the reviewed shape, including the org list", () => {
   assert.deepEqual(LIST, {
     repository: ["ALPHA", "BAD", "STS_WATCH_CLOUDFLARE_TOKEN"],
-    environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
+    environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [], "scheduled-deploy-production": [] },
     nonProduction: ["staging"],
     org: ["ORG_ONE"],
   })
@@ -450,7 +450,11 @@ test("a non-production environment is ignored and an unknown one with a secret f
   const installed = observedFile({
     repo: LIST.repository,
     org: LIST.org,
-    envs: { production: LIST.environments.production, release: [], "step1-export": ["STEP1_WRITER_TOKEN"] },
+    envs: {
+      production: LIST.environments.production,
+      release: [],
+      "step1-export": ["STEP1_WRITER_TOKEN"],
+    },
   })
   assert.equal(checkScopes(LIST, installed), 0)
 
@@ -458,7 +462,32 @@ test("a non-production environment is ignored and an unknown one with a secret f
   const extra = observedFile({
     repo: LIST.repository,
     org: LIST.org,
-    envs: { production: LIST.environments.production, release: [], "step1-export": ["STEP1_WRITER_TOKEN", "OTHER"] },
+    envs: {
+      production: LIST.environments.production,
+      release: [],
+      "step1-export": ["STEP1_WRITER_TOKEN", "OTHER"],
+    },
   })
   assert.deepEqual(capture(() => checkScopes(LIST, extra)).lines, ["EXTRA env:step1-export OTHER"])
+})
+
+test("a production environment with an empty list fails when a new secret appears", () => {
+  const observed = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], "scheduled-deploy-production": ["NEW"] },
+  })
+  assert.deepEqual(capture(() => checkScopes(LIST, observed)).lines, ["EXTRA env:scheduled-deploy-production NEW"])
+})
+
+test("a repository that does not own the org scope ignores the observed org list", () => {
+  const owned = { ...LIST, org: [] }
+  const observed = observedFile({
+    repo: owned.repository,
+    org: ["ORG_ONE", "ORG_TWO"],
+    envs: { production: owned.environments.production, release: [] },
+  })
+  const run = capture(() => checkScopes(owned, observed))
+  assert.equal(run.code, 0)
+  assert.deepEqual(run.lines, ["NOTE org scope owned by Kilo-Org/cloud (2 names ignored)"])
 })
