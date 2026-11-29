@@ -79,6 +79,13 @@ export function orgPath() {
   return `${SCOPE_ROOT}/${ORG_FOLDER}`
 }
 
+function environmentNames(value) {
+  if (!Array.isArray(value) || value.some((name) => typeof name !== "string" || name === "")) {
+    throw new Error("invalid scope list")
+  }
+  return [...new Set(value)].sort()
+}
+
 function names(value) {
   if (!Array.isArray(value) || value.some((name) => typeof name !== "string" || !SECRET_NAME.test(name))) {
     throw new Error("invalid scope list")
@@ -96,7 +103,7 @@ export function readScopeList(text) {
     parsed !== null &&
     typeof parsed === "object" &&
     !Array.isArray(parsed) &&
-    Object.keys(parsed).sort().join(",") === "environments,org,repository" &&
+    Object.keys(parsed).sort().join(",") === "environments,nonProduction,org,repository" &&
     parsed.environments !== null &&
     typeof parsed.environments === "object" &&
     !Array.isArray(parsed.environments)
@@ -105,7 +112,12 @@ export function readScopeList(text) {
   for (const [environment, value] of Object.entries(parsed.environments)) {
     environments[environment] = names(value)
   }
-  return { repository: names(parsed.repository), environments, org: names(parsed.org) }
+  return {
+    repository: names(parsed.repository),
+    environments,
+    nonProduction: environmentNames(parsed.nonProduction),
+    org: names(parsed.org),
+  }
 }
 
 /** The names of one scope from the committed list, or a throw when the environment is unlisted. */
@@ -244,10 +256,18 @@ export function checkScopes(list, observedPath) {
   }
 
   compare("repo", list.repository, names(observed.repo))
-  if (list.org.length > 0) compare("org", list.org, names(observed.org))
+  compare("org", list.org, names(observed.org))
+
+  // A non-production environment is not a migration scope: its secrets are ignored, whatever they
+  // are. An environment in neither list that holds a secret is not ignored, so it fails as EXTRA.
+  const nonProduction = new Set(list.nonProduction)
   const environments = new Set([...Object.keys(list.environments), ...Object.keys(observed.envs)])
   for (const environment of [...environments].sort()) {
-    compare(`env:${environment}`, list.environments[environment] ?? [], names(observed.envs[environment] ?? []))
+    if (nonProduction.has(environment)) continue
+    const seen = names(observed.envs[environment] ?? []).filter(
+      (name) => !(environment === "step1-export" && name === "STEP1_WRITER_TOKEN"),
+    )
+    compare(`env:${environment}`, list.environments[environment] ?? [], seen)
   }
 
   for (const problem of problems) process.stdout.write(`${problem}\n`)

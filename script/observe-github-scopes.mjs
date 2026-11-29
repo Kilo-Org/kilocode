@@ -6,19 +6,25 @@
 //   node script/github-secrets-export.mjs --check-scopes observed.json
 //
 // It asks the API for every environment (not only the committed ones), so an environment that gained
-// a secret without a committed list shows up as EXTRA and fails the check. The organization list need
-// an org admin; when that read is refused the committed org list is written instead and a WARNING
-// says that org coverage is unverified.
+// a secret without a committed list shows up as EXTRA and fails the check. Any failed read, the
+// organization list included, exits non-zero: the operator gets an org-admin read before dispatch and
+// the preflight does not pass without it.
 
 import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 
 const REPOSITORY = "Kilo-Org/kilocode"
-const COMMITTED = fileURLToPath(new URL("./github-secret-scopes.json", import.meta.url))
 
 function gh(args) {
-  return execFileSync("gh", args, { encoding: "utf8" })
+  try {
+    return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+  } catch (error) {
+    const detail = String(error.stderr ?? error.message)
+      .trim()
+      .split("\n")
+      .at(-1)
+    process.stderr.write(`ERROR: gh ${args.join(" ")} failed: ${detail}\n`)
+    process.exit(1)
+  }
 }
 
 function names(output) {
@@ -37,20 +43,13 @@ function secretNames(extra = []) {
 }
 
 const environments = names(
-  gh(["api", `repos/${REPOSITORY}/environments`, "--paginate", "--jq", ".environments[].name"]),
+  gh(["api", "--paginate", `repos/${REPOSITORY}/environments`, "--jq", ".environments[].name"]),
 )
 const repo = secretNames()
 const envs = {}
 for (const environment of environments) envs[environment] = secretNames(["--env", environment])
-
-let org = []
-try {
-  org = names(gh(["api", `orgs/${REPOSITORY.split("/")[0]}/actions/secrets`, "--jq", ".secrets[].name"]))
-} catch {
-  org = JSON.parse(readFileSync(COMMITTED, "utf8")).org ?? []
-  process.stderr.write(
-    "WARNING: the organization secret list needs an org admin; org coverage is unverified, the committed org list is written instead\n",
-  )
-}
+const org = names(
+  gh(["api", "--paginate", `orgs/${REPOSITORY.split("/")[0]}/actions/secrets`, "--jq", ".secrets[].name"]),
+)
 
 process.stdout.write(`${JSON.stringify({ repo, org, envs }, null, 2)}\n`)

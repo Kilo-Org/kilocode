@@ -31,6 +31,7 @@ const LIST = readScopeList(
   JSON.stringify({
     repository: ["ALPHA", "BAD", "STS_WATCH_CLOUDFLARE_TOKEN"],
     environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
+    nonProduction: ["staging"],
     org: ["ORG_ONE"],
   }),
 )
@@ -108,6 +109,7 @@ test("readScopeList accepts only the reviewed shape, including the org list", ()
   assert.deepEqual(LIST, {
     repository: ["ALPHA", "BAD", "STS_WATCH_CLOUDFLARE_TOKEN"],
     environments: { production: ["BETA", "SHARED_WITH_REPO"], release: [] },
+    nonProduction: ["staging"],
     org: ["ORG_ONE"],
   })
   assert.deepEqual(namesFor(LIST, null), LIST.repository)
@@ -115,11 +117,11 @@ test("readScopeList accepts only the reviewed shape, including the org list", ()
   assert.throws(() => namesFor(LIST, "staging"))
   for (const bad of [
     "{}",
-    '{"repository":[],"environments":{}}',
-    '{"repository":{},"environments":{},"org":[]}',
-    '{"repository":[],"environments":{},"org":[],"x":1}',
-    '{"repository":["bad-name"],"environments":{},"org":[]}',
-    '{"repository":[1],"environments":{},"org":[]}',
+    '{"repository":[],"environments":{},"org":[]}',
+    '{"repository":{},"environments":{},"nonProduction":[],"org":[]}',
+    '{"repository":[],"environments":{},"nonProduction":[],"org":[],"x":1}',
+    '{"repository":["bad-name"],"environments":{},"nonProduction":[],"org":[]}',
+    '{"repository":[1],"environments":{},"nonProduction":[],"org":[]}',
   ]) {
     assert.throws(() => readScopeList(bad), undefined, bad)
   }
@@ -319,11 +321,11 @@ test("--check-scopes compares every scope at once and fails on drift", () => {
   const gained = observedFile({
     repo: LIST.repository,
     org: LIST.org,
-    envs: { production: LIST.environments.production, release: [], staging: ["NEW_SECRET"] },
+    envs: { production: LIST.environments.production, release: [], mystery: ["NEW_SECRET"] },
   })
   const gainedRun = capture(() => checkScopes(LIST, gained))
   assert.equal(gainedRun.code, 1)
-  assert.deepEqual(gainedRun.lines, ["EXTRA env:staging NEW_SECRET"])
+  assert.deepEqual(gainedRun.lines, ["EXTRA env:mystery NEW_SECRET"])
 
   // An org name the committed org list does not hold fails too.
   const orgExtra = observedFile({
@@ -418,11 +420,45 @@ test("the builder and the preflight agree with the committed lists from a clean 
     envs: [
       ["production", LIST.environments.production],
       ["release", []],
-      ["staging", ["NEW_SECRET"]],
+      ["mystery", ["NEW_SECRET"]],
     ],
   })
   const drifted = observedFile(JSON.parse(observe(drift)))
   const run = capture(() => checkScopes(LIST, drifted))
   assert.equal(run.code, 1)
-  assert.deepEqual(run.lines, ["EXTRA env:staging NEW_SECRET"])
+  assert.deepEqual(run.lines, ["EXTRA env:mystery NEW_SECRET"])
+})
+
+test("a non-production environment is ignored and an unknown one with a secret fails", () => {
+  // Today's staging secret is not a migration scope.
+  const staging = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], staging: ["POSTGRES_URL"] },
+  })
+  assert.equal(checkScopes(LIST, staging), 0)
+
+  // An environment in neither list that holds a secret fails.
+  const unknown = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], mystery: ["SOMETHING"] },
+  })
+  assert.deepEqual(capture(() => checkScopes(LIST, unknown)).lines, ["EXTRA env:mystery SOMETHING"])
+
+  // The writer token installed in step1-export is a known control name there.
+  const installed = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], "step1-export": ["STEP1_WRITER_TOKEN"] },
+  })
+  assert.equal(checkScopes(LIST, installed), 0)
+
+  // ...but anything else in step1-export is still extra.
+  const extra = observedFile({
+    repo: LIST.repository,
+    org: LIST.org,
+    envs: { production: LIST.environments.production, release: [], "step1-export": ["STEP1_WRITER_TOKEN", "OTHER"] },
+  })
+  assert.deepEqual(capture(() => checkScopes(LIST, extra)).lines, ["EXTRA env:step1-export OTHER"])
 })
