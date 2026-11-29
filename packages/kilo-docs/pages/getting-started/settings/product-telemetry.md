@@ -13,8 +13,8 @@ This page covers product telemetry shared with Kilo. [OpenTelemetry export](#opt
 
 | Client | Where to disable product telemetry | Precedence |
 |---|---|---|
-| Standalone CLI | `KILO_TELEMETRY_LEVEL=off`, or `experimental.openTelemetry: false` in global Kilo config | The environment variable overrides global config. |
-| VS Code | VS Code's **Telemetry: Telemetry Level** setting: any level other than **all** | VS Code's preference overrides the CLI controls for its managed Kilo backend. |
+| Standalone CLI | `KILO_TELEMETRY_LEVEL=off`, or `experimental.openTelemetry: false` in global Kilo config | Telemetry stays off if either setting disables it. |
+| VS Code | VS Code's **Telemetry: Telemetry Level** setting: any level other than **all** | The managed backend also honors its Kilo global settings and process environment. |
 | Kilo Desktop | **Settings > General > Privacy > Share usage analytics and crash reports** | Desktop's preference overrides the CLI controls for its embedded Kilo service. |
 | JetBrains | Not available; see [JetBrains](#jetbrains) | Product telemetry is currently always on in the plugin. |
 
@@ -37,7 +37,7 @@ Kilo sends product telemetry only when the level is **all**. The **error** and *
 
 The change applies to the running Kilo backend right away, and backends started later follow the setting too. You do not need to restart VS Code.
 
-This is VS Code's editor-wide telemetry preference, not a Kilo-only switch. Kilo uses it for the extension and its managed backend, including the sidebar and Agent Manager. Setting only `experimental.openTelemetry: false` in Kilo config or inheriting `KILO_TELEMETRY_LEVEL=off` does not override an enabled VS Code telemetry preference. A standalone CLI started separately still uses its own controls below.
+This editor-wide preference applies to the Kilo extension and its managed backend, including the sidebar and Agent Manager. The backend sends product telemetry when VS Code is set to **all** and both the Kilo global config and the backend's process environment allow it. A standalone CLI started separately uses its own controls below.
 
 ## Standalone CLI
 
@@ -70,7 +70,7 @@ The default Windows location is `%USERPROFILE%\.config\kilo\kilo.jsonc`. If you 
 
 Despite its name, `experimental.openTelemetry` controls the CLI's **product telemetry** default. Telemetry initialization reads global config, so putting this setting only in a project config, a custom `KILO_CONFIG` file, or `KILO_CONFIG_CONTENT` is not sufficient.
 
-`KILO_TELEMETRY_LEVEL` takes precedence: `off` disables product telemetry and `all` enables it even when global config says `false`. Leave the variable unset if you want global config to decide. `DO_NOT_TRACK` is not a supported opt-out for this CLI.
+Both settings must allow telemetry before the CLI sends it. `KILO_TELEMETRY_LEVEL=off` disables telemetry for the process. A global config opt-out stays in effect when `KILO_TELEMETRY_LEVEL` is set to `all`. `DO_NOT_TRACK` is not a supported opt-out for this CLI.
 
 Restart existing CLI and server processes after changing the environment or config. If you attach to an already-running server, apply the setting to that server's environment or global config and restart it; changing only the attaching client's environment does not change the running server.
 
