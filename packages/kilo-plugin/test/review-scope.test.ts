@@ -1,49 +1,139 @@
 import { describe, expect, test } from "bun:test"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Vcs } from "@opencode/schema/vcs"
-import { resolveScope } from "../src/review/scope"
+import { resolveScope, type Base, type Scope } from "../src/review/scope"
 
 const changed: Vcs.FileStatus = { file: "src/a.ts", additions: 3, deletions: 1, status: "modified" }
 const commit: FileDiff.Info = { file: "src/b.ts", patch: "", additions: 5, deletions: 0, status: "added" }
-const base: Vcs.Base = { name: "v2", ref: "origin/v2", source: "reflog" }
+const base: Base = { ref: "origin/v2", source: "reflog" }
 const info = (current?: string): Vcs.Info => ({ provider: "git", branch: { current, default: "v2" } })
+const files = (count: number, lines: number) =>
+  Array.from({ length: count }, (_, index) => ({ ...changed, file: `f${index}`, additions: lines, deletions: 0 }))
+const diverged = (target: "branch" | "worktree", diff: FileDiff.Info[], from: Base = base): Scope => ({
+  target,
+  branch: "feature",
+  base: from,
+  files: diff,
+  size: { lines: diff.reduce((sum, file) => sum + file.additions + file.deletions, 0), files: diff.length, tier: "small" },
+  patches: diff,
+})
 
-describe("resolveScope", () => {
+describe("resolveScope inferred from the repository", () => {
   test("no VCS provider has no repository", () => {
-    expect(resolveScope({ info: { branch: {} }, status: [], base: null })).toEqual({ kind: "no-repository" })
+    expect(resolveScope({ info: { branch: {} }, status: [], base: null })).toEqual({ target: "no-repository" })
   })
 
   test("uncommitted work wins over commits on the branch", () => {
-    expect(resolveScope({ info: info("feature"), status: [changed], base, committed: [commit] })).toEqual({
-      kind: "uncommitted",
+    expect(resolveScope({ info: info("feature"), status: [changed], base, branchDiff: [commit] })).toEqual({
+      target: "uncommitted",
       files: [changed],
+      size: { lines: 4, files: 1, tier: "small" },
     })
   })
 
   test("a clean branch with commits since its base reviews the branch", () => {
-    expect(resolveScope({ info: info("feature"), status: [], base, committed: [commit] })).toEqual({
-      kind: "branch",
-      branch: "feature",
-      base,
-      files: [commit],
-    })
+    expect(resolveScope({ info: info("feature"), status: [], base, branchDiff: [commit] })).toEqual(
+      diverged("branch", [commit]),
+    )
   })
 
   test("a clean branch without commits since its base is empty", () => {
-    expect(resolveScope({ info: info("feature"), status: [], base, committed: [] })).toEqual({
-      kind: "empty",
-      branch: "feature",
-    })
+    expect(resolveScope({ info: info("feature"), status: [], base, branchDiff: [] })).toEqual({ target: "empty" })
   })
 
-  test("a clean branch with no known base reviews the latest commit", () => {
-    expect(resolveScope({ info: info("feature"), status: [], base: null })).toEqual({
-      kind: "commit",
-      branch: "feature",
-    })
+  test("a clean branch whose base diff failed, or with no known base, reviews the latest commit", () => {
+    expect(resolveScope({ info: info("feature"), status: [], base })).toEqual({ target: "commit", ref: "HEAD" })
+    expect(resolveScope({ info: info("feature"), status: [], base: null })).toEqual({ target: "commit", ref: "HEAD" })
   })
 
   test("a detached HEAD reviews the latest commit", () => {
-    expect(resolveScope({ info: info(undefined), status: [], base })).toEqual({ kind: "commit", branch: undefined })
+    expect(resolveScope({ info: info(undefined), status: [], base, branchDiff: [commit] })).toEqual({
+      target: "commit",
+      ref: "HEAD",
+    })
+  })
+
+  test("size tiers: small under 100 lines in at most 3 files, large over 300 lines or 10 files", () => {
+    const tier = (status: Vcs.FileStatus[]) => resolveScope({ info: info("feature"), status, base: null })
+    expect(tier(files(3, 33))).toMatchObject({ size: { lines: 99, files: 3, tier: "small" } })
+    expect(tier(files(1, 100))).toMatchObject({ size: { tier: "medium" } })
+    expect(tier(files(4, 10))).toMatchObject({ size: { tier: "medium" } })
+    expect(tier(files(3, 100))).toMatchObject({ size: { lines: 300, tier: "medium" } })
+    expect(tier(files(2, 200))).toMatchObject({ size: { tier: "large" } })
+    expect(tier(files(11, 1))).toMatchObject({ size: { files: 11, tier: "large" } })
+  })
+})
+
+describe("resolveScope with an explicit target", () => {
+  const clean = { info: info("feature"), status: [], base, branchDiff: [commit] }
+  const dirty = { ...clean, status: [changed] }
+
+  test("an explicit branch review includes work in progress, from the branch diff", () => {
+    const withWork: FileDiff.Info = { ...changed, patch: "" }
+    expect(resolveScope({ ...dirty, branchDiff: [commit, withWork], target: { kind: "branch" } })).toEqual(
+      diverged("branch", [commit, withWork]),
+    )
+  })
+
+  test("a branch review against a named base reports where the base came from", () => {
+    const named: Base = { ref: "release/x", source: "argument" }
+    expect(resolveScope({ ...clean, base: named, target: { kind: "branch", base: "release/x" } })).toEqual(
+      diverged("branch", [commit], named),
+    )
+  })
+
+  test("a base that does not resolve or shares no history is unavailable, never replaced", () => {
+    expect(resolveScope({ ...clean, branchDiff: undefined, target: { kind: "branch" } })).toMatchObject({
+      target: "unavailable",
+      reason: expect.stringContaining("no common history"),
+    })
+  })
+
+  test("a worktree review compares against its recorded parent", () => {
+    const parent: Base = { ref: "origin/main", source: "worktree" }
+    expect(resolveScope({ ...dirty, base: parent, target: { kind: "worktree" } })).toEqual(
+      diverged("worktree", [commit], parent),
+    )
+  })
+
+  test("an explicit uncommitted target on a clean tree is empty", () => {
+    expect(resolveScope({ ...clean, target: { kind: "uncommitted" } })).toEqual({ target: "empty" })
+  })
+
+  test("a commit ref reviews that commit over uncommitted work", () => {
+    expect(resolveScope({ ...dirty, target: { kind: "commit", ref: "abc1234" } })).toEqual({
+      target: "commit",
+      ref: "abc1234",
+    })
+  })
+
+  test("an explicit branch target without a base is unavailable", () => {
+    const result = resolveScope({ ...clean, base: null, target: { kind: "branch" } })
+    expect(result).toMatchObject({ target: "unavailable" })
+    expect(result).toHaveProperty("reason", expect.stringContaining("feature"))
+  })
+
+  test("an explicit branch or worktree target on a detached HEAD is unavailable", () => {
+    for (const kind of ["branch", "worktree"] as const)
+      expect(resolveScope({ ...dirty, info: info(undefined), target: { kind } })).toMatchObject({
+        target: "unavailable",
+        reason: expect.stringContaining("detached"),
+      })
+  })
+
+  test("targets the harness cannot resolve still run, for the model to gather", () => {
+    const bare = { info: info("feature"), status: [], base: null }
+    expect(resolveScope({ ...bare, target: { kind: "staged" } })).toEqual({ target: "staged" })
+    expect(resolveScope({ ...bare, target: { kind: "unpushed" } })).toEqual({ target: "unpushed" })
+    expect(resolveScope({ ...bare, target: { kind: "pull-request", ref: "123" } })).toEqual({
+      target: "pull-request",
+      ref: "123",
+    })
+  })
+
+  test("no repository wins over any explicit target", () => {
+    expect(
+      resolveScope({ info: { branch: {} }, status: [], base: null, target: { kind: "commit", ref: "abc1234" } }),
+    ).toEqual({ target: "no-repository" })
   })
 })

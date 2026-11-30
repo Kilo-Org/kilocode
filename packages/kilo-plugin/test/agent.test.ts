@@ -20,7 +20,7 @@ import { Global } from "@opencode/util/global"
 import { agentHost, host } from "../../core/test/plugin/host"
 import { testEffect } from "../../core/test/lib/effect"
 import { KiloAgentPlugin } from "../src/agent"
-import { KiloReview } from "../src/review"
+import { generatePrompt } from "../src/review/prompt"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node])))
 
@@ -273,20 +273,25 @@ describe("KiloAgentPlugin", () => {
     Effect.gen(function* () {
       yield* configure({})
       const rules = yield* permissions("explore")
-      const commands = [...KiloReview.template("").matchAll(/`(git [^`]*<merge-base>[^`]*)`/g)].map(
-        ([, command]) => command,
-      )
-      // Every documented command must work under the review subagent's policy, and the scope
-      // bullets must keep the merge base: a bare `git diff` would pass the allowlist while
-      // silently dropping the review scope.
-      expect(commands.length).toBeGreaterThanOrEqual(2)
-      expect([...KiloReview.template("").matchAll(/For (?:branch|worktree) review, use `([^`]+)`/g)].map(([, c]) => c)).toEqual([
-        "git diff <merge-base>",
-        "git diff <merge-base>",
-      ])
+      const base = { ref: "origin/v2", source: "reflog" } as const
+      const resolved = { branch: "feature", base, files: [], size: { lines: 0, files: 0, tier: "small" } } as const
+      const prompts = [
+        generatePrompt({ target: "branch", ...resolved }, { effort: "normal", guidance: "" }),
+        generatePrompt({ target: "worktree", ...resolved }, { effort: "normal", guidance: "" }),
+      ]
+      const commands = prompts.flatMap((text) => [...text.matchAll(/`(git [^`]*)`/g)].map(([, command]) => command))
+      // Every documented command must work under the review subagent's policy, and the branch and worktree reads
+      // must keep the merge base: a bare `git diff` would pass the allowlist while silently dropping the review scope.
+      expect(commands.length).toBeGreaterThanOrEqual(4)
+      for (const text of prompts) expect(text).toContain("`git diff <merge-base>`")
       for (const command of commands)
         expect(
-          Permission.evaluate("shell", command.replaceAll("<merge-base>", "abc1234").replaceAll("<file>", "a.ts"), rules)
+          Permission.evaluate(
+            "shell",
+            // The prompt shell-quotes refs; the shell strips the quotes before the command runs.
+            command.replaceAll("<merge-base>", "abc1234").replaceAll("<file>", "a.ts").replaceAll("'", ""),
+            rules,
+          )
             .effect,
         ).toBe("allow")
     }),
