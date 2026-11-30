@@ -46,10 +46,12 @@ export type Args = typeof Args.Type
 /** The model request, so tests can repair arguments without a provider. */
 export type Runtime = { readonly text: (prompt: string) => Effect.Effect<string, unknown> }
 
+type ParseFailure = { readonly reason: string; readonly repair?: false }
+
 /**
- * Reads the arguments deterministically, and asks the model only when that fails. The model's answer is decoded
- * against `Args`, so it can only produce arguments the parser could have produced. `refs` are the repository's branch
- * names, so a token can be recognized as a base ref.
+ * Reads the arguments deterministically, and asks the model to repair ambiguous input. An option-like base is rejected
+ * without repair. The model's answer is decoded against `Args`; `refs` are the repository's branch names, so a token can
+ * be recognized as a base ref.
  */
 export const resolveArgs = Effect.fn("KiloReview.resolveArgs")(function* (
   runtime: Runtime,
@@ -58,6 +60,8 @@ export const resolveArgs = Effect.fn("KiloReview.resolveArgs")(function* (
 ) {
   const parsed = parseArgs(text, refs)
   if (!("reason" in parsed)) return parsed
+  // Repair must not discard a rejected explicit base and silently infer a different one.
+  if (parsed.repair === false) return yield* Effect.fail(new Error(parsed.reason))
   const reply = yield* runtime.text(repairPrompt(text, parsed.reason)).pipe(
     Effect.mapError(() => new Error(parsed.reason)),
   )
@@ -91,9 +95,10 @@ ${text}`
 /**
  * Splits the text like config commands do, then reads each token. When several targets are named, the one first in
  * this order wins and the others stay guidance: worktree, staged, unpushed, uncommitted, branch, commit, pull request,
- * base ref. A token that does not resolve as a commit or ref is guidance, not a failed target.
+ * base ref. A later `base=<ref>` supplies a branch that otherwise has no base. An unmarked token that does not resolve
+ * as a commit or ref is guidance, not a failed target.
  */
-export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): Args | { readonly reason: string } {
+export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): Args | ParseFailure {
   const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
   const claims: Claim[] = []
   const efforts: { effort: Effort; tokens: readonly number[] }[] = []
@@ -105,10 +110,10 @@ export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): 
     index = Math.max(index, ...(read.kind === "guidance" ? [] : read.tokens))
   }
   if (efforts.length > 1) return { reason: "Give at most one effort flag." }
-  const chosen = claims.toSorted((a, b) => a.rank - b.rank)[0]
-  const used = new Set([...(chosen?.tokens ?? []), ...(efforts[0]?.tokens ?? [])])
+  const selected = selectTarget(claims, tokens)
+  const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? [])])
   return {
-    target: chosen?.target,
+    target: selected.target,
     effort: efforts[0]?.effort ?? "normal",
     guidance: tokens.filter((_, index) => !used.has(index)).join(" "),
   }
@@ -116,11 +121,25 @@ export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): 
 
 type Claim = { readonly rank: number; readonly target: Target; readonly tokens: readonly number[] }
 
+function selectTarget(claims: readonly Claim[], tokens: readonly string[]) {
+  const chosen = claims.toSorted((a, b) => a.rank - b.rank)[0]
+  const assigned =
+    chosen?.target.kind === "branch" && chosen.target.base === undefined
+      ? claims.find(
+          (candidate) =>
+            candidate.rank === 8 &&
+            candidate.tokens[0] > chosen.tokens[0] &&
+            BASE_ASSIGNMENT.test(tokens[candidate.tokens[0]]),
+        )
+      : undefined
+  return { target: assigned?.target ?? chosen?.target, tokens: [...(chosen?.tokens ?? []), ...(assigned?.tokens ?? [])] }
+}
+
 type Token =
   | { readonly kind: "guidance" }
   | { readonly kind: "effort"; readonly effort: Effort; readonly tokens: readonly number[] }
   | { readonly kind: "claim"; readonly claim: Claim; readonly tokens: readonly number[] }
-  | { readonly reason: string }
+  | ParseFailure
 
 function readToken(tokens: readonly string[], index: number, refs: ReadonlySet<string>): Token {
   const token = tokens[index]
@@ -132,6 +151,7 @@ function readToken(tokens: readonly string[], index: number, refs: ReadonlySet<s
   if (scope) return claim({ rank: scope.rank, target: scope.target, tokens: [index] })
   if (word === "branch") {
     const base = readBase(tokens, index + 1, refs, true)
+    if (base && "reason" in base) return base
     return claim({ rank: 5, target: { kind: "branch", base: base?.ref }, tokens: [index, ...(base?.tokens ?? [])] })
   }
   if (COMMIT.test(token)) return claim({ rank: 6, target: { kind: "commit", ref: token }, tokens: [index] })
@@ -139,6 +159,7 @@ function readToken(tokens: readonly string[], index: number, refs: ReadonlySet<s
     return claim({ rank: 7, target: { kind: "pull-request", ref: token.replace(/^#/, "") }, tokens: [index] })
   }
   const base = readBase(tokens, index, refs, false)
+  if (base && "reason" in base) return base
   if (base) return claim({ rank: 8, target: { kind: "branch", base: base.ref }, tokens: base.tokens })
   if (token.startsWith("-")) return { reason: `Unknown option \`${token}\`.` }
   return { kind: "guidance" }
@@ -149,22 +170,26 @@ function claim(input: Claim): Token {
 }
 
 /**
- * A base named with `base=<ref>`, `base <ref>`, `against <ref>`, `vs <ref>` or `compare to <ref>`, or a bare ref. The
- * ref must resolve, except an explicit `base=` after `branch`, which the diff then checks.
+ * A base named with `base=<ref>`, `base <ref>`, `against <ref>`, `vs <ref>` or `compare to <ref>`, or a bare ref.
+ * Assignments and qualified refs after `branch` are kept for the diff to validate. Other refs must resolve so they can
+ * be distinguished from guidance.
  */
 function readBase(tokens: readonly string[], index: number, refs: ReadonlySet<string>, afterBranch: boolean) {
   const token = tokens[index]
   if (token === undefined) return
-  const resolves = (ref: string | undefined) =>
-    ref !== undefined && !ref.startsWith("-") && (refs.has(ref) || COMMIT.test(ref))
-  const assigned = /^base=(.+)$/i.exec(token)?.[1]
-  if (assigned && !assigned.startsWith("-") && (afterBranch || resolves(assigned))) {
-    return { ref: assigned, tokens: [index] }
-  }
+  const eligible = (ref: string | undefined): ref is string => !!ref && !ref.startsWith("-")
+  const resolves = (ref: string | undefined) => eligible(ref) && (refs.has(ref) || COMMIT.test(ref))
+  const assigned = BASE_ASSIGNMENT.exec(token)?.[1]
+  const invalid = { reason: "A base ref cannot start with `-`.", repair: false as const }
+  if (assigned) return assigned.startsWith("-") ? invalid : { ref: assigned, tokens: [index] }
   const word = token.toLowerCase()
-  if (BASE_WORDS.has(word) && resolves(tokens[index + 1])) return { ref: tokens[index + 1], tokens: [index, index + 1] }
-  if (word === "compare" && tokens[index + 1]?.toLowerCase() === "to" && resolves(tokens[index + 2])) {
-    return { ref: tokens[index + 2], tokens: [index, index + 1, index + 2] }
+  const offset = BASE_WORDS.has(word) ? 1 : word === "compare" && tokens[index + 1]?.toLowerCase() === "to" ? 2 : 0
+  if (offset) {
+    const ref = tokens[index + offset]
+    if (afterBranch && ref?.startsWith("-")) return invalid
+    if (eligible(ref) && (afterBranch || resolves(ref))) {
+      return { ref, tokens: offset === 1 ? [index, index + 1] : [index, index + 1, index + 2] }
+    }
   }
   // A bare ref names a base after `branch`, or on its own; a commit-shaped token on its own is a commit target instead.
   if (resolves(token) && (afterBranch || refs.has(token))) return { ref: token, tokens: [index] }
@@ -186,6 +211,7 @@ const SCOPES: Record<string, { rank: number; target: Target } | undefined> = {
   uncommitted: { rank: 4, target: { kind: "uncommitted" } },
 }
 const BASE_WORDS = new Set(["base", "against", "vs"])
+const BASE_ASSIGNMENT = /^base=(.+)$/i
 const ARGUMENT = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi
 const QUOTE = /^["']|["']$/g
 const QUICK = new Set(["quick", "--quick", "-q"])

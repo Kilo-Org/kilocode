@@ -120,6 +120,65 @@ describe("review command registration", () => {
     }),
   )
 
+  it.effect("fails without prompting when an explicitly named base does not resolve", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const attempted: (string | undefined)[] = []
+      let inferred = 0
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "feature" } } }),
+          status: () => Effect.succeed({ location: publicLocation, data: [] }),
+          base: () =>
+            Effect.sync(() => {
+              inferred++
+              return { location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }
+            }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
+          diff: (input) =>
+            Effect.sync(() => attempted.push(input.base)).pipe(Effect.andThen(Effect.fail(new Error("invalid base")))),
+        },
+        command: {
+          list: () => Effect.die("unused command.list"),
+          transform: command.transform,
+          reload: command.reload,
+        },
+        session: { prompt: () => Effect.die("unexpected session.prompt") },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_invalid_base")
+      const forms = [
+        "branch against nonexistent",
+        "branch base nonexistent",
+        "branch vs nonexistent",
+        "branch compare to nonexistent",
+        "branch base=nonexistent",
+        "branch focus on auth base=nonexistent",
+        "branch quick base=nonexistent",
+        "base=nonexistent",
+      ]
+      for (const text of forms) {
+        const error = yield* command
+          .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
+          .pipe(Effect.flip)
+        expect(String(error)).toContain("The base ref `nonexistent` was not found or has no common history")
+      }
+      expect(attempted).toEqual(forms.map(() => "nonexistent"))
+      for (const text of ["branch base=--output=x", "branch against --output=x", "branch focus base=--output=x"]) {
+        const error = yield* command
+          .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
+          .pipe(Effect.flip)
+        expect(String(error)).toContain("A base ref cannot start with `-`.")
+      }
+      expect(attempted).toHaveLength(forms.length)
+      expect(inferred).toBe(0)
+    }),
+  )
+
   it.effect("fails without prompting when there is nothing to review", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service

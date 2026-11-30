@@ -51,7 +51,7 @@ When you put a ref, commit, pull request, or path into a command, pass it as one
 function target(input: { scope: Scope }) {
   return `## Review Target
 
-The harness inspected the repository and resolved the target below. Use it as given: do not re-derive the scope, choose another base, or widen the review.
+The harness inspected the repository and resolved the target below. Use it as given: do not re-derive the scope, choose another base, or widen the review. File paths in the scope are relative to the worktree root. Run the Git commands below with the worktree root as their working directory, even when the session is in a subdirectory.
 
 <review-scope>
 ${scopeLines(input.scope).join("\n")}
@@ -88,6 +88,14 @@ function scopeLines(scope: Scope) {
 }
 
 function changeLines(scope: Extract<Scope, { files: unknown }>) {
+  if (scope.visible !== undefined) {
+    return [
+      `visible: only \`${escape(scope.visible)}\`. The session is in this subdirectory, so the harness saw only its changes. The files and size below may be incomplete: read the complete diff from the worktree root with the commands below.`,
+      `size: at least ${scope.size.lines} changed lines in ${scope.size.files} files`,
+      `files:`,
+      ...scope.files.map((file) => `- ${file.status} ${escape(file.file)} (+${file.additions} -${file.deletions})`),
+    ]
+  }
   return [
     `size: ${scope.size.lines} changed lines in ${scope.size.files} files (${scope.size.tier})`,
     `files:`,
@@ -153,6 +161,7 @@ function gatherUncommitted() {
 
 The target is every staged, unstaged, and untracked change in the working tree. Do NOT review committed code.
 
+- \`git diff HEAD --stat\` - the changed tracked files.
 - \`git diff HEAD\` - staged and unstaged changes to tracked files.
 - \`git diff HEAD -- <file>\` - one file's changes.
 - \`git ls-files --others --exclude-standard\` - untracked files. Before reading an untracked path, verify it is not a symlink; for a symlink, review only the link target path and do not follow it.`
@@ -169,6 +178,7 @@ function gatherBranch(input: { target: "branch" | "worktree"; base: string }) {
 The target is ${what}.
 
 - \`git merge-base HEAD ${base}\` - the merge base. Use the returned hash as \`<merge-base>\` below.
+- \`git diff <merge-base> --stat\` - the changed tracked files.
 - \`git diff <merge-base>\` - every tracked change between the merge base and the working tree. Do NOT use \`git diff ${base}..HEAD\`, which omits staged and unstaged changes.
 - \`git diff <merge-base> -- <file>\` - one file's changes.
 - \`git ls-files --others --exclude-standard\` - untracked files. Before reading an untracked path, verify it is not a symlink; for a symlink, review only the link target path and do not follow it.
@@ -238,7 +248,7 @@ function workflow(input: { scope: Scope; effort: Args["effort"] }) {
 
 1. Read the changes with the commands above.
 2. ${delegation(input)}
-3. Spawn sub-agents in parallel with the \`subagent\` tool. Each is research only: it may not edit files or write the final review. Give it the review target block above, the commands above, and its track, so it does not rediscover them, and tell it to return only high-confidence findings, each with \`path\`, \`line\` (a changed line in the target only), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.
+3. If step 2 calls for sub-agents, spawn only those selected with the \`subagent\` tool, in parallel when there is more than one. Each is research only: it may not edit files or write the final review. Give it the review target block above, the commands above, and its track, so it does not rediscover them, and tell it to return only high-confidence findings, each with \`path\`, \`line\` (a changed line in the target only), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.
 4. Review every finding yourself. Drop any that is low confidence, style-only, duplicated, missing an exact changed line, unsupported by the diff or fetched context, or outside the review focus.
 5. Re-check each final line against the diff before reporting it. Prefer no findings over weak findings.`
 }
@@ -264,7 +274,8 @@ function sizeTier(scope: Scope) {
     case "uncommitted":
     case "branch":
     case "worktree":
-      return scope.size.tier
+      // A partial view cannot size the change; the model sizes it from the root.
+      return scope.visible === undefined ? scope.size.tier : undefined
     case "commit":
     case "staged":
     case "unpushed":

@@ -64,6 +64,34 @@ describe("resolveScope inferred from the repository", () => {
   })
 })
 
+describe("resolveScope from a subdirectory", () => {
+  const nested = { info: info("feature"), base, visible: "packages/app" }
+
+  test("a clean partial view never reports an empty checkout", () => {
+    expect(resolveScope({ ...nested, status: [], branchDiff: [] })).toMatchObject({
+      target: "branch",
+      files: [],
+      visible: "packages/app",
+    })
+    expect(resolveScope({ ...nested, info: info(undefined), status: [] })).toEqual({
+      target: "uncommitted",
+      files: [],
+      size: { lines: 0, files: 0, tier: "small" },
+      visible: "packages/app",
+    })
+    expect(resolveScope({ ...nested, status: [], target: { kind: "uncommitted" } })).toMatchObject({
+      target: "uncommitted",
+      visible: "packages/app",
+    })
+  })
+
+  test("a partial view carries no patches, so the prompt does not claim a complete diff", () => {
+    const working: FileDiff.Info = { ...changed, patch: "@@" }
+    expect(resolveScope({ ...nested, status: [changed], working: [working] })).not.toHaveProperty("patches")
+    expect(resolveScope({ ...nested, status: [], branchDiff: [commit] })).not.toHaveProperty("patches")
+  })
+})
+
 describe("resolveScope with an explicit target", () => {
   const clean = { info: info("feature"), status: [], base, branchDiff: [commit] }
   const dirty = { ...clean, status: [changed] }

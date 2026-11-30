@@ -57,6 +57,17 @@ describe("generatePrompt inline diff", () => {
     expect(text).toContain("````diff\n")
   })
 
+  test("a partial view from a subdirectory says so and leaves sizing and reading to the model", () => {
+    const text = generatePrompt(
+      { target: "uncommitted", files: [status], size, patches: undefined, visible: "packages/app" },
+      args,
+    )
+    expect(text).toContain("visible: only `packages/app`")
+    expect(text).toContain("size: at least 2 changed lines in 1 files")
+    expect(text).not.toContain("The complete diff is below")
+    expect(text).toContain("Size the change from the `--stat` command above first")
+  })
+
   test("targets the harness does not resolve keep their commands", () => {
     expect(generatePrompt({ target: "staged" }, args)).toContain("`git diff --cached`")
     expect(generatePrompt({ target: "staged" }, args)).not.toContain("The complete diff is below")
@@ -125,6 +136,8 @@ describe("generatePrompt contract carried over from review.txt", () => {
   })
 
   test("uncommitted review reads every staged, unstaged and untracked change without following symlinks", () => {
+    expect(all[0]).toContain("File paths in the scope are relative to the worktree root")
+    expect(all[0]).toContain("Run the Git commands below with the worktree root as their working directory")
     expect(all[0]).toContain("`git diff HEAD`")
     expect(all[0]).toContain("git ls-files --others --exclude-standard")
     expect(all[0]).toContain("verify it is not a symlink")
@@ -159,12 +172,25 @@ describe("generatePrompt contract carried over from review.txt", () => {
   test("effort and size choose the delegation", () => {
     const sized = (tier: "small" | "medium" | "large") =>
       prompt({ target: "uncommitted", files: [status], size: { ...size, tier } })
-    expect(prompt({ target: "uncommitted", ...resolved }, { effort: "quick" })).toContain("do NOT spawn sub-agents")
-    expect(prompt({ target: "uncommitted", ...resolved }, { effort: "deep" })).toContain("spawn one sub-agent per track")
-    expect(sized("small")).toContain("spawn one security sub-agent")
+    const quick = [
+      prompt({ target: "uncommitted", ...resolved }, { effort: "quick" }),
+      prompt({ target: "uncommitted", files: [status], size: { ...size, tier: "large" } }, { effort: "quick" }),
+      prompt({ target: "staged" }, { effort: "quick" }),
+    ]
+    const deep = prompt({ target: "uncommitted", ...resolved }, { effort: "deep" })
+    for (const text of quick) expect(text).toContain("do NOT spawn sub-agents")
+    expect(deep).toContain("spawn one sub-agent per track")
+    expect(sized("small")).toContain(
+      "Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent",
+    )
     expect(sized("medium")).toContain("spawn 3-4 sub-agents")
     expect(sized("large")).toContain("spawn one sub-agent per track")
     expect(all[3]).toContain("Size the change from the `--stat` command above first")
+
+    for (const text of [...quick, deep, sized("small"), sized("medium"), sized("large"), all[3]]) {
+      expect(text).toContain("3. If step 2 calls for sub-agents, spawn only those selected with the `subagent` tool")
+      expect(text).not.toContain("3. Spawn sub-agents")
+    }
   })
 
   test("offers post-review fixes with question-tool modes", () => {

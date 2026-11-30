@@ -19,6 +19,11 @@ type Changes = {
   readonly size: Size
   /** The diff `ctx.vcs` produced, so the prompt can carry it and the model needs no shell to read it. */
   readonly patches?: readonly FileDiff.Info[]
+  /**
+   * Set when the session is in a subdirectory: `ctx.vcs` only sees that directory, so `files` and `size` may be
+   * partial and the model reads the complete diff from the worktree root.
+   */
+  readonly visible?: string
 }
 
 type Diverged = { readonly branch: string; readonly base: Base } & Changes
@@ -49,6 +54,8 @@ type ScopeInput = {
   readonly branchDiff?: readonly FileDiff.Info[]
   /** `diff({ mode: "working" })`, the uncommitted changes with their patches. */
   readonly working?: readonly FileDiff.Info[]
+  /** The session's subdirectory, relative to the worktree root, when `ctx.vcs` sees only that part of the checkout. */
+  readonly visible?: string
   readonly target?: Target
 }
 
@@ -63,6 +70,9 @@ type ScopeInput = {
  *
  * A requested target the repository cannot satisfy is `unavailable`, never silently replaced by another one. A requested
  * target the harness cannot resolve (staged, unpushed, pull request) still runs: the model gathers its diff.
+ *
+ * From a subdirectory (`visible`), an empty view is not evidence of an empty checkout: the review runs and the model
+ * reads the diff from the worktree root.
  */
 export function resolveScope(
   input: ScopeInput,
@@ -80,7 +90,7 @@ export function resolveScope(
     case "unpushed":
       return { target: input.target.kind }
     case "uncommitted":
-      return uncommitted(input.status, input.working)
+      return uncommitted(input)
     case "branch":
     case "worktree":
       return diverged(input.target.kind, input)
@@ -94,14 +104,22 @@ export function resolveScope(
 }
 
 function infer(input: ScopeInput) {
-  if (input.status.length > 0) return uncommitted(input.status, input.working)
-  if (!input.info.branch.current || !input.base || !input.branchDiff) return { target: "commit", ref: "HEAD" } as const
+  if (input.status.length > 0) return uncommitted(input)
+  const hasBranch = !!input.info.branch.current && !!input.base && !!input.branchDiff
+  // From a subdirectory a clean view may hide changes elsewhere. A branch review read from the root covers both its
+  // commits and any work in progress there; without a branch, the working tree is the best guess.
+  if (hasBranch && ((input.branchDiff?.length ?? 0) > 0 || input.visible !== undefined)) return diverged("branch", input)
+  if (input.visible !== undefined) return uncommitted(input)
+  if (!hasBranch) return { target: "commit", ref: "HEAD" } as const
   return diverged("branch", input)
 }
 
-function uncommitted(files: readonly Vcs.FileStatus[], patches: readonly FileDiff.Info[] | undefined) {
-  if (files.length === 0) return { target: "empty" } as const
-  return { target: "uncommitted", files, size: size(files), patches } as const
+function uncommitted(input: ScopeInput) {
+  if (input.visible !== undefined) {
+    return { target: "uncommitted", files: input.status, size: size(input.status), visible: input.visible } as const
+  }
+  if (input.status.length === 0) return { target: "empty" } as const
+  return { target: "uncommitted", files: input.status, size: size(input.status), patches: input.working } as const
 }
 
 function diverged(target: "branch" | "worktree", input: ScopeInput) {
@@ -116,15 +134,12 @@ function diverged(target: "branch" | "worktree", input: ScopeInput) {
       reason: `The base ref \`${input.base.ref}\` was not found or has no common history with \`${current}\`.`,
     } as const
   }
-  if (input.branchDiff.length === 0) return { target: "empty" } as const
-  return {
-    target,
-    branch: current,
-    base: input.base,
-    files: input.branchDiff,
-    size: size(input.branchDiff),
-    patches: input.branchDiff,
-  } as const
+  const changes =
+    input.visible !== undefined
+      ? { files: input.branchDiff, size: size(input.branchDiff), visible: input.visible }
+      : { files: input.branchDiff, size: size(input.branchDiff), patches: input.branchDiff }
+  if (input.branchDiff.length === 0 && input.visible === undefined) return { target: "empty" } as const
+  return { target, branch: current, base: input.base, ...changes } as const
 }
 
 // Small, medium and large decide how many track reviewers the prompt asks the model to spawn.

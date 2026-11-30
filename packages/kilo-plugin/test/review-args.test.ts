@@ -67,14 +67,89 @@ describe("parseArgs", () => {
     expect(parseArgs("compare to develop", refs)).toMatchObject({ target: { kind: "branch", base: "develop" } })
   })
 
-  test("a token that does not resolve as a ref is guidance, not a failed target", () => {
-    expect(parseArgs("against nowhere", refs)).toEqual({ target: undefined, effort: "normal", guidance: "against nowhere" })
-    expect(parseArgs("security", refs)).toEqual({ target: undefined, effort: "normal", guidance: "security" })
+  test("explicitly named bases are preserved even if they are not in the branch list", () => {
+    for (const form of ["base=nowhere", "base nowhere", "against nowhere", "vs nowhere", "compare to nowhere"]) {
+      expect(parseArgs(`branch ${form} focus on auth`, refs)).toEqual({
+        target: { kind: "branch", base: "nowhere" },
+        effort: "normal",
+        guidance: "focus on auth",
+      })
+    }
+    expect(parseArgs("base=nowhere", refs)).toMatchObject({ target: { kind: "branch", base: "nowhere" } })
+    expect(parseArgs("branch against HEAD~2", refs)).toMatchObject({ target: { kind: "branch", base: "HEAD~2" } })
   })
 
-  test("option-like base refs are never accepted", () => {
-    expect(parseArgs("branch base=--output=x", refs)).toMatchObject({ target: { kind: "branch" } })
-    expect(parseArgs("branch base=--output=x", refs)).not.toMatchObject({ target: { base: expect.anything() } })
+  test("an explicit base assignment later in a branch request is not lost", () => {
+    expect(parseArgs("branch focus on auth base=missing", refs)).toEqual({
+      target: { kind: "branch", base: "missing" },
+      effort: "normal",
+      guidance: "focus on auth",
+    })
+    expect(parseArgs("branch quick base=missing focus on auth", refs)).toEqual({
+      target: { kind: "branch", base: "missing" },
+      effort: "quick",
+      guidance: "focus on auth",
+    })
+    expect(parseArgs("branch focus BASE=main on auth", refs)).toEqual({
+      target: { kind: "branch", base: "main" },
+      effort: "normal",
+      guidance: "focus on auth",
+    })
+  })
+
+  test("a later base assignment does not change scope precedence or other guidance", () => {
+    for (const kind of ["worktree", "staged", "unpushed", "uncommitted"] as const) {
+      expect(parseArgs(`branch focus base=missing ${kind}`, refs)).toEqual({
+        target: { kind },
+        effort: "normal",
+        guidance: "branch focus base=missing",
+      })
+    }
+    expect(parseArgs("branch main focus base=missing", refs)).toEqual({
+      target: { kind: "branch", base: "main" },
+      effort: "normal",
+      guidance: "focus base=missing",
+    })
+    expect(parseArgs("branch focus base=missing base=main", refs)).toEqual({
+      target: { kind: "branch", base: "missing" },
+      effort: "normal",
+      guidance: "focus base=main",
+    })
+    expect(parseArgs("base=missing branch focus", refs)).toEqual({
+      target: { kind: "branch" },
+      effort: "normal",
+      guidance: "base=missing focus",
+    })
+    expect(parseArgs("branch focus against main", refs)).toEqual({
+      target: { kind: "branch" },
+      effort: "normal",
+      guidance: "focus against main",
+    })
+    expect(parseArgs("branch 'focus on base=missing'", refs)).toEqual({
+      target: { kind: "branch" },
+      effort: "normal",
+      guidance: "focus on base=missing",
+    })
+  })
+
+  test("unresolved references without an explicit branch or base assignment remain guidance", () => {
+    for (const text of ["security", "against nowhere", "focus on base cases", "protect against injection"]) {
+      expect(parseArgs(text, refs)).toEqual({ target: undefined, effort: "normal", guidance: text })
+    }
+    expect(parseArgs("branch nowhere", refs)).toEqual({ target: { kind: "branch" }, effort: "normal", guidance: "nowhere" })
+  })
+
+  test("explicit option-like bases fail instead of reaching Git or falling back", () => {
+    for (const text of [
+      "base=--output=x",
+      "branch base=--output=x",
+      "branch base --output=x",
+      "branch against --output=x",
+      "branch vs --output=x",
+      "branch compare to --output=x",
+    ]) {
+      expect(parseArgs(text, refs)).toEqual({ reason: "A base ref cannot start with `-`.", repair: false })
+    }
     expect(parseArgs("against --upload-pack", new Set(["--upload-pack"]))).toHaveProperty("reason")
   })
 
@@ -136,6 +211,27 @@ describe("resolveArgs", () => {
       effort: "deep",
       guidance: "",
     })
+    expect(fake.prompts).toHaveLength(0)
+  })
+
+  test("a missing explicitly named base is retained without model repair", async () => {
+    const fake = runtime(Effect.die("unused"))
+    for (const text of ["branch against nonexistent focus on tests", "branch focus on tests base=nonexistent"]) {
+      expect(await Effect.runPromise(resolveArgs(fake.value, text, refs))).toEqual({
+        target: { kind: "branch", base: "nonexistent" },
+        effort: "normal",
+        guidance: "focus on tests",
+      })
+    }
+    expect(fake.prompts).toHaveLength(0)
+  })
+
+  test("option-like explicit bases fail without model repair", async () => {
+    const fake = runtime(Effect.succeed(`{"target":{"kind":"branch"},"effort":"normal","guidance":""}`))
+    for (const text of ["base=--output=x", "branch against --output=x"]) {
+      const error = await Effect.runPromise(Effect.flip(resolveArgs(fake.value, text, refs)))
+      expect(error.message).toBe("A base ref cannot start with `-`.")
+    }
     expect(fake.prompts).toHaveLength(0)
   })
 

@@ -2,15 +2,47 @@ export * as KiloReview from "./index"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
+import path from "node:path"
 import { Effect } from "effect"
+import type { Vcs } from "@opencode/schema/vcs"
 import { resolveArgs, type Target } from "./args"
-import { resolveScope, type Base } from "./scope"
+import { resolveScope, type Base, type Scope } from "./scope"
 import { readWorktreeBase } from "./worktree"
 import { generatePrompt } from "./prompt"
 
 export const name = "review"
 export const description =
   "review changes [uncommitted|staged|unpushed|branch [base]|<commit>|<pr>] [quick|deep] [guidance], inferred when omitted"
+
+type Resolved = ReturnType<typeof resolveScope>
+
+function isReview(resolved: Resolved): resolved is Scope {
+  return noReview(resolved) === undefined
+}
+
+/** Why a resolved scope cannot run, or undefined when it is a review. */
+function noReview(resolved: Resolved) {
+  switch (resolved.target) {
+    case "no-repository":
+      return "No repository to review."
+    case "empty":
+      return "No changes to review."
+    case "unavailable":
+      return resolved.reason
+    case "uncommitted":
+    case "branch":
+    case "worktree":
+    case "commit":
+    case "staged":
+    case "unpushed":
+    case "pull-request":
+      return undefined
+    default: {
+      const _: never = resolved
+      throw new Error(`Unhandled review target: ${JSON.stringify(_)}`)
+    }
+  }
+}
 
 // The command registry keeps the last definition of a name. This plugin runs after the built-in plugins and before the
 // config plugins, so it replaces the built-in `review`, and a config-defined `review` still replaces it.
@@ -22,7 +54,7 @@ export const Plugin = define({
       Effect.gen(function* () {
         if (target?.kind === "branch" && target.base) return { ref: target.base, source: "argument" } satisfies Base
         if (target?.kind === "worktree") {
-          const recorded = yield* readWorktreeBase(ctx.location.directory)
+          const recorded = yield* readWorktreeBase(ctx.location.project.directory)
           if ("reason" in recorded) return recorded
           return { ref: recorded.ref, source: "worktree" } satisfies Base
         }
@@ -32,6 +64,29 @@ export const Plugin = define({
         )
         return inferred ? ({ ref: inferred.ref, source: inferred.source } satisfies Base) : null
       })
+
+    // Reads only what the target needs. `ctx.vcs` lists only the session's directory, so from a subdirectory its view
+    // may be partial; the host ignores the VCS `location` argument, so the review marks the view partial (`visible`)
+    // instead of widening it.
+    const gather = (target: Target | undefined, info: Vcs.Info) =>
+      Effect.gen(function* () {
+        const subdirectory = path.relative(ctx.location.project.directory, ctx.location.directory)
+        const visible = subdirectory === "" ? undefined : subdirectory
+        const status = !target || target.kind === "uncommitted" ? (yield* ctx.vcs.status()).data : []
+        const branch =
+          target?.kind === "branch" || target?.kind === "worktree" || (!target && status.length === 0 && !!info.branch.current)
+        const base = branch ? yield* reviewBase(target) : null
+        if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))
+        // `branch` mode diffs the merge base against the working tree, so a branch review includes work in progress.
+        const branchDiff = branch && base && info.branch.current ? yield* diff({ mode: "branch", base: base.ref }) : undefined
+        const working = status.length > 0 && !visible ? yield* diff({ mode: "working" }) : undefined
+        return { info, status, base, branchDiff, working, visible, target }
+      })
+    const diff = (input: Parameters<typeof ctx.vcs.diff>[0]) =>
+      ctx.vcs.diff(input).pipe(
+        Effect.map((result) => result.data),
+        Effect.orElseSucceed(() => undefined),
+      )
 
     yield* ctx.command.transform((editor) =>
       editor.add({
@@ -52,45 +107,8 @@ export const Plugin = define({
               input.prompt.text,
               refs,
             )
-            const status = (yield* ctx.vcs.status()).data
-            const base = yield* reviewBase(args.target)
-            if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))
-            // `branch` mode diffs the merge base against the working tree, so a branch review includes work in progress.
-            const branchDiff = base
-              ? yield* ctx.vcs.diff({ mode: "branch", base: base.ref }).pipe(
-                  Effect.map((result) => result.data),
-                  Effect.orElseSucceed(() => undefined),
-                )
-              : undefined
-            const working =
-              status.length > 0
-                ? yield* ctx.vcs.diff({ mode: "working" }).pipe(
-                    Effect.map((result) => result.data),
-                    Effect.orElseSucceed(() => undefined),
-                  )
-                : undefined
-
-            const scope = resolveScope({ info, status, base, branchDiff, working, target: args.target })
-            switch (scope.target) {
-              case "no-repository":
-                return yield* Effect.fail(new Error("No repository to review."))
-              case "empty":
-                return yield* Effect.fail(new Error("No changes to review."))
-              case "unavailable":
-                return yield* Effect.fail(new Error(scope.reason))
-              case "uncommitted":
-              case "branch":
-              case "worktree":
-              case "commit":
-              case "staged":
-              case "unpushed":
-              case "pull-request":
-                break
-              default: {
-                const _: never = scope
-                throw new Error(`Unhandled review target: ${JSON.stringify(_)}`)
-              }
-            }
+            const scope = resolveScope(yield* gather(args.target, info))
+            if (!isReview(scope)) return yield* Effect.fail(new Error(noReview(scope) ?? "Nothing to review."))
 
             const text = generatePrompt(scope, args)
 
