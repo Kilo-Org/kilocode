@@ -224,6 +224,7 @@
       "files": ["packages/kilo-vscode/webview-ui/src/v2/form.ts"],
       "rules": { "complexity": ["error", 44] }
     },
+    // kilocode_change end
     {
       "files": ["packages/codemode/src/interpreter/**", "packages/codemode/src/stdlib/**"],
       "rules": {
