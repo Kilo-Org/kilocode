@@ -873,6 +873,60 @@ describe("BrowserBroker", () => {
     expect(contexts).toBe(4)
   })
 
+  test("clears a browser that disconnects while loading the capture extension and relaunches on next open", async () => {
+    let launches = 0
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      launch: async () => {
+        launches++
+        if (launches === 1) {
+          const listeners: Array<() => void> = []
+          let connected = true
+          return {
+            debugging: 9222,
+            isConnected: () => connected,
+            on: (_event: "disconnected", listener: () => void) => listeners.push(listener),
+            newBrowserCDPSession: async () => ({
+              send: async () => {
+                connected = false
+                for (const listener of listeners) listener()
+                return {}
+              },
+              detach: async () => undefined,
+            }),
+            newContext: async () => {
+              throw new Error("should not create context on disconnected browser")
+            },
+            close: async () => undefined,
+          }
+        }
+        return {
+          newContext: async () => ({
+            close: async () => undefined,
+            newPage: async () => ({
+              url: () => "http://localhost:3000/",
+              title: async () => "Recovered",
+              screenshot: async () => Buffer.from("jpeg"),
+              off: () => undefined,
+              on: () => undefined,
+              mainFrame: () => undefined,
+              goto: async () => ({ status: () => 200 }),
+              reload: async () => ({ status: () => 200 }),
+            }),
+          }),
+          close: async () => undefined,
+        }
+      },
+    })
+    brokers.push(broker)
+    const route = { sessionId: "ext-crash", directory: "/tmp/ext-crash" }
+    await expect(broker.open(route, "http://localhost:3000/", false)).rejects.toThrow("Browser disconnected during startup")
+    const reopened = await broker.open(route, "http://localhost:3000/", false)
+    expect(reopened).toMatchObject({ status: "ready", url: "http://localhost:3000/" })
+    expect(launches).toBe(2)
+  })
+
   test("replaces a crashed page on refresh", async () => {
     const crashes: Array<() => void> = []
     let contexts = 0

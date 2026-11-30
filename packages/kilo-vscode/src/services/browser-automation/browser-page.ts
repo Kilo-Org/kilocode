@@ -1,10 +1,66 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import { URL } from "node:url"
+import { stripVTControlCharacters } from "node:util"
 import type { BrowserContext } from "playwright-core"
 import type { BrowserContextFactory } from "./browser-broker"
 import { BrowserProxy, type BrowserProxyHandle } from "./browser-proxy"
 import { startBrowserProxyWorker } from "./browser-proxy-client"
 
 const MAX_BODY = 32 * 1024
+export const TIMEOUT = /ERR_CONNECTION_TIMED_OUT|ETIMEDOUT|Timeout \d+ms exceeded/i
+export const MISSING = /Chrom(?:e|ium) distribution ("|')chrom(?:e|ium)(\1) is not found\b|Executable doesn't exist at\b/i
+
+export class BrowserLaunchError extends Error {
+  constructor(
+    readonly missing: "chrome" | "chromium" | undefined,
+    cause: unknown,
+  ) {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    super(
+      missing === "chrome"
+        ? "Google Chrome was not found. Install Chrome or disable Use System Chrome in Kilo Settings > Experimental for the Integrated Browser to use an installed Playwright Chromium browser."
+        : missing === "chromium"
+          ? "A compatible Playwright Chromium browser was not found. Install one or enable Use System Chrome in Kilo Settings > Experimental for the Integrated Browser."
+          : `The browser could not start. ${detail}`,
+      { cause },
+    )
+    this.name = "BrowserLaunchError"
+  }
+}
+
+export class BrowserNavigationError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message)
+    this.name = "BrowserNavigationError"
+  }
+}
+
+export function unreachable(url?: string): string {
+  return `Cannot connect to ${url ?? "the local application"}. Make sure the local server is running.`
+}
+
+export function diagnostic(error: unknown, url?: string): string {
+  const text = stripVTControlCharacters(error instanceof Error ? error.message : String(error))
+  const launch = error instanceof BrowserLaunchError
+  if (!launch && /ERR_CONNECTION_REFUSED|ECONNREFUSED/i.test(text)) return unreachable(url)
+  if (!launch && TIMEOUT.test(text)) {
+    return url && URL.parse(url)?.protocol === "https:"
+      ? "The website did not respond in time. Check the URL and network connection, then try again."
+      : "The local application did not respond in time. Check the server and try again."
+  }
+  if (!launch && /Target page, context or browser has been closed|Browser has been closed/i.test(text)) {
+    return "The browser session was closed. Reopen the browser and try again."
+  }
+  return text
+    .split(/\n\s*Call log:/i)[0]
+    .replace(/^page\.(?:goto|reload):\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500)
+}
 
 export function reservePort(): Promise<number> {
   return new Promise((resolve, reject) => {

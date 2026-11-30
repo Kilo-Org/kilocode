@@ -2,7 +2,6 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { Socket } from "node:net"
 import { URL } from "node:url"
-import { stripVTControlCharacters } from "node:util"
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, LaunchOptions, Page } from "playwright-core"
 import { BrowserCaptureExtension } from "./browser-capture-ext"
 import { BrowserDevtools } from "./browser-devtools"
@@ -11,7 +10,19 @@ import { brokerOptions } from "./browser-runtime"
 import { BrowserStream } from "./browser-stream"
 import { BrowserNetwork } from "./browser-network"
 import { BrowserProxy, UNREACHABLE, type BrowserProxyHandle } from "./browser-proxy"
-import { openBrowserPage, readBody, reservePort, writeJson } from "./browser-page"
+import {
+  BrowserLaunchError,
+  BrowserNavigationError,
+  diagnostic,
+  MISSING,
+  openBrowserPage,
+  readBody,
+  reservePort,
+  TIMEOUT,
+  unreachable,
+  writeJson,
+} from "./browser-page"
+export { BrowserLaunchError, diagnostic } from "./browser-page"
 import { parse } from "./browser-policy"
 import type {
   BrowserCursor,
@@ -95,6 +106,7 @@ export interface BrowserContextFactory {
   debugging?: number
   newContext(options: BrowserContextOptions): Promise<BrowserContext>
   close(): Promise<void>
+  isConnected?(): boolean
   on?(event: "disconnected", listener: () => void): unknown
 }
 
@@ -132,34 +144,6 @@ const load = () => import("playwright-core")
 let playwright: Promise<Awaited<ReturnType<typeof load>>> | undefined
 const engine = () => (playwright ??= load())
 
-export class BrowserLaunchError extends Error {
-  constructor(
-    readonly missing: "chrome" | "chromium" | undefined,
-    cause: unknown,
-  ) {
-    const detail = cause instanceof Error ? cause.message : String(cause)
-    super(
-      missing === "chrome"
-        ? "Google Chrome was not found. Install Chrome or disable Use System Chrome in Kilo Settings > Experimental for the Integrated Browser to use an installed Playwright Chromium browser."
-        : missing === "chromium"
-          ? "A compatible Playwright Chromium browser was not found. Install one or enable Use System Chrome in Kilo Settings > Experimental for the Integrated Browser."
-          : `The browser could not start. ${detail}`,
-      { cause },
-    )
-    this.name = "BrowserLaunchError"
-  }
-}
-
-class BrowserNavigationError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message)
-    this.name = "BrowserNavigationError"
-  }
-}
-
 type RequestBody = {
   sessionID?: unknown
   projectID?: unknown
@@ -169,13 +153,7 @@ type RequestBody = {
 }
 
 const MAX_SCREENSHOT = 2 * 1024 * 1024
-const TIMEOUT = /ERR_CONNECTION_TIMED_OUT|ETIMEDOUT|Timeout \d+ms exceeded/i
 const CRASHED = "The browser stopped unexpectedly. Refresh to start it again."
-const MISSING = /Chrom(?:e|ium) distribution ("|')chrom(?:e|ium)(\1) is not found\b|Executable doesn't exist at\b/i
-
-function unreachable(url?: string): string {
-  return `Cannot connect to ${url ?? "the local application"}. Make sure the local server is running.`
-}
 
 function reason(entry: Entry, error: unknown, url: URL): unknown {
   if (entry.dead) return new BrowserNavigationError(entry.state.error ?? CRASHED)
@@ -184,26 +162,6 @@ function reason(entry: Entry, error: unknown, url: URL): unknown {
   return new BrowserNavigationError(
     "Browser navigation stopped while waiting for approval in VS Code. Dismiss the approval prompt and retry.",
   )
-}
-
-export function diagnostic(error: unknown, url?: string): string {
-  const text = stripVTControlCharacters(error instanceof Error ? error.message : String(error))
-  const launch = error instanceof BrowserLaunchError
-  if (!launch && /ERR_CONNECTION_REFUSED|ECONNREFUSED/i.test(text)) return unreachable(url)
-  if (!launch && TIMEOUT.test(text)) {
-    return url && URL.parse(url)?.protocol === "https:"
-      ? "The website did not respond in time. Check the URL and network connection, then try again."
-      : "The local application did not respond in time. Check the server and try again."
-  }
-  if (!launch && /Target page, context or browser has been closed|Browser has been closed/i.test(text)) {
-    return "The browser session was closed. Reopen the browser and try again."
-  }
-  return text
-    .split(/\n\s*Call log:/i)[0]
-    .replace(/^page\.(?:goto|reload):\s*/i, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 500)
 }
 
 export class BrowserBroker {
@@ -868,13 +826,7 @@ export class BrowserBroker {
         this.opts.log("Chrome is not installed in WSL. Trying Playwright Chromium.")
         return launch({ ...config, channel: undefined })
       })
-      this.debugging = ("debugging" in browser ? browser.debugging : undefined) ?? port
-      if (this.debugging && "newBrowserCDPSession" in browser) {
-        this.captureExt = await BrowserCaptureExtension.load(browser as unknown as Browser, this.opts.log)
-      }
-      this.browser = browser
-      browser.on?.("disconnected", () => this.lost(browser))
-      return browser
+      return this.attachBrowser(browser, port)
     })()
       .catch(async (error: unknown) => {
         await this.release()
@@ -887,6 +839,40 @@ export class BrowserBroker {
       })
     this.browserStarting = starting
     return starting
+  }
+
+  private async attachBrowser(
+    browser: BrowserContextFactory,
+    port: number | undefined,
+  ): Promise<BrowserContextFactory> {
+    let disconnected = false
+    const onDisconnected = () => {
+      disconnected = true
+      this.lost(browser)
+    }
+    this.browser = browser
+    this.debugging = ("debugging" in browser ? browser.debugging : undefined) ?? port
+    browser.on?.("disconnected", onDisconnected)
+    if (this.closed) {
+      this.browser = undefined
+      this.debugging = undefined
+      await browser.close().catch((error: unknown) => this.opts.log("Browser close failed", error))
+      throw new Error("Browser broker is closed")
+    }
+    if (browser.isConnected?.() === false) {
+      this.lost(browser)
+      throw new Error("Browser disconnected during startup")
+    }
+    if (this.debugging && "newBrowserCDPSession" in browser) {
+      const ext = await BrowserCaptureExtension.load(browser as unknown as Browser, this.opts.log)
+      if (disconnected || this.closed || this.browser !== browser || browser.isConnected?.() === false) {
+        ext?.dispose()
+        this.lost(browser)
+        throw new Error("Browser disconnected during startup")
+      }
+      this.captureExt = ext
+    }
+    return browser
   }
 
   private async release(): Promise<void> {

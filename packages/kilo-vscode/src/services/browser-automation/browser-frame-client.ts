@@ -59,10 +59,7 @@ export class BrowserFrameClient {
     this.h264Active = false
     this.cancel?.()
     this.cancel = undefined
-    this.pendingBound?.deferred.resolve(false)
-    this.pendingBound = undefined
-    this.pendingStarted?.deferred.resolve(false)
-    this.pendingStarted = undefined
+    this.settlePending()
     this.endpoint?.(undefined)
     const ctx = this.activeContext
     this.activeContext = undefined
@@ -70,6 +67,23 @@ export class BrowserFrameClient {
     if (this.worker) this.retiring = this.worker.terminate().then(() => undefined)
     this.worker = undefined
     return this.retiring
+  }
+
+  private settleBound(ok: boolean): void {
+    const pending = this.pendingBound
+    this.pendingBound = undefined
+    pending?.deferred.resolve(ok)
+  }
+
+  private settleStarted(ok: boolean): void {
+    const pending = this.pendingStarted
+    this.pendingStarted = undefined
+    pending?.deferred.resolve(ok)
+  }
+
+  private settlePending(): void {
+    this.settleBound(false)
+    this.settleStarted(false)
   }
 
   private async connect(
@@ -103,6 +117,7 @@ export class BrowserFrameClient {
 
     const fail = () => {
       if (this.worker !== worker) return
+      this.settlePending()
       workerReady.reject(new Error("Capture worker did not start"))
       if (!started) return ready.reject(new Error("Capture worker did not start"))
       this.enabled = false
@@ -153,22 +168,50 @@ export class BrowserFrameClient {
       return
     }
     if (message.type === "bound" && this.pendingBound?.epoch === message.epoch) {
-      const deferred = this.pendingBound.deferred
-      this.pendingBound = undefined
-      deferred.resolve(true)
+      this.settleBound(true)
       return
     }
     if (message.type === "started" && this.pendingStarted?.epoch === message.epoch) {
-      const deferred = this.pendingStarted.deferred
-      this.pendingStarted = undefined
-      deferred.resolve(true)
+      this.settleStarted(true)
       return
     }
     if (message.type === "fallback-jpeg") {
       this.forceJpeg = true
       this.h264Active = false
+      this.settleBound(false)
       if (ctxId) void this.extension?.()?.stop(ctxId)
     }
+  }
+
+  private awaitBind(
+    worker: Worker,
+    view: BrowserViewport,
+    identity: { navigation: number; committed?: number },
+    epoch: number,
+    offscreen: string,
+  ): Promise<boolean> {
+    const bound = Promise.withResolvers<boolean>()
+    this.pendingBound = { epoch, deferred: bound }
+    const timer = setTimeout(() => {
+      if (this.pendingBound?.epoch === epoch) this.settleBound(false)
+    }, 2500)
+    worker.postMessage({
+      type: "start",
+      view,
+      navigation: identity.navigation,
+      committed: identity.committed,
+      epoch,
+      offscreen,
+    } satisfies WorkerCommand)
+    return bound.promise.finally(() => clearTimeout(timer))
+  }
+
+  private isStale(worker: Worker, generation: number): boolean {
+    return this.worker !== worker || generation !== this.generation
+  }
+
+  private clearActiveContext(ctxId: string, generation: number): void {
+    if (this.activeContext === ctxId && generation === this.generation) this.activeContext = undefined
   }
 
   private async tryStartH264(
@@ -182,26 +225,26 @@ export class BrowserFrameClient {
     if (this.forceJpeg || !ext?.isReady || !ctxId) return false
     const epoch = ++this.captureEpoch
     const scale = view.scale ?? 1
-    const handle = await ext.prepare(ctxId, Math.round(view.width * scale), Math.round(view.height * scale), epoch)
-    if (!handle || this.worker !== worker || generation !== this.generation) return false
-    const bound = Promise.withResolvers<boolean>()
-    this.pendingBound = { epoch, deferred: bound }
-    worker.postMessage({
-      type: "start",
-      view,
-      navigation: identity.navigation,
-      committed: identity.committed,
-      epoch,
-      offscreen: handle.offscreenTargetId,
-    } satisfies WorkerCommand)
-    if (!(await bound.promise) || this.worker !== worker || generation !== this.generation) return false
-    const result = await ext.start(handle, epoch)
-    if (!result || this.worker !== worker || generation !== this.generation) {
+    try {
+      const handle = await ext.prepare(ctxId, Math.round(view.width * scale), Math.round(view.height * scale), epoch)
+      if (!handle || this.isStale(worker, generation)) return false
+      const bound = await this.awaitBind(worker, view, identity, epoch, handle.offscreenTargetId)
+      if (!bound || this.isStale(worker, generation)) return false
+      this.activeContext = ctxId
+      const result = await ext.start(handle, epoch)
+      if (!result || this.isStale(worker, generation)) {
+        this.clearActiveContext(ctxId, generation)
+        void ext.stop(ctxId)
+        return false
+      }
+      return true
+    } catch {
+      this.clearActiveContext(ctxId, generation)
       void ext.stop(ctxId)
       return false
+    } finally {
+      if (this.pendingBound?.epoch === epoch) this.pendingBound = undefined
     }
-    this.activeContext = ctxId
-    return true
   }
 
   private startJpeg(

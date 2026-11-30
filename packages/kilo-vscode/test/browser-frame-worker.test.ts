@@ -19,10 +19,10 @@ test("the bundled Node capture worker preserves frame and stream lifecycle bound
     })
     expect(build.success).toBe(true)
     const output = await exec("node", ["--test-reporter=tap", join(dir, "browser-frame-lifecycle.js")], {
-      timeout: 15_000,
+      timeout: 20_000,
     })
-    expect(output.stdout).toMatch(/^# pass 8$/m)
+    expect(output.stdout).toMatch(/^# pass 11$/m)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
-}, 20_000)
+}, 25_000)

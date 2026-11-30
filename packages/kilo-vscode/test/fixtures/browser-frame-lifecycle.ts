@@ -2,12 +2,15 @@ import assert from "node:assert/strict"
 import { EventEmitter, once } from "node:events"
 import { test, type TestContext } from "node:test"
 import { Worker } from "node:worker_threads"
-import type { Page } from "playwright-core"
+import type { CDPSession, Page } from "playwright-core"
 import WebSocket, { WebSocketServer } from "ws"
+import type { BrowserCaptureExtension } from "../../src/services/browser-automation/browser-capture-ext"
+import { BrowserFrameClient } from "../../src/services/browser-automation/browser-frame-client"
 import { BrowserStream } from "../../src/services/browser-automation/browser-stream"
 import {
   decodeStreamFrame,
   encodeStreamWheel,
+  STREAM_FRAME_H264_DELTA,
   STREAM_FRAME_H264_KEY,
   STREAM_FRAME_JPEG,
   type BrowserFrame,
@@ -358,4 +361,251 @@ test("carries negotiated H.264 codec index and clears offscreen binding on fallb
   const decodedJpeg = decodeStreamFrame(bufJpeg as ArrayBuffer)
   assert(decodedJpeg && decodedJpeg.kind === STREAM_FRAME_JPEG && decodedJpeg.data.at(-1) === 21)
   assert.equal(stoppedJpeg, stopsBeforeAttach, "attaching after fallback to JPEG must not stop JPEG screencast")
+})
+
+test("falls back immediately to direct JPEG when offscreen bind fails or H.264 start throws", async (t) => {
+  const offscreen = "OFF02"
+  let failBind = true
+  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+  await once(server, "listening")
+  const address = server.address()
+  assert(address && typeof address !== "string")
+  let screencastStarts = 0
+  server.on("connection", (socket, req) => {
+    const isOffscreen = req.url === `/devtools/page/${offscreen}`
+    socket.on("message", (raw) => {
+      const command = JSON.parse(raw.toString())
+      if (isOffscreen && command.method === "Runtime.addBinding" && failBind) {
+        socket.send(JSON.stringify({ id: command.id, error: { code: -1, message: "bind failed" } }))
+        return
+      }
+      if (command.method === "Page.startScreencast") screencastStarts++
+      socket.send(JSON.stringify({ id: command.id, result: {} }))
+    })
+  })
+  t.after(async () => {
+    for (const socket of server.clients) socket.terminate()
+    await new Promise<void>((done) => server.close(() => done()))
+  })
+
+  const session = {
+    send: async (method: string) =>
+      method === "Target.getTargetInfo" ? { targetInfo: { targetId: target, browserContextId: "ctx-1" } } : {},
+  } as unknown as CDPSession
+
+  // Subcase A: worker bind fails -> fallback-jpeg settles pendingBound immediately and already-casting JPEG acknowledges.
+  let stoppedCtx: string[] = []
+  const extA = {
+    isReady: true,
+    whenReady: async () => true,
+    prepare: async () => ({ offscreenTargetId: offscreen, tabTargetId: target, swTargetId: "SW01" }),
+    start: async () => ({ width: 640, height: 400, codec: "avc1.640033" }),
+    stop: async (ctx: string) => {
+      stoppedCtx.push(ctx)
+    },
+  } as unknown as BrowserCaptureExtension
+
+  let failedCalled = false
+  const clientA = new BrowserFrameClient(
+    address.port,
+    () => {
+      failedCalled = true
+    },
+    undefined,
+    () => extA,
+  )
+  t.after(() => clientA.stop())
+  const t0 = performance.now()
+  const okA = await clientA.start(session, view, { navigation: 1, committed: 1 }, () => {})
+  assert.equal(okA, true)
+  assert.equal(clientA.enabled, true)
+  assert.equal(failedCalled, false)
+  assert(performance.now() - t0 < 2000, "fallback must settle without hitting the 5s startup timeout")
+  assert.equal(screencastStarts, 1)
+  assert(stoppedCtx.includes("ctx-1"))
+  await clientA.stop()
+
+  // Subcase B: ext.start throws after bind -> catches error, stops orphaned capture, and falls back to worker JPEG.
+  failBind = false
+  stoppedCtx = []
+  const extB = {
+    isReady: true,
+    whenReady: async () => true,
+    prepare: async () => ({ offscreenTargetId: offscreen, tabTargetId: target, swTargetId: "SW01" }),
+    start: async () => {
+      throw new Error("triggerAction timed out")
+    },
+    stop: async (ctx: string) => {
+      stoppedCtx.push(ctx)
+    },
+  } as unknown as BrowserCaptureExtension
+  const clientB = new BrowserFrameClient(
+    address.port,
+    () => {
+      failedCalled = true
+    },
+    undefined,
+    () => extB,
+  )
+  t.after(() => clientB.stop())
+  const okB = await clientB.start(session, view, { navigation: 1, committed: 1 }, () => {})
+  assert.equal(okB, true)
+  assert.equal(clientB.enabled, true)
+  assert.equal(failedCalled, false)
+  assert(stoppedCtx.includes("ctx-1"), "failed ext.start must stop the context to prevent orphaned capture")
+  await clientB.stop()
+})
+
+test("replays bounded H.264 GOP to fresh clients and gates mid-GOP deltas once GOP overflows", async (t) => {
+  const offscreen = "OFF03"
+  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+  await once(server, "listening")
+  const address = server.address()
+  assert(address && typeof address !== "string")
+  let offscreenSocket: WebSocket | undefined
+  let keyframeRequests = 0
+  server.on("connection", (socket, req) => {
+    const isOffscreen = req.url === `/devtools/page/${offscreen}`
+    if (isOffscreen) offscreenSocket = socket
+    socket.on("message", (raw) => {
+      const command = JSON.parse(raw.toString())
+      if (isOffscreen && command.method === "Runtime.evaluate" && String(command.params?.expression).includes("__kiloKeyFrame")) {
+        keyframeRequests++
+      }
+      socket.send(JSON.stringify({ id: command.id, result: {} }))
+    })
+  })
+  t.after(async () => {
+    for (const socket of server.clients) socket.terminate()
+    await new Promise<void>((done) => server.close(() => done()))
+  })
+
+  const resolve = require.resolve
+  const worker = new Worker(resolve("./browser-frame-worker.js"), {
+    execArgv: [],
+    workerData: { port: address.port, target, navigation: 1, committed: 1 },
+  })
+  t.after(() => worker.terminate())
+  const [readyMsg] = await once(worker, "message")
+  const bound = once(worker, "message")
+  worker.postMessage({ type: "start", view, navigation: 1, committed: 1, epoch: 1, offscreen })
+  assert.deepEqual(await bound, [{ type: "bound", epoch: 1 }])
+
+  const emitChunk = (kind: "k" | "d", seq: number) => {
+    const payload = Buffer.from([0, 0, 0, 1, seq]).toString("base64")
+    offscreenSocket?.send(
+      JSON.stringify({
+        method: "Runtime.bindingCalled",
+        params: { name: "__kiloChunk", payload: `1:${kind}:1:640x400:${seq * 1000}:${payload}` },
+      }),
+    )
+  }
+
+  // Short GOP (K0 + D1 + D2): a fresh client receives the full GOP in exact order.
+  emitChunk("k", 1)
+  emitChunk("d", 2)
+  emitChunk("d", 3)
+  await new Promise((r) => setTimeout(r, 30))
+
+  const client1 = new WebSocket(readyMsg.url, { headers: { Origin: "vscode-webview://test-id" } })
+  t.after(() => client1.close())
+  const received1: Array<{ kind: number; tag: number }> = []
+  const three = new Promise<void>((resolve) => {
+    client1.on("message", (raw) => {
+      const buf = Buffer.isBuffer(raw) ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) : raw
+      const pkt = decodeStreamFrame(buf as ArrayBuffer)
+      if (!pkt) return
+      received1.push({ kind: pkt.kind, tag: pkt.data.at(-1) ?? 0 })
+      if (received1.length === 3) resolve()
+    })
+  })
+  await three
+  assert.deepEqual(received1, [
+    { kind: STREAM_FRAME_H264_KEY, tag: 1 },
+    { kind: STREAM_FRAME_H264_DELTA, tag: 2 },
+    { kind: STREAM_FRAME_H264_DELTA, tag: 3 },
+  ])
+  client1.close()
+
+  // Overflow the GOP (> 8 frames): a fresh client must NOT get stale K0, must request a fresh keyframe, and drop mid-GOP deltas.
+  for (let i = 4; i <= 10; i++) emitChunk("d", i)
+  await new Promise((r) => setTimeout(r, 30))
+  const beforeRequests = keyframeRequests
+
+  const client2 = new WebSocket(readyMsg.url, { headers: { Origin: "vscode-webview://test-id" } })
+  t.after(() => client2.close())
+  const received2: Array<{ kind: number; tag: number }> = []
+  const twoAfterKey = new Promise<void>((resolve) => {
+    client2.on("message", (raw) => {
+      const buf = Buffer.isBuffer(raw) ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) : raw
+      const pkt = decodeStreamFrame(buf as ArrayBuffer)
+      if (!pkt) return
+      received2.push({ kind: pkt.kind, tag: pkt.data.at(-1) ?? 0 })
+      if (received2.length === 2) resolve()
+    })
+  })
+  await once(client2, "open")
+  await new Promise((r) => setTimeout(r, 30))
+  assert(keyframeRequests > beforeRequests, "attaching after GOP overflow must request a fresh keyframe")
+  emitChunk("d", 11) // must be dropped while waiting for fresh keyframe
+  emitChunk("k", 12)
+  emitChunk("d", 13)
+  await twoAfterKey
+  assert.deepEqual(received2, [
+    { kind: STREAM_FRAME_H264_KEY, tag: 12 },
+    { kind: STREAM_FRAME_H264_DELTA, tag: 13 },
+  ])
+})
+
+test("recovers from direct WebSocket close during H.264 playback via host JPEG fallback", async (t) => {
+  const offscreen = "OFF04"
+  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+  await once(server, "listening")
+  const address = server.address()
+  assert(address && typeof address !== "string")
+  const events = new EventEmitter()
+  let targetSocket: WebSocket | undefined
+  server.on("connection", (socket, req) => {
+    if (req.url === `/devtools/page/${target}`) targetSocket = socket
+    socket.on("message", (raw) => {
+      const command = JSON.parse(raw.toString())
+      if (command.method === "Page.startScreencast") events.emit("jpegStarted")
+      socket.send(JSON.stringify({ id: command.id, result: {} }))
+    })
+  })
+  t.after(async () => {
+    for (const socket of server.clients) socket.terminate()
+    await new Promise<void>((done) => server.close(() => done()))
+  })
+
+  const resolve = require.resolve
+  const worker = new Worker(resolve("./browser-frame-worker.js"), {
+    execArgv: [],
+    workerData: { port: address.port, target, navigation: 1, committed: 1 },
+  })
+  t.after(() => worker.terminate())
+  const [readyMsg] = await once(worker, "message")
+  const bound = once(worker, "message")
+  worker.postMessage({ type: "start", view, navigation: 1, committed: 1, epoch: 1, offscreen })
+  assert.deepEqual(await bound, [{ type: "bound", epoch: 1 }])
+
+  const client = new WebSocket(readyMsg.url, { headers: { Origin: "vscode-webview://test-id" } })
+  await once(client, "open")
+  const jpegStarted = once(events, "jpegStarted")
+  client.close()
+  await jpegStarted
+
+  const hostFrame = new Promise<{ data: ArrayBuffer }>((resolve) => {
+    const onMessage = (message: { data?: ArrayBuffer }) => {
+      if (message && "data" in message && message.data instanceof ArrayBuffer) {
+        worker.off("message", onMessage)
+        resolve({ data: message.data })
+      }
+    }
+    worker.on("message", onMessage)
+  })
+  assert(targetSocket)
+  send(targetSocket, frame(31))
+  const received = await hostFrame
+  assert.equal(Buffer.from(received.data).at(-1), 31)
 })

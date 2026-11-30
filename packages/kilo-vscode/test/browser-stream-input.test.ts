@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { once } from "node:events"
+import { WebSocketServer } from "ws"
+import { DirectStream } from "../webview-ui/browser/direct-stream"
 import {
   decodeStreamFrame,
   decodeStreamInput,
@@ -332,5 +335,35 @@ describe("direct binary stream wire protocol", () => {
     })
     expect(decodeStreamInput(new Uint8Array(badCoord))).toBeUndefined()
     expect(decodeStreamInput(new Uint8Array(badDelta))).toBeUndefined()
+  })
+
+  test("DirectStream reconnects after an unexpected socket close on the same URL", async () => {
+    const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+    await once(server, "listening")
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Missing WS address")
+    let connections = 0
+    const reconnected = Promise.withResolvers<void>()
+    server.on("connection", (ws) => {
+      connections++
+      if (connections === 1) ws.close(1011, "transient")
+      else reconnected.resolve()
+    })
+    const stream = new DirectStream(
+      () => true,
+      () => {},
+    )
+    try {
+      stream.connect(`ws://127.0.0.1:${address.port}/stream/test`)
+      await Promise.race([
+        reconnected.promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Did not reconnect")), 2000)),
+      ])
+      expect(connections).toBe(2)
+    } finally {
+      stream.dispose()
+      for (const client of server.clients) client.terminate()
+      await new Promise<void>((done) => server.close(() => done()))
+    }
   })
 })

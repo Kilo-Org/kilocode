@@ -24,6 +24,8 @@ const INPUT_BUFFER_CAP = 64 * 1024
 export class DirectStream {
   private ws?: WebSocket
   private url?: string
+  private reconnectTimer?: ReturnType<typeof setTimeout>
+  private reconnectAttempts = 0
   private decoder?: VideoDecoder
   private decoderKey?: string
   private decodeGen = 0
@@ -42,11 +44,17 @@ export class DirectStream {
   ) {}
 
   connect(url: string | undefined): void {
-    if (this.disposed || url === this.url) return
+    if (this.disposed) return
+    if (url === this.url && (!url || this.ws || this.reconnectTimer)) return
     this.closeSocket()
     this.reset()
     this.url = url
+    this.reconnectAttempts = 0
     if (!url || typeof WebSocket === "undefined") return
+    this.openSocket(url)
+  }
+
+  private openSocket(url: string): void {
     let ws: WebSocket
     try {
       ws = new WebSocket(url)
@@ -55,12 +63,23 @@ export class DirectStream {
     }
     ws.binaryType = "arraybuffer"
     this.ws = ws
+    ws.onopen = () => {
+      if (this.ws === ws) this.reconnectAttempts = 0
+    }
     ws.onmessage = (event) => {
       if (this.ws !== ws || !(event.data instanceof ArrayBuffer)) return
       this.handlePacket(event.data)
     }
     ws.onclose = () => {
-      if (this.ws === ws) this.ws = undefined
+      if (this.ws !== ws) return
+      this.ws = undefined
+      this.reset()
+      if (this.disposed || this.url !== url || this.reconnectAttempts >= 3) return
+      const delay = 100 * 2 ** this.reconnectAttempts++
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = undefined
+        if (!this.disposed && this.url === url && !this.ws) this.openSocket(url)
+      }, delay)
     }
     ws.onerror = () => {
       if (this.ws === ws) ws.close()
@@ -96,7 +115,14 @@ export class DirectStream {
     this.reset()
   }
 
+  private clearReconnect(): void {
+    if (!this.reconnectTimer) return
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
+  }
+
   private closeSocket(): void {
+    this.clearReconnect()
     const ws = this.ws
     this.ws = undefined
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) ws.close()

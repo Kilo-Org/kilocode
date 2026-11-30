@@ -21,6 +21,7 @@ import { SCROLL_HELPER, SCROLL_WORLD } from "./browser-scroll"
 
 const MAX_CHUNK = 2 * 1024 * 1024
 const H264_BUFFER_CAP = 2 * 1024 * 1024
+const MAX_CACHED_GOP = 8
 const JPEG_BUFFER_CAP = 256 * 1024
 const WHEEL_INTERVAL = 16
 
@@ -87,10 +88,11 @@ class DirectCapture {
   private forceJpeg = false
   private dropping = false
   private view?: BrowserViewport
+  private jpegView?: BrowserViewport
   private decode = orderedFrames()
   private pendingHost?: Pixels
   private hostCredit = true
-  private cachedKey?: { epoch: number; navigation: number; revision: number; packet: Uint8Array }
+  private cachedGop?: { epoch: number; navigation: number; revision: number; packets: Uint8Array[]; bytes: number }
   private clientTimer?: ReturnType<typeof setTimeout>
   private wheelTimer?: ReturnType<typeof setTimeout>
   private lastWheelSent = 0
@@ -179,13 +181,26 @@ class DirectCapture {
   private stopJpeg(): void {
     if (!this.castingJpeg) return
     this.castingJpeg = false
+    this.jpegView = undefined
     this.startJpegCmd = 0
     this.sendTarget("Page.stopScreencast")
   }
 
-  private startJpeg(): void {
-    if (!this.active || !this.view || this.castingJpeg) return
+  private startJpeg(ack = false): void {
+    if (!this.active || !this.view) return
+    const sameSize =
+      this.jpegView !== undefined &&
+      this.jpegView.width === this.view.width &&
+      this.jpegView.height === this.view.height &&
+      this.jpegView.scale === this.view.scale
+    if (this.castingJpeg && sameSize) {
+      this.decode = orderedFrames()
+      if (ack && this.startJpegCmd === 0) this.parent.postMessage({ type: "started", epoch: this.epoch })
+      return
+    }
+    if (this.castingJpeg) this.stopJpeg()
     this.castingJpeg = true
+    this.jpegView = this.view
     this.decode = orderedFrames()
     this.startJpegCmd = this.sendTarget("Page.startScreencast", screencast(this.view))
   }
@@ -194,6 +209,20 @@ class DirectCapture {
     if (!this.clientTimer) return
     clearTimeout(this.clientTimer)
     this.clientTimer = undefined
+  }
+
+  private scheduleClientFallback(): void {
+    if (this.clientWs || this.clientTimer || !this.active || this.forceJpeg) return
+    // Start JPEG fallback after 800ms if direct WS is unattached; tear down unused H.264 if still unattached at 3s.
+    this.clientTimer = setTimeout(() => {
+      this.clientTimer = undefined
+      if (this.clientWs || !this.active) return
+      this.startJpeg()
+      this.clientTimer = setTimeout(() => {
+        this.clientTimer = undefined
+        if (!this.clientWs && this.active) this.fallbackJpeg()
+      }, 2200)
+    }, 800)
   }
 
   private closeOffscreen(): void {
@@ -211,7 +240,7 @@ class DirectCapture {
       this.parent.postMessage({ type: "fallback-jpeg" })
     }
     this.closeOffscreen()
-    this.cachedKey = undefined
+    this.cachedGop = undefined
     this.startJpeg()
   }
 
@@ -240,7 +269,9 @@ class DirectCapture {
     this.sendInitialKey(ws)
     ws.on("message", (raw) => this.handleClientInput(raw))
     ws.on("close", () => {
-      if (this.clientWs === ws) this.clientWs = undefined
+      if (this.clientWs !== ws) return
+      this.clientWs = undefined
+      if (this.active && !this.forceJpeg && this.offscreenBound) this.scheduleClientFallback()
     })
     ws.on("error", () => {
       if (this.clientWs === ws) ws.close()
@@ -347,7 +378,7 @@ class DirectCapture {
   }
 
   private sendInitialKey(ws: WebSocket): void {
-    const cached = this.cachedKey
+    const cached = this.cachedGop
     const matches =
       cached &&
       this.canDeliver() &&
@@ -356,10 +387,13 @@ class DirectCapture {
       cached.navigation === this.navigation &&
       cached.revision === this.view.revision
     if (matches) {
-      ws.send(cached.packet, { binary: true })
+      for (const packet of cached.packets) ws.send(packet, { binary: true })
       return
     }
-    if (this.active && !this.forceJpeg && this.offscreenBound) this.requestKeyFrame()
+    if (this.active && !this.forceJpeg && this.offscreenBound) {
+      this.dropping = true
+      this.requestKeyFrame()
+    }
   }
 
   private handleClientInput(raw: RawData): void {
@@ -517,6 +551,33 @@ class DirectCapture {
     this.handleChunk(message.params.payload ?? "")
   }
 
+  private recordGop(kind: 1 | 2, packet: Uint8Array, revision: number): void {
+    if (kind === STREAM_FRAME_H264_KEY) {
+      this.cachedGop = {
+        epoch: this.epoch,
+        navigation: this.navigation,
+        revision,
+        packets: [packet],
+        bytes: packet.byteLength,
+      }
+      return
+    }
+    const gop = this.cachedGop
+    if (
+      gop &&
+      gop.epoch === this.epoch &&
+      gop.navigation === this.navigation &&
+      gop.revision === revision &&
+      gop.packets.length < MAX_CACHED_GOP &&
+      gop.bytes + packet.byteLength <= H264_BUFFER_CAP
+    ) {
+      gop.packets.push(packet)
+      gop.bytes += packet.byteLength
+      return
+    }
+    this.cachedGop = undefined
+  }
+
   private handleChunk(payload: string): void {
     const parsed = parseChunk(payload)
     if (!parsed || parsed.epoch !== this.epoch || !this.canDeliver() || !this.view) return
@@ -538,9 +599,7 @@ class DirectCapture {
       },
       bytes,
     )
-    if (kind === STREAM_FRAME_H264_KEY) {
-      this.cachedKey = { epoch: this.epoch, navigation: this.navigation, revision: this.view.revision, packet }
-    }
+    this.recordGop(kind, packet, this.view.revision)
     this.sendH264(kind, packet)
   }
 
@@ -574,27 +633,16 @@ class DirectCapture {
     this.epoch = command.epoch
     this.active = true
     this.dropping = false
-    this.cachedKey = undefined
+    this.cachedGop = undefined
     this.pendingHost = undefined
     if (command.offscreen && !this.forceJpeg) {
       this.stopJpeg()
       this.bindOffscreen(command.offscreen)
-      if (!this.clientWs && !this.clientTimer) {
-        // Start JPEG fallback after 800ms if direct WS hasn't attached; tear down unused H.264 if still unattached at 3s.
-        this.clientTimer = setTimeout(() => {
-          this.clientTimer = undefined
-          if (this.clientWs || !this.active) return
-          this.startJpeg()
-          this.clientTimer = setTimeout(() => {
-            this.clientTimer = undefined
-            if (!this.clientWs && this.active) this.fallbackJpeg()
-          }, 2200)
-        }, 800)
-      }
+      this.scheduleClientFallback()
       return
     }
     this.closeOffscreen()
-    this.startJpeg()
+    this.startJpeg(true)
   }
 }
 
