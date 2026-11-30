@@ -51,6 +51,40 @@ describe("createHostConnection", () => {
     }
   })
 
+  test("re-requests server status when stopped arrives before initial SSE connection starts", async () => {
+    const prev = globalThis.window
+    Object.assign(globalThis, { window: { KILO_SERVER_READY: false } })
+    try {
+      const { api, subscribes } = fakeApi()
+      const posted: ToHost[] = []
+      const dispose = createRoot((end) => {
+        const host = createHostConnection({
+          api,
+          onEvent: () => undefined,
+          post: (msg) => posted.push(msg),
+        })
+        return { end, host }
+      })
+      await Promise.resolve()
+      expect(posted).toEqual([{ type: "requestServerStatus" }])
+      expect(subscribes()).toBe(0)
+
+      expect(dispose.host.receive({ type: "serverStatus", status: "stopped" })).toBe(true)
+      expect(posted).toEqual([{ type: "requestServerStatus" }, { type: "requestServerStatus" }])
+      expect(subscribes()).toBe(0)
+
+      expect(dispose.host.receive({ type: "serverStatus", status: "ready" })).toBe(true)
+      expect(subscribes()).toBe(1)
+
+      // Once SSE is active, later stops are handled by the client's own reconnect loop.
+      expect(dispose.host.receive({ type: "serverStatus", status: "stopped" })).toBe(true)
+      expect(posted).toEqual([{ type: "requestServerStatus" }, { type: "requestServerStatus" }])
+      dispose.end()
+    } finally {
+      Object.assign(globalThis, { window: prev })
+    }
+  })
+
   test("connects immediately when KILO_SERVER_READY is true", () => {
     const prev = globalThis.window
     Object.assign(globalThis, { window: { KILO_SERVER_READY: true } })

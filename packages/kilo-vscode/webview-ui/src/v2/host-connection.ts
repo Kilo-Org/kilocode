@@ -59,6 +59,9 @@ export function createHostConnection(input: {
   const receive = (message: ToWebview): boolean => {
     if (message.type !== "serverStatus") return false
     if (message.status === "ready" || message.status === "failed") start()
+    // If the server stops while still booting (for example Restart Server or a settings change),
+    // ask the host to re-kick or report readiness instead of waiting for FALLBACK_WAIT_MS.
+    else if (message.status === "stopped" && !inner() && !disposed) input.post({ type: "requestServerStatus" })
     return true
   }
 

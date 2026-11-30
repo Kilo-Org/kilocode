@@ -9,11 +9,16 @@ import { readKiloInitialState } from "./initial-state"
 // The last state the host sent. A composer remounted for another worktree shows the toggle as the user left it
 // instead of dropping its on state until the next reply.
 let lastEnabled: boolean | undefined
+let initialConsumed = false
 
 export function createAutoApprove() {
   const vscode = useVSCode()
-  const seeded = lastEnabled ?? readKiloInitialState()?.autoApprove
-  const [enabled, setEnabled] = createSignal(seeded ?? false)
+  const initial = initialConsumed ? undefined : readKiloInitialState()?.autoApprove
+  if (initial !== undefined) {
+    initialConsumed = true
+    if (lastEnabled === undefined) lastEnabled = initial
+  }
+  const [enabled, setEnabled] = createSignal(lastEnabled ?? false)
 
   onCleanup(
     vscode.onMessage((message) => {
@@ -22,7 +27,9 @@ export function createAutoApprove() {
       setEnabled(message.value)
     }),
   )
-  if (seeded === undefined) vscode.postMessage({ type: "requestAutoApproveState" })
+  // Skip the initial IPC round-trip only when consuming fresh frame-0 HTML state; subsequent mounts
+  // refresh from the host so broadcasts missed while no SessionView was mounted cannot leave stale state.
+  if (initial === undefined) vscode.postMessage({ type: "requestAutoApproveState" })
 
   return {
     enabled,
