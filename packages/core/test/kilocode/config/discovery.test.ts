@@ -194,6 +194,25 @@ describe("Kilo config discovery", () => {
     }),
   )
 
+  it.live("warns about an unknown global key without rejecting the document or promoting legacy notes", () => {
+    const warnings: unknown[] = []
+    const logger = Logger.map(Logger.formatStructured, (entry) => {
+      if (entry.level !== "WARN" || !Array.isArray(entry.message)) return
+      if (entry.message[0] === "configuration normalization diagnostic") warnings.push(entry.message[1])
+    })
+    return Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const global = path.join(tmp.path, "global")
+      const file = path.join(global, "kilo2.json")
+      yield* write(file, { shel: "zsh", shell: "sh", layout: "legacy" })
+
+      expect(yield* shells.pipe(Effect.provide(configLayer({ directory: tmp.path, global })))).toEqual(["sh"])
+      expect(warnings).toEqual([
+        { source: file, path: "$.shel", kind: "unsupported", action: 'ignored unrecognized key "shel"' },
+      ])
+    }).pipe(Effect.provide(Logger.layer([logger])))
+  })
+
   it.live(
     "warns about a malformed managed privacy flag without dropping permission policies or logging its value",
     () => {
