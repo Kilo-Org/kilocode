@@ -126,6 +126,7 @@ export function createV2Scope(input: {
         })
   const state = {
     listed: false,
+    pending: undefined as Promise<void> | undefined,
     retry: undefined as ReturnType<typeof setTimeout> | undefined,
     reported: undefined as Failure | undefined,
   }
@@ -133,10 +134,11 @@ export function createV2Scope(input: {
   // A failed read must not leave the list empty for the life of the connection: it releases the latch so the next
   // connected or visible transition retries, and a short backoff covers one bad response on a healthy connection.
   const list = (attempt = 0) => {
+    if (state.pending) return state.pending
     clearTimeout(state.retry)
     state.listed = true
     setLoading(true)
-    void api.session
+    state.pending = api.session
       .list({ directory, parentID: null, order: "desc", limit: 50 })
       .then((response) => {
         response.data.forEach(data.session.remember)
@@ -158,7 +160,11 @@ export function createV2Scope(input: {
           list(attempt + 1)
         }, delay)
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        state.pending = undefined
+        setLoading(false)
+      })
+    return state.pending
   }
   createEffect(
     on(connection.status, (status) => {
@@ -185,6 +191,10 @@ export function createV2Scope(input: {
     directory,
     connection,
     loading,
+    refreshSessions() {
+      if (!chat || !visible() || connection.status() !== "connected") return
+      return list()
+    },
     bindings: input.bindings,
     selection: input.selection,
     version: metadata.version,
