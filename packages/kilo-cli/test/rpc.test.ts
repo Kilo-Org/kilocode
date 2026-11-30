@@ -416,38 +416,6 @@ test(
   30_000,
 )
 
-test(
-  "an autocomplete request crosses the generated client, and a client abort cancels the provider request",
-  boot({ KILO_API_KEY: "fixture-token" }, async (gateway, backend) => {
-    expect(await gateway.rpc["autocomplete.fim"]({ prefix: "const a = ", suffix: "" }, gateway.options)).toEqual({
-      text: "fixture completion",
-      cost: 0.0001,
-      inputTokens: 5,
-      outputTokens: 2,
-    })
-    backend.state.fimHang = true
-    const abort = new AbortController()
-    const pending = gateway.rpc["autocomplete.fim"]({ prefix: "", suffix: "" }, { ...gateway.options, signal: abort.signal })
-    await until(() => backend.state.autocompleteRequests.length >= 2, "the hung FIM request reached the fixture")
-    abort.abort()
-    expect(await pending.then(() => false, () => true)).toBe(true)
-    await until(() => backend.state.fimAborted === 1, "the fixture saw the aborted FIM request")
-  }),
-  30_000,
-)
-
-test(
-  "an autocomplete failure keeps its status through the generated client",
-  boot({}, async (gateway, backend) => {
-    await expect(gateway.rpc["autocomplete.fim"]({ prefix: "", suffix: "" }, gateway.options)).rejects.toMatchObject({
-      type: "unauthorized",
-      message: "Not authenticated with Kilo Gateway",
-    })
-    expect(backend.state.autocompleteRequests).toEqual([])
-  }),
-  30_000,
-)
-
 /** Waits for a condition, so a missing signal fails the test instead of passing every assertion. */
 async function until(condition: () => boolean, what: string, timeout = 5_000) {
   for (const start = Date.now(); Date.now() - start < timeout; await Bun.sleep(5)) {

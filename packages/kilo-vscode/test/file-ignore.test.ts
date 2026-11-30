@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { FileIgnoreController } from "../src/services/autocomplete/shims/FileIgnoreController"
+import { FileIgnoreController } from "../src/services/ignore/FileIgnoreController"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-ignore-"))
 const real = path.join(root, "real")

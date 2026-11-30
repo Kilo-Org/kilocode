@@ -198,30 +198,6 @@ export const EmbeddingCatalog = Schema.Struct({
 
 export type EmbeddingCatalog = typeof EmbeddingCatalog.Type
 
-export const FimTarget = Schema.Struct({
-  provider: Schema.Literals(["kilo", "mistral"]),
-  model: Schema.String,
-  url: Schema.optional(Schema.String),
-})
-
-// One FIM completion. The server sends the provider request with `stream: true` and returns the collected text, so
-// the client never holds the Kilo token or a provider key.
-export const FimRequest = Schema.Struct({
-  prefix: Schema.String,
-  suffix: Schema.String,
-  provider: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-  maxTokens: Schema.optional(Schema.Finite),
-  temperature: Schema.optional(Schema.Finite),
-})
-
-export const FimResult = Schema.Struct({
-  text: Schema.String,
-  cost: Schema.Finite,
-  inputTokens: Schema.Finite,
-  outputTokens: Schema.Finite,
-})
-
 export const ModelEntry = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -321,12 +297,6 @@ const RouterFailure = {
   ...Failure,
   router: portable(Schema.Struct({ code: Schema.String, retryAt: Schema.optional(Schema.String) })),
 }
-// `request` carries the HTTP status of a failed provider request (or 499 canceled, 504 timed out), so clients can
-// back off by status. Missing credentials and a conflicting team scope fail with `unauthorized`.
-const AutocompleteFailure = {
-  ...Failure,
-  request: portable(Schema.Struct({ status: Schema.Int })),
-}
 const RouterTarget = Schema.Struct({
   /** Router model ID or slug, as `kilo auto router` accepts it. */
   router: Schema.String,
@@ -346,8 +316,7 @@ export const RouterEvalConfig = Schema.Struct({
 export type RouterEvalConfig = typeof RouterEvalConfig.Type
 
 // The TUI, VS Code, and JetBrains clients use this contract for account/profile, balance, Kilo Pass,
-// BYOK, coding plans, team modes, notifications, the catalog failure reason, media and embedding models, and FIM
-// routing.
+// BYOK, coding plans, team modes, notifications, the catalog failure reason, media and embedding models.
 export const Definition = Rpc.define({
   id: "kilocode.gateway",
   methods: {
@@ -431,16 +400,6 @@ export const Definition = Rpc.define({
       input: portable(Schema.Struct({})),
       output: portable(EmbeddingCatalog),
       errors: Failure,
-    },
-    "autocomplete.fimTarget": {
-      input: portable(Schema.Struct({ provider: Schema.optional(Schema.String), model: Schema.optional(Schema.String) })),
-      output: portable(FimTarget),
-      errors: Failure,
-    },
-    "autocomplete.fim": {
-      input: portable(FimRequest),
-      output: portable(FimResult),
-      errors: AutocompleteFailure,
     },
     "session.metadata": {
       input: portable(Schema.Struct({ sessionID: Schema.String })),
