@@ -162,6 +162,7 @@ test("a docs-only handoff passes and stages the data files", () => {
   const { publish, outputs } = runCheck(s)
   assert.equal(outputs.integration_sha, tip)
   assert.equal(outputs.has_edits, "true")
+  assert.equal(outputs.writes, "true", "a docs commit needs the writer credentials")
   assert.equal(outputs.learned_through, MARKER)
   assert.equal(outputs.branch, "docs/auto-sync")
   assert.equal(outputs.durable_base, "", "no integration branch existed, so the lease says it must not exist")
@@ -183,6 +184,7 @@ test("a marker-only handoff passes without a bundle", () => {
   assert.equal(outputs.marker_patch, MARKER)
   assert.equal(outputs.marker_prs, "4,5")
   assert.equal(outputs.integration_sha, "")
+  assert.equal(outputs.writes, "true", "a marker PATCH needs the writer credentials")
 })
 
 test("a marker names at most 50 pull requests", () => {
@@ -247,6 +249,7 @@ test("a docs pass without a diff still publishes, for the no-diff report", () =>
   const { outputs } = runCheck(s)
   assert.equal(outputs.has_edits, "false")
   assert.equal(outputs.branch, "", "branch and mode travel only with a docs commit")
+  assert.equal(outputs.writes, "false", "a report-only handoff reads no credential")
 })
 
 test("main content merged in from a surface branch passes", () => {
