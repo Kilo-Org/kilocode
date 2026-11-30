@@ -4,6 +4,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Effect } from "effect"
 import PROMPT from "./review.txt"
+import { resolveScope } from "./scope"
 
 export const name = "review"
 export const description = "review changes [uncommitted|staged|unpushed|branch|commit|pr]"
@@ -23,15 +24,32 @@ export const Plugin = define({
         name,
         description,
         execute: (input) =>
-          ctx.session
-            .prompt({
-              ...input.prompt,
-              sessionID: input.sessionID,
-              text: template(input.prompt.text),
-              metadata: KiloPromptInjected.command(name, input.prompt.text),
-              delivery: input.delivery,
-            })
-            .pipe(Effect.asVoid),
+          Effect.gen(function* () {
+            const info = (yield* ctx.vcs.get()).data
+            const status = (yield* ctx.vcs.status()).data
+            const base = yield* ctx.vcs.base().pipe(
+              Effect.map((result) => result.data),
+              Effect.orElseSucceed(() => null),
+            )
+            const committed = base
+              ? yield* ctx.vcs.diff({ mode: "committed", base: base.ref }).pipe(
+                  Effect.map((result) => result.data),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined
+
+            yield* Effect.logInfo("review scope", resolveScope({ info, status, base, committed }))
+
+            yield* ctx.session
+              .prompt({
+                ...input.prompt,
+                sessionID: input.sessionID,
+                text: template(input.prompt.text),
+                metadata: KiloPromptInjected.command(name, input.prompt.text),
+                delivery: input.delivery,
+              })
+              .pipe(Effect.asVoid)
+          }),
       }),
     )
   }),

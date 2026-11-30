@@ -11,6 +11,7 @@ import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { Location as LocationSchema } from "@opencode/schema/location"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { location } from "../../core/test/fixture/location"
 import { emptyMcpLayer } from "../../core/test/fixture/mcp"
@@ -40,13 +41,23 @@ describe("review command registration", () => {
   it.effect("replaces the built-in review and prompts the invoking session with the Kilo prompt", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
       const prompts: { sessionID: string; text: string; delivery?: string; metadata?: Record<string, unknown> }[] = []
       const context = host({
+        // A clean default branch: nothing to review locally, so the injection never needs the working tree.
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "main" } } }),
+          status: () => Effect.succeed({ location: publicLocation, data: [] }),
+          base: () => Effect.succeed({ location: publicLocation, data: null }),
+        },
         command: {
           list: () => Effect.die("unused command.list"),
           transform: command.transform,
           reload: command.reload,
         },
+
         session: {
           prompt: (input) =>
             Effect.sync(() => {
