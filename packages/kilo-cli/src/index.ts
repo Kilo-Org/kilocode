@@ -12,4 +12,13 @@ export { ensurePluginRuntime }
 const { KiloDatabase } = await import("./database")
 await KiloDatabase.select(process.env)
 
-await import("./main")
+let handled = false
+if (process.argv[2] === "serve" && !process.env.OPENCODE_SSH_ASKPASS_PORT) {
+  const { parseStdioServeArgs, runStdioServe } = await import("./stdio-serve")
+  const parsed = parseStdioServeArgs(process.argv.slice(2))
+  if (parsed) {
+    handled = true
+    await runStdioServe(parsed)
+  }
+}
+if (!handled) await import("./main")
