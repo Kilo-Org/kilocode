@@ -6,6 +6,7 @@ import type { ToWebview } from "../../../src/protocol"
 import { getVSCodeAPI } from "../context/vscode"
 import { events } from "./events"
 import { createHostConnection } from "./host-connection"
+import { setManagedSessions } from "./kilo-settings"
 import { createV2Scope, type V2 } from "./scope"
 import { transport } from "./transport"
 
@@ -24,10 +25,12 @@ function create(directory: string, chat: boolean) {
   const host = createHostConnection({ api, onEvent: event.emit, post, pageLifecycle: true })
   const connection = host.connection
 
-  const receive = (event: MessageEvent<ToWebview>) => {
-    const message = event.data
+  const receive = (incoming: MessageEvent<ToWebview>) => {
+    const message = incoming.data
     if (!message || typeof message !== "object" || !("type" in message)) return
     if (host.receive(message)) return
+    if (message.type === "managedSessionEvent") return event.emit(message.event)
+    if (message.type === "managedSessions") return setManagedSessions(message.ids)
     if (message.type === "command") return commands.forEach((handler) => handler(message.name))
     if (message.type === "keybindings") {
       setBindings(message.bindings)
