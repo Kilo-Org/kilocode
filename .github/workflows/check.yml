@@ -24,7 +24,8 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # kilocode_change
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           # A pull request checks out its merge into the current base; the first parent is that base.
           fetch-depth: 2
@@ -40,6 +41,10 @@ jobs:
             echo "Conflict markers found"
             exit 1
           fi
+
+      - name: Check workflow runner and checkout policy
+        working-directory: script/kilocode
+        run: bun test ./workflow-policy.test.ts
       # kilocode_change end
 
       - name: Lint
