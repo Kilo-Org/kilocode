@@ -16,7 +16,6 @@ import type { ReviewComposer } from "../diff-viewer/review-annotations"
 import type { PRComment } from "./pr/pr-types"
 import type { PRDiffSnapshot, PRTarget } from "../../src/shared/pr-comment-actions"
 import { DiffPanel } from "./DiffPanel"
-import { retainReviewedFiles } from "../diff-viewer/diff-state"
 import { diffDataKey } from "./worktree-diffs"
 import { ViewActiveProvider, blurOnHide, freezeValue, pinHiddenSlot, skipInactiveFocus } from "../src/v2/view-active"
 
@@ -257,11 +256,11 @@ export const DiffPanelCache: Component<Props> = (props) => {
 
         // A pending review keeps the revision that supplied its selected text, so a
         // live update below cannot discard an open comment or its draft.
-        const reviewDiffs = createMemo<WorktreeFileDiff[]>((previous) => {
+        const reviewDiffs = createMemo(() => {
           const files = new Set(comments().map((comment) => comment.file))
           if (composer.draft) files.add(composer.draft.file)
-          return retainReviewedFiles(previous, diffs(), files)
-        }, [])
+          return composer.retain(diffs(), files)
+        })
 
         return (
           <div

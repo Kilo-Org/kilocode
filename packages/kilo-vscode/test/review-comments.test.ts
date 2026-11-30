@@ -119,6 +119,13 @@ describe("sanitizeReviewComments", () => {
     expect(sanitizeReviewComments([kept, outside], [d])).toEqual([kept])
   })
 
+  it("treats a hunk patch as authoritative over hunk text length", () => {
+    const d = { ...diff("a.ts", "old\n", "new\n"), patch: "@@ -60 +80 @@\n-old\n+new\n" }
+    const hunkLine = comment({ file: d.file, line: 1 })
+    const displayed = comment({ file: d.file, line: 80 })
+    expect(sanitizeReviewComments([hunkLine, displayed], [d])).toEqual([displayed])
+  })
+
   it("returns all when all comments are valid", () => {
     const comments = [
       comment({ file: "a.ts", line: 1 }),
@@ -432,6 +439,18 @@ describe("buildFileAnnotations composer metadata", () => {
     expect(reviewComposerEdit(composer)).toBe(current.id)
     expect(composer.draft.text).toBe("unfinished draft")
     expect(composer.edit.text).toBe("unfinished edit")
+  })
+
+  it("keeps a pending review's revision in its composer until reset", () => {
+    const composer = createReviewComposer()
+    const reviewed = diff("a.ts", "old\n", "new\n")
+    const latest = { ...reviewed, after: "" }
+    const files = new Set([reviewed.file])
+
+    expect(composer.retain([reviewed], files)).toEqual([reviewed])
+    expect(composer.retain([latest], files)).toEqual([reviewed])
+    composer.reset()
+    expect(composer.retain([latest], files)).toEqual([latest])
   })
 
   it("clears handed-off composers when the review context changes", () => {

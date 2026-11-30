@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
+  createReviewedDiffRetention,
   diffSizeKey,
   mergeWorktreeDiffs,
   resolveDiffFile,
@@ -17,6 +18,7 @@ import {
   toggleOpenFiles,
 } from "../webview-ui/diff-viewer/diff-open-policy"
 import type { WorktreeFileDiff } from "../webview-ui/src/types/messages/agent-manager"
+import { createReviewComposers } from "../webview-ui/agent-manager/review-composers"
 
 function diff(overrides: Partial<WorktreeFileDiff>): WorktreeFileDiff {
   return {
@@ -43,6 +45,62 @@ it("keeps the commented revision through live edits and removal while other file
   expect(visible).toEqual([reviewed, other])
   expect(retainReviewedFiles(visible, [other], files)).toContain(reviewed)
   expect(retainReviewedFiles(visible, [latest, other], new Set())).toEqual([latest, other])
+})
+
+describe("createReviewedDiffRetention", () => {
+  const files = new Set(["src/app.ts"])
+
+  it("keeps the reviewed revision per source until its comment is cleared", () => {
+    const retention = createReviewedDiffRetention()
+    const reviewed = diff({ after: "selected line", summarized: false })
+    const latest = { ...reviewed, after: "changed line" }
+    expect(retention.retain("p\0ctx#branch", [reviewed], files)).toEqual([reviewed])
+    expect(retention.retain("p\0ctx#branch", [latest], files)).toEqual([reviewed])
+    expect(retention.retain("p\0ctx#branch", [latest], new Set())).toEqual([latest])
+    expect(retention.retain("p\0other#branch", [latest], files)).toEqual([latest])
+  })
+
+  it("resets every scope of a context when the base changes", () => {
+    const retention = createReviewedDiffRetention()
+    const reviewed = diff({ summarized: false })
+    const latest = { ...reviewed, after: "changed line" }
+    retention.retain("p\0local#branch", [reviewed], files)
+    retention.retain("p\0local#session:s1", [reviewed], files)
+    retention.retain("p\0other#branch", [reviewed], files)
+
+    retention.clearContext("p\0local")
+
+    expect(retention.retain("p\0local#branch", [latest], files)).toEqual([latest])
+    expect(retention.retain("p\0local#session:s1", [latest], files)).toEqual([latest])
+    expect(retention.retain("p\0other#branch", [latest], files)).toEqual([reviewed])
+  })
+
+  it("stops retaining a reverted file before live data drops it", () => {
+    const retention = createReviewedDiffRetention()
+    const reviewed = diff({ summarized: false })
+    const latest = { ...reviewed, after: "changed line" }
+    retention.retain("k", [reviewed], files)
+    retention.release("k", reviewed.file)
+
+    // The frame before the revert still has the file; it must not be held again.
+    expect(retention.retain("k", [latest], files)).toEqual([latest])
+    expect(retention.retain("k", [], files)).toEqual([])
+  })
+
+  it("resets only the composers of the context that changed its base", () => {
+    const composers = createReviewComposers(() => "p")
+    const reviewed = diff({ summarized: false })
+    const latest = { ...reviewed, after: "changed line" }
+    const local = composers.get("p\0local#branch")
+    const other = composers.get("p\0other#branch")
+    local.retain([reviewed], files)
+    other.retain([reviewed], files)
+
+    composers.resetSource("local")
+
+    expect(local.retain([latest], files)).toEqual([latest])
+    expect(other.retain([latest], files)).toEqual([reviewed])
+  })
 })
 
 describe("diffSizeKey", () => {

@@ -113,6 +113,7 @@ import { routeReview } from "./project/review-routing"
 import {
   reviewComments as readReviewComments,
   reviewOpen as isReviewOpen,
+  createReviewComments,
   createReviewState,
   pruneReviewState,
   setReviewComments,
@@ -394,7 +395,7 @@ const AgentManagerContent: Component = () => {
     setReviewActive(false)
     panels.open(SidePanel.Terminal)
   }
-  const composers = createReviewComposers(currentProjectId)
+  const composers = createReviewComposers(activeProjectId)
   createEffect(
     on(projectList, (next, previous) => {
       const ids = new Set(next.map((project) => project.id))
@@ -1780,6 +1781,7 @@ const AgentManagerContent: Component = () => {
     session: activeDiffSession,
     panelOpen: diffOpen,
     reviewActive,
+    composers,
     vscode,
     project: activeProjectId,
   })
@@ -1791,16 +1793,7 @@ const AgentManagerContent: Component = () => {
     review.openTurn(turnID)
     panels.open(SidePanel.Diff)
   }
-  const reviewComments = createMemo(() => {
-    const key = diffScopeId()
-    if (!key) return [] as ReviewComment[]
-    return readReviewComments(reviewCommentsByContext(), currentProjectId() ?? "single", key)
-  })
-  const setReviewCommentsForSelection = (value: ReviewComment[]) => {
-    const key = diffScopeId()
-    if (!key) return
-    setReviewCommentsByContext((prev) => setReviewComments(prev, currentProjectId() ?? "single", key, value))
-  }
+  const reviewSelection = createReviewComments(reviewCommentsByContext, setReviewCommentsByContext, currentProjectId, diffScopeId)
   const frozenDiffControls = (active: () => boolean) => {
     const controls = freezeValue(active, review.controls)
     return <DiffScopeControls {...controls()} compact />
@@ -1877,7 +1870,7 @@ const AgentManagerContent: Component = () => {
   }
   const diffFileLoadingForCurrent = createMemo(() => diffs.diffFileLoadingFor(diffScopeId))
   const diffLoadingForCurrent = createMemo(() => diffs.diffLoadingFor(diffScopeId))
-  const revertCtl = createRevertFile(diffScopeId, diffCtx, () => review.scope(), vscode, showToast, t, activeProjectId)
+  const revertCtl = createRevertFile(diffScopeId, diffCtx, () => review.scope(), vscode, showToast, t, activeProjectId, (key, file) => composers.get(key).release(file))
   createEffect(() => diffOpen() && setDiffMounted(true))
   const handleShowKeyboardShortcuts = () => {
     const categories = buildShortcutCategories(kb(), t)
@@ -2662,11 +2655,11 @@ const AgentManagerContent: Component = () => {
           lead={diffScopeControls(false)}
           canRevert={scopeCapabilities(review.scope()).revert}
           canComment={scopeCapabilities(review.scope()).comments}
-          comments={reviewComments()}
+          comments={reviewSelection.comments()}
           remoteComments={remote.comments()}
           remoteTarget={(comment: PRComment) => remote.target(diffCtx(), comment)}
           focusedComment={reviewActive() ? remote.focus(diffScopeId()) : undefined}
-          onCommentsChange={setReviewCommentsForSelection}
+          onCommentsChange={reviewSelection.set}
           composer={composers.get(`${activeProjectId() ?? "single"}\0${diffScopeId() ?? ""}`)}
           onSendAll={closeReviewTab}
           diffStyle={diffStyle()}
@@ -2681,6 +2674,7 @@ const AgentManagerContent: Component = () => {
           onRevertFile={revertCtl.revert}
           revertingFiles={revertCtl.reverting()}
           activeTerminalId={terms.activeId()}
+          active={reviewActive() && !terms.activeId()}
           onClose={() => closeReviewTab()}
         />
       </div>

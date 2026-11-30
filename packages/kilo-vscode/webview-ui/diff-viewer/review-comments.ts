@@ -43,16 +43,18 @@ export function extractLines(content: string, start: number, end: number): strin
 export function hasReviewRange(diff: WorktreeFileDiff, side: ReviewComment["side"], start: number, end = start) {
   if (start < 1) return false
   if (diff.summarized) return true
-  if (Math.max(start, end) <= lineCount(side === "deletions" ? diff.before : diff.after)) return true
-  // Session and turn diffs carry hunk text, but the gutter uses absolute file line numbers.
-  return (
-    !!diff.patch &&
-    !!parsePatch(diff.patch, undefined, {
+  const from = Math.min(start, end)
+  const to = Math.max(start, end)
+  // A patch is authoritative: session and turn diffs carry only hunk text, while the
+  // gutter uses absolute file line numbers.
+  if (diff.patch) {
+    return !!parsePatch(diff.patch, undefined, {
       side: side === "deletions" ? "LEFT" : "RIGHT",
-      start: Math.min(start, end),
-      end: Math.max(start, end),
+      start: from,
+      end: to,
     })
-  )
+  }
+  return to <= lineCount(side === "deletions" ? diff.before : diff.after)
 }
 
 export function sanitizeReviewComments(comments: ReviewComment[], diffs: WorktreeFileDiff[]): ReviewComment[] {

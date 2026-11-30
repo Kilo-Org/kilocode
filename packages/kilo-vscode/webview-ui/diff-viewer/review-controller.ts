@@ -364,6 +364,10 @@ export interface ReviewViewProps {
 interface ReviewViewOverrides {
   commentForm?: CommentFormMount
   commentsGithub?: CommentsGithub
+  /** The rendered revision, when the caller retains a pending review's source. */
+  diffs?: () => WorktreeFileDiff[]
+  /** The composer that owns the retained revision, when the caller owns one. */
+  composer?: () => ReviewComposer
 }
 
 export function createReviewView(
@@ -374,12 +378,10 @@ export function createReviewView(
   const { t } = useLanguage()
   const vscode = useBridge()
   const local = createReviewComposer()
-  const state = createReviewOpenState(
-    () => props.diffs,
-    () => props.sessionKey,
-  )
+  const source = overrides?.diffs ?? (() => props.diffs)
+  const state = createReviewOpenState(source, () => props.sessionKey)
   const { open, setOpen } = state
-  const sorted = createMemo(() => treeOrder(props.diffs))
+  const sorted = createMemo(() => treeOrder(source()))
   const rows = createDiffRows(sorted, () => props.sessionKey)
   const remote = createRemoteCommentController({
     key: () => props.sessionKey,
@@ -410,7 +412,7 @@ export function createReviewView(
   const focusViewport = () => (scroller() ? reviewFocus(scroller) : reviewFocus(root))
   const handles = new Map<string, DiffHandle>()
   const reveal = (file: string) => {
-    const diff = props.diffs.find((item) => item.file === file)
+    const diff = source().find((item) => item.file === file)
     if (!diff || (props.markdownRender && isMarkdownFile(file)) || !shouldVirtualizeDiff(diff)) return true
     const target = props.focusedComment
     const anchor = target
@@ -428,11 +430,11 @@ export function createReviewView(
   }
   const comments = () => props.comments
   const review = createReviewController({
-    diffs: () => props.diffs,
+    diffs: source,
     rows,
     comments,
     setComments: (next) => props.onCommentsChange(next),
-    composer: () => props.composer ?? local,
+    composer: overrides?.composer ?? (() => props.composer ?? local),
     key: () => props.sessionKey,
     preserveScroll: createReviewScrollPreserver(rows, virtualizer),
     focus: focusViewport,
@@ -456,7 +458,7 @@ export function createReviewView(
   }
   const request = createDiffRequests({
     key: () => props.sessionKey,
-    diffs: () => props.diffs,
+    diffs: source,
     open,
     loading: () => props.loadingFiles,
     send: () => (props.active === false ? undefined : props.onRequestDiff),
