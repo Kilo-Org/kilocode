@@ -184,12 +184,11 @@ export function createSelection(
       // Carry the effort to the new model when it has it or a nearby effort, as v1. Without an effort, the new model
       // keeps the effort the agent last chose for it.
       const variant = (current?.variant && preserveVariant(current.variant, variantsOf(next))) || remembered(next)
-      const draft = !session()
       const agentID = agent()?.id
-      if (draft && prefs) prefs.rememberPick(agentID, providerID, modelID)
-      if (!draft || !prefs) prefs?.pushRecent(providerID, modelID)
-      if (draft && !prefs && agentID) picks.set(agentID, next)
-      if (draft && variant) remember(next, variant)
+      // A pick in an existing session updates the next draft's preference without committing the session model.
+      if (prefs) prefs.rememberPick(agentID, providerID, modelID)
+      if (!prefs && agentID) picks.set(agentID, next)
+      if (!session() && variant) remember(next, variant)
       setModel({ ...next, ...(variant ? { variant } : {}) })
     },
     selectVariant(variant: string | undefined) {
