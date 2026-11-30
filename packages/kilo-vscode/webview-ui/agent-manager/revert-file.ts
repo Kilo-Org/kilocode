@@ -19,6 +19,7 @@ export function createRevertFile(
   showToast: (t: Toast) => void,
   t: (key: string) => string,
   projectId?: Accessor<string | undefined>,
+  release?: (key: string, file: string) => void,
 ) {
   const [files, setFiles] = createSignal<Record<string, Set<string>>>({})
   const key = (project: string | undefined, scope: string) => `${project ?? "single"}\0${scope}`
@@ -34,6 +35,7 @@ export function createRevertFile(
   function revertFor(id: string | undefined, context: string | undefined, source: string, file: string) {
     if (!id || !context) return
     const data = key(projectId?.(), id)
+    release?.(data, file)
     setFiles((prev) => {
       const set = new Set(prev[data] ?? [])
       set.add(file)
