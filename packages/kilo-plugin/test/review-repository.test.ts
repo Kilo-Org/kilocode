@@ -7,24 +7,21 @@ import { Effect } from "effect"
 import { ghStatus, repository } from "../src/review/repository"
 import { generatePrompt } from "../src/review/prompt"
 
-test("gh preflight checks availability and the repository host without exposing output", async () => {
+test("gh preflight checks active accounts independently of the repository remote", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "review-gh-"))
-  const bin = path.join(dir, "bin")
-  const repo = path.join(dir, "repo")
   try {
-    await mkdir(bin)
-    await mkdir(repo)
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
-    git("init", "-b", "main")
-    git("remote", "add", "origin", "git@github.enterprise.test:team/repo.git")
-    await symlink(Bun.which("git")!, path.join(bin, "git"))
-    expect(await Effect.runPromise(ghStatus(repo, bin))).toEqual({ status: "missing" })
-    const gh = path.join(bin, "gh")
-    await writeFile(gh, '#!/bin/sh\n[ "$GH_PROMPT_DISABLED" = 1 ] && [ "$1 $2 $3 $4 $5" = "auth status --hostname github.enterprise.test --active" ]\n')
+    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("missing")
+    const gh = path.join(dir, "gh")
+    await writeFile(gh, `#!/bin/sh
+[ "$GH_PROMPT_DISABLED" = 1 ] && [ "$*" = "auth status --active --json hosts" ] || exit 1
+printf '%s\\n' '{"hosts":{"github.com":[{"state":"error"}],"github.enterprise.test":[{"state":"success"}]}}'
+`)
     await chmod(gh, 0o755)
-    expect(await Effect.runPromise(ghStatus(repo, bin))).toEqual({ status: "authenticated", host: "github.enterprise.test" })
+    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("authenticated")
+    await writeFile(gh, `#!/bin/sh\nprintf '%s\\n' '{"hosts":{"github.com":[{"state":"timeout"}]}}'\n`)
+    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("unverified")
     await writeFile(gh, "#!/bin/sh\nprintf secret >&2\nexit 1\n")
-    expect(await Effect.runPromise(ghStatus(repo, bin))).toEqual({ status: "unauthenticated", host: "github.enterprise.test" })
+    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("unverified")
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -31,51 +31,50 @@ export type Repository = {
   }
 }
 
-export function ghStatus(directory: string, path = process.env.PATH, ref?: string) {
+const decodeAuth = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ hosts: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ state: Schema.String }))) }),
+  ),
+)
+
+export function ghStatus(directory: string, path = process.env.PATH) {
   return Effect.promise(async () => {
     const binary = Bun.which("gh", { PATH: path })
-    if (!binary) return { status: "missing" as const }
-    const run = (command: string, args: string[]) =>
-      exec(command, args, {
-        cwd: directory,
-        timeout: 3000,
-        maxBuffer: 64 * 1024,
-        env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
-      }).then((result) => result.stdout.trim()).catch(() => undefined)
-    const branch = await run("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
-    const remote = branch?.includes("/") ? branch.slice(0, branch.indexOf("/")) : "origin"
-    const url = ref?.startsWith("https://") ? ref : await run("git", ["remote", "get-url", remote])
-    const host = url?.match(/^(?:\w+:\/\/[^@/]+@|\w+:\/\/|[^@/]+@)([^/:]+)/)?.[1] ?? "github.com"
-    const authenticated = await exec(binary, ["auth", "status", "--hostname", host, "--active"], {
-      cwd: directory,
-      timeout: 3000,
-      maxBuffer: 64 * 1024,
-      env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
-    }).then(() => true).catch(() => false)
-    return { status: authenticated ? "authenticated" as const : "unauthenticated" as const, host }
+    if (!binary) return "missing" as const
+    const json = await run(directory, path, binary, ["auth", "status", "--active", "--json", "hosts"], 3000)
+    const auth = decodeAuth(json)
+    if (Option.isNone(auth)) return "unverified" as const
+    const accounts = Object.values(auth.value.hosts).flat()
+    if (accounts.some((account) => account.state === "success")) return "authenticated" as const
+    if (accounts.length || process.env.GH_ENTERPRISE_TOKEN || process.env.GITHUB_ENTERPRISE_TOKEN)
+      return "unverified" as const
+    return "unauthenticated" as const
   })
+}
+
+function run(directory: string, path: string | undefined, command: string, args: string[], timeout = 2000) {
+  return exec(command, args, {
+    cwd: directory,
+    timeout,
+    maxBuffer: 64 * 1024,
+    env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
+  }).then((result) => result.stdout.trim()).catch(() => undefined)
 }
 
 export function repository(directory: string, path = process.env.PATH, pullRequest = true) {
   return Effect.promise(async (): Promise<Repository> => {
-    const run = (command: string, args: string[], timeout = 2000) =>
-      exec(command, args, {
-        cwd: directory,
-        timeout,
-        maxBuffer: 64 * 1024,
-        env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
-      }).then((result) => result.stdout.trim()).catch(() => undefined)
+    const command = (binary: string, args: string[], timeout?: number) => run(directory, path, binary, args, timeout)
     const [branch, json, localHead] = await Promise.all([
-      run("git", ["symbolic-ref", "--quiet", "HEAD"]),
-      pullRequest ? run("gh", ["pr", "view", "--json", "number,baseRefName,baseRefOid,state,url,headRefOid"], 3000) : undefined,
-      pullRequest ? run("git", ["rev-parse", "--verify", "HEAD^{commit}"]) : undefined,
+      command("git", ["symbolic-ref", "--quiet", "HEAD"]),
+      pullRequest ? command("gh", ["pr", "view", "--json", "number,baseRefName,baseRefOid,state,url,headRefOid"], 3000) : undefined,
+      pullRequest ? command("git", ["rev-parse", "--verify", "HEAD^{commit}"]) : undefined,
     ])
-    const upstream = branch ? await run("git", ["for-each-ref", "--format=%(upstream:short)", branch]) : undefined
+    const upstream = branch ? await command("git", ["for-each-ref", "--format=%(upstream:short)", branch]) : undefined
     const pr = json ? parsePullRequest(json) : undefined
     const [counts, localBase, baseMerge] = await Promise.all([
-      upstream ? run("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) : undefined,
-      pr ? run("git", ["merge-base", pr.head, "HEAD"]) : undefined,
-      pr ? run("git", ["merge-base", pr.baseRef, "HEAD"]) : undefined,
+      upstream ? command("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) : undefined,
+      pr ? command("git", ["merge-base", pr.head, "HEAD"]) : undefined,
+      pr ? command("git", ["merge-base", pr.baseRef, "HEAD"]) : undefined,
     ])
     const match = counts?.match(/^(\d+)\s+(\d+)$/)
     return {

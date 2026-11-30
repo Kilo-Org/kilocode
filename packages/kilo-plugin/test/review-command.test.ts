@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DateTime, Effect, Layer, Schema } from "effect"
@@ -209,10 +209,13 @@ describe("review command registration", () => {
   it.live("resolves a PR base for published and local commits and preserves divergent histories", () =>
     Effect.gen(function* () {
       const originalPath = process.env.PATH
+      const originalRepo = process.env.GH_REPO
       const root = yield* Effect.acquireRelease(
         Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-command-"))),
         (dir) => Effect.sync(() => {
           process.env.PATH = originalPath
+          if (originalRepo === undefined) delete process.env.GH_REPO
+          else process.env.GH_REPO = originalRepo
           rmSync(dir, { recursive: true, force: true })
         }),
       )
@@ -245,10 +248,20 @@ describe("review command registration", () => {
       git("branch", "--set-upstream-to=fork/feature")
       file("local.txt", "local\n")
       commit("local")
-      const prURL = "https://github.com/base/project/pull/42"
+      const prURL = "https://github.enterprise.test/base/project/pull/42"
+      const authCalls = path.join(root, "gh-auth")
+      process.env.GH_REPO = "github.enterprise.test/base/project"
       const gh = (head: string, baseRefOid = base) => {
         const response = { number: 42, state: "OPEN", baseRefName: "release/2", baseRefOid, headRefOid: head, url: prURL }
-        writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nif [ "$1" = auth ]; then exit 0; fi\nprintf '%s\\n' '${JSON.stringify(response)}'\n`)
+        writeFileSync(path.join(bin, "gh"), `#!/bin/sh
+if [ "$1" = auth ]; then
+  printf 'auth\\n' >> '${authCalls}'
+  printf '%s\\n' '{"hosts":{"github.enterprise.test":[{"state":"success"}]}}'
+  exit 0
+fi
+[ "$GH_REPO" = 'github.enterprise.test/base/project' ] && [ "$#" = 4 ] || exit 1
+printf '%s\\n' '${JSON.stringify(response)}'
+`)
         chmodSync(path.join(bin, "gh"), 0o755)
       }
       gh(published)
@@ -372,16 +385,19 @@ describe("review command registration", () => {
       const error = yield* run("").pipe(Effect.flip)
       expect(String(error)).toContain("head cannot be compared with local commits")
 
-      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexit 1\n")
+      expect(readFileSync(authCalls, "utf8")).toBe("auth\n")
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' '{"hosts":{}}'\n`)
+      yield* KiloReview.Plugin.effect(context)
       const count = prompts.length
       yield* run("staged")
       expect(prompts).toHaveLength(count + 1)
-      expect(notices.at(-1)).toContain("not authenticated for github.com")
+      expect(notices.at(-1)).toContain("has no authenticated accounts")
       const failure = yield* run("42").pipe(Effect.flip)
-      expect(String(failure)).toContain("authentication for github.com is required")
+      expect(String(failure)).toContain("authentication is required")
       expect(prompts).toHaveLength(count + 1)
       rmSync(path.join(bin, "gh"))
       process.env.PATH = bin
+      yield* KiloReview.Plugin.effect(context)
       const missing = yield* run("42").pipe(Effect.flip)
       expect(String(missing)).toContain("GitHub CLI (gh) is required")
       expect(prompts).toHaveLength(count + 1)

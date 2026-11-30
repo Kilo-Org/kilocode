@@ -57,6 +57,7 @@ export const Plugin = define({
   id: "kilocode.review",
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service
+    const gh = yield* ghStatus(ctx.location.project.directory)
     // The user's base, the worktree's recorded parent, or the inferred base. A failed lookup is a normal state.
     const reviewBase = (target: Target | undefined, state: Repository, visible: string | undefined) =>
       Effect.gen(function* () {
@@ -132,25 +133,18 @@ export const Plugin = define({
               input.prompt.text,
               refs,
             )
-            const gh = yield* ghStatus(
-              ctx.location.project.directory,
-              process.env.PATH,
-              args.target?.kind === "pull-request" ? args.target.ref : undefined,
-            )
-            if (gh.status === "unauthenticated") {
-              const text = `GitHub CLI is not authenticated for ${gh.host}; run gh auth login --hostname ${gh.host}. GitHub review context is unavailable.`
+            if (gh === "unauthenticated") {
+              const text = "GitHub CLI has no authenticated accounts. Run gh auth login to enable GitHub review context."
               yield* bus.publish(SessionEvent.Synthetic, { sessionID: input.sessionID, text, description: text })
             }
-            const gathered = yield* gather(args.target, info, gh.status === "authenticated")
+            const gathered = yield* gather(args.target, info, gh === "authenticated" || gh === "unverified")
             const scope = resolveScope(gathered)
             if (!isReview(scope)) return yield* Effect.fail(new Error(noReview(scope) ?? "Nothing to review."))
             if (scope.target === "pull-request" || scope.target === "pull-request-local") {
-              if (gh.status === "missing")
+              if (gh === "missing")
                 return yield* Effect.fail(new Error("GitHub CLI (gh) is required to review a pull request."))
-              if (gh.status === "unauthenticated")
-                return yield* Effect.fail(
-                  new Error(`GitHub CLI authentication for ${gh.host} is required to review a pull request.`),
-                )
+              if (gh === "unauthenticated")
+                return yield* Effect.fail(new Error("GitHub CLI authentication is required to review a pull request."))
             }
 
             const text = generatePrompt(scope, args, gathered.repository)
