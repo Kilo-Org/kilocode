@@ -18,6 +18,7 @@ import ai.kilocode.rpc.dto.AgentDto
 import ai.kilocode.rpc.dto.AgentsDto
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.HostedFailureDto
+import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
@@ -740,9 +741,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
                 val controls = controls()
                 assertEmpty(controls.filterIsInstance<JBCheckBox>())
                 assertEmpty(controls.filterIsInstance<JBTabs>())
-                assertEquals(3, controls.filterIsInstance<ComboBox<*>>().count(::visible))
-                assertEquals("kilocode", repository().getItemAt(0))
-                assertEquals(1, repository().itemCount)
+                assertEquals(2, controls.filterIsInstance<ComboBox<*>>().count(::visible))
+                assertEquals("kilo-org/kilocode", repository().text)
                 assertEmpty(controls.filterIsInstance<JBTextField>().filter { !it.isEditable })
                 submit()
             }
@@ -762,6 +762,40 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             submit()
         }
         assertEquals("", created().prompt)
+    }
+
+    fun `test personal workspace draft keeps its selected repository without the project checkout`() {
+        signIn(org = null)
+        val picked = HostedPersonalPrimary(scope.account, repo(91L, "other"))
+        val draft = HostedCreatePlan("Personal draft", null, null, "build", "kilo/gpt-5", null, personal = picked)
+        open(draft = draft, remote = null, personal = { HostedPersonalRepositoryListDto(listOf(picked.repository), true) })
+        ready()
+
+        edt {
+            assertTrue(repository().isEnabled)
+            assertEquals(picked.repository.fullName, repository().text)
+            assertEquals("", branch().text)
+            submit()
+        }
+        assertEquals(picked, created().personal)
+        assertNull(created().additional)
+    }
+
+    fun `test changing Personal account clears the selected repository and its ref`() {
+        signIn(org = null)
+        val picked = HostedPersonalPrimary(scope.account, repo(91L, "other"))
+        val draft = HostedCreatePlan("Personal draft", "only-on-other", null, "build", "kilo/gpt-5", null, personal = picked)
+        open(draft = draft, branch = "project-default")
+        ready()
+        edt { assertEquals(picked.repository.fullName, repository().text) }
+
+        signIn(org = null, email = "other@example.test")
+        waitFor("Repository selection and branch did not reset") {
+            repository().text == "kilo-org/kilocode" && branch().text == "project-default" && prompt().isSendEnabled
+        }
+        edt { submit() }
+        assertNull(created().personal)
+        assertEquals("project-default", created().branch)
     }
 
     fun `test an empty profile list allows workspace creation without a profile`() {
@@ -1206,12 +1240,14 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             error("Unexpected repository request: $it")
         },
         browse: (String) -> Unit = { error("Unexpected browser navigation: $it") },
+        remote: String? = "https://github.com/kilo-org/kilocode.git",
+        personal: suspend (String) -> HostedPersonalRepositoryListDto = { HostedPersonalRepositoryListDto() },
     ) {
         dialog = edt {
             HostedWorkspaceDialog(
-                JBPanel<Nothing>(), project, "/test", "https://github.com/kilo-org/kilocode.git",
+                JBPanel<Nothing>(), project, "/test", remote,
                 branch, app, workspaces, load ?: { profiles }, selection,
-                sections, section, draft, list, browse,
+                sections, section, draft, list, browse, personal,
             )
         }
         if (load == null) {
@@ -1252,8 +1288,9 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     private fun branch(): JBTextField = controls().filterIsInstance<JBTextField>()
         .single { it.emptyText.text == KiloBundle.message("hosted.workspace.dialog.branch.placeholder") }
 
-    private fun repository(): ComboBox<*> =
-        controls().filterIsInstance<ComboBox<*>>().single { it.getItemAt(0) is String }
+    private fun repository(): JButton = controls().filterIsInstance<JButton>().single {
+        it.accessibleContext.accessibleName == KiloBundle.message("hosted.workspace.dialog.repository")
+    }
 
     private fun profile(): ComboBox<*> =
         controls().filterIsInstance<ComboBox<*>>().single { it !== section() && it !== choices() && it.getItemAt(0) !is String }

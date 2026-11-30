@@ -100,6 +100,7 @@ data class HostedWorkspaceListDto(
     val cursor: String? = null,
     val providers: List<HostedProviderDto> = emptyList(),
     val signedOut: Boolean = false,
+    val failure: HostedFailureDto? = null,
 )
 
 @Serializable
@@ -236,6 +237,14 @@ data class HostedWorkspaceRepositoryDto(
 )
 
 @Serializable
+data class HostedPersonalRepositoryListDto(
+    val repositories: List<HostedWorkspaceRepositoryDto> = emptyList(),
+    val hasIntegration: Boolean = false,
+    val partial: Boolean = false,
+    val failure: HostedFailureDto? = null,
+)
+
+@Serializable
 data class HostedWorkspaceRepositoryPageDto(
     val repositories: List<HostedWorkspaceRepositoryDto> = emptyList(),
     val integrationID: String? = null,
@@ -271,6 +280,7 @@ data class HostedCreateWorkspaceDto(
     val additionalRepositoryIDs: List<Long> = emptyList(),
     val integrationID: String? = null,
     val account: String? = null,
+    val personal: Boolean = false,
 )
 
 @Serializable

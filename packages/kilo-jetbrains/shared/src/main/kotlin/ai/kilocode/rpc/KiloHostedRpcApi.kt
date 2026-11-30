@@ -4,6 +4,7 @@ import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
+import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
 import ai.kilocode.rpc.dto.HostedStartSessionDto
@@ -47,6 +48,9 @@ interface KiloHostedRpcApi : RemoteApi<Unit> {
      * its first page of root sessions and a [HostedWorkspaceDto.sessionCursor] for further pages.
      */
     suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?): HostedWorkspaceListDto
+
+    /** Personal workspaces across repositories, scoped to the explicit signed-in [account]. */
+    suspend fun personalWorkspaces(account: String, cursor: String?): HostedWorkspaceListDto = workspaces(null, cursor, null)
 
     /** One workspace with a page of root sessions. */
     suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?): HostedWorkspaceDto
@@ -97,6 +101,12 @@ interface KiloHostedRpcApi : RemoteApi<Unit> {
     /** Passive repository choices for an explicit signed-in account and organization. */
     suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto =
         HostedWorkspaceRepositoryPageDto(
+            failure = HostedFailureDto("hosted_workspace_repository_unsupported", "Repository selection is unavailable"),
+        )
+
+    /** Passive primary repository choices for an explicit signed-in Personal account. */
+    suspend fun personalRepositories(account: String): HostedPersonalRepositoryListDto =
+        HostedPersonalRepositoryListDto(
             failure = HostedFailureDto("hosted_workspace_repository_unsupported", "Repository selection is unavailable"),
         )
 

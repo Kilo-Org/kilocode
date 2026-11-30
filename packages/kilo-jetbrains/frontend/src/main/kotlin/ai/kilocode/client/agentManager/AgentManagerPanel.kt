@@ -24,6 +24,7 @@ import ai.kilocode.client.agentManager.worktree.worktreeBaseUpdatePrompt
 import ai.kilocode.client.agentManager.worktree.runWorktreeSetupScript
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloHostedService
+import ai.kilocode.client.app.hostedPersonalAccount
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.agentManager.worktree.WorktreeEditorMatchers
 import ai.kilocode.client.agentManager.worktree.WorktreeSessionEditorMatcher
@@ -55,6 +56,7 @@ import ai.kilocode.client.agentManager.worktree.aggregateSessionActivity
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedIDs
+import ai.kilocode.rpc.dto.HostedRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
 import ai.kilocode.client.agentManager.worktree.normalizeWorktreePath
@@ -560,7 +562,8 @@ class AgentManagerPanel(
             return
         }
         val repo = hostedState.repositoryUrl
-        if (repo.isNullOrBlank()) {
+        val account = service<KiloAppService>().state.value.hostedPersonalAccount()
+        if (repo.isNullOrBlank() && account == null) {
             KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.noRepo"))
             return
         }
@@ -576,9 +579,13 @@ class AgentManagerPanel(
         if (!dialog.showAndGet()) return
         val plan = dialog.plan() ?: return
         val additional = plan.additional
+        val personal = plan.personal
+        val repository = if (personal != null) {
+            HostedRepositoryDto("github", repo = personal.repository.fullName, branch = plan.branch)
+        } else hostedRepository(repo ?: return, plan.branch)
         val request = HostedCreateWorkspaceDto(
             organizationID = additional?.scope?.organizationID,
-            repository = hostedRepository(repo, plan.branch),
+            repository = repository,
             profileID = plan.profileID,
             prompt = plan.prompt,
             agent = HostedAgentDto(plan.agent, plan.model, plan.variant),
@@ -586,7 +593,8 @@ class AgentManagerPanel(
             messageID = hostedMessageID(),
             additionalRepositoryIDs = additional?.repositories?.map { it.id }.orEmpty(),
             integrationID = additional?.integrationID,
-            account = additional?.scope?.account,
+            account = personal?.account ?: additional?.scope?.account,
+            personal = personal != null,
         )
         createHosted(request, plan.section) {
             if (hostedState.repositoryUrl == repo) createHosted(anchor, plan)
@@ -607,9 +615,10 @@ class AgentManagerPanel(
         val epoch = hostedEpoch
         val hosted = target.service<KiloHostedService>()
         val selected = request.additionalRepositoryIDs.isNotEmpty()
+        val scoped = selected || request.personal
         fun sameScope() = !target.isDisposed && epoch == hostedEpoch &&
-            hosted.inOrganization(request.account, request.organizationID)
-        if (selected && !sameScope()) {
+            (if (request.personal) hosted.inPersonal(request.account) else hosted.inOrganization(request.account, request.organizationID))
+        if (scoped && !sameScope()) {
             KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.scopeChanged"))
             return
         }
@@ -630,7 +639,7 @@ class AgentManagerPanel(
             val result = hosted.create(request)
             edt({ !target.isDisposed && !Disposer.isDisposed(this@AgentManagerPanel) }) {
                 pendingHosted.remove(pending.ref.key)
-                if (epoch != hostedEpoch || selected && !sameScope()) {
+                if (epoch != hostedEpoch || scoped && !sameScope()) {
                     closeHostedPending(target, pending)
                     sync()
                     return@edt
@@ -643,15 +652,15 @@ class AgentManagerPanel(
                     val failure = result.failure
                     val scopeChanged = failure?.code in setOf("scope_changed", "account_mismatch", "organization_mismatch", "signed_out")
                     val actions = when {
-                        !selected || failure?.retryable != false -> listOf(KiloBundle.message("common.retry") to {
-                            if (!selected || sameScope()) createHosted(request, section, edit)
+                        !scoped || failure?.retryable != false -> listOf(KiloBundle.message("common.retry") to {
+                            if (!scoped || sameScope()) createHosted(request, section, edit)
                         })
                         edit != null && !scopeChanged -> listOf(
                             KiloBundle.message("hosted.workspace.create.editDraft") to { if (sameScope()) edit() },
                         )
                         else -> emptyList()
                     }
-                    val detail = if (!selected) failure?.message else when (failure?.code) {
+                    val detail = if (!scoped) failure?.message else when (failure?.code) {
                         "hosted_workspace_repository_unsupported" -> KiloBundle.message("hosted.workspace.repositories.unsupported")
                         "hosted_workspace_repository_catalog_unavailable" -> KiloBundle.message("hosted.workspace.repositories.failed")
                         "hosted_workspace_repository_access_denied", "hosted_workspace_repository_unavailable" ->

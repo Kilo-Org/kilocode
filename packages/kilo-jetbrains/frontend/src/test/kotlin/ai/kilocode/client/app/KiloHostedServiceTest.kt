@@ -107,6 +107,47 @@ class KiloHostedServiceTest {
     }
 
     @Test
+    fun `Personal Cloud creation is available without a project remote`() {
+        val app = KiloAppService(cs, null)
+        val service = KiloHostedService(cs, FakeRpc(), app, gate = { true }, log = TestLog())
+        val profile = ProfileDto("test@example.com")
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
+        assertTrue(service.canCreateWorkspace())
+        app._state.value = app.state.value.copy(profile = profile.copy(currentOrgId = "org"))
+        assertFalse(service.canCreateWorkspace())
+    }
+
+    @Test
+    fun `personal discovery follows the cursor across repositories and organization discovery keeps the project filter`() = runBlocking {
+        val profile = ProfileDto("test@example.com")
+        val app = KiloAppService(cs, null)
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
+        val remote = "https://github.com/owner/current"
+        val alternate = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "other"), repositoryUrl = "https://github.com/owner/other")
+        val own = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "org"), repositoryUrl = remote)
+        val pages = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun personalWorkspaces(account: String, cursor: String?): HostedWorkspaceListDto {
+                pages += account to cursor
+                return if (cursor == null) HostedWorkspaceListDto(cursor = "next") else HostedWorkspaceListDto(listOf(alternate))
+            }
+
+            override suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?): HostedWorkspaceListDto {
+                assertEquals(remote, repositoryUrl)
+                return HostedWorkspaceListDto(listOf(own))
+            }
+        }
+        val service = KiloHostedService(CoroutineScope(cs.coroutineContext + Dispatchers.Unconfined), rpc, app,
+            gate = { true }, log = TestLog(), repo = { remote })
+        service.refresh("/project")
+        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(alternate) } }
+        assertEquals(listOf(profile.email to null, profile.email to "next"), pages.toList())
+
+        app._state.value = app.state.value.copy(profile = profile.copy(currentOrgId = "org"))
+        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(own) } }
+    }
+
+    @Test
     fun `diff delegates preserve exact arguments results and current organization on every call`() = runBlocking {
         val ref = HostedWorkspaceRefDto("cloud", "one")
         val snapshot = HostedWorkspaceChangesDto(ref, "not_captured", null, null, false, null)

@@ -7,11 +7,14 @@ import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloHostedService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.hostedOrganization
+import ai.kilocode.client.app.hostedPersonalAccount
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
+import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import com.intellij.ide.BrowserUtil
@@ -27,6 +30,7 @@ import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -45,13 +49,16 @@ internal data class HostedCreatePlan(
     val variant: String?,
     val section: String? = null,
     val additional: HostedRepositorySelection? = null,
+    val personal: HostedPersonalPrimary? = null,
 )
+
+internal data class HostedPersonalPrimary(val account: String, val repository: HostedWorkspaceRepositoryDto)
 
 internal class HostedWorkspaceDialog @RequiresEdt constructor(
     parent: Component,
     project: Project,
     directory: String,
-    private val repositoryUrl: String,
+    private val repositoryUrl: String?,
     branch: String = "",
     private val app: KiloAppService = service(),
     workspaces: KiloWorkspaceService = service(),
@@ -63,6 +70,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     list: suspend (HostedWorkspaceRepositoryRequestDto) -> HostedWorkspaceRepositoryPageDto =
         { project.service<KiloHostedService>().repositories(it) },
     browse: (String) -> Unit = { BrowserUtil.browse(it) },
+    private val loadPersonal: suspend (String) -> HostedPersonalRepositoryListDto =
+        { project.service<KiloHostedService>().personalRepositories(it) },
 ) : AgentManagerDialog(parent, project, directory, false, app, workspaces) {
     private object None
     private object Loading
@@ -71,11 +80,21 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     // An empty prompt creates an empty workspace; sessions are created from the editor instead.
     override val allowEmptyPrompt: Boolean get() = true
 
-    private val branch = JBTextField(draft?.branch ?: branch).apply {
+    private val fallbackBranch = branch
+    private val branch = JBTextField(if (draft != null) draft.branch.orEmpty() else fallbackBranch).apply {
         emptyText.text = KiloBundle.message("hosted.workspace.dialog.branch.placeholder")
     }
-    private val repository = ComboBox(arrayOf(hostedRepositoryName(repositoryUrl)))
-    private val primary = hostedRepository(repositoryUrl, null).repo
+    private val primary = repositoryUrl?.let { hostedRepository(it, null).repo }
+    private val personal = HostedPrimaryRepositoryPicker(
+        remote = primary ?: repositoryUrl?.let(::hostedRepositoryName),
+        changed = ::pick,
+        reload = ::requestPersonal,
+    )
+    private var account: String? = null
+    private var picked: HostedPersonalPrimary? = draft?.personal
+    private var catalog: HostedPersonalRepositoryListDto? = null
+    private var job: Job? = null
+    private var generation = 0
     private val repositories = HostedRepositoryPicker(
         current = {
             val org = app.state.value.hostedOrganization()
@@ -92,7 +111,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
-    override val ready: Boolean get() = super.ready && profilesReady() && !repositories.blocked
+    override val ready: Boolean get() = super.ready && profilesReady() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
         renderer = SimpleListCellRenderer.create("") {
             when (it) {
@@ -127,9 +146,13 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         syncValidation()
         setOKButtonText(KiloBundle.message("hosted.workspace.dialog.create"))
         repositories.checkScope()
+        syncPersonal()
         scope.launch {
-            app.state.map { it.hostedOrganization() }.distinctUntilChanged().collect {
-                ui { repositories.checkScope() }
+            app.state.map { it.hostedOrganization() to it.hostedPersonalAccount() }.distinctUntilChanged().collect {
+                ui {
+                    repositories.checkScope()
+                    syncPersonal()
+                }
             }
         }
         scope.launch {
@@ -145,7 +168,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                         syncValidation()
                     }
                     val loaded = load()
-                    val remembered = if (loaded.error == null) {
+                    val remembered = if (loaded.error == null && repositoryUrl != null) {
                         try {
                             selection.selected(repositoryUrl)
                         } catch (e: CancellationException) {
@@ -163,9 +186,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                         val items = if (loaded.error == null) listOf(None) + loaded.items else listOf(Failed)
                         profile.model = DefaultComboBoxModel(items.toTypedArray())
                         val original = draft?.additional?.scope
+                        val own = draft?.personal?.account
                         profile.selectedItem = when {
                             loaded.error != null -> Failed
-                            draft != null && original != null && requested == (original.account to original.organizationID) ->
+                            draft != null && (original != null && requested == (original.account to original.organizationID) ||
+                                own != null && requested == (own to null)) ->
                                 draft.profileID?.let(::profileByID) ?: None
                             remembered != null -> profileByID(remembered) ?: defaultProfile() ?: None
                             else -> defaultProfile() ?: None
@@ -179,6 +204,62 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     }
 
     private fun identity() = app.state.value.profile?.let { it.email to it.currentOrgId }
+
+    @RequiresEdt
+    private fun syncPersonal(): Boolean {
+        val now = app.state.value.hostedPersonalAccount()
+        if (now == account && (picked == null || picked?.account == now)) {
+            personal.update(now != null, picked?.repository, catalog)
+            return true
+        }
+        generation++
+        job?.cancel()
+        job = null
+        personal.close()
+        if (picked != null && picked?.account != now) {
+            picked = null
+            branch.text = fallbackBranch
+        }
+        account = now
+        catalog = null
+        personal.update(now != null, picked?.repository, catalog)
+        if (now != null) requestPersonal()
+        syncValidation()
+        return false
+    }
+
+    @RequiresEdt
+    private fun requestPersonal() {
+        val owner = account ?: return
+        if (job != null) return
+        val run = generation
+        catalog = null
+        personal.update(true, picked?.repository, catalog)
+        job = scope.launch {
+            val list = loadPersonal(owner)
+            ui {
+                if (run != generation || owner != app.state.value.hostedPersonalAccount()) return@ui
+                job = null
+                catalog = list
+                personal.update(true, picked?.repository, catalog)
+                syncValidation()
+            }
+        }
+    }
+
+    @RequiresEdt
+    private fun pick(row: HostedWorkspaceRepositoryDto) {
+        val owner = account ?: return
+        if (app.state.value.hostedPersonalAccount() != owner || row !in catalog?.repositories.orEmpty()) return
+        val previous = picked?.repository?.fullName ?: primary
+        if (!row.fullName.equals(previous, ignoreCase = true)) branch.text = ""
+        picked = HostedPersonalPrimary(owner, row)
+        personal.update(true, row, catalog)
+        syncValidation()
+    }
+
+    @RequiresEdt
+    private fun hasRepository() = repositoryUrl != null || picked != null
 
     @RequiresEdt
     private fun profilesReady() = !loading && loadedFor == identity() && profiles.error == null
@@ -198,6 +279,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         profiles.error != null -> ValidationInfo(
             profiles.error?.message ?: KiloBundle.message("hosted.workspace.profiles.failed"),
         )
+        !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), personal.button)
         repositories.blocked -> ValidationInfo(KiloBundle.message("hosted.workspace.repositories.unverified"))
         pending()?.let { it.agent == null || it.model == null || it.provider != "kilo" } ?: true ->
             ValidationInfo(KiloBundle.message("hosted.workspace.create.noModel"), prompt)
@@ -211,7 +293,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         val fields = object : FormBuilder() {
             override fun getFill(component: JComponent) = GridBagConstraints.HORIZONTAL
         }.apply {
-            addLabeledComponent(KiloBundle.message("hosted.workspace.dialog.repository"), repository)
+            addLabeledComponent(KiloBundle.message("hosted.workspace.dialog.repository"), personal.button)
             addLabeledComponent(KiloBundle.message("hosted.workspace.dialog.branch"), branch)
             addComponent(repositories.component)
             addLabeledComponent(
@@ -234,8 +316,16 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     override fun doOKAction() = submitCreate(prompt.text())
 
     @RequiresEdt
+    override fun dispose() {
+        personal.close()
+        super.dispose()
+    }
+
+    @RequiresEdt
     override fun submitCreate(text: String) {
-        if (!repositories.checkScope() || repositories.blocked || prompt.isSpeechActive || !profilesReady()) {
+        if (!syncPersonal() || !repositories.checkScope() || repositories.blocked || prompt.isSpeechActive ||
+            !profilesReady() || !hasRepository()
+        ) {
             syncValidation()
             return
         }
@@ -265,8 +355,9 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             variant = picked.variant,
             section = selectedSection,
             additional = repositories.selection(),
+            personal = this.picked,
         )
-        selection.remember(repositoryUrl, selected?.id, defaultProfile()?.id)
+        repositoryUrl?.let { selection.remember(it, selected?.id, defaultProfile()?.id) }
         close(OK_EXIT_CODE)
     }
 
