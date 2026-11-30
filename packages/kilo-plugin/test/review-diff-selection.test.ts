@@ -1,4 +1,5 @@
 import path from "node:path"
+import { chmodSync } from "node:fs"
 import { describe, expect } from "bun:test"
 import { DateTime, Effect, Layer } from "effect"
 import { Bus } from "@opencode/core/bus"
@@ -32,6 +33,16 @@ describe("review diff selection", () => {
   it.effect("gathers only the selected target's diff", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
+        const originalPath = process.env.PATH
+        yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const gh = path.join(tmp.path, "gh")
+            await Bun.write(gh, "#!/bin/sh\nexit 0\n")
+            chmodSync(gh, 0o755)
+            process.env.PATH = `${tmp.path}:${originalPath}`
+          }),
+          () => Effect.sync(() => { process.env.PATH = originalPath }),
+        )
         yield* Effect.promise(() =>
           Bun.write(path.join(tmp.path, ".kilo", "metadata.json"), '{"parentBranch":"main","remote":"origin"}'),
         )

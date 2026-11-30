@@ -122,7 +122,7 @@ function infer(input: ScopeInput) {
 function inferredPullRequest(input: ScopeInput) {
   const pr = input.repository?.pullRequest
   if (!pr) return undefined
-  if (pr.baseRef && pr.localBase === pr.head && input.base?.source === "pull-request" && input.branchDiff) {
+  if (pr.localHead === pr.head && pr.baseRef && pr.localBase === pr.head && input.base?.source === "pull-request" && input.branchDiff) {
     return diverged("branch", input)
   }
   if (pr.localHead && (pr.localHead === pr.head || pr.localHead === pr.localBase)) {

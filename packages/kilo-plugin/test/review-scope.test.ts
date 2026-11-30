@@ -48,7 +48,8 @@ describe("resolveScope inferred from the repository", () => {
     }
     const prBase: Base = { ref: "release-oid", source: "pull-request" }
     const input = { info: info("feature"), status: [], base: prBase, branchDiff: [commit], repository }
-    expect(resolveScope(input)).toEqual(diverged("branch", [commit], prBase))
+    expect(resolveScope(input)).toEqual({ target: "pull-request-local", ref: repository.pullRequest.url, head: "published", localBase: "published" })
+    expect(resolveScope({ ...input, repository: { ...repository, pullRequest: { ...repository.pullRequest, localHead: "published" } } })).toEqual(diverged("branch", [commit], prBase))
     expect(resolveScope({ ...input, status: [changed] })).toMatchObject({ target: "uncommitted" })
     expect(resolveScope({ ...input, target: { kind: "commit", ref: "abc1234" } })).toEqual({ target: "commit", ref: "abc1234" })
     expect(resolveScope({ ...input, target: { kind: "branch" }, base })).toEqual(diverged("branch", [commit]))

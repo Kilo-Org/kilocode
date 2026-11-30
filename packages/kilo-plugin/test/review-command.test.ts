@@ -34,6 +34,29 @@ const it = testEffect(
 )
 
 describe("review command registration", () => {
+  it.effect("shows schema-driven help without a repository or model", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const notices: string[] = []
+      const unsubscribe = yield* bus.listen((event) => Effect.sync(() => {
+        if (event.type === "session.synthetic") notices.push((event.data as { text: string }).text)
+      }))
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const context = host({
+        command: { list: () => Effect.die("unused"), transform: command.transform, reload: command.reload },
+        vcs: { ...host({}).vcs, get: () => Effect.die("unexpected vcs.get") },
+        session: { prompt: () => Effect.die("unexpected session.prompt") },
+      })
+      yield* KiloReview.Plugin.effect(context)
+      yield* command.execute({ name: "review", invocation: { sessionID: Session.ID.make("ses_review_help"), prompt: { text: "--help" }, delivery: "steer" } })
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toContain("Usage: /review")
+      expect(notices[0]).toContain("worktree")
+      expect(notices[0]).toContain("--effort 1-10")
+    }),
+  )
+
   it.effect("replaces the built-in review and prompts the invoking session with the Kilo prompt", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
@@ -225,12 +248,18 @@ describe("review command registration", () => {
       const prURL = "https://github.com/base/project/pull/42"
       const gh = (head: string, baseRefOid = base) => {
         const response = { number: 42, state: "OPEN", baseRefName: "release/2", baseRefOid, headRefOid: head, url: prURL }
-        writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(response)}'\n`)
+        writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nif [ "$1" = auth ]; then exit 0; fi\nprintf '%s\\n' '${JSON.stringify(response)}'\n`)
         chmodSync(path.join(bin, "gh"), 0o755)
       }
       gh(published)
       process.env.PATH = `${bin}:${originalPath}`
       const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const notices: string[] = []
+      const unsubscribe = yield* bus.listen((event) => Effect.sync(() => {
+        if (event.type === "session.synthetic") notices.push((event.data as { text: string }).text)
+      }))
+      yield* Effect.addFinalizer(() => unsubscribe)
       const projectDirectory = AbsolutePath.make(repo)
       const projectLocation = location({ directory: projectDirectory })
       const publicLocation = LocationSchema.PublicRef.make(projectLocation)
@@ -285,15 +314,12 @@ describe("review command registration", () => {
 
       yield* run("")
       expect(bases.at(-1)).toBe(base)
-      expect(prompts.at(-1)).toContain("target: branch")
-      expect(prompts.at(-1)).toContain(`base: ${base} (from pull-request)`)
-      expect(prompts.at(-1)).toContain(`git merge-base HEAD '${base}'`)
-      expect(prompts.at(-1)).toContain("+published")
-      expect(prompts.at(-1)).toContain("+local")
-      expect(prompts.at(-1)).not.toContain("default-only.txt")
+      expect(prompts.at(-1)).toContain("target: pull-request and local commits")
+      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
 
       const ghCalled = path.join(root, "gh-called")
-      writeFileSync(path.join(bin, "gh"), `#!/bin/sh\ntouch '${ghCalled}'\nexit 1\n`)
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nif [ "$1" = auth ]; then exit 0; fi\ntouch '${ghCalled}'\nexit 1\n`)
       for (const text of ["branch against main", "staged", "unpushed", published, "42"]) {
         yield* run(text)
         expect(existsSync(ghCalled)).toBe(false)
@@ -336,9 +362,29 @@ describe("review command registration", () => {
       expect(git("merge-base", "@{u}", "HEAD")).toBe(published)
       expect(git("diff", git("merge-base", "@{u}", "HEAD"), "HEAD")).not.toContain("remote-only")
 
+      git("revert", "--no-edit", published)
+      yield* run("")
+      expect(prompts.at(-1)).toContain("target: pull-request and local commits")
+      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
+
       gh("e".repeat(40))
       const error = yield* run("").pipe(Effect.flip)
       expect(String(error)).toContain("head cannot be compared with local commits")
+
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexit 1\n")
+      const count = prompts.length
+      yield* run("staged")
+      expect(prompts).toHaveLength(count + 1)
+      expect(notices.at(-1)).toContain("not authenticated for github.com")
+      const failure = yield* run("42").pipe(Effect.flip)
+      expect(String(failure)).toContain("authentication for github.com is required")
+      expect(prompts).toHaveLength(count + 1)
+      rmSync(path.join(bin, "gh"))
+      process.env.PATH = bin
+      const missing = yield* run("42").pipe(Effect.flip)
+      expect(String(missing)).toContain("GitHub CLI (gh) is required")
+      expect(prompts).toHaveLength(count + 1)
     }),
     30_000,
   )

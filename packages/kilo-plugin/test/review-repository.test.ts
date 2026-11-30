@@ -4,8 +4,31 @@ import { mkdtemp, mkdir, rm, writeFile, chmod, symlink } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
-import { repository } from "../src/review/repository"
+import { ghStatus, repository } from "../src/review/repository"
 import { generatePrompt } from "../src/review/prompt"
+
+test("gh preflight checks availability and the repository host without exposing output", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "review-gh-"))
+  const bin = path.join(dir, "bin")
+  const repo = path.join(dir, "repo")
+  try {
+    await mkdir(bin)
+    await mkdir(repo)
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
+    git("init", "-b", "main")
+    git("remote", "add", "origin", "git@github.enterprise.test:team/repo.git")
+    await symlink(Bun.which("git")!, path.join(bin, "git"))
+    expect(await Effect.runPromise(ghStatus(repo, bin))).toEqual({ status: "missing" })
+    const gh = path.join(bin, "gh")
+    await writeFile(gh, '#!/bin/sh\n[ "$GH_PROMPT_DISABLED" = 1 ] && [ "$1 $2 $3 $4 $5" = "auth status --hostname github.enterprise.test --active" ]\n')
+    await chmod(gh, 0o755)
+    expect(await Effect.runPromise(ghStatus(repo, bin))).toEqual({ status: "authenticated", host: "github.enterprise.test" })
+    await writeFile(gh, "#!/bin/sh\nprintf secret >&2\nexit 1\n")
+    expect(await Effect.runPromise(ghStatus(repo, bin))).toEqual({ status: "unauthenticated", host: "github.enterprise.test" })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test("repository validates PR object IDs and reports Git and gh failures without inventing state", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "review-state-"))

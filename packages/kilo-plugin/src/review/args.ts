@@ -80,6 +80,22 @@ const decodeReply = (reply: string) =>
 // The JSON Schema omits the commit hash pattern, which decoding still enforces; the `ref` description states it.
 const SHAPE = JSON.stringify(Schema.toJsonSchemaDocument(Args).schema)
 
+export function help() {
+  const shape = JSON.parse(SHAPE) as {
+    properties: { target: { anyOf: { description?: string }[] }; effort: { description: string }; guidance: { description: string } }
+  }
+  return [
+    "Usage: /review [target] [effort] [guidance]",
+    "",
+    shape.properties.target.anyOf[0].description,
+    "Target forms: uncommitted, staged, unpushed, worktree, branch [base], <commit hash>, <PR number>, #<PR number>, or a GitHub PR URL. A recognized branch name or base=<ref> also selects a branch review.",
+    shape.properties.effort.description,
+    "Effort aliases: --quick, -q, --deep, -d, --effort 1-10.",
+    shape.properties.guidance.description,
+    "Use --help to show this help.",
+  ].join("\n")
+}
+
 function repairPrompt(text: string, reason: string) {
   return `Convert the text a user typed after the \`/review\` command into JSON arguments.
 

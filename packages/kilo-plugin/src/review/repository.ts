@@ -31,6 +31,31 @@ export type Repository = {
   }
 }
 
+export function ghStatus(directory: string, path = process.env.PATH, ref?: string) {
+  return Effect.promise(async () => {
+    const binary = Bun.which("gh", { PATH: path })
+    if (!binary) return { status: "missing" as const }
+    const run = (command: string, args: string[]) =>
+      exec(command, args, {
+        cwd: directory,
+        timeout: 3000,
+        maxBuffer: 64 * 1024,
+        env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
+      }).then((result) => result.stdout.trim()).catch(() => undefined)
+    const branch = await run("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    const remote = branch?.includes("/") ? branch.slice(0, branch.indexOf("/")) : "origin"
+    const url = ref?.startsWith("https://") ? ref : await run("git", ["remote", "get-url", remote])
+    const host = url?.match(/^(?:\w+:\/\/[^@/]+@|\w+:\/\/|[^@/]+@)([^/:]+)/)?.[1] ?? "github.com"
+    const authenticated = await exec(binary, ["auth", "status", "--hostname", host, "--active"], {
+      cwd: directory,
+      timeout: 3000,
+      maxBuffer: 64 * 1024,
+      env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
+    }).then(() => true).catch(() => false)
+    return { status: authenticated ? "authenticated" as const : "unauthenticated" as const, host }
+  })
+}
+
 export function repository(directory: string, path = process.env.PATH, pullRequest = true) {
   return Effect.promise(async (): Promise<Repository> => {
     const run = (command: string, args: string[], timeout = 2000) =>

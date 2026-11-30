@@ -82,7 +82,7 @@ test("review from a nested linked worktree falls back to reading the checkout fr
             const commands = yield* Command.Service
             expect(location.project.directory).toBe(AbsolutePath.make(worktree))
             expect(location.project.canonical).toBe(AbsolutePath.make(main))
-            expect((yield* commands.get("review"))?.description).toContain("uncommitted")
+            expect((yield* commands.get("review"))?.description).toContain("--help")
             // The original Location-scoped VCS deliberately sees no sibling changes.
             expect(yield* vcs.status()).toEqual([])
           }).pipe(Effect.provide(locations.get(ref)))
