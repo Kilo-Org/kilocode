@@ -8,6 +8,7 @@ import { KiloPagesRpc } from "@opencode/schema/kilocode/pages"
 import { optional } from "@opencode/schema/schema"
 import { Effect, Option, Schema } from "effect"
 import type { Interface } from "../../config.js"
+import type { ConfigDiscovery } from "../../config/discovery.js"
 import type { ConfigNormalize } from "../../config/normalize.js"
 import { KiloConfigExcess } from "./excess.js"
 
@@ -255,7 +256,7 @@ export function normalize(input: unknown) {
 export function parse(
   input: unknown,
   normalized: Readonly<Record<string, unknown>>,
-  report?: (diagnostic: ConfigNormalize.Diagnostic) => void,
+  report?: (diagnostic: ConfigDiscovery.Diagnostic) => void,
 ) {
   // A malformed Kilo-only field must not discard canonical managed permission policies.
   const decoded = Schema.decodeUnknownOption(policy)(input)
