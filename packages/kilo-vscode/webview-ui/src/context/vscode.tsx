@@ -8,6 +8,7 @@ import type { VSCodeAPI, WebviewMessage, ExtensionMessage } from "../types/messa
 import { ClipboardProvider } from "@kilocode/kilo-ui/context/clipboard"
 import { edge } from "../sidebar-position"
 import { protect } from "../utils/webview-message"
+import { readKiloInitialState } from "../v2/initial-state"
 
 // Get the VS Code API (only available in webview context)
 let vscodeApi: VSCodeAPI | undefined
@@ -106,12 +107,14 @@ export const VSCodeProvider: ParentComponent = (props) => {
   window.addEventListener("blur", reportFocus)
   document.addEventListener("visibilitychange", reportVisibility)
   reportFocus()
+  const seededExpanded = readKiloInitialState()?.modelSelectorExpanded
+  if (seededExpanded !== undefined) setExpanded(seededExpanded)
   handlers.add((message) => {
     if (message?.type === "modelSelectorExpandedLoaded") setExpanded(message.value)
     if (message?.type === "webviewActiveChanged") setActive(message.active)
     if (message?.type === "windowFocusChanged") setWindowFocused(message.focused)
   })
-  api.postMessage({ type: "requestModelSelectorExpanded" })
+  if (seededExpanded === undefined) api.postMessage({ type: "requestModelSelectorExpanded" })
 
   onCleanup(() => {
     release()

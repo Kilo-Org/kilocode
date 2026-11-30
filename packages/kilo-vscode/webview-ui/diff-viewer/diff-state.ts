@@ -104,6 +104,76 @@ export interface MergeResult {
   stale: Set<string>
 }
 
+// A review belongs to the version that supplied its selected text. Keep just those files
+// on screen until their comments are sent or discarded, even if a live update removes one.
+export function retainReviewedFiles(previous: WorktreeFileDiff[], live: WorktreeFileDiff[], files: Set<string>) {
+  if (!files.size) return live
+  const held = new Map(
+    previous.filter((diff) => files.has(diff.file) && !diff.summarized).map((diff) => [diff.file, diff]),
+  )
+  const rows = live.map((diff) => {
+    const snapshot = held.get(diff.file)
+    held.delete(diff.file)
+    return snapshot ?? diff
+  })
+  return [...rows, ...held.values()]
+}
+
+/**
+ * Per-source retention shared by the sidebar panel and the full-screen review, so a draft
+ * opened in one surface survives live updates while the other surface is hidden.
+ * `release` follows an explicit user action: the file keeps following live data from then on.
+ */
+export function createReviewedDiffRetention() {
+  const held = new Map<string, WorktreeFileDiff[]>()
+  const released = new Map<string, Set<string>>()
+
+  const retain = (key: string, live: WorktreeFileDiff[], files: Set<string>) => {
+    const skip = released.get(key)
+    if (skip) {
+      const present = new Set(live.map((diff) => diff.file))
+      for (const file of skip) if (!present.has(file)) skip.delete(file)
+      if (!skip.size) released.delete(key)
+    }
+    const effective = skip?.size ? new Set([...files].filter((file) => !skip.has(file))) : files
+    const next = retainReviewedFiles(held.get(key) ?? [], live, effective)
+    // A released file never re-enters the held revision from a frame that still has it.
+    held.set(key, skip?.size ? next.filter((diff) => !skip.has(diff.file)) : next)
+    return next
+  }
+
+  const clear = (key: string) => {
+    held.delete(key)
+    released.delete(key)
+  }
+
+  /** Clear every scope of one context after an explicit base change. */
+  const clearContext = (key: string) => {
+    const scoped = `${key}#`
+    for (const item of [...held.keys(), ...released.keys()]) {
+      if (item === key || item.startsWith(scoped)) {
+        held.delete(item)
+        released.delete(item)
+      }
+    }
+  }
+
+  /** Stop retaining one file after the user reverts it, until live data no longer has it. */
+  const release = (key: string, file: string) => {
+    const current = held.get(key)
+    if (current)
+      held.set(
+        key,
+        current.filter((diff) => diff.file !== file),
+      )
+    const skip = released.get(key) ?? new Set<string>()
+    skip.add(file)
+    released.set(key, skip)
+  }
+
+  return { retain, clear, clearContext, release }
+}
+
 export function mergeWorktreeDiffs(prev: WorktreeFileDiff[], next: WorktreeFileDiff[]): MergeResult {
   const map = new Map(prev.map((diff) => [diff.file, diff]))
   const stale = new Set<string>()

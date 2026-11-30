@@ -131,6 +131,7 @@ export type ToHost =
   | Request
   | BrowserTab
   | { type: "sidebar.session"; sessionId?: string }
+  | { type: "requestServerStatus" }
   | { type: "abort"; id: number }
   | { type: "open"; url: string; external?: boolean }
   | Ui
@@ -197,6 +198,7 @@ export type BrowserStatePayload = BrowserScopeMessage<"browserTab.state"> & {
   frameError?: string
   back?: boolean
   forward?: boolean
+  streamUrl?: string
 }
 
 export type BrowserElementPayload = {
@@ -339,6 +341,14 @@ export type ModelPreferences = {
   recents: ModelPreferenceRef[]
   usage: ModelUsageMap
   variants: Record<string, string>
+}
+
+/** Persisted composer state injected into webview HTML so contexts hydrate synchronously on frame 0. */
+export type KiloInitialState = {
+  autoApprove: boolean
+  modelSelectorExpanded: boolean
+  modelPreferences: ModelPreferences
+  dismissedNotifications: string[]
 }
 
 export type ModelPreferenceMessage =
@@ -524,6 +534,7 @@ export type ToWebview =
   | { type: "chunk"; id: number; data: Uint8Array }
   | { type: "end"; id: number }
   | { type: "error"; id: number; message: string }
+  | { type: "serverStatus"; status: "ready" | "stopped" | "failed" }
   | {
       type: "command"
       name:

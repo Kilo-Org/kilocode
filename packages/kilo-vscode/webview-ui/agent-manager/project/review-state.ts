@@ -1,10 +1,28 @@
 import type { ReviewComment } from "../../src/types/messages/agent-manager"
-import { createSignal } from "solid-js"
+import { createMemo, createSignal, type Accessor } from "solid-js"
 
 export function createReviewState() {
   const [open, setOpen] = createSignal<Record<string, boolean>>({})
   const [comments, setComments] = createSignal<Record<string, ReviewComment[]>>({})
   return { open, setOpen, comments, setComments }
+}
+
+/** Read and write the review comments of the selected diff scope. */
+export function createReviewComments(
+  values: Accessor<Record<string, ReviewComment[]>>,
+  update: (next: (prev: Record<string, ReviewComment[]>) => Record<string, ReviewComment[]>) => void,
+  project: Accessor<string | undefined>,
+  scope: Accessor<string | undefined>,
+) {
+  const comments = createMemo(() => {
+    const key = scope()
+    return key ? reviewComments(values(), project() ?? "single", key) : []
+  })
+  const set = (next: ReviewComment[]) => {
+    const key = scope()
+    if (key) update((prev) => setReviewComments(prev, project() ?? "single", key, next))
+  }
+  return { comments, set }
 }
 
 export function reviewKey(project: string, context: string): string {

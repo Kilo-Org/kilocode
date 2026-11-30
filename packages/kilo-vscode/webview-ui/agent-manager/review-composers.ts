@@ -22,6 +22,15 @@ export function createReviewComposers(project: Accessor<string | undefined>) {
 
   const drop = (key: string) => values.delete(key)
 
+  /** Forget retained revisions after the base changes under the same diff id. */
+  const resetSource = (ctx: string | null) => {
+    if (!ctx) return
+    const prefix = `${project() ?? "single"}\0${ctx}`
+    for (const [key, composer] of values) {
+      if (key === prefix || key.startsWith(`${prefix}#`)) composer.reset()
+    }
+  }
+
   const clearProject = (id: string) => {
     const prefix = `${id}\0`
     for (const key of values.keys()) {
@@ -38,5 +47,5 @@ export function createReviewComposers(project: Accessor<string | undefined>) {
     }
   }
 
-  return { get, clear, drop, clearProject, prune }
+  return { get, clear, drop, resetSource, clearProject, prune }
 }

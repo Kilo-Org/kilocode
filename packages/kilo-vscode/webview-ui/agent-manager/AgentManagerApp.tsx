@@ -8,19 +8,8 @@
  * worktree, or of the project root for a local session.
  */
 import {
-  batch,
-  For,
-  Show,
-  createSignal,
-  createMemo,
-  createUniqueId,
-  createEffect,
-  on,
-  untrack,
-  onMount,
-  onCleanup,
-  type Component,
-  type JSX,
+  batch, For, Show, createSignal, createMemo, createUniqueId, createEffect, on, untrack, onMount, onCleanup,
+  type Component, type JSX,
 } from "solid-js"
 import type { ToolActions } from "@kilocode/kilo-ui/message-part"
 import type {
@@ -113,6 +102,7 @@ import { routeReview } from "./project/review-routing"
 import {
   reviewComments as readReviewComments,
   reviewOpen as isReviewOpen,
+  createReviewComments,
   createReviewState,
   pruneReviewState,
   setReviewComments,
@@ -147,22 +137,20 @@ import {
   createTerminalState,
   createTerminalHandlers,
   createTerminalMessageHandler,
-  SideTerminalPanel,
   createSideTerminal,
   createAmbientSetup,
   hasSetupTerminal,
   keepTerminalStack,
 } from "./terminal"
+import { SideTerminalPanel } from "./terminal/SideTerminalPanel"
 import { createEmbeddedTerminalReader } from "./terminal/output"
 import { focusCurrentTab, renderTab, renderTerminalLayer, renderNewTabButton } from "./tab-rendering"
 import { useTabScroll } from "./tab-scroll"
 import { setTabWidths } from "./tab-widths"
-import { DiffPanelCache } from "./DiffPanelCache"
-import { createPRNavigation, PRPanelHost } from "./pr/PRPanelHost"
+import { createPRNavigation } from "./pr/navigation"
 import { createPRReview } from "./pr/review"
 import { createPRDiffCommentState } from "./pr/diff-comment-state"
 import { createRevertFile } from "./revert-file"
-import { FullScreenDiffView } from "../diff-viewer/FullScreenDiffView"
 import { DiffScopeControls } from "../diff-viewer/DiffScopeControls"
 import { createTabFocus } from "../src/utils/tab-navigation"
 import { createDiffReviewScope } from "./diff-review-scope"
@@ -194,10 +182,8 @@ import { clampPanelWidth, createPanelResize, maxPanelWidth, minPanelWidth, SideP
 import { createSidePanel, sideHostNeeded } from "./side-panel-state"
 import { createDocumentInspector, isMarkdownPath } from "../documents/state"
 import { chunkPaths } from "../src/v2/validate-paths"
-import { DocumentPanelHost } from "./documents/DocumentPanelHost"
 import { SubagentPanel } from "./SubagentPanel"
 import { attachSubagentEvent, createSubagentController } from "./subagent-tabs"
-import { EditPreviewPanel } from "./EditPreviewPanel"
 import {
   createEditPreview,
   previewMatchesContext,
@@ -214,6 +200,7 @@ import type { SidebarSearchMenuRef } from "./SidebarSearchMenu"
 import type { WorktreeDelete } from "./worktree-delete"
 import { SpeechToTextStatusProvider } from "../src/components/speech-to-text/status"
 import { useDisplaySettings } from "../src/v2/display-settings"
+import { DiffPanelCache, DocumentPanelHost, EditPreviewPanel, FullScreenDiffView, PRPanelHost } from "./lazy-panels"
 
 type SidebarSelection = typeof LOCAL | string | null
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
@@ -394,7 +381,7 @@ const AgentManagerContent: Component = () => {
     setReviewActive(false)
     panels.open(SidePanel.Terminal)
   }
-  const composers = createReviewComposers(currentProjectId)
+  const composers = createReviewComposers(activeProjectId)
   createEffect(
     on(projectList, (next, previous) => {
       const ids = new Set(next.map((project) => project.id))
@@ -498,10 +485,7 @@ const AgentManagerContent: Component = () => {
     onSessions: (pid) => replayCatalog(pid),
   })
   const [activePendingId, setActivePendingId] = createSignal<string | undefined>()
-  const [terminalFont, setTerminalFont] = createSignal<TerminalFont>({
-    fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--vscode-editor-font-family").trim(),
-    fontSize: fallbackFontSize(),
-  })
+  const [terminalFont, setTerminalFont] = createSignal<TerminalFont>({ fontFamily: "", fontSize: fallbackFontSize() })
   const nsKey = (sel: string) => `${currentProjectId() ?? "single"}:${sel}`
   const terms = createTerminalState(() => {
     const sel = selection()
@@ -1780,6 +1764,7 @@ const AgentManagerContent: Component = () => {
     session: activeDiffSession,
     panelOpen: diffOpen,
     reviewActive,
+    composers,
     vscode,
     project: activeProjectId,
   })
@@ -1791,16 +1776,7 @@ const AgentManagerContent: Component = () => {
     review.openTurn(turnID)
     panels.open(SidePanel.Diff)
   }
-  const reviewComments = createMemo(() => {
-    const key = diffScopeId()
-    if (!key) return [] as ReviewComment[]
-    return readReviewComments(reviewCommentsByContext(), currentProjectId() ?? "single", key)
-  })
-  const setReviewCommentsForSelection = (value: ReviewComment[]) => {
-    const key = diffScopeId()
-    if (!key) return
-    setReviewCommentsByContext((prev) => setReviewComments(prev, currentProjectId() ?? "single", key, value))
-  }
+  const reviewSelection = createReviewComments(reviewCommentsByContext, setReviewCommentsByContext, currentProjectId, diffScopeId)
   const frozenDiffControls = (active: () => boolean) => {
     const controls = freezeValue(active, review.controls)
     return <DiffScopeControls {...controls()} compact />
@@ -1877,7 +1853,7 @@ const AgentManagerContent: Component = () => {
   }
   const diffFileLoadingForCurrent = createMemo(() => diffs.diffFileLoadingFor(diffScopeId))
   const diffLoadingForCurrent = createMemo(() => diffs.diffLoadingFor(diffScopeId))
-  const revertCtl = createRevertFile(diffScopeId, diffCtx, () => review.scope(), vscode, showToast, t, activeProjectId)
+  const revertCtl = createRevertFile(diffScopeId, diffCtx, () => review.scope(), vscode, showToast, t, activeProjectId, (key, file) => composers.get(key).release(file))
   createEffect(() => diffOpen() && setDiffMounted(true))
   const handleShowKeyboardShortcuts = () => {
     const categories = buildShortcutCategories(kb(), t)
@@ -2268,10 +2244,15 @@ const AgentManagerContent: Component = () => {
   })
 
   onMount(() => {
+    performance?.mark("kilo.startup.mount")
     selectLocal()
     to({ type: "agentManager.requestState" })
     to({ type: "agentManager.requestProjects" })
     if (localSessionIDs().length === 0) addPendingTab()
+  })
+  let markedWorktrees = false
+  createEffect(() => {
+    if (!markedWorktrees && worktreesLoaded()) { markedWorktrees = true; performance?.mark("kilo.startup.worktrees") }
   })
 
   // A worktree selection names its directory. Local, and a session opened outside the catalog, read the store that
@@ -2662,11 +2643,11 @@ const AgentManagerContent: Component = () => {
           lead={diffScopeControls(false)}
           canRevert={scopeCapabilities(review.scope()).revert}
           canComment={scopeCapabilities(review.scope()).comments}
-          comments={reviewComments()}
+          comments={reviewSelection.comments()}
           remoteComments={remote.comments()}
           remoteTarget={(comment: PRComment) => remote.target(diffCtx(), comment)}
           focusedComment={reviewActive() ? remote.focus(diffScopeId()) : undefined}
-          onCommentsChange={setReviewCommentsForSelection}
+          onCommentsChange={reviewSelection.set}
           composer={composers.get(`${activeProjectId() ?? "single"}\0${diffScopeId() ?? ""}`)}
           onSendAll={closeReviewTab}
           diffStyle={diffStyle()}
@@ -2681,6 +2662,7 @@ const AgentManagerContent: Component = () => {
           onRevertFile={revertCtl.revert}
           revertingFiles={revertCtl.reverting()}
           activeTerminalId={terms.activeId()}
+          active={reviewActive() && !terms.activeId()}
           onClose={() => closeReviewTab()}
         />
       </div>
