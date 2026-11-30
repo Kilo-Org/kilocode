@@ -1994,6 +1994,20 @@ const layer = Layer.effect(
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
       const s = yield* InstanceState.get(state)
       const provider = s.providers[providerID]
+      // kilocode_change start - suggest an exact Kilo model when the provider prefix is omitted
+      const suggest = (suggestions: string[]) => {
+        const id = `${providerID}/${modelID}`
+        const model = providerID === "kilo" ? undefined : s.providers[ProviderV2.ID.make("kilo")]?.models[id]
+        if (
+          model &&
+          model.status !== "deprecated" &&
+          (model.status !== "alpha" || runtimeFlags.enableExperimentalModels)
+        ) {
+          return [`kilo/${id}`]
+        }
+        return suggestions.filter((item) => item !== id)
+      }
+      // kilocode_change end
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
         const suggestions = catalogProvider
@@ -2005,7 +2019,13 @@ const layer = Layer.effect(
         // kilocode_change start
         const catalogError =
           empty && providerID === "kilo" ? failure(yield* modelsDevSvc.getFailure(providerID)) : undefined
-        return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty, catalogError })
+        return yield* new ModelNotFoundError({
+          providerID,
+          modelID,
+          suggestions: suggest(suggestions),
+          modelsEmpty: empty,
+          catalogError,
+        })
         // kilocode_change end
       }
 
@@ -2016,7 +2036,14 @@ const layer = Layer.effect(
           ? current
           : modelSuggestions(s.catalog[providerID], modelID, runtimeFlags.enableExperimentalModels)
         const empty = Object.keys(provider.models).length === 0 // kilocode_change
-        return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty }) // kilocode_change
+        // kilocode_change start
+        return yield* new ModelNotFoundError({
+          providerID,
+          modelID,
+          suggestions: suggest(suggestions),
+          modelsEmpty: empty,
+        })
+        // kilocode_change end
       }
       return info
     })
