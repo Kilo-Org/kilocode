@@ -32,9 +32,30 @@ export function repo() {
   return r
 }
 
+/** The Kilo Maintainer app, whose installation token opens the surface PRs. */
+export const APP_LOGIN = "kilo-maintainer[bot]"
+/**
+ * Logins whose docs-sync PRs and commits this bot trusts as its own: the Kilo
+ * Maintainer app, which opens the surface PRs and commits their branches, and
+ * github-actions[bot], which opened the PRs before the switch (trusted until
+ * the last of them closes) and still authors the agent job's integration
+ * commit. A PR body marker holds the tips of every surface branch already
+ * learned, so a body written by anyone else is never read.
+ */
+export const BOT_LOGINS = [APP_LOGIN, "github-actions[bot]"]
+/** Commit author emails of BOT_LOGINS, as GitHub generates them (the Actions bot keeps its user id). */
+export const BOT_EMAILS = [
+  "kilo-maintainer[bot]@users.noreply.github.com",
+  "41898282+github-actions[bot]@users.noreply.github.com",
+]
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-export async function api(path, { method = "GET", body, auth } = {}) {
+// `maxRetryAfter` (seconds) is the longest rate-limit wait the caller accepts;
+// a longer Retry-After fails the call at once. `timeoutMs` aborts a request
+// that takes longer and fails the call without a retry. The defaults wait any
+// length and never abort.
+export async function api(path, { method = "GET", body, auth, maxRetryAfter = Infinity, timeoutMs } = {}) {
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     let res
     try {
@@ -49,9 +70,10 @@ export async function api(path, { method = "GET", body, auth } = {}) {
           "user-agent": "kilo-docs-sync-bot",
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
       })
     } catch (err) {
-      if (attempt < MAX_RETRIES) {
+      if (attempt < MAX_RETRIES && err.name !== "TimeoutError") {
         console.warn(`network error (${err.message}), retrying in ${5 * attempt}s`)
         await sleep(5000 * attempt)
         continue
@@ -61,8 +83,8 @@ export async function api(path, { method = "GET", body, auth } = {}) {
 
     if (res.status === 403) {
       const text = await res.text()
-      if (text.includes("rate limit") && attempt < MAX_RETRIES) {
-        const retryAfter = Number(res.headers.get("retry-after")) || 30
+      const retryAfter = Number(res.headers.get("retry-after")) || 30
+      if (text.includes("rate limit") && attempt < MAX_RETRIES && retryAfter <= maxRetryAfter) {
         console.warn(`rate limited, retrying in ${retryAfter}s`)
         await sleep(retryAfter * 1000)
         continue
