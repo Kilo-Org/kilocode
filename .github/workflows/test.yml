@@ -34,7 +34,8 @@ jobs:
     steps:
       - name: Checkout repository
         if: github.event_name != 'workflow_dispatch'
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Detect general unit test changes
         if: github.event_name != 'workflow_dispatch'
@@ -120,7 +121,8 @@ jobs:
       # kilocode_change end
       - name: Checkout repository
         if: matrix.settings.run # kilocode_change
-        uses: actions/checkout@v6 # kilocode_change
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -274,7 +276,8 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun

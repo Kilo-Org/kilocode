@@ -81,7 +81,8 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -116,7 +117,8 @@ jobs:
       publish: ${{ steps.pack.outputs.publish }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0 # prepare-branch merges main into the rolling branch
           persist-credentials: false # no step in this job authenticates git; the repository is public
@@ -351,7 +353,8 @@ jobs:
           fi
 
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0 # the handoff bundle's base and the docs branches
           persist-credentials: false # setup-git-committer registers the helper the upsert step pushes with

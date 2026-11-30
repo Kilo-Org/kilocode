@@ -34,7 +34,7 @@ permissions:
 jobs:
   check-release:
     if: vars.OPENCODE_WATCH_ENABLED != 'false' && (github.event_name == 'workflow_dispatch' || github.repository == 'Kilo-Org/kilocode') # kilocode_change
-    runs-on: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }} # kilocode_change
+    runs-on: blacksmith-2vcpu-ubuntu-2404 # kilocode_change
     timeout-minutes: 5
     # kilocode_change start
     environment: automation
@@ -45,7 +45,8 @@ jobs:
     steps:
       # kilocode_change start - before the cache restores: a checkout empties the workspace
       - name: Checkout the kilo-credentials action
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           sparse-checkout: .github/actions/kilo-credentials
