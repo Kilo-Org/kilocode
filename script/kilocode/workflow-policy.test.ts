@@ -8,7 +8,7 @@ const yamlFile = /\.ya?ml$/
 const manifestFile = /(?:^|\/)action\.ya?ml$/
 const blacksmith = /^blacksmith-[a-z0-9-]+$/
 
-type Step = { id?: string; uses?: string; run?: string }
+type Step = { id?: string; uses?: string; run?: string; with?: Record<string, unknown> }
 type MatrixRow = { runner: string; system?: string; target?: string; arch?: string }
 type Job = {
   "runs-on"?: string
@@ -50,10 +50,19 @@ test("active workflows use Blacksmith and avoid upstream checkout in jobs and lo
   const manifests = readdirSync(actions, { recursive: true }).filter((file) => manifestFile.test(file)).toSorted()
   const local = new Set(manifests.map((file) => `.github/actions/${file.replace(/\/action\.ya?ml$/, "")}`))
   const inspectSteps = (location: string, steps?: Step[]) => {
-    for (const { uses = "" } of steps ?? []) {
+    const checkoutRoots = new Set<string>()
+    for (const { uses = "", with: options } of steps ?? []) {
       if (/^actions\/checkout(?:@|$)/i.test(uses)) violations.push(`${location} uses ${uses}`)
+      if (
+        uses.startsWith("useblacksmith/checkout@") &&
+        typeof options?.path === "string" &&
+        (options.repository === undefined || options.repository === "Kilo-Org/kilocode")
+      ) {
+        checkoutRoots.add(`${options.path}/`)
+      }
       if (/^(?:[.$]\/|\.github\/actions\/)/.test(uses)) {
-        if (!/^[.$]\//.test(uses) || !local.has(uses.slice(2))) {
+        const match = /^(?:\.\/(.+\/)?|\$\/)(\.github\/actions\/.+)$/.exec(uses)
+        if (!match || !local.has(match[2]) || (match[1] && !checkoutRoots.has(match[1]))) {
           violations.push(`${location} has unresolved local action ${uses}`)
         }
       }

@@ -81,5 +81,6 @@ jobs:
         run: bun run script/check-workflows.ts
 
       - name: Check workflow runner and checkout policy
-        run: bun test script/kilocode/workflow-policy.test.ts
+        working-directory: script/kilocode
+        run: bun test ./workflow-policy.test.ts
       # kilocode_change end
