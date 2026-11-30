@@ -51,6 +51,7 @@ import { KiloPagesPlugin } from "./pages"
 import { KiloSandbox } from "./sandbox"
 import { KiloBoard } from "./board"
 import { KiloSoulPlugin } from "./soul"
+import { KiloRecap } from "./recap"
 
 export { KiloSandbox }
 
@@ -122,6 +123,8 @@ export const KiloPlugins = [
   KiloWakeupPlugin,
   // Kilo Swarm: the shared board of a main session and its subagents.
   KiloBoard.Plugin,
+  // Away/return session recaps and `/recap` command.
+  KiloRecap.Plugin,
 ] as const
 
 /** Kilo plugins that run after the config plugins: the host registers them with phase `post`. */

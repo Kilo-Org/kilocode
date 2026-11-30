@@ -1,0 +1,316 @@
+export * as KiloRecap from "./index"
+
+import { Config } from "@opencode/core/config"
+import { Form } from "@opencode/core/form"
+import { Generate } from "@opencode/core/generate"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import { Service, type Info } from "@opencode/core/model"
+import { Session } from "@opencode/core/session"
+import { define } from "@opencode/plugin/effect/plugin"
+import { Agent } from "@opencode/schema/agent"
+import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
+import { Model } from "@opencode/schema/model"
+import type { SessionMessage } from "@opencode/schema/session-message"
+import { Cause, Clock, DateTime, Deferred, Effect, FiberMap, Option, Schema, Stream } from "effect"
+import { RecapGenerate } from "./generate"
+
+const PREFIX = "recap:"
+const MINIMAL = ["none", "minimal", "low"]
+const decodeState = Schema.decodeUnknownOption(KiloRecapRpc.State)
+
+export const Plugin = define({
+  id: "kilocode.recap",
+  effect: Effect.fn("KiloRecapPlugin")(function* (ctx) {
+    const config = yield* Effect.serviceOption(Config.Service)
+    const models = yield* Effect.serviceOption(Service)
+    const generateService = yield* Effect.serviceOption(Generate.Service)
+    const sessions = yield* Effect.serviceOption(Session.Service)
+    const forms = yield* Effect.serviceOption(Form.Service)
+
+    const jobs = yield* FiberMap.make<string>()
+    const inFlight = new Map<string, Deferred.Deferred<KiloRecapRpc.State | null>>()
+
+    const read = Effect.fn("KiloRecapPlugin.read")(function* (sessionID: string) {
+      const state = Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
+      // Drop stale generating markers left behind by a previous process crash/restart.
+      if (state?.status === "generating" && !inFlight.has(sessionID)) return undefined
+      return state
+    })
+
+    const publish = {
+      emit: (_event: KiloRecapRpc.Updated): Effect.Effect<void, unknown> => Effect.void,
+    }
+
+    const write = Effect.fn("KiloRecapPlugin.write")(function* (
+      sessionID: Session.ID,
+      state: KiloRecapRpc.State | undefined,
+    ) {
+      yield* state ? ctx.storage.set(PREFIX + sessionID, state) : ctx.storage.remove(PREFIX + sessionID)
+      yield* publish
+        .emit({ sessionID, recap: state && state.status !== "dismissed" ? state : null })
+        .pipe(Effect.catchCause((cause) => Effect.logWarning("failed to publish recap update", { sessionID, cause })))
+    })
+
+    const readSettings = Effect.fn("KiloRecapPlugin.settings")(function* () {
+      const raw = Option.isSome(config) ? KiloConfigPolicy.sessionRecapConfig(yield* config.value.entries()) : {}
+      return RecapGenerate.resolveSettings(raw, process.env)
+    })
+
+    const selectModel = Effect.fn("KiloRecapPlugin.model")(function* (sessionModel?: Model.Ref) {
+      if (Option.isNone(models)) return sessionModel
+      const available = yield* models.value.available()
+      const title = yield* ctx.agent.get({ agentID: Agent.ID.make("title") }).pipe(
+        Effect.map((result) => result.data.model),
+        Effect.orElseSucceed(() => undefined),
+      )
+      const configured =
+        title && available.find((item) => item.providerID === title.providerID && item.id === title.id)
+      if (configured) return reference(configured, title.variant)
+      if (sessionModel) {
+        const small = yield* models.value.small(sessionModel.providerID)
+        if (small) return reference(small)
+        const exact = yield* models.value.get(sessionModel.providerID, sessionModel.id)
+        if (exact) return reference(exact)
+      }
+      const primary = yield* models.value.default()
+      if (!primary) return undefined
+      return reference((yield* models.value.small(primary.providerID)) ?? primary)
+    })
+
+    const runtime: RecapGenerate.Runtime = {
+      model: selectModel,
+      text: (input) => {
+        if (Option.isSome(generateService)) {
+          return generateService.value.text({
+            prompt: input.prompt,
+            system: input.system,
+            generation: { temperature: input.temperature },
+            ...(input.model ? { model: input.model } : {}),
+          })
+        }
+        return ctx.experimental.generate
+          .text({
+            prompt: `${input.system}\n\n${input.prompt}`,
+            ...(input.model ? { model: input.model } : {}),
+          })
+          .pipe(Effect.map((result) => result.text))
+      },
+    }
+
+    const isBusy = Effect.fn("KiloRecapPlugin.isBusy")(function* (sessionID: Session.ID) {
+      if (Option.isSome(sessions)) {
+        if ((yield* sessions.value.active).has(sessionID)) return true
+        const inbox = yield* sessions.value.inbox(sessionID).pipe(Effect.orElseSucceed(() => []))
+        if (inbox.some((item) => item.type !== "synthetic")) return true
+      }
+      const permissions = yield* ctx.permission.list({ sessionID }).pipe(Effect.orElseSucceed(() => []))
+      if (permissions.length > 0) return true
+      if (Option.isSome(forms)) {
+        const pending = yield* forms.value.list({ sessionID }).pipe(Effect.orElseSucceed(() => []))
+        if (pending.length > 0) return true
+      }
+      return false
+    })
+
+    const runGeneration = Effect.fn("KiloRecapPlugin.runGeneration")(function* (input: {
+      readonly sessionID: Session.ID
+      readonly source: KiloRecapRpc.Source
+      readonly messages: ReadonlyArray<SessionMessage.Info>
+      readonly sessionModel?: Model.Ref
+    }) {
+      const existing = inFlight.get(input.sessionID)
+      if (existing) return yield* Deferred.await(existing)
+
+      const cursorMessageID = RecapGenerate.cursor(input.messages)
+      if (!cursorMessageID) return null
+
+      const deferred = yield* Deferred.make<KiloRecapRpc.State | null>()
+      inFlight.set(input.sessionID, deferred)
+
+      const startedAt = yield* Clock.currentTimeMillis
+      const generating: KiloRecapRpc.State = {
+        sessionID: input.sessionID,
+        status: "generating",
+        cursorMessageID,
+        source: input.source,
+        updatedAt: startedAt,
+      }
+      yield* write(input.sessionID, generating)
+
+      const task = Effect.gen(function* () {
+        const text = yield* RecapGenerate.generate(
+          { messages: input.messages, sessionModel: input.sessionModel },
+          runtime,
+        )
+        const current = yield* read(input.sessionID)
+        const unchanged = current?.status === "generating" && current.cursorMessageID === cursorMessageID
+        const busy = input.source === "auto" ? yield* isBusy(input.sessionID) : false
+        if (!unchanged || busy) {
+          if (unchanged && busy) yield* write(input.sessionID, undefined)
+          return null
+        }
+        if (!text) {
+          yield* write(input.sessionID, undefined)
+          return null
+        }
+        const ready: KiloRecapRpc.State = {
+          sessionID: input.sessionID,
+          status: "ready",
+          text,
+          cursorMessageID,
+          source: input.source,
+          updatedAt: yield* Clock.currentTimeMillis,
+        }
+        yield* write(input.sessionID, ready)
+        return ready
+      }).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            if (inFlight.get(input.sessionID) === deferred) inFlight.delete(input.sessionID)
+            const value = exit._tag === "Success" ? exit.value : null
+            yield* Deferred.succeed(deferred, value).pipe(Effect.ignore)
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("session recap task failed", { sessionID: input.sessionID, cause }),
+        ),
+      )
+
+      yield* FiberMap.run(jobs, input.sessionID, task)
+      return yield* Deferred.await(deferred)
+    })
+
+    const dismiss = Effect.fn("KiloRecapPlugin.dismiss")(function* (sessionID: Session.ID) {
+      yield* FiberMap.remove(jobs, sessionID)
+      const stored = yield* read(sessionID)
+      const cursorMessageID =
+        stored?.cursorMessageID ??
+        RecapGenerate.cursor(
+          yield* ctx.session.context({ sessionID }).pipe(Effect.orElseSucceed(() => [] as SessionMessage.Info[])),
+        )
+      if (!cursorMessageID) {
+        if (stored) yield* write(sessionID, undefined)
+        return
+      }
+      yield* write(sessionID, {
+        sessionID,
+        status: "dismissed",
+        cursorMessageID,
+        updatedAt: yield* Clock.currentTimeMillis,
+      })
+    })
+
+    const generateManual = Effect.fn("KiloRecapPlugin.generateManual")(function* (sessionID: Session.ID) {
+      const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
+      if (!session) return null
+      const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orElseSucceed(() => []))
+      if (!RecapGenerate.cursor(messages)) return null
+      return yield* runGeneration({
+        sessionID,
+        source: "manual",
+        messages,
+        sessionModel: session.model,
+      })
+    })
+
+    const checkAuto = Effect.fn("KiloRecapPlugin.checkAuto")(function* (input: KiloRecapRpc.CheckInput) {
+      const settings = yield* readSettings()
+      if (!settings.enabled) return null
+
+      const session = yield* ctx.session.get({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => undefined))
+      if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
+        return null
+
+      if (yield* isBusy(input.sessionID)) return null
+
+      const messages = yield* ctx.session.context({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => []))
+      const cursorMessageID = RecapGenerate.cursor(messages)
+      if (!cursorMessageID || !RecapGenerate.hasEnoughHistory(messages, settings.minTurns)) return null
+
+      const stored = yield* read(input.sessionID)
+      if (stored && stored.cursorMessageID === cursorMessageID) {
+        if (stored.status === "dismissed") return null
+        if (stored.status === "ready") return stored
+        const running = inFlight.get(input.sessionID)
+        if (running) return yield* Deferred.await(running)
+      }
+
+      const now = yield* Clock.currentTimeMillis
+      const idleMs =
+        session.time.idle !== undefined ? Math.max(0, now - DateTime.toEpochMillis(session.time.idle)) : undefined
+      const elapsed = input.awayMs !== undefined ? input.awayMs : idleMs
+      if (elapsed === undefined || elapsed < settings.awayMs) return null
+
+      return yield* runGeneration({
+        sessionID: input.sessionID,
+        source: "auto",
+        messages,
+        sessionModel: session.model,
+      })
+    })
+
+    const registration = yield* ctx.rpc
+      .register(KiloRecapRpc.Definition, {
+        get: (input) => read(input.sessionID).pipe(Effect.map((state) => (state?.status === "dismissed" ? null : state ?? null))),
+        check: (input) => checkAuto(input),
+        generate: (input) => generateManual(input.sessionID),
+        dismiss: (input) => dismiss(input.sessionID).pipe(Effect.as({})),
+      })
+      .pipe(Effect.orDie)
+
+    publish.emit = (event) => registration.events.emit("updated", event).pipe(Effect.asVoid)
+
+    yield* ctx.command
+      .transform((editor) => {
+        editor.add({
+          name: "recap",
+          description: "Summarize where this session left off",
+          execute: (input) =>
+            Effect.gen(function* () {
+              const arg = input.prompt.text.trim().toLowerCase()
+              if (arg === "dismiss" || arg === "clear") {
+                yield* dismiss(input.sessionID)
+                return
+              }
+              yield* generateManual(input.sessionID)
+            }),
+        })
+      })
+      .pipe(Effect.orDie)
+
+    yield* ctx.event
+      .subscribe({ types: ["session.execution.started", "session.deleted"] })
+      .pipe(
+        Stream.runForEach((event) => {
+          const sessionID = event.data.sessionID
+          if (event.type === "session.deleted") {
+            return FiberMap.remove(jobs, sessionID).pipe(Effect.andThen(ctx.storage.remove(PREFIX + sessionID)))
+          }
+          return FiberMap.remove(jobs, sessionID).pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                const stored = yield* read(sessionID)
+                if (!stored || stored.status === "dismissed") return
+                yield* write(sessionID, undefined)
+              }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("failed to clear recap on execution start", { sessionID, cause }),
+            ),
+          )
+        }),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+  }),
+})
+
+function reference(info: Info, variant?: string) {
+  const selected = variant ?? MINIMAL.find((id) => info.variants.some((item) => item.id === id))
+  return Model.Ref.make({
+    providerID: info.providerID,
+    id: info.id,
+    ...(selected ? { variant: Model.VariantID.make(selected) } : {}),
+  })
+}

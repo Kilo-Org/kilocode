@@ -561,6 +561,7 @@ export type ToWebview =
     }
   | { type: "dismissedNotificationsLoaded"; ids: string[] }
   | { type: "webviewActiveChanged"; active: boolean }
+  | { type: "windowFocusChanged"; focused: boolean }
   | { type: "validateFilesResult"; id: string; existing: string[] }
   /** Review comments for the composer from the Changes or a document tab. `autoSend` sends an otherwise empty draft. */
   | { type: "appendReviewComments"; comments: ReviewCommentEntry[]; autoSend: boolean }

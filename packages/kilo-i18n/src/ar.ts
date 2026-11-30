@@ -216,4 +216,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "تم تصدير سجل الجلسة بتنسيق Markdown.",
   "session.export.error": "فشل تصدير سجل الجلسة",
+
+  // Session recap
+  "session.recap.label": "ملخص",
+  "session.recap.generating": "جارٍ تلخيص آخر ما توقفت عنده…",
+  "session.recap.dismiss": "رفض",
 }

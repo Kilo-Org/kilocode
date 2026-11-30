@@ -29,6 +29,8 @@ import { transcriptChildren } from "../components/chat/background-agents"
 import { useV2 } from "./client"
 import { useDisplaySettings } from "./display-settings"
 import { createBannerState, ErrorBanner } from "./error-banner"
+import { createRecap } from "./recap"
+import { RecapBanner } from "./recap-banner"
 import { createInboxRefresh } from "./inbox-refresh"
 import { sessionMissing } from "./scope"
 import { childTools, createChildSessions } from "./child-session"
@@ -290,6 +292,7 @@ export function SessionView(props: {
   })
   const working = createWorking(session)
   const goal = createGoal(session, (id) => selection.commit(id, selection.draft(id)))
+  const recap = createRecap({ session, draftKey, readOnly: () => !!props.readOnly })
   // Subagent jobs feed the dock's agent stack and the stop and "continue in background" actions of subagent cards. A
   // read-only view has no dock and offers neither action.
   const jobs = createBackgroundJobs({ session })
@@ -646,6 +649,9 @@ export function SessionView(props: {
               </Show>
               <Show when={visiblePermission()} keyed>
                 {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
+              </Show>
+              <Show when={!visiblePermission() ? recap.state() : undefined}>
+                {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
               </Show>
               <SessionDock
                 session={session()}
