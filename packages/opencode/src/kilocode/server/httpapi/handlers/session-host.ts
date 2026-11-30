@@ -21,6 +21,7 @@ import {
   type RemoteSessionID,
   type WorkspaceID,
   type WorkspaceChangeScope,
+  type WorkspaceListInput,
   type WorkspaceProfileDefaultInput,
   type WorkspaceRepositoryListInput,
   WorkspaceChangeFileResult,
@@ -278,24 +279,10 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     })
 
     const listWorkspaces = Effect.fn("SessionHostHttpApi.listWorkspaces")(function* (ctx: {
-      query: {
-        limit?: number
-        sessionLimit?: number
-        cursor?: string
-        repositoryUrl?: string
-        organizationID?: OrganizationID
-      }
+      query: WorkspaceListInput
     }) {
       const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
-      return yield* provider
-        .listWorkspaces({
-          ...(ctx.query.limit === undefined ? {} : { limit: ctx.query.limit }),
-          ...(ctx.query.sessionLimit === undefined ? {} : { sessionLimit: ctx.query.sessionLimit }),
-          ...(ctx.query.cursor === undefined ? {} : { cursor: ctx.query.cursor }),
-          ...(ctx.query.repositoryUrl === undefined ? {} : { repositoryUrl: ctx.query.repositoryUrl }),
-          ...(ctx.query.organizationID === undefined ? {} : { organizationID: ctx.query.organizationID }),
-        })
-        .pipe(Effect.mapError(mapFailure))
+      return yield* provider.listWorkspaces(ctx.query).pipe(Effect.mapError(mapFailure))
     })
 
     const listWorkspaceProfiles = Effect.fn("SessionHostHttpApi.listWorkspaceProfiles")(function* (ctx: {
@@ -320,6 +307,18 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       }
       return yield* provider.listWorkspaceRepositories(ctx.query).pipe(Effect.mapError(repositoryFailure))
     })
+
+    const listPersonalWorkspaceRepositories = Effect.fn("SessionHostHttpApi.listPersonalWorkspaceRepositories")(
+      function* () {
+        const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
+        if (!provider.listPersonalWorkspaceRepositories) {
+          return yield* Effect.fail(
+            repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+          )
+        }
+        return yield* provider.listPersonalWorkspaceRepositories().pipe(Effect.mapError(repositoryFailure))
+      },
+    )
 
     const setWorkspacePersonalDefaultProfile = Effect.fn("SessionHostHttpApi.setWorkspacePersonalDefaultProfile")(
       function* (ctx: { payload: WorkspaceProfileDefaultInput }) {
@@ -692,6 +691,7 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       .handle("listWorkspaces", listWorkspaces)
       .handle("listWorkspaceProfiles", listWorkspaceProfiles)
       .handle("listWorkspaceRepositories", listWorkspaceRepositories)
+      .handle("listPersonalWorkspaceRepositories", listPersonalWorkspaceRepositories)
       .handle("setWorkspacePersonalDefaultProfile", setWorkspacePersonalDefaultProfile)
       .handle("clearWorkspacePersonalDefaultProfile", clearWorkspacePersonalDefaultProfile)
       .handle("createWorkspace", createWorkspace)
