@@ -1,6 +1,7 @@
 import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Vcs } from "@opencode/schema/vcs"
 import type { Target } from "./args"
+import type { Repository } from "./repository"
 
 export type Size = {
   readonly lines: number
@@ -11,7 +12,7 @@ export type Size = {
 /** The ref a branch or worktree review compares against, and where it came from. */
 export type Base = {
   readonly ref: string
-  readonly source: "reflog" | "default" | "argument" | "worktree"
+  readonly source: "reflog" | "default" | "argument" | "worktree" | "pull-request"
 }
 
 type Changes = {
@@ -44,6 +45,7 @@ export type Scope =
   | { readonly target: "unpushed" }
   /** A GitHub pull request. Requested explicitly; the model reads it with `gh`. */
   | { readonly target: "pull-request"; readonly ref: string }
+  | { readonly target: "pull-request-local"; readonly ref: string; readonly head: string; readonly localBase: string }
 
 type ScopeInput = {
   readonly info: Vcs.Info
@@ -57,6 +59,7 @@ type ScopeInput = {
   /** The session's subdirectory, relative to the worktree root, when `ctx.vcs` sees only that part of the checkout. */
   readonly visible?: string
   readonly target?: Target
+  readonly repository?: Repository
 }
 
 /**
@@ -105,6 +108,8 @@ export function resolveScope(
 
 function infer(input: ScopeInput) {
   if (input.status.length > 0) return uncommitted(input)
+  const pr = input.visible === undefined && input.info.branch.current ? inferredPullRequest(input) : undefined
+  if (pr) return pr
   const hasBranch = !!input.info.branch.current && !!input.base && !!input.branchDiff
   // From a subdirectory a clean view may hide changes elsewhere. A branch review read from the root covers both its
   // commits and any work in progress there; without a branch, the working tree is the best guess.
@@ -112,6 +117,24 @@ function infer(input: ScopeInput) {
   if (input.visible !== undefined) return uncommitted(input)
   if (!hasBranch) return { target: "commit", ref: "HEAD" } as const
   return diverged("branch", input)
+}
+
+function inferredPullRequest(input: ScopeInput) {
+  const pr = input.repository?.pullRequest
+  if (!pr) return undefined
+  if (pr.baseRef && pr.localBase === pr.head && input.base?.source === "pull-request" && input.branchDiff) {
+    return diverged("branch", input)
+  }
+  if (pr.localHead && (pr.localHead === pr.head || pr.localHead === pr.localBase)) {
+    return { target: "pull-request", ref: pr.url } as const
+  }
+  if (pr.localHead && pr.localBase) {
+    return { target: "pull-request-local", ref: pr.url, head: pr.head, localBase: pr.localBase } as const
+  }
+  return {
+    target: "unavailable",
+    reason: "The current pull request was found, but its head cannot be compared with local commits. Fetch the PR head or review the PR explicitly.",
+  } as const
 }
 
 function uncommitted(input: ScopeInput) {

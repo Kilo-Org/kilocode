@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { execFileSync } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { DateTime, Effect, Layer, Schema } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
@@ -99,19 +103,19 @@ describe("review command registration", () => {
       expect(prompts).toEqual([
         {
           sessionID,
-          text: generatePrompt({ target: "staged" }, { effort: "normal", guidance: "focus on auth $& $$" }),
+          text: generatePrompt({ target: "staged" }, { effort: "normal", guidance: "focus on auth $& $$" }, {}),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review staged focus on auth $& $$" } } },
         },
         {
           sessionID,
-          text: generatePrompt({ target: "commit", ref: "HEAD" }, { effort: "normal", guidance: "" }),
+          text: generatePrompt({ target: "commit", ref: "HEAD" }, { effort: "normal", guidance: "" }, {}),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review" } } },
         },
         {
           sessionID,
-          text: generatePrompt({ target: "commit", ref: "HEAD" }, { effort: "quick", guidance: "" }),
+          text: generatePrompt({ target: "commit", ref: "HEAD" }, { effort: "quick", guidance: "" }, {}),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review quick" } } },
         },
@@ -177,6 +181,166 @@ describe("review command registration", () => {
       expect(attempted).toHaveLength(forms.length)
       expect(inferred).toBe(0)
     }),
+  )
+
+  it.live("resolves a PR base for published and local commits and preserves divergent histories", () =>
+    Effect.gen(function* () {
+      const originalPath = process.env.PATH
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-command-"))),
+        (dir) => Effect.sync(() => {
+          process.env.PATH = originalPath
+          rmSync(dir, { recursive: true, force: true })
+        }),
+      )
+      const repo = path.join(root, "repo")
+      const bin = path.join(root, "bin")
+      mkdirSync(repo)
+      mkdirSync(bin)
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
+      const commit = (message: string) => {
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", message)
+      }
+      const file = (name: string, text: string) => writeFileSync(path.join(repo, name), text)
+      git("init", "-b", "main")
+      file("initial.txt", "initial\n")
+      commit("initial")
+      git("checkout", "-b", "release/2")
+      file("release.txt", "release\n")
+      commit("release")
+      const base = git("rev-parse", "HEAD")
+      git("checkout", "main")
+      file("default-only.txt", "default\n")
+      commit("default")
+      git("checkout", "-b", "feature", "release/2")
+      file("published.txt", "published\n")
+      commit("published")
+      const published = git("rev-parse", "HEAD")
+      git("remote", "add", "fork", "https://github.com/fork/project.git")
+      git("update-ref", "refs/remotes/fork/feature", published)
+      git("branch", "--set-upstream-to=fork/feature")
+      file("local.txt", "local\n")
+      commit("local")
+      const prURL = "https://github.com/base/project/pull/42"
+      const gh = (head: string, baseRefOid = base) => {
+        const response = { number: 42, state: "OPEN", baseRefName: "release/2", baseRefOid, headRefOid: head, url: prURL }
+        writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(response)}'\n`)
+        chmodSync(path.join(bin, "gh"), 0o755)
+      }
+      gh(published)
+      process.env.PATH = `${bin}:${originalPath}`
+      const command = yield* Command.Service
+      const projectDirectory = AbsolutePath.make(repo)
+      const projectLocation = location({ directory: projectDirectory })
+      const publicLocation = LocationSchema.PublicRef.make(projectLocation)
+      const prompts: string[] = []
+      const bases: (string | undefined)[] = []
+      const context = host({
+        location: projectLocation,
+        vcs: {
+          ...host({}).vcs,
+          get: () => Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "feature", default: "main" } } }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "release/2", "feature"] }) },
+          base: () => Effect.succeed({ location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }),
+          status: () => Effect.sync(() => ({
+            location: publicLocation,
+            data: git("status", "--porcelain") ? [{ file: "published.txt", additions: 1, deletions: 1, status: "modified" as const }] : [],
+          })),
+          diff: (input) => Effect.sync(() => {
+            if (input.mode === "branch") bases.push(input.base)
+            const from = input.mode === "branch" && input.base ? git("merge-base", "HEAD", input.base) : "HEAD"
+            const stats = git("diff", "--numstat", from)
+            return {
+              location: publicLocation,
+              data: stats ? stats.split("\n").map((line) => {
+                const [additions, deletions, name] = line.split("\t")
+                return { file: name, additions: Number(additions), deletions: Number(deletions), status: "modified" as const, patch: git("diff", from, "--", name) }
+              }) : [],
+            }
+          }),
+        },
+        command: {
+          list: () => Effect.die("unused command.list"),
+          transform: command.transform,
+          reload: command.reload,
+        },
+        session: {
+          prompt: (input) => Effect.sync(() => {
+            prompts.push(input.text)
+            return SessionInbox.User.make({
+              id: SessionMessage.ID.make("msg_review_pr"),
+              sessionID: input.sessionID,
+              time: { created: DateTime.makeUnsafe(0) },
+              type: "user",
+              payload: { text: input.text },
+              delivery: input.delivery ?? "steer",
+            })
+          }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+      const sessionID = Session.ID.make("ses_review_pr")
+      const run = (text: string) => command.execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
+
+      yield* run("")
+      expect(bases.at(-1)).toBe(base)
+      expect(prompts.at(-1)).toContain("target: branch")
+      expect(prompts.at(-1)).toContain(`base: ${base} (from pull-request)`)
+      expect(prompts.at(-1)).toContain(`git merge-base HEAD '${base}'`)
+      expect(prompts.at(-1)).toContain("+published")
+      expect(prompts.at(-1)).toContain("+local")
+      expect(prompts.at(-1)).not.toContain("default-only.txt")
+
+      const ghCalled = path.join(root, "gh-called")
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh\ntouch '${ghCalled}'\nexit 1\n`)
+      for (const text of ["branch against main", "staged", "unpushed", published, "42"]) {
+        yield* run(text)
+        expect(existsSync(ghCalled)).toBe(false)
+      }
+      expect(bases.at(-1)).toBe("main")
+      expect(prompts.at(-5)).toContain("base: main (from argument)")
+      file("published.txt", "uncommitted\n")
+      yield* run("")
+      expect(existsSync(ghCalled)).toBe(false)
+      expect(prompts.at(-1)).toContain("target: uncommitted")
+      expect(prompts.at(-1)).toContain("+uncommitted")
+      file("published.txt", "published\n")
+
+      gh(published, "f".repeat(40))
+      yield* run("")
+      expect(prompts.at(-1)).toContain("target: pull-request and local commits")
+      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
+
+      git("checkout", "-b", "published", published)
+      file("remote.txt", "remote-only\n")
+      commit("remote")
+      const remoteHead = git("rev-parse", "HEAD")
+      git("update-ref", "refs/remotes/fork/feature", remoteHead)
+      git("checkout", "feature")
+      gh(remoteHead)
+      yield* run("")
+      expect(prompts.at(-1)).toContain("target: pull-request and local commits")
+      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
+      expect(prompts.at(-1)).toContain(`git log '${remoteHead}'..HEAD`)
+      expect(git("diff", published, "HEAD")).toContain("+local")
+      expect(git("diff", published, "HEAD")).not.toContain("remote-only")
+      expect(git("diff", base, remoteHead)).toContain("+remote-only")
+
+      yield* run("unpushed")
+      expect(prompts.at(-1)).toContain("git merge-base @{u} HEAD")
+      expect(prompts.at(-1)).toContain("git diff <merge-base> HEAD")
+      expect(prompts.at(-1)).not.toContain("git diff @{u}..HEAD")
+      expect(git("merge-base", "@{u}", "HEAD")).toBe(published)
+      expect(git("diff", git("merge-base", "@{u}", "HEAD"), "HEAD")).not.toContain("remote-only")
+
+      gh("e".repeat(40))
+      const error = yield* run("").pipe(Effect.flip)
+      expect(String(error)).toContain("head cannot be compared with local commits")
+    }),
+    30_000,
   )
 
   it.effect("fails without prompting when there is nothing to review", () =>

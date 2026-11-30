@@ -31,6 +31,39 @@ describe("resolveScope inferred from the repository", () => {
     })
   })
 
+  test("a PR base covers published and local commits without overriding explicit targets", () => {
+    const repository = {
+      upstream: "fork/feature",
+      ahead: 2,
+      behind: 0,
+      pullRequest: {
+        number: 42,
+        base: "release/2",
+        url: "https://github.com/base/project/pull/42",
+        head: "published",
+        localHead: "local",
+        localBase: "published",
+        baseRef: "release-oid",
+      },
+    }
+    const prBase: Base = { ref: "release-oid", source: "pull-request" }
+    const input = { info: info("feature"), status: [], base: prBase, branchDiff: [commit], repository }
+    expect(resolveScope(input)).toEqual(diverged("branch", [commit], prBase))
+    expect(resolveScope({ ...input, status: [changed] })).toMatchObject({ target: "uncommitted" })
+    expect(resolveScope({ ...input, target: { kind: "commit", ref: "abc1234" } })).toEqual({ target: "commit", ref: "abc1234" })
+    expect(resolveScope({ ...input, target: { kind: "branch" }, base })).toEqual(diverged("branch", [commit]))
+    expect(resolveScope({ ...input, visible: "nested" })).toMatchObject({ target: "branch", visible: "nested" })
+    expect(resolveScope({ ...input, info: info(undefined) })).toEqual({ target: "commit", ref: "HEAD" })
+  })
+
+  test("a divergent PR or an unavailable PR base keeps published and local changes as separate targets", () => {
+    const pr = { number: 42, base: "release", url: "https://github.com/base/project/pull/42", head: "published", localHead: "local", localBase: "common" }
+    const input = { info: info("feature"), status: [], base, repository: { pullRequest: pr } }
+    expect(resolveScope(input)).toEqual({ target: "pull-request-local", ref: pr.url, head: pr.head, localBase: pr.localBase })
+    expect(resolveScope({ ...input, repository: { pullRequest: { ...pr, localHead: pr.head } } })).toEqual({ target: "pull-request", ref: pr.url })
+    expect(resolveScope({ ...input, repository: { pullRequest: { ...pr, localBase: undefined } } })).toMatchObject({ target: "unavailable" })
+  })
+
   test("a clean branch with commits since its base reviews the branch", () => {
     expect(resolveScope({ info: info("feature"), status: [], base, branchDiff: [commit] })).toEqual(
       diverged("branch", [commit]),

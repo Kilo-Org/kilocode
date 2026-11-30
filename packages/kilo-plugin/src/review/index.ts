@@ -9,6 +9,7 @@ import { resolveArgs, type Target } from "./args"
 import { resolveScope, type Base, type Scope } from "./scope"
 import { readWorktreeBase } from "./worktree"
 import { generatePrompt } from "./prompt"
+import { repository, type Repository } from "./repository"
 
 export const name = "review"
 export const description =
@@ -36,6 +37,7 @@ function noReview(resolved: Resolved) {
     case "staged":
     case "unpushed":
     case "pull-request":
+    case "pull-request-local":
       return undefined
     default: {
       const _: never = resolved
@@ -50,13 +52,17 @@ export const Plugin = define({
   id: "kilocode.review",
   effect: Effect.fn(function* (ctx) {
     // The user's base, the worktree's recorded parent, or the inferred base. A failed lookup is a normal state.
-    const reviewBase = (target: Target | undefined) =>
+    const reviewBase = (target: Target | undefined, state: Repository, visible: string | undefined) =>
       Effect.gen(function* () {
         if (target?.kind === "branch" && target.base) return { ref: target.base, source: "argument" } satisfies Base
         if (target?.kind === "worktree") {
           const recorded = yield* readWorktreeBase(ctx.location.project.directory)
           if ("reason" in recorded) return recorded
           return { ref: recorded.ref, source: "worktree" } satisfies Base
+        }
+        const pr = state.pullRequest
+        if (!target && visible === undefined && pr?.baseRef && pr.localBase === pr.head) {
+          return { ref: pr.baseRef, source: "pull-request" } satisfies Base
         }
         const inferred = yield* ctx.vcs.base().pipe(
           Effect.map((result) => result.data),
@@ -73,14 +79,19 @@ export const Plugin = define({
         const subdirectory = path.relative(ctx.location.project.directory, ctx.location.directory)
         const visible = subdirectory === "" ? undefined : subdirectory
         const status = !target || target.kind === "uncommitted" ? (yield* ctx.vcs.status()).data : []
+        const state = yield* repository(
+          ctx.location.project.directory,
+          process.env.PATH,
+          !target && visible === undefined && status.length === 0 && !!info.branch.current,
+        )
         const branch =
           target?.kind === "branch" || target?.kind === "worktree" || (!target && status.length === 0 && !!info.branch.current)
-        const base = branch ? yield* reviewBase(target) : null
+        const base = branch ? yield* reviewBase(target, state, visible) : null
         if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))
         // `branch` mode diffs the merge base against the working tree, so a branch review includes work in progress.
         const branchDiff = branch && base && info.branch.current ? yield* diff({ mode: "branch", base: base.ref }) : undefined
         const working = status.length > 0 && !visible ? yield* diff({ mode: "working" }) : undefined
-        return { info, status, base, branchDiff, working, visible, target }
+        return { info, status, base, branchDiff, working, visible, target, repository: state }
       })
     const diff = (input: Parameters<typeof ctx.vcs.diff>[0]) =>
       ctx.vcs.diff(input).pipe(
@@ -107,10 +118,11 @@ export const Plugin = define({
               input.prompt.text,
               refs,
             )
-            const scope = resolveScope(yield* gather(args.target, info))
+            const gathered = yield* gather(args.target, info)
+            const scope = resolveScope(gathered)
             if (!isReview(scope)) return yield* Effect.fail(new Error(noReview(scope) ?? "Nothing to review."))
 
-            const text = generatePrompt(scope, args)
+            const text = generatePrompt(scope, args, gathered.repository)
 
             yield* ctx.session
               .prompt({
