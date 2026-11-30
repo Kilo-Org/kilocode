@@ -110,7 +110,16 @@ export function PermissionDock(props: {
   }
 
   return (
-    <div data-component="permission-shortcuts">
+    <div
+      data-component="permission-shortcuts"
+      onKeyDown={(e) => {
+        // The hint promises Esc cancels the rejection, whatever control inside the dock has focus.
+        if (e.key !== "Escape" || !rejecting()) return
+        e.preventDefault()
+        e.stopPropagation()
+        cancelReject()
+      }}
+    >
       <DockPrompt
         kind="permission"
         header={

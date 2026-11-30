@@ -104,6 +104,20 @@ deny().click()
 await wait(20)
 assert.deepEqual(rejection.buttons(), ["Reject", "Cancel"], "Deny opens the optional feedback flow")
 assert.equal(replies.length, 0, "opening the feedback flow must not answer the request")
+const reject = rejection.host.querySelector<HTMLButtonElement>('[data-slot="permission-reject-confirm"]')
+assert.ok(reject, "Deny reveals the rejection confirm")
+let escapedToDocument = 0
+const onDocumentKeyDown = (event: KeyboardEvent) => {
+  if (event.key === "Escape" && !event.defaultPrevented) escapedToDocument += 1
+}
+document.addEventListener("keydown", onDocumentKeyDown)
+reject.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+document.removeEventListener("keydown", onDocumentKeyDown)
+assert.equal(escapedToDocument, 0, "Escape on a dock button is consumed before the turn interrupt")
+assert.deepEqual(rejection.buttons(), ["Allow once", "Deny"], "Escape cancels the rejection")
+assert.equal(replies.length, 0, "Escape cancels without answering the request")
+deny().click()
+await wait(20)
 const field = rejection.host.querySelector<HTMLTextAreaElement>('[data-slot="permission-feedback-input"]')
 assert.ok(field, "Deny reveals a feedback field")
 field.value = "  Use spaces, not tabs  "
