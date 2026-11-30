@@ -11,6 +11,7 @@ import {
   stoppedExitCode,
 } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
+import { evictionContender } from "./kilocode/eviction-contender" // kilocode_change(service-probes)
 import { observeHealthProbes } from "./kilocode/health-probes" // kilocode_change(service-probes)
 
 const ensure = accelerate(Service.ensure)
@@ -184,11 +185,12 @@ test("evicts an unresponsive registered service before starting its replacement"
   const original = await Bun.file(registration).json()
   using probes = observeHealthProbes(original.url) // kilocode_change(service-probes)
 
+  const compete = accelerate(Service.ensure, { spawnDelay: 0 }) // kilocode_change(service-probes)
   const endpoint = await run(
-    ensure({
+    compete({ // kilocode_change(service-probes)
       file: registration,
       version: "test",
-      command: fixture.command("delayed", "10"),
+      command: evictionContender(registration), // kilocode_change(service-probes)
     }),
   )
   const replacement = await Bun.file(registration).json()

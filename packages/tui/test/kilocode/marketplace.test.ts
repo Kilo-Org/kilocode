@@ -515,10 +515,12 @@ test("agent installation shows declared permissions before installing", async ()
   // Nothing is written until the operator confirms.
   expect(app.calls.some((call) => call.path.endsWith("/install"))).toBe(false)
   app.mockInput.pressEnter()
-  await app.waitForFrame((frame) => frame.includes("Reviewer Agent") && !frame.includes("Install Reviewer Agent"))
+  await app.waitForFrame((frame) => frame.includes("Installed Reviewer Agent (global)"))
   expect(app.calls.find((call) => call.path.endsWith("/install"))?.body?.input).toMatchObject({
+    registry: "kilo",
     kind: "agent",
     id: "reviewer",
+    scope: "global",
   })
 })
 
