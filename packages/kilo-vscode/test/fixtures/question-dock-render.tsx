@@ -28,8 +28,6 @@ Object.assign(globalThis, {
 })
 Object.assign(window, { KILO_SETTINGS: {} })
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
 // Static imports would evaluate these modules before the happy-dom globals above exist.
 const { render } = await import("solid-js/web")
 const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
@@ -41,14 +39,13 @@ const { answerQuestion } = await import("../../webview-ui/src/v2/question-answer
 
 const replies: unknown[] = []
 const errors: unknown[] = []
-const scope = {
-  report: (error: unknown) => void errors.push(error),
-  directory: "/preview",
-  open: () => undefined,
-  data: { session: { form: { reply: async (input: unknown) => void replies.push(input) } } },
-} as never
-
-function dock(form: FormInfo) {
+function dock(form: FormInfo, reply = async (input: unknown) => void replies.push(input)) {
+  const scope = {
+    report: (error: unknown) => void errors.push(error),
+    directory: "/preview",
+    open: () => undefined,
+    data: { session: { form: { reply } } },
+  } as never
   const host = document.createElement("div")
   document.body.append(host)
   const dispose = render(
@@ -67,6 +64,10 @@ function dock(form: FormInfo) {
   )
   return {
     host,
+    picked() {
+      const labels = host.querySelectorAll("button[aria-pressed='true'] [data-slot='option-label']")
+      return Array.from(labels, (el) => el.textContent)
+    },
     dispose() {
       dispose()
       host.remove()
@@ -100,9 +101,7 @@ const options = [
     fields: [{ key: "q0", title: "Action", description: "What should happen?", type: "string", options, custom: true }],
   })
   const view = dock(form)
-  await wait(20)
   assert.equal(await answerQuestion(form, " Also cover the login page "), true, "the dock takes the typed answer")
-  await wait(20)
   assert.deepEqual(
     replies,
     [{ sessionID: "ses_1", formID: "frm_single", answer: { q0: "Also cover the login page" } }],
@@ -122,10 +121,8 @@ const options = [
     fields: [{ key: "q0", title: "Implement", description: "Ready to implement?", type: "string", options, custom: true }],
   })
   const view = dock(form)
-  await wait(20)
   assert.equal(view.host.querySelector("[data-custom='true']"), null, "the redundant custom row stays hidden")
   assert.equal(await answerQuestion(form, "Also cover the login page"), true, "the composer still answers")
-  await wait(20)
   assert.deepEqual(
     replies,
     [{ sessionID: "ses_1", formID: "frm_plan", answer: { q0: "Also cover the login page" } }],
@@ -145,22 +142,85 @@ const options = [
     ],
   })
   const view = dock(form)
-  await wait(20)
   assert.equal(await answerQuestion(form, "First"), true, "the first typed answer advances the dock")
-  await wait(20)
   assert.deepEqual(replies, [], "an unanswered later question keeps the form open")
   assert.ok(view.host.textContent?.includes("Second question?"), "the dock shows the next question")
   assert.equal(await answerQuestion(form, "Second"), true, "the second typed answer moves to review")
-  await wait(20)
   const submit = [...view.host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Submit")
   assert.ok(submit, "the review offers Submit")
   submit.click()
-  await wait(20)
   assert.deepEqual(
     replies,
     [{ sessionID: "ses_1", formID: "frm_multi", answer: { q0: "First", q1: "Second" } }],
     "the review submits every typed answer",
   )
+  view.dispose()
+}
+
+{
+  replies.length = 0
+  const form = question({ id: "frm_text", fields: [{ key: "q0", title: "Scope", type: "string" }] })
+  const view = dock(form)
+  assert.equal(await answerQuestion(form, "  Login page  "), true, "a plain string accepts composer text")
+  assert.deepEqual(replies, [{ sessionID: form.sessionID, formID: form.id, answer: { q0: "Login page" } }])
+  view.dispose()
+}
+
+// A plain prompt must leave a choice-only question on the same tab, even when it already has an answer.
+for (const field of [
+  { type: "string" },
+  { type: "string", custom: false },
+  { type: "multiselect" },
+  { type: "multiselect", custom: false },
+] as const) {
+  for (const multiple of [false, true]) {
+    replies.length = 0
+    const form = question({
+      id: `frm_${field.type}_${"custom" in field ? "false" : "omitted"}_${multiple ? "multi" : "single"}`,
+      fields: [
+        { key: "q0", title: "Action", options, ...field },
+        ...(multiple ? [{ key: "q1", title: "Scope", type: "string" } as const] : []),
+      ],
+    })
+    const view = dock(form)
+    assert.equal(await answerQuestion(form, "Start a new task"), undefined, form.id)
+    assert.equal(view.host.querySelector("[data-slot='question-text']")?.textContent, "Action", form.id)
+    assert.deepEqual(view.picked(), [], form.id)
+    const build = view.host.querySelector<HTMLButtonElement>("button[data-slot='question-option']")
+    assert.ok(build)
+    build.click()
+    if (multiple && field.type === "string") {
+      // Picking a radio option advances; return to the answered question before typing.
+      const back = view.host.querySelector<HTMLButtonElement>("button[aria-label='Back']")
+      assert.ok(back)
+      back.click()
+    }
+    assert.equal(await answerQuestion(form, "Start a new task"), undefined, form.id)
+    assert.equal(view.host.querySelector("[data-slot='question-text']")?.textContent, "Action", form.id)
+    assert.deepEqual(view.picked(), ["Build"], form.id)
+    assert.deepEqual(replies, [], form.id)
+    view.dispose()
+  }
+}
+
+{
+  replies.length = 0
+  const error = new Error("Form reply failed")
+  const form = question({
+    id: "frm_failed",
+    fields: [{ key: "q0", title: "Action", type: "string", options, custom: true }],
+  })
+  const view = dock(form, async (input) => {
+    replies.push(input)
+    throw error
+  })
+  const build = view.host.querySelector<HTMLButtonElement>("button[data-slot='question-option']")
+  assert.ok(build)
+  build.click()
+  assert.equal(await answerQuestion(form, "Try something else"), false, "a failed reply is reported to the composer")
+  assert.deepEqual(replies, [{ sessionID: form.sessionID, formID: form.id, answer: { q0: "Try something else" } }])
+  assert.deepEqual(view.picked(), ["Build"], "the dock keeps its previous selection")
+  assert.deepEqual(errors.splice(0), [error])
   view.dispose()
 }
 

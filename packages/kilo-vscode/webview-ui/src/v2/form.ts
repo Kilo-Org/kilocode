@@ -8,6 +8,17 @@ export function usesComposerReply(info: FormInfo) {
   return !!value && typeof value === "object" && !Array.isArray(value) && value.composerReply === true
 }
 
+export function hasCustomOption(field: FormField | undefined) {
+  return (field?.type === "multiselect" || (field?.type === "string" && !!field.options?.length)) && field.custom === true
+}
+
+export function composerDraft(field: FormField | undefined, text: string, values: Draft, custom: Record<string, string>) {
+  const answer = text.trim()
+  if (!field || !answer) return
+  if (field.type === "string" && !field.options?.length) return { values: { ...values, [field.key]: answer }, custom }
+  if (hasCustomOption(field)) return { values, custom: { ...custom, [field.key]: answer } }
+}
+
 type ValidatedValue = { value: FormValue | undefined } | { error: string }
 
 export function formAnswer(fields: FormField[], values: Draft, custom: Record<string, string> = {}) {

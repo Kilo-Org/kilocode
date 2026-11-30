@@ -6,7 +6,7 @@ import { useLanguage } from "../context/language"
 import { isTextControl } from "../utils/focus"
 import { isEnterKeyCommitNotIme } from "../utils/ime-enter"
 import { useV2 } from "./client"
-import { type Draft, formAnswer, usesComposerReply } from "./form"
+import { composerDraft, type Draft, formAnswer, hasCustomOption, usesComposerReply } from "./form"
 import { registerQuestionAnswer } from "./question-answer"
 import { useViewActive } from "./view-active"
 
@@ -33,11 +33,7 @@ export function QuestionDock(props: { form: FormInfo }) {
     const current = field()
     return current?.type === "string" || current?.type === "multiselect" ? (current.options ?? []) : []
   }
-  const free = () => {
-    const current = field()
-    const offered = current?.type === "multiselect" || (current?.type === "string" && !!current.options?.length)
-    return !usesComposerReply(props.form) && offered && current?.custom === true
-  }
+  const free = () => !usesComposerReply(props.form) && hasCustomOption(field())
   const value = (current: FormField | undefined = field()) => {
     if (!current || current.type === "external") return undefined
     return values()[current.key] ?? current.default ?? (current.type === "boolean" ? false : undefined)
@@ -58,12 +54,12 @@ export function QuestionDock(props: { form: FormInfo }) {
     const current = field()
     return current ? (custom()[current.key] ?? "") : ""
   }
-  const answered = () => {
+  const answered = (next = result()) => {
     const current = field()
     if (!current) return true
     if (current.type === "external") return values()[current.key] === true
     if (props.form.metadata?.kind !== "question" && !current.required) return true
-    const answer = result().answer[current.key]
+    const answer = next.answer[current.key]
     return answer !== undefined && (!Array.isArray(answer) || answer.length > 0)
   }
 
@@ -134,10 +130,10 @@ export function QuestionDock(props: { form: FormInfo }) {
     if (!multi()) select(tab() + 1)
   }
   const focus = () => requestAnimationFrame(() => window.dispatchEvent(new Event("focusPrompt")))
-  const submit = async () => {
-    if (sending() || (!confirm() && !answered())) return false
-    if (result().errors.length) {
-      v2.report(result().errors.join("\n"))
+  const submit = async (next = result()) => {
+    if (sending() || (!confirm() && !answered(next))) return false
+    if (next.errors.length) {
+      v2.report(next.errors.join("\n"))
       return false
     }
     setSending(true)
@@ -145,7 +141,7 @@ export function QuestionDock(props: { form: FormInfo }) {
       await v2.data.session.form.reply({
         sessionID: props.form.sessionID,
         formID: props.form.id,
-        answer: result().answer,
+        answer: next.answer,
       })
       focus()
       return true
@@ -165,16 +161,17 @@ export function QuestionDock(props: { form: FormInfo }) {
       .catch(v2.report)
       .finally(() => setSending(false))
   }
-  // The main prompt is the free-text channel even when the dock hides its custom row.
-  const answerCustom = async (text: string) => {
-    const current = field()
-    const answer = text.trim()
-    if (!current || sending() || confirm() || !answer) return undefined
-    if (current.type !== "string" && current.type !== "multiselect") return undefined
-    setCustom((custom) => ({ ...custom, [current.key]: answer }))
-    setEditing(false)
-    if (fields().length === 1) return submit()
-    select(Math.min(tab() + 1, fields().length))
+  const answerCustom = (text: string) => {
+    if (sending() || confirm()) return
+    const draft = composerDraft(field(), text, values(), custom())
+    if (!draft) return
+    const next = formAnswer(props.form.fields, draft.values, draft.custom)
+    // Submit the candidate without overwriting the dock's answer if the reply fails.
+    if (next.visible.length === 1) return submit(next)
+    if (!answered(next)) return false
+    setValues(draft.values)
+    setCustom(draft.custom)
+    select(tab() + 1)
     focus()
     return true
   }

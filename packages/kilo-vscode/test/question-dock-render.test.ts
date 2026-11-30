@@ -8,7 +8,7 @@ const root = path.resolve(import.meta.dir, "..")
 const webview = path.join(root, "webview-ui")
 
 describe("question dock", () => {
-  test("lets the main prompt submit a typed custom answer, including behind the plan follow-up", async () => {
+  test("routes composer text by field type and preserves dock answers on fallthrough or failure", async () => {
     const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
     const aliases: Record<string, string> = {
       "solid-js": path.join(solid, "dist/solid.js"),
