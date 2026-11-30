@@ -206,7 +206,7 @@ export const Plugin = define({
       const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
       if (!session) return null
       const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orElseSucceed(() => []))
-      if (!RecapGenerate.cursor(messages)) return null
+      if (!RecapGenerate.hasConversation(messages)) return null
       return yield* runGeneration({
         sessionID,
         source: "manual",
@@ -223,11 +223,21 @@ export const Plugin = define({
       if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
         return null
 
+      // The away threshold is the cheapest guard and the one most returns fail, so it runs before the busy check and
+      // the transcript load. A short return must not pay for isBusy or session.context, which the TUI fallback can
+      // otherwise hit on every keypress in terminals without focus reporting.
+      const now = yield* Clock.currentTimeMillis
+      const idleMs =
+        session.time.idle !== undefined ? Math.max(0, now - DateTime.toEpochMillis(session.time.idle)) : undefined
+      const elapsed = input.awayMs !== undefined ? input.awayMs : idleMs
+      if (elapsed === undefined || elapsed < settings.awayMs) return null
+
       if (yield* isBusy(input.sessionID)) return null
 
       const messages = yield* ctx.session.context({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => []))
       const cursorMessageID = RecapGenerate.cursor(messages)
-      if (!cursorMessageID || !RecapGenerate.hasEnoughHistory(messages, settings.minTurns)) return null
+      if (!cursorMessageID || !RecapGenerate.hasConversation(messages)) return null
+      if (!RecapGenerate.hasEnoughHistory(messages, settings.minTurns)) return null
 
       const stored = yield* read(input.sessionID)
       if (stored && stored.cursorMessageID === cursorMessageID) {
@@ -236,12 +246,6 @@ export const Plugin = define({
         const running = inFlight.get(input.sessionID)
         if (running) return yield* Deferred.await(running)
       }
-
-      const now = yield* Clock.currentTimeMillis
-      const idleMs =
-        session.time.idle !== undefined ? Math.max(0, now - DateTime.toEpochMillis(session.time.idle)) : undefined
-      const elapsed = input.awayMs !== undefined ? input.awayMs : idleMs
-      if (elapsed === undefined || elapsed < settings.awayMs) return null
 
       return yield* runGeneration({
         sessionID: input.sessionID,
@@ -291,7 +295,9 @@ export const Plugin = define({
           return FiberMap.remove(jobs, sessionID).pipe(
             Effect.andThen(
               Effect.gen(function* () {
-                const stored = yield* read(sessionID)
+                // Read the raw stored state: `read` treats a generating marker without an in-flight job as stale and
+                // hides it, which would skip the clear and leave clients showing the generating spinner.
+                const stored = Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
                 if (!stored || stored.status === "dismissed") return
                 yield* write(sessionID, undefined)
               }),

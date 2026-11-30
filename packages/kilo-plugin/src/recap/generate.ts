@@ -74,6 +74,11 @@ function isCompletedCompaction(
   return message.type === "compaction" && message.status === "completed"
 }
 
+/** A session with an assistant reply or a completed compaction has something worth recapping. */
+export function hasConversation(messages: ReadonlyArray<SessionMessage.Info>) {
+  return messages.some((message) => message.type === "assistant" || isCompletedCompaction(message))
+}
+
 /** Count completed user prompts in the active session context (excluding synthetic/system markers). */
 export function turnCount(messages: ReadonlyArray<SessionMessage.Info>) {
   return messages.filter((message) => message.type === "user").length

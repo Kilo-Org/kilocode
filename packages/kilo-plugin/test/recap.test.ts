@@ -14,7 +14,7 @@ import { Provider } from "@opencode/schema/provider"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { DateTime, Effect } from "effect"
+import { DateTime, Effect, Fiber } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { KiloRecap } from "../src/recap"
@@ -112,6 +112,12 @@ describe("RecapGenerate helpers", () => {
     ]
     expect(RecapGenerate.turnCount(messages)).toBe(2)
     expect(RecapGenerate.cursor(messages)).toBe("msg_3")
+  })
+
+  test("a session without an assistant reply or compaction has nothing to recap", () => {
+    expect(RecapGenerate.hasConversation([])).toBe(false)
+    expect(RecapGenerate.hasConversation([userMessage("msg_1", "hi")])).toBe(false)
+    expect(RecapGenerate.hasConversation([userMessage("msg_2", "hi"), assistantMessage("msg_3", "ok")])).toBe(true)
   })
 
   test("handles compacted long sessions with summary anchor and satisfies history depth", () => {
@@ -220,9 +226,11 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
       },
     }
 
+    let textDelayMs = 0
     const fakeGenerate = {
       text: (input: { prompt: string }) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          if (textDelayMs > 0) yield* Effect.sleep(`${textDelayMs} millis`)
           prompts.push(input.prompt)
           return `Debugging login token refresh race (${prompts.length}). Next: implement single-flight lock.`
         }),
@@ -289,10 +297,30 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
       source: "manual",
     })
 
-    // Starting a new execution clears the visible recap automatically.
+    // Starting the next execution clears the visible recap automatically.
     yield* bus.publish(SessionEvent.Execution.Started, { sessionID })
     yield* Effect.sleep("50 millis")
     expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
+
+    // Starting an execution while a recap is still generating clears the generating state too, so clients that saw
+    // the generating event stop showing the spinner instead of waiting for a generation that was interrupted.
+    currentMessages = [
+      ...currentMessages,
+      userMessage("msg_u5", "Start over with the lock implementation"),
+      assistantMessage("msg_a5", "Ready to implement"),
+    ]
+    currentIdleOffsetMs = 240_000
+    textDelayMs = 500
+    const pending = yield* rpc
+      .call("kilocode.recap", "check", { sessionID, awayMs: 400_000 })
+      .pipe(Effect.forkScoped)
+    yield* Effect.sleep("100 millis")
+    yield* bus.publish(SessionEvent.Execution.Started, { sessionID })
+    yield* Effect.sleep("150 millis")
+    expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
+    expect(yield* Fiber.join(pending)).toBeNull()
+    textDelayMs = 0
+    expect(prompts).toHaveLength(2)
 
     // Fallback to session idle time when awayMs is omitted (e.g. reopening an old session).
     currentMessages = [

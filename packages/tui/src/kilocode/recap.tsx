@@ -12,6 +12,9 @@ type State = KiloRecapRpc.State
 type Location = { location: { directory: string } } | undefined
 
 const DUMMY_SESSION = "dummy"
+// Terminals without focus reporting cannot tell an idle prompt from a focused one, so only a long typing gap counts
+// as away. Shorter gaps are ordinary typing and must not send a check per keystroke.
+const KEYPRESS_AWAY_MS = 30_000
 
 function visible(state: State | null | undefined): State | undefined {
   if (!state || state.status === "dismissed") return undefined
@@ -126,7 +129,7 @@ export function createAwayTracker(input: {
       const current = now()
       const elapsed = Math.max(0, current - lastActivityAt)
       lastActivityAt = current
-      if (!focusSupported && activeSession && elapsed > 0) {
+      if (!focusSupported && activeSession && elapsed >= KEYPRESS_AWAY_MS) {
         input.onReturn(activeSession, elapsed)
       }
     },

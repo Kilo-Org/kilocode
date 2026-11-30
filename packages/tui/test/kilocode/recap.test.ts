@@ -55,6 +55,14 @@ describe("TUI recap tracker and store", () => {
     tracker.onKeypress()
     expect(events.at(-1)).toEqual({ sessionID: "ses_1", awayMs: 199_000 })
 
+    // Ordinary typing gaps do not send a check per keystroke.
+    clock = 203_000
+    tracker.onKeypress()
+    expect(events).toHaveLength(2)
+    clock = 206_000
+    tracker.onKeypress()
+    expect(events).toHaveLength(2)
+
     // Once blur/focus is seen, keypress no longer emits idle returns.
     tracker.onBlur()
     tracker.onFocus()
