@@ -24,7 +24,7 @@ const hosted: Record<string, string> = {
   "publish.yml:validate-cli-unix:darwin-x64": "macos-15-intel",
   "validate-cli-smoke.yml:smoke:darwin-x64": "macos-15-intel",
   "publish.yml:validate-cli-windows:arm64": "windows-11-arm",
-  // These release jobs depend on the existing GitHub static egress allowlist.
+  // Temporary exception: org IP allowlist static egress.
   "publish.yml:release-push": "ubuntu-24.04-8core-x64",
   "publish.yml:publish-build": "ubuntu-24.04-8core-x64",
   "publish.yml:publish": "ubuntu-24.04-8core-x64",
