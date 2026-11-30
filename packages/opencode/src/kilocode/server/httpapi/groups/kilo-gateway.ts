@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
 import { InstanceContextMiddleware } from "@/server/routes/instance/httpapi/middleware/instance-context"
 import {
@@ -121,15 +121,6 @@ export const OrganizationModes = Schema.Struct({
   modes: Schema.Array(OrganizationMode),
 })
 
-export const FimBody = Schema.Struct({
-  prefix: Schema.String,
-  suffix: Schema.String,
-  provider: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-  maxTokens: Schema.optional(Schema.Finite),
-  temperature: Schema.optional(Schema.Finite),
-})
-
 export const AudioTranscriptionsBody = Schema.Struct({
   model: Schema.String,
   input_audio: Schema.Struct({
@@ -207,7 +198,6 @@ export const KiloGatewayPaths = {
   modes: `${root}/modes`,
   profile: `${root}/profile`,
   authStatus: `${root}/auth-status`,
-  fim: `${root}/fim`,
   audioTranscriptions: `${root}/audio/transcriptions`,
   imageModels: `${root}/models/images`,
   transcriptionModels: `${root}/models/transcriptions`,
@@ -252,18 +242,6 @@ export const KiloGatewayApi = HttpApi.make("kilo")
             identifier: "kilo.modes",
             summary: "Get organization custom modes",
             description: "Fetch custom modes defined for the current organization",
-          }),
-        ),
-        HttpApiEndpoint.post("fim", KiloGatewayPaths.fim, {
-          query: WorkspaceRoutingQuery,
-          payload: FimBody,
-          success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/event-stream" })),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
-        }).annotateMerge(
-          OpenApi.annotations({
-            identifier: "kilo.fim",
-            summary: "FIM completion",
-            description: "Proxy a Fill-in-the-Middle completion request to the Kilo Gateway",
           }),
         ),
         HttpApiEndpoint.post("audioTranscriptions", KiloGatewayPaths.audioTranscriptions, {

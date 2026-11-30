@@ -424,10 +424,6 @@ export const kiloScenarios: Scenario[] = [
     array(body.modes)
   }),
   http.protected
-    .post("/kilo/fim", "kilo.fim")
-    .at((ctx) => ({ path: "/kilo/fim", headers: ctx.headers(), body: { prefix: "const value = ", suffix: "\n" } }))
-    .status(401),
-  http.protected
     .post("/kilo/audio/transcriptions", "kilo.audio.transcriptions")
     .at((ctx) => ({
       path: "/kilo/audio/transcriptions",
