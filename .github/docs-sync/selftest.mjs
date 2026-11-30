@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url"
 import { sleepSync } from "./lib.mjs"
 import { mergeOrFallback, DEFAULT_BRANCH } from "./prepare-branch.mjs"
 import { isSurfaceBranch, surfaceNameFromBranch } from "./surfaces.mjs"
-import { applyCap, pickWatermark } from "./watermark.mjs"
+import { applyCap, findWatermark, pickWatermark } from "./watermark.mjs"
 import {
   computeUncovered,
   computeProcessedThrough,
@@ -1916,6 +1916,7 @@ function case10_learnings() {
   }
 
   const githubBotEmail = "41898282+github-actions[bot]@users.noreply.github.com"
+  const kiloMaintainerBotEmail = "kilo-maintainer[bot]@users.noreply.github.com"
   const kiloconnectBotEmail = "240665456+kiloconnect[bot]@users.noreply.github.com"
 
   // 10a — three commit classes
@@ -1941,6 +1942,12 @@ function case10_learnings() {
     fs.writeFileSync(path.join(dir, "packages", "kilo-docs", "pages", "y.md"), "# y\n")
     gitIn(dir, ["add", "packages/kilo-docs/pages/y.md"])
     gitIn(dir, ["commit", "-m", "docs: add y page"])
+    // 2b. kilo-maintainer[bot] commit, the identity the docs branches carry once
+    // the publish job pushes with its installation token
+    gitIn(dir, ["config", "user.email", kiloMaintainerBotEmail])
+    fs.writeFileSync(path.join(dir, "packages", "kilo-docs", "pages", "y2.md"), "# y2\n")
+    gitIn(dir, ["add", "packages/kilo-docs/pages/y2.md"])
+    gitIn(dir, ["commit", "-m", "docs: add y2 page"])
     // 3. Merge commit (non-merge filter)
     gitIn(dir, ["config", "user.email", "someone@example.com"])
     gitIn(dir, ["checkout", "-b", "tmp-merge"])
@@ -1982,8 +1989,9 @@ function case10_learnings() {
     })
 
     // Assert: input file written, exactly one correction — kiloconnect only.
-    // github-actions[bot] commit excluded (criterion 5), merge commit excluded
-    // via --no-merges, main-reachable commit excluded by origin/main range (criterion 6).
+    // github-actions[bot] and kilo-maintainer[bot] commits excluded (criterion 5),
+    // merge commit excluded via --no-merges, main-reachable commit excluded by
+    // origin/main range (criterion 6).
     const inputFile = path.join(dir, "docs-sync-out", "learnings-input.json")
     assert.ok(fs.existsSync(inputFile), `expected ${inputFile}`)
     const input = JSON.parse(fs.readFileSync(inputFile, "utf8"))
@@ -2125,7 +2133,8 @@ function case10_learnings() {
     const cwd = setupLearnRepo(dir)
     const body = `<!-- docs-sync: learned-through commit=${tip} comment=${tipDate} -->`
     const fixturePath = writeFixture(cwd, {
-      pr: { number: 1, head: { ref: "docs/auto-sync" }, body, user: { login: "github-actions[bot]" } },
+      // The app identity: from the token switch on, the surface PRs carry it.
+      pr: { number: 1, head: { ref: "docs/auto-sync" }, body, user: { login: "kilo-maintainer[bot]" } },
       comments: [],
     })
 
@@ -4122,7 +4131,7 @@ function case17_learnAllSurfaces() {
 // ---------------------------------------------------------------------------
 // Case 19 — watermark pick and processed-through refresh helpers
 // ---------------------------------------------------------------------------
-function case19_watermarkAndMarkerHelpers() {
+async function case19_watermarkAndMarkerHelpers() {
   console.log("case 19 — watermark pick and processed-through refresh")
 
   const mk = (iso, number) => ({
@@ -4131,20 +4140,65 @@ function case19_watermarkAndMarkerHelpers() {
     body: `x\n<!-- docs-sync: processed-through ${iso} -->\n`,
   })
 
-  assert.equal(pickWatermark([]), null)
+  const noLookup = {
+    isSurfacePr: () => {
+      throw new Error("a github-actions[bot] or untrusted PR must not be looked up")
+    },
+  }
+  assert.equal(await pickWatermark([], noLookup), null)
   assert.equal(
-    pickWatermark([
-      { number: 1, user: { login: "human" }, body: "<!-- docs-sync: processed-through 2026-01-01T00:00:00.000Z -->" },
-    ]),
+    await pickWatermark(
+      [{ number: 1, user: { login: "human" }, body: "<!-- docs-sync: processed-through 2026-01-01T00:00:00.000Z -->" }],
+      noLookup,
+    ),
     null,
     "an untrusted author's marker must be ignored",
   )
 
   // The search is updated-desc, so the first trusted entry is the latest run's
-  // marker even when a later entry carries a larger (stale) one.
-  const picked = pickWatermark([mk("2026-08-01T00:00:00.000Z", 2), mk("2026-09-01T00:00:00.000Z", 1)])
+  // marker even when a later entry carries a larger (stale) one. Legacy
+  // github-actions[bot] markers are trusted without a head lookup.
+  const picked = await pickWatermark([mk("2026-08-01T00:00:00.000Z", 2), mk("2026-09-01T00:00:00.000Z", 1)], noLookup)
   assert.equal(picked.number, 2)
   assert.equal(picked.marker.toISOString(), "2026-08-01T00:00:00.000Z")
+
+  // kilo-maintainer[bot] also opens release and pin PRs, and anyone with triage
+  // access can label one auto-docs: only an app PR on this repository's
+  // docs/auto-sync/<surface> head may set the watermark. A newer non-docs app
+  // PR with a planted marker sits ahead of the genuine surface PR.
+  const app = (iso, number) => ({ ...mk(iso, number), user: { login: "kilo-maintainer[bot]" } })
+  const items = [
+    { number: 10, user: { login: "kilo-maintainer[bot]" }, body: "release notes, no marker" },
+    app("2026-11-20T00:00:00.000Z", 9),
+    app("2026-11-15T00:00:00.000Z", 8),
+    app("2026-10-01T00:00:00.000Z", 3),
+  ]
+  const heads = {
+    9: { ref: "release/v7.3.0", repo: { full_name: "acme/repo" } },
+    8: { ref: "docs/auto-sync/cli", repo: { full_name: "fork/repo" } },
+    3: { ref: "docs/auto-sync/cli", repo: { full_name: "acme/repo" } },
+  }
+  const lookups = []
+  const queries = []
+  const since = await findWatermark({
+    r: "acme/repo",
+    search: async (query) => {
+      queries.push(query)
+      return items
+    },
+    get: async (url) => {
+      lookups.push(url)
+      const n = Number(url.match(/^\/repos\/acme\/repo\/pulls\/(\d+)$/)?.[1])
+      return { number: n, head: heads[n] }
+    },
+  })
+  assert.equal(since?.toISOString(), "2026-10-01T00:00:00.000Z", "only the genuine surface PR's marker may count")
+  assert.deepEqual(
+    lookups,
+    ["/repos/acme/repo/pulls/9", "/repos/acme/repo/pulls/8", "/repos/acme/repo/pulls/3"],
+    "only app PRs with a marker are looked up, newest first, stopping at the first surface PR",
+  )
+  assert.equal(queries.length, 1, "the open search already found the watermark")
 
   // patchProcessedThrough replaces in place, appends when absent, exactly one marker.
   const replaced = patchProcessedThrough(
@@ -4352,7 +4406,7 @@ function case22_cloudSurfacePrFromCloudHistory() {
     assert.deepEqual(reviewers, ["nina", "omar"], "cloud-mobile reviewers come from cloud-repo history")
     assert.match(create.body.body, /ranked from `Kilo-Org\/cloud` git history over `apps\/mobile\/`/)
     assert.ok(create.body.body.includes("Kilo-Org/cloud"), "the PR body must name the cloud repo")
-    assert.ok(create.body.body.includes("CROSS_REPO_ACCESS_TOKEN"), "the PR body must name the cloud token secret")
+    assert.ok(create.body.body.includes("mints a Kilo Maintainer app token"), "the PR body must name the app token")
     console.log(`  cloud-mobile PR reviewers: ${reviewers.join(", ")}`)
   } finally {
     stub.child.kill()
@@ -4381,7 +4435,7 @@ function case23_cloudHistoryUnreachableFallsBack() {
       "an unreachable cloud history must fall back to the fixed other pair",
     )
     assert.match(create.body.body, /fixed `other` reviewers/i, "the body must name the fallback")
-    assert.ok(create.body.body.includes("CROSS_REPO_ACCESS_TOKEN"), "the body must name the required secret")
+    assert.ok(create.body.body.includes("metadata: read"), "the body must name the app token permission")
     assert.ok(create.body.body.includes("Kilo-Org/cloud"), "the body must name the cloud repo")
     console.log(`  unreachable cloud history -> reviewers: ${reviewers.join(", ")}`)
   } finally {
@@ -4787,9 +4841,108 @@ function case29_surfaceBaseIsHandedOverMain() {
 }
 
 // ---------------------------------------------------------------------------
+// Case 30 — a report-only publish needs no token and calls no API
+// ---------------------------------------------------------------------------
+// The workflow reads no credential for a handoff with neither a docs commit nor
+// a marker (handoff.mjs check: writes=false), so the upsert step runs with an
+// empty GH_TOKEN. It must still write the report and warning, without a call.
+function case30_reportOnlyPublishHoldsNoToken() {
+  console.log("case 30 — a report-only publish writes its report with no token and no API call")
+  const stub = startSurfaceStub({ openPrs: [] })
+  try {
+    const { root, repoDir } = setupSurfaceRepo()
+    const url = "https://github.com/Kilo-Org/kilocode/pull/7"
+    fs.mkdirSync(path.join(repoDir, "docs-sync-out"), { recursive: true })
+    fs.writeFileSync(path.join(repoDir, "docs-sync-out", "worthy.json"), JSON.stringify([{ url, number: 7 }]))
+    const summaryFile = path.join(root, "gh-summary-report")
+    const result = runNodeScript(UPSERT_SCRIPT, {
+      cwd: repoDir,
+      env: {
+        GITHUB_REPOSITORY: "acme/repo",
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        CLOUD_REPO_TOKEN: "",
+        DOCS_SYNC_API_BASE: `http://127.0.0.1:${stub.port}`,
+        PROCESSED_THROUGH: SURFACE_NOW,
+        SINCE: "2026-08-01T00:00:00.000Z",
+        SINCE_OVERRIDE: "true",
+        HAS_EDITS: "false",
+        MARKER_PATCH: "",
+        MARKER_PRS: "",
+        GITHUB_OUTPUT: path.join(root, "gh-output-report"),
+        GITHUB_STEP_SUMMARY: summaryFile,
+      },
+    })
+    assert.equal(result.status, 0, `a report-only publish must exit 0 without a token: ${result.output}`)
+    assert.ok(!result.output.includes("GH_TOKEN"), `no step may ask for a token: ${result.output}`)
+    assert.deepEqual(readStubLog(stub.logFile), [], "a report-only publish must make no GitHub call")
+    const summary = fs.readFileSync(summaryFile, "utf8")
+    assert.match(summary, /no docs changes/, "the report must reach the job summary")
+    assert.ok(summary.includes(url), "the report must name the uncovered PR")
+    assert.match(result.output, /::warning::docs-sync since-override replay left uncovered PRs/)
+    assert.equal(
+      gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync-integration"]),
+      "",
+      "a report-only publish pushes nothing",
+    )
+  } finally {
+    stub.child.kill()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Case 31 — a refused cloud mint still publishes, with the fixed reviewers
+// ---------------------------------------------------------------------------
+// The cloud token is optional (continue-on-error in the workflow): a refused
+// mint leaves CLOUD_REPO_TOKEN empty. The durability push and every surface PR
+// still happen with the committer token, and the cloud surface keeps the fixed
+// `other` reviewers without a call to the cloud repository.
+function case31_refusedCloudMintStillPublishes() {
+  console.log("case 31 — a refused cloud mint still pushes the durability ref and opens the PRs")
+  const stub = startSurfaceStub({
+    openPrs: [],
+    commits: {
+      "Kilo-Org/cloud|apps/mobile/": [stubCommit("nina", 1)],
+      "packages/opencode/": [stubCommit("alice", 1), stubCommit("bob", 5)],
+    },
+    permissions: { nina: "write", alice: "write", bob: "write" },
+  })
+  try {
+    const { root, repoDir } = setupSurfaceRepo()
+    addCloudPage(repoDir, MOBILE_PAGE)
+
+    const result = runUpsert(repoDir, root, stub.port, { CLOUD_REPO_TOKEN: "" })
+    assert.equal(result.status, 0, `a refused cloud mint must not fail the publish: ${result.output}`)
+    const integrationSha = gitIn(repoDir, ["rev-parse", "HEAD"])
+    assert.ok(
+      gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync-integration"]).startsWith(integrationSha),
+      "the durability ref must carry the run's docs commit",
+    )
+
+    const entries = readStubLog(stub.logFile)
+    assert.ok(
+      !entries.some((e) => e.url?.startsWith("/repos/Kilo-Org/cloud/")),
+      "no call may reach the cloud repository without its token",
+    )
+    assert.ok(
+      entries.filter((e) => e.method).every((e) => e.auth === "Bearer stub-token"),
+      "every GitHub call must use the committer token",
+    )
+    const mobile = createdPair(entries, `${SURFACE_PREFIX}cloud-mobile`)
+    assert.deepEqual(mobile.reviewers, ["lambertjosh", "intentionally-left-nil"], "the cloud surface keeps the fixed pair")
+    assert.match(mobile.create.body.body, /fixed `other` reviewers/i, "the body must name the fallback")
+    assert.match(mobile.create.body.body, /CLOUD_REPO_TOKEN/, "the body must name the missing token")
+    const cli = createdPair(entries, `${SURFACE_PREFIX}cli`)
+    assert.deepEqual(cli.reviewers, ["alice", "bob"], "a local surface still ranks from this repository")
+  } finally {
+    stub.child.kill()
+  }
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
-function main() {
+async function main() {
   const cases = [
     case1_mergeOrFallback,
     case2_defectB,
@@ -4827,11 +4980,13 @@ function main() {
     case27_patchFailureIsolated,
     case28_movedDurableBranchRefused,
     case29_surfaceBaseIsHandedOverMain,
+    case30_reportOnlyPublishHoldsNoToken,
+    case31_refusedCloudMintStillPublishes,
   ]
   let failed = 0
   for (const fn of cases) {
     try {
-      fn()
+      await fn()
       console.log(`  ok: ${fn.name}`)
     } catch (err) {
       failed++
@@ -4848,4 +5003,4 @@ function main() {
   console.log("\nselftest: all cases passed")
 }
 
-main()
+await main()
