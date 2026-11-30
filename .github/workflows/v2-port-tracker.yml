@@ -54,7 +54,8 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -81,7 +82,8 @@ jobs:
       prs: ${{ steps.find.outputs.prs }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
           sparse-checkout: .github
@@ -121,7 +123,8 @@ jobs:
     steps:
       # The pushed main commit, or the dispatched ref for a manual replay; never PR code.
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           # Do not leave the write-capable workflow token in .git/config where
           # the PR-steered agent could read it from the workspace.
