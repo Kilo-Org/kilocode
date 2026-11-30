@@ -618,9 +618,9 @@ export const SessionProvider: ParentComponent = (props) => {
     if (pending.modelID) selectModel(KILO_PROVIDER_ID, pending.modelID)
   })
 
-  function submission(sessionID?: string, model = selected(sessionID)) {
+  function submission(sessionID: string | undefined, model: ModelSelection) {
     return {
-      model: model ? { providerID: model.providerID, modelID: model.modelID } : undefined,
+      model: { providerID: model.providerID, modelID: model.modelID },
       variant: variants.request(sessionID),
       agent: resolvePromptAgent({
         sessionID,
@@ -3027,7 +3027,10 @@ export const SessionProvider: ParentComponent = (props) => {
     mcpBundles: mcp.bundles,
     refreshMcpBundles: mcp.refreshBundles,
     selectedAgent: agentForScope,
-    submission,
+    submission(id: string) {
+      const model = selected(id)
+      if (available(model)) return submission(id, model)
+    },
     selectAgent,
     getSessionAgent: (sessionID: string) => agentForScope(sessionID),
     setSessionModel: models.session,

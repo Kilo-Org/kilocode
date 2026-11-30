@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import type { UiI18nParams } from "@kilocode/kilo-ui/context"
 import { Window } from "happy-dom"
 import type { ModelSelection, WebviewMessage } from "../../webview-ui/src/types/messages"
 
@@ -99,11 +100,15 @@ const config = {
   saveConfig: () => {},
   discardConfig: () => {},
 }
+const warnings: (UiI18nParams | undefined)[] = []
 const language = {
   locale: () => "en",
   setLocale: () => {},
   userOverride: () => "",
-  t: (key: string) => key,
+  t: (key: string, params?: UiI18nParams) => {
+    if (key === "dialog.model.selectedUnavailable") warnings.push(params)
+    return key
+  },
 }
 
 const ref = { value: undefined as ReturnType<typeof useSession> | undefined }
@@ -646,6 +651,7 @@ try {
   assert.deepEqual(writes(), remembered)
   value.selectVariant(undefined, "selection")
   const captured = value.submission("selection")
+  assert(captured)
   assert.deepEqual(captured.model, recommended)
   assert.equal(captured.variant, "")
   assert(update.value)
@@ -715,8 +721,10 @@ try {
   assert(command?.type === "sendCommand")
   assert.equal(command.providerID, recommended.providerID)
   assert.equal(command.modelID, recommended.modelID)
-  assert.equal(command.agent, value.submission("selection").agent)
-  assert.equal(command.variant, value.submission("selection").variant)
+  const settings = value.submission("selection")
+  assert(settings)
+  assert.equal(command.agent, settings.agent)
+  assert.equal(command.variant, settings.variant)
   value.setCurrentSessionID("cloud:preview")
   assert.equal(value.sendMessage("cloud effective model"), true)
   const cloud = requests().at(-1)
@@ -2309,7 +2317,7 @@ try {
     assert.equal(instance.currentVariant("pending:default-one"), undefined)
     instance.selectVariant("high", "pending:default-two")
     assert.equal(instance.currentVariant("pending:default-one"), undefined)
-    assert.equal(instance.submission("pending:default-one").variant, "")
+    assert.equal(instance.submission("pending:default-one")?.variant, "")
     assert.equal(instance.currentVariant("pending:default-two"), "high")
     untrack()
   }
@@ -2512,6 +2520,7 @@ try {
   {
     const kilo = { providerID: "kilo", modelID: "openai/gpt-5" }
     const openai = { providerID: "openai", modelID: "gpt-5" }
+    const id = "ses_same-display-model"
     const name = "GPT-5"
     const refresh = (status: "connected" | "disconnected" | "missing" = "connected") =>
       emit({
@@ -2545,7 +2554,7 @@ try {
     }
 
     await refresh()
-    value.setCurrentSessionID("ses_same-display-model")
+    value.setCurrentSessionID(id)
     for (const pick of [kilo, openai]) {
       value.selectModel(pick.providerID, pick.modelID)
       dispatch(pick)
@@ -2556,6 +2565,13 @@ try {
 
     for (const status of ["disconnected", "missing"] as const) {
       await refresh(status)
+      const count = sent.length
+      const notices = warnings.length
+      update.value("worktree", "project", id)
+      assert.equal(sent.length, count, `Update from base must not dispatch when OpenAI is ${status}`)
+      assert.deepEqual(warnings.slice(notices), [
+        { model: status === "missing" ? openai.modelID : name, provider: "OpenAI" },
+      ])
       const before = requests().length
       const prompt = value.sendMessage("do not fall back to Kilo")
       const command = value.sendCommand("review", "do not fall back to Kilo")
@@ -2567,6 +2583,11 @@ try {
 
     await refresh()
     dispatch(openai)
+    update.value("worktree", "project", id)
+    const request = sent.at(-1)
+    assert(request?.type === "agentManager.updateFromBase" && request.model)
+    assert.equal(request.sessionId, id)
+    choice(request.model, openai)
   }
   assert.deepEqual(failures, [])
 } finally {
