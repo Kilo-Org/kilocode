@@ -2,7 +2,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js"
 import path from "path"
-import { DialogSelect, dialogSelectContentWidth, type DialogSelectOption } from "../ui/dialog-select"
+import { DialogSelect, dialogSelectContentWidth, type DialogSelectOption, type DialogSelectProps } from "../ui/dialog-select" // kilocode_change(session-recovery) seam
 import { DIALOG_LIST_INSET, dialogWidth, useDialog } from "../ui/dialog"
 import { useClient } from "../context/client"
 import { Keymap } from "../context/keymap"
@@ -34,6 +34,7 @@ type DialogWorkspacesProps = {
   initialDirectories?: ReadonlyArray<ProjectDirectory>
   fixture?: boolean
   initialRemoving?: string
+  selectProps?: (options: DialogSelectOption<WorkspaceSelection | undefined>[], removing: boolean) => Partial<DialogSelectProps<WorkspaceSelection | undefined>> // kilocode_change(session-recovery) seam
 }
 
 export function DialogWorkspaces(props: DialogWorkspacesProps) {
@@ -400,6 +401,7 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
                 },
               ]
         }
+        {...props.selectProps?.(options(), Boolean(removing())) /* kilocode_change(session-recovery) seam */}
       />
     </box>
   )
