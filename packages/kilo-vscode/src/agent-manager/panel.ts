@@ -127,6 +127,7 @@ export function createPanel(input: {
       queue({ type: "keybindings", bindings: promptKeybindings(input.context), selection: promptSelection() })
     keybindings()
     queue({ type: "webviewActiveChanged", active: panel.visible })
+    queue({ type: "windowFocusChanged", focused: window.state.focused })
     const watcher = watchPromptContext(input.context, keybindings)
     const visibility = panel.onDidChangeViewState((event) => {
       queue({ type: "webviewActiveChanged", active: event.webviewPanel.visible })

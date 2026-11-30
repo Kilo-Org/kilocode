@@ -39,6 +39,8 @@ interface VSCodeContextValue {
   setState: <T>(state: T) => void
   sidebarSide: () => "left" | "right" | undefined
   active: () => boolean
+  focused: () => boolean
+  windowFocused: () => boolean
   getModelSelectorExpanded: () => boolean
   setModelSelectorExpanded: (value: boolean) => void
 }
@@ -92,15 +94,25 @@ export const VSCodeProvider: ParentComponent = (props) => {
 
   window.addEventListener("message", messageListener)
   const [active, setActive] = createSignal(false)
-  const reportFocus = () => api.postMessage({ type: "webviewFocusChanged", focused: document.hasFocus() })
+  const [focused, setFocused] = createSignal(document.hasFocus())
+  const [windowFocused, setWindowFocused] = createSignal(true)
+  const [docVisible, setDocVisible] = createSignal(document.visibilityState !== "hidden")
+  const reportFocus = () => {
+    const next = document.hasFocus()
+    setFocused(next)
+    api.postMessage({ type: "webviewFocusChanged", focused: next })
+  }
+  const reportVisibility = () => setDocVisible(document.visibilityState !== "hidden")
   window.addEventListener("focus", reportFocus)
   window.addEventListener("blur", reportFocus)
+  document.addEventListener("visibilitychange", reportVisibility)
   reportFocus()
   const seededExpanded = readKiloInitialState()?.modelSelectorExpanded
   if (seededExpanded !== undefined) setExpanded(seededExpanded)
   handlers.add((message) => {
     if (message?.type === "modelSelectorExpandedLoaded") setExpanded(message.value)
     if (message?.type === "webviewActiveChanged") setActive(message.active)
+    if (message?.type === "windowFocusChanged") setWindowFocused(message.focused)
   })
   if (seededExpanded === undefined) api.postMessage({ type: "requestModelSelectorExpanded" })
 
@@ -109,6 +121,7 @@ export const VSCodeProvider: ParentComponent = (props) => {
     window.removeEventListener("message", messageListener)
     window.removeEventListener("focus", reportFocus)
     window.removeEventListener("blur", reportFocus)
+    document.removeEventListener("visibilitychange", reportVisibility)
     window.removeEventListener("pointerover", position, true)
     window.removeEventListener("pointermove", position, true)
     handlers.clear()
@@ -127,6 +140,8 @@ export const VSCodeProvider: ParentComponent = (props) => {
     setState: <T,>(state: T) => api.setState(state),
     sidebarSide: side,
     active,
+    focused,
+    windowFocused: () => windowFocused() && docVisible(),
     getModelSelectorExpanded: expanded,
     setModelSelectorExpanded: (value: boolean) => {
       setExpanded(value)

@@ -227,4 +227,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Transkrypcja sesji została wyeksportowana jako Markdown.",
   "session.export.error": "Nie udało się wyeksportować transkrypcji sesji",
+
+  // Session recap
+  "session.recap.label": "Podsumowanie",
+  "session.recap.generating": "Podsumowywanie, na czym skończyłeś…",
+  "session.recap.dismiss": "Odrzuć",
 }

@@ -225,4 +225,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Запис сеансу експортовано у форматі Markdown.",
   "session.export.error": "Не вдалося експортувати запис сеансу",
+
+  // Session recap
+  "session.recap.label": "Підсумок",
+  "session.recap.generating": "Підсумовуємо, на чому ви зупинилися…",
+  "session.recap.dismiss": "Закрити",
 }
