@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { options, userAgent } from "../src/services/browser-automation/browser-runtime"
+import { identity, options, userAgent } from "../src/services/browser-automation/browser-runtime"
 
 describe("browser runtime isolation", () => {
   test("removes proxy settings and secrets while preserving normal environment values", () => {
@@ -50,6 +50,21 @@ describe("browser runtime isolation", () => {
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
     )
     expect(userAgent("152.0.7977.169", "win32")).toContain("Windows NT 10.0; Win64; x64")
-    expect(userAgent("152.0.7977.169", "linux")).toContain("X11; Linux x86_64")
+    expect(userAgent("152.0.7977.169", "linux", "x64")).toContain("X11; Linux x86_64")
+    expect(userAgent("152.0.7977.169", "linux", "arm64")).toContain("X11; Linux aarch64")
+  })
+
+  test("keeps client hints consistent with the reported Chrome identity", () => {
+    const arm = identity("158.0.8127.37", "darwin", "arm64")
+    expect(arm.userAgentMetadata.architecture).toBe("arm")
+    expect(arm.userAgentMetadata.platform).toBe("macOS")
+    expect(JSON.stringify(arm.userAgentMetadata)).not.toContain("HeadlessChrome")
+    expect(arm.userAgentMetadata.brands).toContainEqual({ brand: "Google Chrome", version: "158" })
+    expect(arm.userAgentMetadata.fullVersionList).toContainEqual({ brand: "Chromium", version: "158.0.8127.37" })
+
+    const x64 = identity("152.0.7977.169", "linux", "x64")
+    expect(x64.platform).toBe("Linux x86_64")
+    expect(x64.userAgentMetadata.platformVersion).toBe("")
+    expect(x64.userAgentMetadata.brands).toContainEqual({ brand: "Chromium", version: "152" })
   })
 })
