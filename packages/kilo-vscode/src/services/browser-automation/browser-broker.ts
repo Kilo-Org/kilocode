@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { Socket } from "node:net"
 import { URL } from "node:url"
-import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, LaunchOptions, Page } from "playwright-core"
+import type { Browser, BrowserContext, CDPSession, LaunchOptions, Page } from "playwright-core"
 import { BrowserCaptureExtension } from "./browser-capture-ext"
 import { BrowserDevtools } from "./browser-devtools"
 import { capture as element, locate } from "./browser-element"
@@ -21,8 +21,10 @@ import {
   TIMEOUT,
   unreachable,
   writeJson,
+  type BrowserContextFactory,
 } from "./browser-page"
 export { BrowserLaunchError, diagnostic } from "./browser-page"
+export type { BrowserContextFactory } from "./browser-page"
 import { parse } from "./browser-policy"
 import type {
   BrowserCursor,
@@ -100,14 +102,6 @@ export interface BrowserBrokerOptions {
     page: Page,
     options: Parameters<typeof BrowserNetwork.attach>[1],
   ) => Promise<Pick<BrowserNetwork, "authorize" | "close" | "active">>
-}
-
-export interface BrowserContextFactory {
-  debugging?: number
-  newContext(options: BrowserContextOptions): Promise<BrowserContext>
-  close(): Promise<void>
-  isConnected?(): boolean
-  on?(event: "disconnected", listener: () => void): unknown
 }
 
 export interface BrowserOwner {

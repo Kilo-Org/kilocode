@@ -12,6 +12,7 @@ import {
   type BrowserBrokerOptions,
 } from "../src/services/browser-automation/browser-broker"
 import { BrowserDevtools } from "../src/services/browser-automation/browser-devtools"
+import { userAgent } from "../src/services/browser-automation/browser-runtime"
 import type { LaunchOptions } from "playwright-core"
 import type { BrowserFrame } from "../src/shared/browser-stream"
 
@@ -240,6 +241,39 @@ describe("BrowserBroker", () => {
     theme = "light"
     broker.retheme()
     expect(emulated).toEqual(["light"])
+  })
+
+  test("presents the installed Chrome identity to pages", async () => {
+    const contexts: Array<{ userAgent?: string }> = []
+    const page = {
+      url: () => "http://localhost:3000/",
+      title: async () => "Identity",
+      screenshot: async () => Buffer.from("jpeg"),
+      off: () => undefined,
+      on: () => undefined,
+      mainFrame: () => undefined,
+      goto: async () => undefined,
+    }
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      launch: async () => ({
+        version: () => "158.0.8127.37",
+        newContext: async (opts: { userAgent?: string }) => {
+          contexts.push(opts)
+          return {
+            close: async () => undefined,
+            newPage: async () => page,
+          }
+        },
+        close: async () => undefined,
+      }),
+    })
+    brokers.push(broker)
+    await broker.open({ sessionId: "identity", directory: "/tmp/project" }, "http://localhost:3000/")
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.userAgent).toBe(userAgent("158.0.8127.37"))
+    expect(contexts[0]?.userAgent).not.toContain("HeadlessChrome")
   })
 
   test("reloads repeated agent opens and returns fresh page diagnostics", async () => {

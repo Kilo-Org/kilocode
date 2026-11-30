@@ -40,8 +40,30 @@ export function options(
     ),
     args: [
       "--no-proxy-server",
+      // The Integrated Browser is a user-facing browser, not a test runner. Playwright's
+      // CDP attachment otherwise exposes the automation marker that bot checks reject.
+      "--disable-blink-features=AutomationControlled",
       ...(port ? ["--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`] : []),
     ],
     ...(system ? { channel: "chrome" } : {}),
   }
+}
+
+/**
+ * Browser identity for the user-facing Integrated Browser.
+ *
+ * Playwright reports `HeadlessChrome/<major>` and drives the page through CDP,
+ * which makes the integrated browser look like a test runner to sites that
+ * gate on the user agent. Keep the installed browser version but present the
+ * same Chrome token a normal window sends.
+ */
+export function userAgent(version: string, platform = process.platform): string {
+  const system =
+    platform === "darwin"
+      ? "Macintosh; Intel Mac OS X 10_15_7"
+      : platform === "win32"
+        ? "Windows NT 10.0; Win64; x64"
+        : "X11; Linux x86_64"
+  const major = version.split(".")[0] || version
+  return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
 }

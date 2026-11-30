@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { options } from "../src/services/browser-automation/browser-runtime"
+import { options, userAgent } from "../src/services/browser-automation/browser-runtime"
 
 describe("browser runtime isolation", () => {
   test("removes proxy settings and secrets while preserving normal environment values", () => {
@@ -31,6 +31,7 @@ describe("browser runtime isolation", () => {
     const config = options(true, 9222, {})
     expect(config.args).toEqual([
       "--no-proxy-server",
+      "--disable-blink-features=AutomationControlled",
       "--remote-debugging-address=127.0.0.1",
       "--remote-debugging-port=9222",
     ])
@@ -41,6 +42,14 @@ describe("browser runtime isolation", () => {
     const config = options(false, undefined, { http_proxy: "http://proxy.invalid", PATH: "/bin" })
     expect(config.channel).toBeUndefined()
     expect(config.env).toEqual({ PATH: "/bin" })
-    expect(config.args).toEqual(["--no-proxy-server"])
+    expect(config.args).toEqual(["--no-proxy-server", "--disable-blink-features=AutomationControlled"])
+  })
+
+  test("presents the installed Chrome identity to pages", () => {
+    expect(userAgent("158.0.8127.37", "darwin")).toBe(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    )
+    expect(userAgent("152.0.7977.169", "win32")).toContain("Windows NT 10.0; Win64; x64")
+    expect(userAgent("152.0.7977.169", "linux")).toContain("X11; Linux x86_64")
   })
 })
