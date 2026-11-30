@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -1036,16 +1035,16 @@ class HostedStreamLifecycleTest {
         )
         // A delta before any message announces a minimal assistant message first.
         next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_a1" }
-        val first = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a1_000000" } as ChatEventDto.PartUpdated
-        assertEquals("par", first.part.text)
-        assertEquals("text", first.part.type)
+        val first = next { it is ChatEventDto.PartDelta && it.partID == "msg_a1_000000" } as ChatEventDto.PartDelta
+        assertEquals("par", first.delta)
+        assertEquals("text", first.field)
         assertEquals(session, first.sessionID)
         mock.pushFeed(
             path,
             """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"id":"e2","type":"session.text.delta","data":{"assistantMessageID":"msg_a1","ordinal":0,"delta":"tial"}}}}""",
         )
-        val streamed = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a1_000000" } as ChatEventDto.PartUpdated
-        assertEquals("partial", streamed.part.text)
+        val streamed = next { it is ChatEventDto.PartDelta && it.partID == "msg_a1_000000" } as ChatEventDto.PartDelta
+        assertEquals("tial", streamed.delta)
 
         mock.pushFeed(
             path,
@@ -1072,13 +1071,40 @@ class HostedStreamLifecycleTest {
             path,
             """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_keep","type":"user","time":{"created":2},"text":"mine"}}}""",
         )
-        next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_keep" }
-        val drain = mutableListOf<ChatEventDto>()
-        withTimeoutOrNull(500) {
-            while (true) drain.add(events.receive())
+        val kept = next {
+            assertFalse(it is ChatEventDto.MessageUpdated && it.info.id == "msg_x", "foreign session leaked into transcript")
+            assertFalse(it is ChatEventDto.PartUpdated && it.part.id == "msg_x_000000", "foreign part leaked into transcript")
+            it is ChatEventDto.PartUpdated && it.part.id == "msg_keep_000000"
         }
-        assertFalse(drain.any { it is ChatEventDto.MessageUpdated && it.info.id == "msg_x" }, "foreign session leaked into transcript")
-        assertFalse(drain.any { it is ChatEventDto.PartUpdated && it.part.id == "msg_x_000000" }, "foreign part leaked into transcript")
+        assertEquals(session, (kept as ChatEventDto.PartUpdated).sessionID)
+    }
+
+    @Test
+    fun `conversation deltas before the fence materialize once before replay completes`() = runBlocking(Dispatchers.Default) {
+        ready()
+        open()
+        mock.pushFeed(path, """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_a","type":"assistant","time":{"created":1},"content":[{"type":"reasoning","text":"r"},{"type":"text","text":"par"}]}}}""")
+        next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000001" && it.part.text == "par" }
+        mock.pushFeed(path, """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"type":"session.text.delta","data":{"assistantMessageID":"msg_a","ordinal":0,"delta":"tial"}}}}""")
+        mock.pushFeed(path, """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"type":"session.reasoning.delta","data":{"assistantMessageID":"msg_a","ordinal":1,"delta":"new"}}}}""")
+        val seeded = next {
+            assertFalse(it is ChatEventDto.PartDelta, "delta escaped replay before the fence")
+            it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000002"
+        } as ChatEventDto.PartUpdated
+        assertEquals("reasoning", seeded.part.type)
+        assertEquals("", seeded.part.text)
+        fence()
+        next {
+            assertFalse(it is ChatEventDto.PartDelta, "delta escaped replay before the fence")
+            assertFalse(it is ChatEventDto.Resnapshot && it.phase == "complete", "replay completed before the buffered part")
+            it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000001" && it.part.text == "partial"
+        }
+        next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000002" && it.part.text == "new" }
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(path, """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"type":"session.text.delta","data":{"assistantMessageID":"msg_a","ordinal":0,"delta":"!"}}}}""")
+        val delta = next { it is ChatEventDto.PartDelta } as ChatEventDto.PartDelta
+        assertEquals("msg_a_000001", delta.partID)
+        assertEquals("!", delta.delta)
     }
 
     private fun snapshots(): List<String> = listOf(ATTEMPT) + (1..16).map {

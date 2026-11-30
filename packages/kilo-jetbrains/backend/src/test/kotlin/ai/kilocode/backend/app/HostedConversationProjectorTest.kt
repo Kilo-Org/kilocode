@@ -1,6 +1,7 @@
 package ai.kilocode.backend.app
 
 import ai.kilocode.rpc.dto.ChatEventDto
+import ai.kilocode.rpc.dto.TokensDto
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
@@ -46,6 +47,43 @@ class HostedConversationProjectorTest {
     }
 
     @Test
+    fun `user attachments use their history positions and never expose unresolved references`() {
+        val events = project(
+            "conversation.message.updated",
+            """{"properties":{"sessionID":"ses_1","message":{"id":"msg_u","type":"user","text":"see files","files":[
+              {"mime":"image/png","name":"inline.png","data":"YWJj","source":{"type":"uri","uri":"data:image/png;base64,b2xk"}},
+              {"mime":"image/png","source":{"type":"uri","uri":"https://example.invalid/private.png"}},
+              {"mime":"text/plain","name":"note.txt","data":"","source":{"type":"uri","uri":"data:text/plain;base64,aGk="}},
+              {"mime":"text/plain","uri":"media:private","source":{"type":"uri","uri":"media:private"}}
+            ]}}}""",
+        )
+        val files = parts(events).filter { it.type == "file" }
+        assertEquals(listOf("msg_u_000001", "msg_u_000003"), files.map { it.id })
+        assertEquals(listOf("image/png", "text/plain"), files.map { it.mime })
+        assertEquals(listOf("inline.png", "note.txt"), files.map { it.filename })
+        assertEquals(listOf("data:image/png;base64,YWJj", "data:text/plain;base64,aGk="), files.map { it.url })
+    }
+
+    @Test
+    fun `assistant usage and interruption match saved history`() {
+        fun info(id: String, fields: String) = assertIs<ChatEventDto.MessageUpdated>(
+            project(
+                "conversation.message.updated",
+                """{"properties":{"sessionID":"ses_1","message":{"id":"$id","type":"assistant","time":{"created":1},$fields}}}""",
+            ).single(),
+        ).info
+
+        val stopped = info("msg_stop", """"tokens":{"input":9007199254740993,"output":12,"reasoning":3,"cache":{"read":4,"write":5}},"error":{"type":"aborted","message":"Stopped"}""")
+        assertEquals(TokensDto(9007199254740993L, 12, 3, 4, 5), stopped.tokens)
+        assertTrue(stopped.error?.aborted == true)
+        assertEquals("Stopped", stopped.error?.message)
+        val failed = info("msg_fail", """"error":{"type":"api","message":"Failed"}""")
+        assertEquals(TokensDto(0, 0, 0, 0, 0), failed.tokens)
+        assertEquals("UnknownError", failed.error?.type)
+        assertFalse(failed.error?.aborted == true)
+    }
+
+    @Test
     fun `assistant message projects text reasoning and tool with stable ids`() {
         val events = project(
             "conversation.message.updated",
@@ -87,6 +125,25 @@ class HostedConversationProjectorTest {
     }
 
     @Test
+    fun `tool projection preserves nested fields and task aliases like history`() {
+        val events = project(
+            "conversation.message.updated",
+            """{"properties":{"sessionID":"ses_1","message":{"id":"msg_a","type":"assistant","content":[
+              {"type":"tool","id":"c1","name":"subagent","state":{"status":"running","input":{"agent":"explore","questions":[{"header":"Files"}],"optional":null},"metadata":{"sessionID":"ses_child","filediff":{"additions":1},"approval":{"source":"manual"}}}}
+            ]}}}""",
+        )
+        val part = parts(events).single()
+        assertEquals("task", part.tool)
+        assertEquals("explore", part.input["subagent_type"])
+        assertEquals("ses_child", part.metadata["sessionId"])
+        assertEquals("""[{"header":"Files"}]""", part.input["questions"])
+        assertEquals("""{"additions":1}""", part.metadata["filediff"])
+        assertEquals("""{"source":"manual"}""", part.metadata["approval"])
+        assertEquals("manual", part.approval?.source)
+        assertFalse("optional" in part.input)
+    }
+
+    @Test
     fun `text delta streams into a part at the absolute content index`() {
         // Reasoning occupies content index 0, so the first text (kind-relative ordinal 0) is 000001.
         project(
@@ -94,21 +151,27 @@ class HostedConversationProjectorTest {
             """{"properties":{"sessionID":"ses_1","message":{"id":"msg_a","type":"assistant","time":{"created":1},"content":[{"type":"reasoning","text":"r"}]}}}""",
         )
         val events = project("conversation.event", delta("msg_a", 0, "hi"))
-        val part = parts(events).single()
-        assertEquals("msg_a_000001", part.id)
-        assertEquals("text", part.type)
-        assertEquals("hi", part.text)
+        val part = assertIs<ChatEventDto.PartDelta>(events.single())
+        assertEquals("msg_a_000001", part.partID)
+        assertEquals("text", part.field)
+        assertEquals("hi", part.delta)
 
-        val next = parts(project("conversation.event", delta("msg_a", 0, " there"))).single()
-        assertEquals("msg_a_000001", next.id)
-        assertEquals("hi there", next.text)
+        repeat(256) {
+            val next = assertIs<ChatEventDto.PartDelta>(project("conversation.event", delta("msg_a", 0, "!")).single())
+            assertEquals("msg_a_000001", next.partID)
+            assertEquals("!", next.delta)
+        }
+        val later = assertIs<ChatEventDto.PartDelta>(project("conversation.event", delta("msg_a", 2, "next")).single())
+        val same = assertIs<ChatEventDto.PartDelta>(project("conversation.event", delta("msg_a", 2, "!")).single())
+        assertEquals("msg_a_000002", later.partID)
+        assertEquals(later.partID, same.partID)
     }
 
     @Test
     fun `reasoning delta keeps its type and absolute index`() {
         project(
             "conversation.message.updated",
-            """{"properties":{"sessionID":"ses_1","message":{"id":"msg_r","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"t"},{"type":"reasoning","text":"r"}]}}}""",
+            """{"properties":{"sessionID":"ses_1","message":{"id":"msg_r","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"t"}]}}}""",
         )
         val events = project(
             "conversation.event",
@@ -117,7 +180,14 @@ class HostedConversationProjectorTest {
         val part = parts(events).single()
         assertEquals("msg_r_000001", part.id)
         assertEquals("reasoning", part.type)
-        assertEquals("rhm", part.text)
+        assertEquals("", part.text)
+        assertEquals("hm", assertIs<ChatEventDto.PartDelta>(events.last()).delta)
+        val end = project(
+            "conversation.event",
+            """{"properties":{"sessionID":"ses_1","event":{"type":"session.reasoning.ended","created":5,"data":{"assistantMessageID":"msg_r","ordinal":0}}}}""",
+        )
+        assertEquals("hm", parts(end).single().text)
+        assertEquals(5.0, parts(end).single().time?.end)
     }
 
     @Test
@@ -126,9 +196,18 @@ class HostedConversationProjectorTest {
         val info = assertIs<ChatEventDto.MessageUpdated>(events[0]).info
         assertEquals("msg_x", info.id)
         assertEquals("assistant", info.role)
-        assertEquals("msg_x_000000", parts(events).single().id)
+        assertEquals("msg_x_000000", assertIs<ChatEventDto.PartDelta>(events.last()).partID)
         // A repeated delta does not re-announce the message.
         assertTrue(project("conversation.event", delta("msg_x", 0, "!")).none { it is ChatEventDto.MessageUpdated })
+    }
+
+    @Test
+    fun `completed snapshots ignore stale deltas`() {
+        project(
+            "conversation.message.updated",
+            """{"properties":{"sessionID":"ses_1","message":{"id":"msg_a","type":"assistant","time":{"created":1,"completed":2},"content":[{"type":"text","text":"done"}]}}}""",
+        )
+        assertTrue(project("conversation.event", delta("msg_a", 0, "done")).isEmpty())
     }
 
     @Test

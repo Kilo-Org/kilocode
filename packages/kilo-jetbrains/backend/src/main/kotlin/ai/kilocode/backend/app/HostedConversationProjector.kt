@@ -1,5 +1,6 @@
 package ai.kilocode.backend.app
 
+import ai.kilocode.backend.cli.KiloCliDataParser
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.MessageDto
 import ai.kilocode.rpc.dto.MessageErrorDto
@@ -7,12 +8,14 @@ import ai.kilocode.rpc.dto.MessageTimeDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartTimeDto
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * Projects the native v2 `conversation.*` rows Cloud delivers on the hosted `/kilo/event` feed
@@ -21,10 +24,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * History (`GET /session/:id/message`) returns `readKilo2Messages` output: `{info, parts}` whose
  * part ids are `kilo2PartId(messageID, absoluteContentIndex)`. The engine's live
  * `conversation.event` text/reasoning deltas name a *kind-relative* ordinal, so they cannot be
- * keyed to a part on their own. This projector mirrors the producer's own fold
- * (`conversation-events.ts`: `indices = content indices of this kind`, `index = indices[ordinal]`)
- * and emits a full-text [ChatEventDto.PartUpdated] at the absolute part id, so streaming and a
- * later replay reconcile on `(messageID, partID)` without duplicating or reordering parts.
+ * keyed to a part on their own. This projector translates that ordinal to the absolute part id
+ * before emitting either a snapshot or an incremental update.
  *
  * Per-connection state only; one instance lives on each hosted stream attempt.
  */
@@ -39,21 +40,39 @@ internal class HostedConversationProjector {
         fun owns(type: String?): Boolean = type == SOURCE || type == MESSAGE || type == EVENT
     }
 
-    private class LivePart(val type: String, var text: String)
+    private class LivePart(val type: String, val text: StringBuilder = StringBuilder(), var time: PartTimeDto? = null) {
+        var dirty = false
+    }
 
-    private class LiveMessage(val parts: MutableList<LivePart> = mutableListOf(), var announced: Boolean = false)
+    private class LiveMessage {
+        val parts = mutableListOf<LivePart>()
+        val positions = mutableMapOf<Pair<String, Int>, Int>()
+        var announced = false
+        var completed = false
+    }
 
     private val messages = mutableMapOf<String, LiveMessage>()
 
-    fun project(type: String?, request: JsonObject): List<ChatEventDto> {
+    fun project(type: String?, request: JsonObject, replay: Boolean = false): List<ChatEventDto> {
         // Hosted v2 rows arrive as `{payload: {type, properties}}` or `{type, properties}`.
         val payload = (request["payload"] as? JsonObject) ?: request
         val props = (payload["properties"] as? JsonObject) ?: return emptyList()
         return when (type) {
             SOURCE -> emptyList()
             MESSAGE -> message(props)
-            EVENT -> event(props)
+            EVENT -> event(props, replay)
             else -> emptyList()
+        }
+    }
+
+    // The controller's fenced replay consumes materialized parts, not deltas.
+    fun finishReplay(session: String): List<ChatEventDto.PartUpdated> = buildList {
+        for ((id, message) in messages) {
+            message.parts.forEachIndexed { index, part ->
+                if (!part.dirty) return@forEachIndexed
+                part.dirty = false
+                add(textPart(session, id, index, part.type, part.text.toString(), time = part.time))
+            }
         }
     }
 
@@ -68,11 +87,12 @@ internal class HostedConversationProjector {
         val events = mutableListOf<ChatEventDto>()
         val live = messages.getOrPut(id) { LiveMessage() }
         live.parts.clear()
+        live.positions.clear()
         live.announced = true
+        live.completed = time?.num("completed") != null || (node != "assistant" && node != "compaction")
         when (node) {
             "user", "synthetic" -> {
                 val model = native["model"] as? JsonObject
-                live.parts += LivePart("text", native.str("text").orEmpty())
                 events += ChatEventDto.MessageUpdated(
                     session,
                     MessageDto(
@@ -86,23 +106,46 @@ internal class HostedConversationProjector {
                         parentID = props.str("parentID"),
                     ),
                 )
-                events += textPart(session, id, 0, "text", live.parts[0].text, synthetic = node == "synthetic")
+                events += textPart(session, id, 0, "text", native.str("text").orEmpty(), synthetic = true.takeIf { node == "synthetic" })
+                (native["files"] as? JsonArray)?.forEachIndexed { index, element ->
+                    val file = element as? JsonObject ?: return@forEachIndexed
+                    val mime = file.str("mime") ?: return@forEachIndexed
+                    val source = file["source"] as? JsonObject
+                    // Only inline data is displayable without a Cloud asset authorization.
+                    val url = file.str("data")?.takeIf(String::isNotEmpty)?.let { "data:$mime;base64,$it" }
+                        ?: source?.takeIf { it.str("type") == "uri" }?.str("uri")?.takeIf { it.startsWith("data:") }
+                        ?: file.str("uri")?.takeIf { it.startsWith("data:") }
+                        ?: return@forEachIndexed
+                    events += ChatEventDto.PartUpdated(
+                        session,
+                        PartDto(partId(id, index + 1), session, id, "file", mime = mime, url = url, filename = file.str("name")),
+                    )
+                }
             }
 
             "assistant", "compaction" -> {
                 events += ChatEventDto.MessageUpdated(session, assistantInfo(session, id, native, created))
                 if (offset == 1) {
                     // The compaction marker occupies content slot 0, exactly as history projects it.
-                    live.parts += LivePart("compaction", "")
+                    live.parts += LivePart("compaction")
                     events += ChatEventDto.PartUpdated(session, PartDto(partId(id, 0), session, id, "compaction", time = created.start()))
                 }
                 val content = native["content"] as? JsonArray ?: JsonArray(emptyList())
+                val ordinals = mutableMapOf<String, Int>()
                 content.forEachIndexed { index, element ->
-                    val item = element as? JsonObject ?: return@forEachIndexed
-                    val part = part(session, id, partId(id, index + offset), item, created)
+                    val item = element as? JsonObject
+                    val part = item?.let { part(session, id, partId(id, index + offset), it, created) }
                     // Keep one slot per native content entry so later kind-relative ordinals map to
                     // the same absolute index history uses, even for a type this client does not render.
-                    live.parts += LivePart(part?.type ?: (item.str("type") ?: "unknown"), part?.text.orEmpty())
+                    if (!live.completed) {
+                        val kind = item?.str("type") ?: "unknown"
+                        if (kind == "text" || kind == "reasoning") {
+                            val ordinal = ordinals.getOrDefault(kind, 0)
+                            live.positions[kind to ordinal] = index + offset
+                            ordinals[kind] = ordinal + 1
+                        }
+                        live.parts += LivePart(kind, StringBuilder(part?.text.orEmpty()), part?.time)
+                    }
                     if (part != null) events += ChatEventDto.PartUpdated(session, part)
                 }
                 if (offset == 1) events.addAll(compactionSummary(session, id, native, created))
@@ -125,8 +168,14 @@ internal class HostedConversationProjector {
             providerID = model?.str("providerID"),
             modelID = model?.str("id"),
             cost = native.num("cost"),
+            tokens = KiloCliDataParser.parseTokens(native["tokens"] as? JsonObject ?: JsonObject(emptyMap())),
             finish = native.str("finish"),
-            error = error?.let { MessageErrorDto(type = it.str("type") ?: "UnknownError", message = it.str("message")) },
+            error = error?.let {
+                MessageErrorDto(
+                    type = if (it.str("type") == "aborted") MessageErrorDto.ABORTED else "UnknownError",
+                    message = it.str("message"),
+                )
+            },
         )
     }
 
@@ -144,31 +193,30 @@ internal class HostedConversationProjector {
      * array using the producer's kind-relative ordinal rule, then emit the part at its absolute
      * index so it matches the id a later history/replay projection produces.
      */
-    private fun event(props: JsonObject): List<ChatEventDto> {
+    private fun event(props: JsonObject, replay: Boolean): List<ChatEventDto> {
         val session = props.str("sessionID") ?: return emptyList()
         val event = props["event"] as? JsonObject ?: return emptyList()
         val type = event.str("type") ?: return emptyList()
         val data = event["data"] as? JsonObject ?: return emptyList()
         val messageID = data.str("assistantMessageID") ?: return emptyList()
-        val ordinal = data.num("ordinal")?.toInt() ?: return emptyList()
+        val ordinal = (data["ordinal"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 } ?: return emptyList()
         val kind = when {
             type.startsWith("session.text.") -> "text"
             type.startsWith("session.reasoning.") -> "reasoning"
             else -> return emptyList()
         }
+        val incremental = type.endsWith(".delta")
+        val delta = if (incremental) data.str("delta")?.takeIf(String::isNotEmpty) ?: return emptyList() else null
         val live = messages.getOrPut(messageID) { LiveMessage() }
-        val indices = live.parts.withIndex().filter { it.value.type == kind }.map { it.index }
-        val index = indices.getOrNull(ordinal)
-        val part = if (index == null) {
-            LivePart(kind, "").also { live.parts += it }
-        } else {
-            live.parts[index]
+        if (live.completed) return emptyList()
+        val key = kind to ordinal
+        val index = live.positions[key]
+        val position = index ?: live.parts.size.also { live.positions[key] = it }
+        val part = live.parts.getOrNull(position) ?: LivePart(kind).also { live.parts.add(it) }
+        if (kind == "reasoning") {
+            val start = part.time?.start ?: event.num("created") ?: 0.0
+            part.time = PartTimeDto(start, if (type.endsWith(".ended")) event.num("created") ?: start else part.time?.end)
         }
-        val delta = data.str("delta")
-        val next = if (type.endsWith(".delta") && delta != null) part.text + delta else data.str("text").orEmpty()
-        part.text = next
-        if (next.isEmpty()) return emptyList()
-        val absolute = live.parts.indexOf(part)
         val events = mutableListOf<ChatEventDto>()
         // The controller drops a PartUpdated until the message exists, so announce a minimal
         // assistant message first. A later real `conversation.message.updated` replaces the info
@@ -177,12 +225,29 @@ internal class HostedConversationProjector {
             live.announced = true
             events += ChatEventDto.MessageUpdated(session, MessageDto(messageID, session, "assistant", MessageTimeDto(0.0)))
         }
-        events += textPart(session, messageID, absolute, kind, next)
+        if (delta != null) {
+            part.text.append(delta)
+            if (replay) {
+                // Reserve the insertion position of a new part before its text is flushed at the fence.
+                if (index == null) events += textPart(session, messageID, position, kind, "", time = part.time)
+                part.dirty = true
+                return events
+            }
+            // The model creates a plain text part for a bare delta; seed a typed reasoning part first.
+            if (index == null && kind == "reasoning") events += textPart(session, messageID, position, kind, "", time = part.time)
+            events += ChatEventDto.PartDelta(session, messageID, partId(messageID, position), "text", delta)
+            return events
+        }
+        data.str("text")?.let { part.text.clear().append(it) }
+        part.dirty = false
+        events += textPart(session, messageID, position, kind, part.text.toString(), time = part.time)
         return events
     }
 
-    private fun textPart(session: String, messageID: String, position: Int, type: String, text: String, synthetic: Boolean? = null): ChatEventDto.PartUpdated =
-        ChatEventDto.PartUpdated(session, PartDto(partId(messageID, position), session, messageID, type, text = text, synthetic = synthetic))
+    private fun textPart(
+        session: String, messageID: String, position: Int, type: String, text: String,
+        synthetic: Boolean? = null, time: PartTimeDto? = null,
+    ) = ChatEventDto.PartUpdated(session, PartDto(partId(messageID, position), session, messageID, type, text = text, synthetic = synthetic, time = time))
 
     private fun part(session: String, messageID: String, id: String, item: JsonObject, created: Double): PartDto? {
         val time = item["time"] as? JsonObject
@@ -200,34 +265,52 @@ internal class HostedConversationProjector {
         val call = item.str("id") ?: return null
         val name = item.str("name") ?: return null
         val state = item["state"] as? JsonObject ?: return null
-        val end = (item["time"] as? JsonObject)?.num("completed") ?: startAt
+        val time = item["time"] as? JsonObject
+        val start = time?.num("ran") ?: startAt
+        val end = time?.num("completed") ?: start
         val status = when (state.str("status")) {
             "streaming" -> "pending"
             "running" -> "running"
             "completed" -> "completed"
-            else -> "error"
+            "error" -> "error"
+            else -> return null
         }
         val output = (state["content"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.str("text") }?.joinToString("\n")
         val error = state["error"] as? JsonObject
-        return PartDto(
-            id = id,
-            sessionID = session,
-            messageID = messageID,
-            type = "tool",
-            tool = when (name) {
+        val input = (state["input"] as? JsonObject).orEmpty()
+        val metadata = (state["metadata"] as? JsonObject).orEmpty()
+        return KiloCliDataParser.parsePart(buildJsonObject {
+            put("id", id)
+            put("sessionID", session)
+            put("messageID", messageID)
+            put("type", "tool")
+            put("tool", when (name) {
                 "shell" -> "bash"
                 "subagent" -> "task"
                 else -> name
-            },
-            callID = call,
-            state = status,
-            title = if (status == "completed") name else null,
-            input = (state["input"] as? JsonObject).scalars(),
-            metadata = (state["metadata"] as? JsonObject).scalars(),
-            output = if (status == "completed") output else null,
-            error = if (status == "error") error?.str("message") ?: "Tool failed" else null,
-            time = PartTimeDto(startAt, if (status == "pending") null else end),
-        )
+            })
+            put("callID", call)
+            putJsonObject("state") {
+                put("status", status)
+                putJsonObject("input") {
+                    input.forEach { (key, value) -> put(key, value) }
+                    if (name == "subagent") (input["agent"] as? JsonPrimitive)?.takeIf { it.isString }?.let { put("subagent_type", it) }
+                }
+                putJsonObject("metadata") {
+                    metadata.forEach { (key, value) -> put(key, value) }
+                    if (name == "subagent") (metadata["sessionID"] as? JsonPrimitive)?.takeIf { it.isString }?.let { put("sessionId", it) }
+                }
+                if (status == "completed") {
+                    put("title", name)
+                    put("output", output.orEmpty())
+                }
+                if (status == "error") put("error", error?.str("message") ?: "Tool failed")
+                if (status != "pending") putJsonObject("time") {
+                    put("start", start)
+                    if (status != "running") put("end", end)
+                }
+            }
+        })
     }
 
     /** Producer display id; must match `kilo2PartId` so history and live agree. */
@@ -235,15 +318,7 @@ internal class HostedConversationProjector {
 
     private fun Double.start(): PartTimeDto? = takeIf { it != 0.0 }?.let { PartTimeDto(start = it) }
 
-    private fun JsonObject?.scalars(): Map<String, String> =
-        this?.entries?.mapNotNull { (key, value) -> value.scalar()?.let { key to it } }?.toMap().orEmpty()
+    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
-    private fun JsonElement.scalar(): String? = runCatching {
-        val prim = jsonPrimitive
-        prim.contentOrNull ?: prim.booleanOrNull?.toString() ?: prim.doubleOrNull?.toString()
-    }.getOrNull()
-
-    private fun JsonObject.str(key: String): String? = this[key]?.let { runCatching { it.jsonPrimitive }.getOrNull() }?.contentOrNull
-
-    private fun JsonObject.num(key: String): Double? = this[key]?.let { runCatching { it.jsonPrimitive }.getOrNull() }?.doubleOrNull
+    private fun JsonObject.num(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 }

@@ -1124,6 +1124,9 @@ class KiloBackendHostedManager(
                         state.generation = (props["generation"] as? JsonPrimitive)?.contentOrNull
                         refresh(attachment)
                         if (attachments[attachment.session] !== attachment) return@stream
+                        projector.finishReplay(attachment.native).forEach {
+                            chat?.publishAwait(HostedEventMapper.event(it, attachment.session, attachment.ref.key))
+                        }
                         state.snapshot = false
                         chat?.publishAwait(ChatEventDto.Resnapshot(attachment.session))
                     }
@@ -1136,7 +1139,7 @@ class KiloBackendHostedManager(
                         val frame = obj?.let { (it["payload"] as? JsonObject) ?: it }
                         val frameSession = (frame?.get("properties") as? JsonObject)?.get("sessionID")?.jsonPrimitive?.contentOrNull
                         if (frameSession != null && frameSession != attachment.native) emptyList()
-                        else projector.project(kind, obj ?: JsonObject(emptyMap()))
+                        else projector.project(kind, obj ?: JsonObject(emptyMap()), replay = state.snapshot)
                     }.getOrElse {
                         log.warn("hosted conversation projection failed kind=$kind message=${it.message}")
                         emptyList()
