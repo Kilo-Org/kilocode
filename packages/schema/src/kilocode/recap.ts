@@ -1,0 +1,108 @@
+export * as KiloRecapRpc from "./recap.js"
+
+import { Schema } from "effect"
+import { Rpc } from "../rpc.js"
+import { optional } from "../schema.js"
+import { SessionID } from "../session-id.js"
+
+const portable = Schema.toStandardSchemaV1
+
+export const Status = Schema.Literals(["generating", "ready", "dismissed"]).annotate({
+  identifier: "KiloRecap.Status",
+})
+export type Status = typeof Status.Type
+
+export const Source = Schema.Literals(["auto", "manual"]).annotate({
+  identifier: "KiloRecap.Source",
+})
+export type Source = typeof Source.Type
+
+export const State = Schema.Struct({
+  sessionID: SessionID,
+  status: Status,
+  text: optional(Schema.String),
+  /** Latest message ID covered by this recap; prevents regenerating twice for the same conversation point. */
+  cursorMessageID: optional(Schema.String),
+  source: optional(Source),
+  updatedAt: Schema.Number,
+}).annotate({ identifier: "KiloRecap.State" })
+export interface State extends Schema.Schema.Type<typeof State> {}
+
+export const ConfigObject = Schema.Struct({
+  enabled: Schema.Boolean.pipe(optional).annotate({
+    description: "Enable automatic session recaps when returning to an idle session (default: true)",
+  }),
+  away_minutes: Schema.Number.pipe(optional).annotate({
+    description: "Minutes away or idle before generating a session recap (default: 3)",
+  }),
+  min_turns: Schema.Number.pipe(optional).annotate({
+    description: "Minimum user/assistant turns required before auto-recapping (default: 3)",
+  }),
+}).annotate({ identifier: "KiloRecap.ConfigObject" })
+export interface ConfigObject extends Schema.Schema.Type<typeof ConfigObject> {}
+
+export const Config = Schema.Union([Schema.Boolean, ConfigObject]).annotate({
+  identifier: "KiloRecap.Config",
+  description: "Session recap configuration",
+})
+export type Config = typeof Config.Type
+
+export const GetInput = Schema.Struct({
+  sessionID: SessionID,
+}).annotate({ identifier: "KiloRecap.GetInput" })
+export interface GetInput extends Schema.Schema.Type<typeof GetInput> {}
+
+export const CheckInput = Schema.Struct({
+  sessionID: SessionID,
+  /** Milliseconds the user was away from the client or tab. When omitted, the server uses elapsed idle time. */
+  awayMs: optional(Schema.Number),
+}).annotate({ identifier: "KiloRecap.CheckInput" })
+export interface CheckInput extends Schema.Schema.Type<typeof CheckInput> {}
+
+export const GenerateInput = Schema.Struct({
+  sessionID: SessionID,
+}).annotate({ identifier: "KiloRecap.GenerateInput" })
+export interface GenerateInput extends Schema.Schema.Type<typeof GenerateInput> {}
+
+export const DismissInput = Schema.Struct({
+  sessionID: SessionID,
+}).annotate({ identifier: "KiloRecap.DismissInput" })
+export interface DismissInput extends Schema.Schema.Type<typeof DismissInput> {}
+
+export const NullableState = Schema.NullOr(State)
+export type NullableState = typeof NullableState.Type
+
+export const Updated = Schema.Struct({
+  sessionID: SessionID,
+  recap: NullableState,
+}).annotate({ identifier: "KiloRecap.Updated" })
+export interface Updated extends Schema.Schema.Type<typeof Updated> {}
+
+export const Definition = Rpc.define({
+  id: "kilocode.recap",
+  methods: {
+    get: {
+      input: portable(GetInput),
+      output: portable(NullableState),
+      errors: {},
+    },
+    check: {
+      input: portable(CheckInput),
+      output: portable(NullableState),
+      errors: {},
+    },
+    generate: {
+      input: portable(GenerateInput),
+      output: portable(NullableState),
+      errors: {},
+    },
+    dismiss: {
+      input: portable(DismissInput),
+      output: portable(Schema.Struct({})),
+      errors: {},
+    },
+  },
+  events: {
+    updated: { schema: portable(Updated) },
+  },
+})

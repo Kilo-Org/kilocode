@@ -223,4 +223,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Sesjonsutskriften ble eksportert som Markdown.",
   "session.export.error": "Eksport av sesjonsutskrift mislyktes",
+
+  // Session recap
+  "session.recap.label": "Oppsummering",
+  "session.recap.generating": "Oppsummerer hvor du slapp…",
+  "session.recap.dismiss": "Avvis",
 }

@@ -206,4 +206,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "会话记录已导出为 Markdown。",
   "session.export.error": "导出会话记录失败",
+
+  // Session recap
+  "session.recap.label": "回顾",
+  "session.recap.generating": "正在总结上次进度…",
+  "session.recap.dismiss": "忽略",
 }
