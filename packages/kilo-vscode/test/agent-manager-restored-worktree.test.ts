@@ -6,12 +6,10 @@ import { OpenCode } from "@opencode/client"
 // The reload is an effect, and the package resolves the server build of Solid outside a renderer, where effects never
 // run. The panel-data test needs the same mock for its effects.
 const CLIENT_SOLID = "solid-js/dist/solid.js"
-mock.module("solid-js", () => import(CLIENT_SOLID))
+await mock.module("solid-js", () => import(CLIENT_SOLID))
 const CLIENT_STORE = "solid-js/store/dist/store.js"
-mock.module("solid-js/store", () => import(CLIENT_STORE))
-const { createRoot } = (await import(CLIENT_SOLID)) as {
-  createRoot: <T>(fn: (dispose: () => void) => T) => T
-}
+await mock.module("solid-js/store", () => import(CLIENT_STORE))
+const { createEffect, createRoot } = await import("solid-js")
 // The webview page: the event stream reconnects on page lifecycle events.
 Object.assign(globalThis, {
   window: new EventTarget(),
@@ -26,7 +24,8 @@ const ROOT = "/repo"
 const WORKTREE = "/repo/.kilo/worktrees/one"
 const PROJECT = "prj_1"
 
-const requests: { path: string; location: string | null }[] = []
+const notFound = `Location not found: ${WORKTREE}`
+const worktree = { restored: false, loads: 0 }
 const encoder = new TextEncoder()
 const streams = new Set<ReadableStreamDefaultController<Uint8Array>>()
 
@@ -34,7 +33,15 @@ const server = Bun.serve({
   port: 0,
   fetch(request) {
     const url = new URL(request.url)
-    requests.push({ path: url.pathname, location: url.searchParams.get("location[directory]") })
+    if (url.pathname === "/api/location" && url.searchParams.get("location[directory]") === WORKTREE) {
+      worktree.loads++
+      if (worktree.restored)
+        return Response.json({ directory: WORKTREE, project: { id: PROJECT, directory: ROOT, canonical: ROOT } })
+      return Response.json(
+        { _tag: "LocationNotFoundError", location: { directory: WORKTREE }, message: notFound },
+        { status: 404 },
+      )
+    }
     if (url.pathname === "/api/event") {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -60,12 +67,12 @@ afterAll(() => {
   server.stop(true)
 })
 
-async function until(check: () => boolean) {
-  for (let attempt = 0; attempt < 150; attempt++) {
-    if (check()) return
-    await Bun.sleep(20)
-  }
-  throw new Error("condition not reached")
+function when(check: () => boolean) {
+  return new Promise<void>((resolve) => {
+    createEffect(() => {
+      if (check()) resolve()
+    })
+  })
 }
 
 function state(health: Record<string, string>) {
@@ -81,7 +88,8 @@ function state(health: Record<string, string>) {
 
 describe("reloadRestoredDirectories", () => {
   test("reloads the directory of a worktree folder restored on disk", async () => {
-    requests.length = 0
+    worktree.restored = false
+    worktree.loads = 0
     const store = createProjectStore(PROJECT)
     const directories = createAppDirectories({
       projects: () => [
@@ -106,19 +114,21 @@ describe("reloadRestoredDirectories", () => {
     await createRoot(async (dispose) => {
       const panel = createPanelData({ post: () => {}, api: OpenCode.make({ baseUrl: `http://127.0.0.1:${server.port}` }) })
       reloadRestoredDirectories(panel, directories)
-      const located = () => requests.filter((item) => item.path === "/api/location" && item.location === WORKTREE)
+      const scope = panel.store(WORKTREE)
+      const missing = when(() => scope.failure()?.message === notFound)
+      const loaded = when(() => scope.data.location.info()?.directory === WORKTREE)
 
-      // The folder is deleted on disk: the store cannot load, and the effect sees it in the missing set.
+      // Wait for the client to consume the 404. At request receipt a reload can still reuse the in-flight GET.
       store.applyState(state({ "wt-1": "absent-restorable" }))
       panel.show(directories.visibleDirectories())
-      await until(() => located().length > 0)
-      const before = located().length
+      await missing
+      expect(worktree.loads).toBe(1)
 
       // Restore worktree answers with a folder that exists again, so the next push drops its health entry.
+      worktree.restored = true
       store.applyState(state({}))
-      await until(() => located().length > before)
-      // One reload per restore, not one per push.
-      expect(located()).toHaveLength(before + 1)
+      await loaded
+      expect(worktree.loads).toBe(2)
       dispose()
     })
   })
