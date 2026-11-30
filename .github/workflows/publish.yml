@@ -63,7 +63,8 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -99,7 +100,8 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     if: github.repository == 'Kilo-Org/kilocode'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 # kilocode_change
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           fetch-tags: true
           persist-credentials: false # kilocode_change
@@ -217,7 +219,8 @@ jobs:
     timeout-minutes: 30
     steps:
       # Only trusted transfer code from the workflow commit. No dependency install.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -700,7 +703,8 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
 
@@ -823,7 +827,8 @@ jobs:
     timeout-minutes: 60 # kilocode_change
     if: github.repository == 'Kilo-Org/kilocode'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 # kilocode_change
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         # kilocode_change start
         with:
           persist-credentials: false
@@ -1013,7 +1018,8 @@ jobs:
       # The commit history of the dispatch commit without file contents: changesets looks up the
       # commit that added each changeset, and the release commit check follows its links into the
       # history. Only that history, not every branch and tag.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           filter: blob:none
@@ -1077,7 +1083,8 @@ jobs:
       GIT_HTTP_LOW_SPEED_LIMIT: "1000"
       GIT_HTTP_LOW_SPEED_TIME: "30"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           filter: blob:none
@@ -1155,7 +1162,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -1231,7 +1239,8 @@ jobs:
       contents: read
       packages: write # Push to GHCR.
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           ref: refs/tags/v${{ needs.release-draft.outputs.version }}
@@ -1356,7 +1365,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           ref: refs/tags/v${{ needs.release-draft.outputs.version }}
@@ -1425,7 +1435,8 @@ jobs:
     timeout-minutes: 30 # kilocode_change
     environment: release # kilocode_change - VS Code Marketplace trusted publishing policy
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 # kilocode_change
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         # kilocode_change start - the pushed release tag: the built source plus the version commit
         with:
           persist-credentials: false
@@ -1518,7 +1529,8 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -1615,7 +1627,8 @@ jobs:
       GIT_HTTP_LOW_SPEED_LIMIT: "1000"
       GIT_HTTP_LOW_SPEED_TIME: "30"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           filter: blob:none
