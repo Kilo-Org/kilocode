@@ -1015,7 +1015,7 @@ export const RunCommand = effectCmd({
               if (!sessions.has(permission.sessionID)) continue
 
               if (skipPermissions) {
-                await approve()
+                await approve() // kilocode_change - detect refused automatic replies
               } else {
                 UI.println(
                   UI.Style.TEXT_WARNING_BOLD + "!",
