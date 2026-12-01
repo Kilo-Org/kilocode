@@ -3,7 +3,7 @@ import fs from "fs/promises"
 import { realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect" // kilocode_change
+import { Cause, Duration, Effect, Exit, Fiber, Option, Stream } from "effect" // kilocode_change
 import { ChildProcess } from "effect/unstable/process"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppProcess } from "@opencode-ai/core/process"
@@ -14,19 +14,94 @@ const it = testEffect(LayerNode.compile(AppProcess.node))
 const NODE = process.execPath
 const cmd = (...args: string[]) => ChildProcess.make(NODE, args)
 
-const waitForFile = (file: string) =>
+const isMissingFile = (error: unknown) =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+
+const readIfPresent = (file: string) =>
   Effect.promise(async () => {
-    while (true) {
-      try {
-        return await fs.readFile(file, "utf8")
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-        await new Promise<void>((resolve) => setTimeout(resolve, 10))
-      }
+    try {
+      return await fs.readFile(file, "utf8")
+    } catch (error) {
+      if (isMissingFile(error)) return undefined
+      throw error
     }
   })
 
 // kilocode_change start
+// Every marker wait has a deadline well below Bun's 5 s test timeout, so a marker that never
+// appears fails the test and runs the temp-directory finalizer instead of leaving the poll pending.
+const MARKER_DEADLINE = "1 second"
+const MARKER_GRACE = "500 millis"
+// The run's timeout counts from spawn, so the readiness deadline stays below it: a child that
+// publishes readiness in time has already installed its signal handler when the timeout fires.
+const RUN_TIMEOUT = "2 seconds"
+const READY_DEADLINE = "1500 millis"
+
+// A polling loop built from interruptible steps, so the caller's deadline can cancel it.
+const waitForFile = (file: string) =>
+  Effect.gen(function* () {
+    while (true) {
+      const content = yield* readIfPresent(file)
+      if (content !== undefined) return content
+      yield* Effect.sleep("10 millis")
+    }
+  })
+
+// Waits for a marker after the child is known to be gone, allowing a short window between the
+// write and the process exit becoming visible to the spawner.
+const awaitMarkerAfterExit = (file: string, name: string, exit: Exit.Exit<unknown, unknown>) =>
+  waitForFile(file).pipe(
+    Effect.timeoutOrElse({
+      duration: MARKER_GRACE,
+      orElse: () => Effect.fail(new Error(`child process ${describeRunExit(exit)} before writing the ${name} marker`)),
+    }),
+  )
+
+const describeRunExit = (exit: Exit.Exit<unknown, unknown>) => {
+  if (Exit.isSuccess(exit)) {
+    const value = exit.value
+    const exitCode =
+      value && typeof value === "object" && "exitCode" in value && typeof value.exitCode === "number"
+        ? value.exitCode
+        : undefined
+    return exitCode === undefined ? "exited" : `exited with code ${exitCode}`
+  }
+  const message = Option.match(Cause.findErrorOption(exit.cause), {
+    onNone: () => undefined,
+    onSome: (error) => (error instanceof Error ? error.message : String(error)),
+  })
+  return message === undefined ? "was interrupted or failed" : `failed: ${message}`
+}
+
+// Races the marker against the child's exit, so a child that dies before publishing fails the test
+// with a clear message instead of leaving the wait polling for a marker it will never write, and
+// bounds the wait itself.
+const awaitMarker = (
+  fiber: Fiber.Fiber<unknown, unknown>,
+  file: string,
+  name: string,
+  deadline: Duration.Input = MARKER_DEADLINE,
+) =>
+  Effect.raceFirst(
+    waitForFile(file),
+    Fiber.await(fiber).pipe(Effect.flatMap((exit) => awaitMarkerAfterExit(file, name, exit))),
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: deadline,
+      orElse: () => Effect.fail(new Error(`timed out waiting for the ${name} marker`)),
+    }),
+  )
+
+// Interruption is bounded as well: a child that ignores the signal must not hang the test or the
+// finalizer that removes the temp directory.
+const stopFiber = (fiber: Fiber.Fiber<unknown, unknown>, deadline: Duration.Input = MARKER_GRACE) =>
+  Fiber.interrupt(fiber).pipe(
+    Effect.timeoutOrElse({
+      duration: deadline,
+      orElse: () => Effect.fail(new Error("child process did not stop within the interruption deadline")),
+    }),
+    Effect.asVoid,
+  )
 // Writes through a temp file and renames, so a reader never observes a half-written marker.
 // The optional gate pauses the writer between opening the temp file and writing its content.
 type MarkerGate = { opened: string; release: string }
@@ -188,10 +263,18 @@ describe("AppProcess", () => {
             const script = markerScript(ready, settled) // kilocode_change
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
-              const exit = yield* Effect.exit(svc.run(cmd("-e", script), { timeout: "250 millis" }))
-              expect(Exit.isFailure(exit)).toBe(true)
-              expect(yield* waitForFile(ready)).toMatch(/^\d+$/)
-              expect(yield* waitForFile(settled)).toBe("settled")
+              const fiber = yield* svc.run(cmd("-e", script), { timeout: RUN_TIMEOUT }).pipe(Effect.forkChild)
+              return yield* Effect.gen(function* () {
+                expect(yield* awaitMarker(fiber, ready, "ready", READY_DEADLINE)).toMatch(/^\d+$/)
+                const exit = yield* Fiber.await(fiber).pipe(
+                  Effect.timeoutOrElse({
+                    duration: "2500 millis",
+                    orElse: () => Effect.fail(new Error("run did not end after its timeout")),
+                  }),
+                )
+                expect(Exit.isFailure(exit)).toBe(true)
+                expect(yield* awaitMarker(fiber, settled, "settled")).toBe("settled")
+              }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
@@ -210,9 +293,11 @@ describe("AppProcess", () => {
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const fiber = yield* svc.run(cmd("-e", script)).pipe(Effect.forkChild)
-              expect(yield* waitForFile(ready)).toMatch(/^\d+$/)
-              yield* Fiber.interrupt(fiber)
-              expect(yield* waitForFile(settled)).toBe("settled")
+              return yield* Effect.gen(function* () {
+                expect(yield* awaitMarker(fiber, ready, "ready")).toMatch(/^\d+$/)
+                yield* stopFiber(fiber, "2 seconds")
+                expect(yield* awaitMarker(fiber, settled, "settled")).toBe("settled")
+              }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
@@ -226,17 +311,6 @@ describe("AppProcess", () => {
         Effect.acquireUseRelease(
           Effect.promise(() => fs.mkdtemp(path.join(tmpdir(), "opencode-process-marker-writer-"))),
           (directory) => {
-            const isMissingFile = (error: unknown) =>
-              typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
-            const read = (file: string) =>
-              Effect.promise(async () => {
-                try {
-                  return await fs.readFile(file, "utf8")
-                } catch (error) {
-                  if (isMissingFile(error)) return undefined
-                  throw error
-                }
-              })
             const gate = (name: string): MarkerGate => ({
               opened: path.join(directory, `${name}.opened`),
               release: path.join(directory, `${name}.release`),
@@ -244,19 +318,16 @@ describe("AppProcess", () => {
             const waitForOpened = (file: string) =>
               Effect.gen(function* () {
                 while (true) {
-                  const present = yield* Effect.promise(() =>
-                    fs.stat(file).then(
-                      () => true,
-                      (error: unknown) => {
-                        if (isMissingFile(error)) return false
-                        throw error
-                      },
-                    ),
-                  )
-                  if (present) return
+                  if ((yield* readIfPresent(file)) !== undefined) return
                   yield* Effect.sleep("5 millis")
                 }
-              })
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: MARKER_DEADLINE,
+                  orElse: () =>
+                    Effect.fail(new Error(`timed out after ${MARKER_DEADLINE} waiting for ${path.basename(file)}`)),
+                }),
+              )
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const observe = (script: string, paused: MarkerGate, target: string) =>
@@ -271,16 +342,18 @@ describe("AppProcess", () => {
                     const exitCode = Exit.isSuccess(exit)
                       ? exit.value.exitCode
                       : Option.getOrElse(
-                          Option.flatMap(Cause.findErrorOption(exit.cause), (error) => Option.fromNullishOr(error.exitCode)),
+                          Option.flatMap(Cause.findErrorOption(exit.cause), (error) =>
+                            Option.fromNullishOr(error.exitCode),
+                          ),
                           () => undefined,
                         )
                     return { status: "exited" as const, exitCode }
                   }
-                  const pending = yield* read(target)
+                  const pending = yield* readIfPresent(target)
                   yield* Effect.promise(() => fs.writeFile(paused.release, ""))
                   const exit = yield* Fiber.await(fiber)
                   expect(Exit.isSuccess(exit)).toBe(true)
-                  expect(yield* read(target)).toBe("settled")
+                  expect(yield* readIfPresent(target)).toBe("settled")
                   return { status: "opened" as const, pending }
                 })
 
