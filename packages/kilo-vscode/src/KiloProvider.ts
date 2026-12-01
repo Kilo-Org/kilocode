@@ -5408,11 +5408,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       const host: ReconnectHost = {
         post: (message) => this.postMessage(message),
         commit: async () => {
+          // Claim the account for this publication; a sign-out or a newer commit supersedes it.
+          const claimed = ++this.accountGeneration
+          const current = () => claimed === this.accountGeneration
           this.invalidateProviderUsage()
           this.invalidateProviders()
-          await this.disposeGlobal()
+          await this.disposeGlobal(current)
           const { data } = await client.kilo.profile(undefined, { throwOnError: true })
+          if (!current()) return false
           this.postMessage({ type: "profileData", data })
+          return true
         },
       }
       this.reconnectFlow = createReconnect(cliReconnect(client, () => this.getWorkspaceDirectory()), host)

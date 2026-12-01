@@ -67,6 +67,7 @@ function flowFor(origin: string) {
     commit: async () => {
       const { data } = await client.kilo.profile(undefined, { throwOnError: true })
       committed.push(data.profile.email)
+      return true
     },
   })
   return { flow, posted, committed }

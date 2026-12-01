@@ -69,6 +69,7 @@ function standin(options: {
     post: (message) => posted.push(message),
     commit: async () => {
       committed.push(committed.length + 1)
+      return true
     },
   })
   return { flow, started, completed, confirmed, cancelled, posted, committed }
@@ -184,6 +185,22 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(site.cancelled).toEqual(["attempt-late"])
     expect(types(site.posted)).toEqual(["deviceAuthCancelled"])
     expect(site.committed).toHaveLength(0)
+  })
+
+  test("a commit superseded by a sign-out publishes no complete signal", async () => {
+    const posted: unknown[] = []
+    const flow = createReconnect(
+      {
+        start: async () => ({ attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }),
+        complete: async () => PROJECTION,
+        confirm: async () => undefined,
+        cancel: async () => undefined,
+      },
+      { post: (message) => posted.push(message), commit: async () => false },
+    )
+    await flow.start()
+
+    expect(types(posted)).toEqual(["deviceAuthStarted"])
   })
 
   test("a rate-limited start reports the bounded retry instead of raw text", async () => {

@@ -86,8 +86,8 @@ export interface ReconnectTransport {
 /** What the flow reports to the view and how it publishes a committed account. */
 export interface ReconnectHost {
   post(message: unknown): void
-  /** Publish the freshly committed account to every surface. */
-  commit(): Promise<void>
+  /** Publish the freshly committed account to every surface; false when a newer commit or sign-out superseded it. */
+  commit(): Promise<boolean>
 }
 
 export interface ReconnectFlow {
@@ -171,8 +171,9 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
 
   const settle = async (mine: number) => {
     const current = () => mine === generation
+    let published = false
     try {
-      await host.commit()
+      published = await host.commit()
     } catch (error) {
       if (!current()) return
       attemptID = undefined
@@ -180,7 +181,7 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
       return
     }
     attemptID = undefined
-    if (!current()) return
+    if (!current() || !published) return
     host.post({ type: "deviceAuthComplete" })
   }
 
