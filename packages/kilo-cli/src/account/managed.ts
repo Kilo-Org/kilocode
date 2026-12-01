@@ -63,6 +63,8 @@ export type ManagedReconnect = { flow: "device" | "loopback" }
 export type ManagedAccount = {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   reconnect(request: ManagedReconnect, signal: AbortSignal): Promise<ManagedAuthorization>
+  /** Presence only: an existing Kilo legacy credential entry; unknown stays false. */
+  legacyAccount(signal: AbortSignal): Promise<boolean>
   status(signal: AbortSignal): Promise<ManagedStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
@@ -183,7 +185,10 @@ type Attempt =
 type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string }
 type CachedAccount = ActiveAccount & { session?: ProfileSession }
 
-export function createManagedAccount(local: LocalAccount = localAccount()): ManagedAccount {
+export function createManagedAccount(
+  local: LocalAccount = localAccount(),
+  legacyPresent: () => boolean | Promise<boolean> = () => false,
+): ManagedAccount {
   let attempt: Attempt = { kind: "idle" }
   let revision = 0
   let generation = 0
@@ -710,6 +715,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
   return {
     authorize: (flow, signal) => begin(flow, signal),
     reconnect: (request, signal) => begin(request.flow, signal, request),
+    legacyAccount: async (signal: AbortSignal) => {
+      signal.throwIfAborted()
+      try {
+        return (await legacyPresent()) === true
+      } catch {
+        return false
+      }
+    },
     status,
     profile,
     balance,
