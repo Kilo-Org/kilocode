@@ -220,16 +220,27 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
   })
 
   test("a healthy managed account is refused as already migrated", () => {
-    expect(reconnectRefusal({ authenticated: true, uts: { state: "signed_in", displayName: "Igor" } })).toContain(
-      "already on the new Kilo sign-in",
-    )
+    expect(
+      reconnectRefusal({ authenticated: true, legacyAccount: true, uts: { state: "signed_in", displayName: "Igor" } }),
+    ).toContain("already on the new Kilo sign-in")
   })
 
-  test("a managed CLI whose legacy account is not yet migrated is allowed", () => {
-    expect(reconnectRefusal({ authenticated: true, type: "oauth", uts: { state: "signed_out" } })).toBeUndefined()
+  test("a managed account without a legacy marker is refused", () => {
+    expect(reconnectRefusal({ authenticated: false, uts: { state: "signed_out" } })).toContain("no legacy Kilo account")
+  })
+
+  test("a legacy marker with a settled managed state is allowed, and an in-flight one is not", () => {
+    expect(reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "signed_out" } })).toBeUndefined()
     expect(
-      reconnectRefusal({ authenticated: false, uts: { state: "failed", reason: "sign_in_in_progress" } }),
+      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason: "account_busy" } }),
     ).toBeUndefined()
+    expect(
+      reconnectRefusal({
+        authenticated: false,
+        legacyAccount: true,
+        uts: { state: "failed", reason: "sign_in_in_progress" },
+      }),
+    ).toContain("operation is in progress")
   })
 })
 
