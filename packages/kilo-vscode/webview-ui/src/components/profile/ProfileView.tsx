@@ -393,45 +393,45 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
               {/* Reconnect: only where the CLI can honour it, never over a healthy managed account. */}
               <Show when={props.reconnectAvailable === true}>
-              <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
-                <p
-                  style={{
-                    "font-size": "var(--kilo-font-size-11)",
-                    "text-transform": "uppercase",
-                    "letter-spacing": "0.5px",
-                    color: "var(--vscode-descriptionForeground)",
-                    margin: 0,
-                  }}
-                >
-                  {language.t("profile.reconnect.title")}
-                </p>
-                <p
-                  style={{
-                    "font-size": "var(--kilo-font-size-12)",
-                    color: "var(--vscode-descriptionForeground)",
-                    margin: 0,
-                  }}
-                >
-                  {language.t("profile.reconnect.description")}
-                </p>
-                <Show
-                  when={reconnectOpen()}
-                  fallback={
-                    <Button variant="secondary" size="small" onClick={() => setReconnectOpen(true)}>
-                      {language.t("profile.reconnect.action")}
-                    </Button>
-                  }
-                >
-                  <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
-                    <Button variant="primary" size="small" onClick={reconnect}>
-                      {language.t("profile.reconnect.confirm", { account: data().profile.email })}
-                    </Button>
-                    <Button variant="ghost" size="small" onClick={() => setReconnectOpen(false)}>
-                      {language.t("profile.reconnect.cancel")}
-                    </Button>
-                  </div>
-                </Show>
-              </Card>
+                <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
+                  <p
+                    style={{
+                      "font-size": "var(--kilo-font-size-11)",
+                      "text-transform": "uppercase",
+                      "letter-spacing": "0.5px",
+                      color: "var(--vscode-descriptionForeground)",
+                      margin: 0,
+                    }}
+                  >
+                    {language.t("profile.reconnect.title")}
+                  </p>
+                  <p
+                    style={{
+                      "font-size": "var(--kilo-font-size-12)",
+                      color: "var(--vscode-descriptionForeground)",
+                      margin: 0,
+                    }}
+                  >
+                    {language.t("profile.reconnect.description")}
+                  </p>
+                  <Show
+                    when={reconnectOpen()}
+                    fallback={
+                      <Button variant="secondary" size="small" onClick={() => setReconnectOpen(true)}>
+                        {language.t("profile.reconnect.action")}
+                      </Button>
+                    }
+                  >
+                    <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                      <Button variant="primary" size="small" onClick={reconnect}>
+                        {language.t("profile.reconnect.confirm", { account: data().profile.email })}
+                      </Button>
+                      <Button variant="ghost" size="small" onClick={() => setReconnectOpen(false)}>
+                        {language.t("profile.reconnect.cancel")}
+                      </Button>
+                    </div>
+                  </Show>
+                </Card>
               </Show>
 
               {/* Organization selector */}
