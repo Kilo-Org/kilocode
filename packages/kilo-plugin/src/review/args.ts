@@ -163,17 +163,20 @@ function readPullRequest(tokens: readonly string[], index: number): Token | { re
   const token = tokens[index]
   const word = token.toLowerCase()
   const next = tokens[index + 1]
-  // `pr <ref>` selects a pull request; a bare `pr` in prose stays guidance, but `pull-request` without a ref is an error.
-  if (word === "pull-request" || (word === "pr" && PULL_REQUEST.test(next ?? ""))) {
-    if (next === undefined || !PULL_REQUEST.test(next))
+  if (word === "pull-request" || word === "pr") {
+    if (next !== undefined && PULL_REQUEST.test(next))
+      return claim({ rank: 7, target: { kind: "pull-request", ref: next.replace(/^#/, "") }, tokens: [index, index + 1] })
+    // A bare target word in prose is guidance, so `pull-request` only fails where the user meant it as the target.
+    if (index === 0 && word === "pull-request")
       return { reason: "`pull-request` takes a pull request number or GitHub URL." }
-    return claim({ rank: 7, target: { kind: "pull-request", ref: next.replace(/^#/, "") }, tokens: [index, index + 1] })
   }
   if (index === 0 && PULL_REQUEST.test(token)) {
     return claim({ rank: 7, target: { kind: "pull-request", ref: token.replace(/^#/, "") }, tokens: [index] })
   }
-  // A PR URL on another host must not fall through to guidance and silently review something else.
-  if (OTHER_HOST_PR.test(token)) return { reason: "Only github.com pull request URLs are supported." }
+  // A PR URL on another host must not fall through to guidance and silently review something else. A supported
+  // GitHub URL anywhere else in the input is guidance, so it is exempt here rather than reported as another host.
+  if (OTHER_HOST_PR.test(token) && !PULL_REQUEST.test(token))
+    return { reason: "Only github.com pull request URLs are supported." }
 }
 
 function claim(input: Claim): Token {
@@ -221,7 +224,9 @@ const SCOPES: Record<string, { rank: number; target: Target } | undefined> = {
   commits: { rank: 3, target: { kind: "unpushed" } },
   uncommitted: { rank: 4, target: { kind: "uncommitted" } },
 }
-const OTHER_HOST_PR = /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/(?:pull|merge_requests|pulls)\/\d+/i
+// The PR segment sits anywhere after the host: GitLab nests it under `group/project/-/`, Bitbucket spells it
+// `pull-requests`. GitHub's own URLs are matched by `PULL_REQUEST` and exempted at the call site.
+const OTHER_HOST_PR = /^https?:\/\/[^/\s]+\/.+?\/(?:pull|pulls|pull-requests|merge_requests)\/\d+/i
 const BASE_WORDS = new Set(["base", "against", "vs"])
 const BASE_ASSIGNMENT = /^base=(.+)$/i
 const ARGUMENT = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi

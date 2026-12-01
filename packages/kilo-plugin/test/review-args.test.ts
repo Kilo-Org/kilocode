@@ -187,13 +187,37 @@ describe("parseArgs", () => {
       guidance: "check auth",
     })
     expect(parseArgs("check the pr flow")).toEqual({ target: undefined, effort: "normal", guidance: "check the pr flow" })
+    // Only a leading `pull-request` is read as a missing target; in prose it stays guidance, like `pr`.
+    expect(parseArgs("staged pull-request flow")).toEqual({
+      target: { kind: "staged" },
+      effort: "normal",
+      guidance: "pull-request flow",
+    })
     for (const text of ["pull-request", "pull-request abc"])
       expect(parseArgs(text)).toEqual({ reason: "`pull-request` takes a pull request number or GitHub URL." })
   })
 
   test("a pull request URL on another host is rejected, not reviewed as guidance", () => {
-    for (const url of ["https://github.example.com/o/r/pull/3", "https://gitlab.com/o/r/merge_requests/3"])
+    for (const url of [
+      "https://github.example.com/o/r/pull/3",
+      "https://gitlab.com/o/r/merge_requests/3",
+      "https://gitlab.com/group/project/-/merge_requests/3",
+      "https://bitbucket.org/ws/repo/pull-requests/3",
+    ])
       expect(parseArgs(`${url} focus`)).toEqual({ reason: "Only github.com pull request URLs are supported." })
+  })
+
+  test("a github.com pull request URL anywhere else is guidance, not another host", () => {
+    expect(parseArgs("focus on https://github.com/o/r/pull/12")).toEqual({
+      target: undefined,
+      effort: "normal",
+      guidance: "focus on https://github.com/o/r/pull/12",
+    })
+    expect(parseArgs("staged https://github.com/o/r/pull/12")).toEqual({
+      target: { kind: "staged" },
+      effort: "normal",
+      guidance: "https://github.com/o/r/pull/12",
+    })
   })
 
   test("guidance naming an Object.prototype member is not a target", () => {
