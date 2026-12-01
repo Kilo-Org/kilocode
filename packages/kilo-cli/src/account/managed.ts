@@ -279,13 +279,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
           } catch (error) {
             if (grant) {
               await store.fenceRevocation().catch(() => undefined)
-              if (durable) {
-                try {
-                  await store.write({ phase: "revoking", refresh: grant.refresh })
-                } catch {
-                  // The verifying record still holds the same grant, so revocation remains durable.
-                }
-              } else {
+              if (!durable) {
                 try {
                   await store.write({ phase: "revoking", refresh: grant.refresh })
                   durable = true
@@ -296,6 +290,10 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
               try {
                 await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
               } catch {
+                // The issuer failed first. Attempt the native replacement record second; if the
+                // native store is also unavailable, the canonical metadata fence plus the still
+                // readable verifying/active record remain recoverable on restart.
+                if (durable) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
                 throw new ManagedAccountError("revocation_pending")
               }
               try {

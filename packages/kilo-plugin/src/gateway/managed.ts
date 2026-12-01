@@ -220,9 +220,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               try: (signal) => account.profile(signal),
               catch: (error) => error,
             }).pipe(
-              Effect.catch((error) =>
-                Effect.fail(context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-              ),
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
             )
             return {
               email: profile.email,
@@ -238,9 +236,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               try: (signal) => account.balance(signal),
               catch: (error) => error,
             }).pipe(
-              Effect.catch((error) =>
-                Effect.fail(context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-              ),
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
             )
             return { balance: balance.balance, isDepleted: balance.isDepleted }
           }),

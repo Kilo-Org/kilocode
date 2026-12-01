@@ -3,10 +3,7 @@ import { Context, Effect, Layer } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
-import { Plugin } from "@opencode/core/plugin"
-import { Location } from "@opencode/schema/location"
-import { AbsolutePath } from "@opencode/schema/schema"
+import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 import { it } from "../../../core/test/lib/effect"
 import { createRoutes } from "../../src/routes"
@@ -15,14 +12,47 @@ import { pluginsLoaded } from "../fixture/routes"
 it.live("keeps a managed integration's stored credentials out of the raw credential routes", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped("opencode-credential-managed-")
+    const managedID = Integration.ID.make("managed-fixture")
+    const methodID = Integration.MethodID.make("device")
+    // Register through the host store so every Location boot (including the global config Location the credential
+    // routes read) loads the managed marker; activating one ad-hoc Location instance is not stable across platforms.
     const context = yield* Layer.build(
-      createRoutes({
-        password: "secret",
-        database: { path: ":memory:" },
-        models: { fetch: false },
-        fs: { filewatcher: false },
-        config: { directory: tmp.path, project: false },
-      }).pipe(Layer.provide(HttpServer.layerServices)),
+      createRoutes(
+        {
+          password: "secret",
+          database: { path: ":memory:" },
+          models: { fetch: false },
+          fs: { filewatcher: false },
+          config: { directory: tmp.path, project: false },
+        },
+        () => [],
+        [
+          SdkPlugins.node.replace(
+            Layer.succeed(
+              SdkPlugins.Service,
+              SdkPlugins.Service.of({
+                register: () => Effect.void,
+                all: () => [
+                  {
+                    id: "managed-fixture",
+                    revision: "1",
+                    effect: (ctx) =>
+                      ctx.integration.transform((editor) => {
+                        editor.update(managedID, (integration) => (integration.name = "Managed Fixture"))
+                        editor.method.update({
+                          integrationID: managedID,
+                          method: { id: methodID, type: "oauth", label: "Device sign in" },
+                          authorize: () => Effect.never,
+                          managed: true,
+                        })
+                      }),
+                  },
+                ],
+              }),
+            ),
+          ),
+        ],
+      ).pipe(Layer.provide(HttpServer.layerServices)),
     )
     const handler = Context.get(context, HttpRouter.HttpRouter).asHttpEffect().pipe(HttpEffect.toWebHandlerWith(context))
     const request = (method: "GET" | "POST" | "PATCH" | "DELETE", route: string, body?: unknown) =>
@@ -43,32 +73,6 @@ it.live("keeps a managed integration's stored credentials out of the raw credent
         return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
       })
 
-    const services = Context.get(context, LocationServiceMap.Service).get(
-      Location.Ref.make({ directory: AbsolutePath.make(tmp.path) }),
-    )
-    const managedID = Integration.ID.make("managed-fixture")
-    const methodID = Integration.MethodID.make("device")
-    yield* Plugin.Service.pipe(
-      Effect.flatMap((plugins) =>
-        plugins.activate([
-          {
-            id: "managed-fixture",
-            revision: "1",
-            effect: (ctx) =>
-              ctx.integration.transform((editor) => {
-                editor.update(managedID, (integration) => (integration.name = "Managed Fixture"))
-                editor.method.update({
-                  integrationID: managedID,
-                  method: { id: methodID, type: "oauth", label: "Device sign in" },
-                  authorize: () => Effect.never,
-                  managed: true,
-                })
-              }),
-          },
-        ]),
-      ),
-      Effect.provide(services),
-    )
     yield* pluginsLoaded(context, tmp.path)
 
     // Credentials are global, so the handler and the test read the same store outside the Location services.

@@ -45,6 +45,8 @@ function abortable(gate: Promise<void>, signal: AbortSignal) {
 }
 
 class MemoryStore implements AccountStore {
+  constructor(readonly log: string[] = []) {}
+
   record: StoredAccountRecord | undefined
   pointer: string | null = null
   revoking = false
@@ -72,6 +74,7 @@ class MemoryStore implements AccountStore {
 
   async fenceRevocation() {
     if (this.pointer === null) throw new AccountError("Kilo account credential is missing")
+    this.log.push("fence")
     this.revoking = true
   }
 
@@ -84,8 +87,10 @@ class MemoryStore implements AccountStore {
   }
 
   async write(record: StoredAccountRecord) {
-    if (this.failRevoking && record.phase === "revoking")
+    if (this.failRevoking && record.phase === "revoking") {
+      this.log.push("native-write-failed")
       throw new AccountError("Kilo could not save the credential; unlock your keyring and retry")
+    }
     this.writes.push(record)
     this.record = record
     this.pointer = randomUUID()
@@ -110,7 +115,7 @@ class MemoryStore implements AccountStore {
   }
 }
 
-function fakeClient() {
+function fakeClient(log: string[] = []) {
   const gates: PromiseWithResolvers<void>[] = []
   const grants: Grant[] = []
   const revoked: string[] = []
@@ -186,7 +191,10 @@ function fakeClient() {
     },
     async revoke(refresh) {
       revoked.push(refresh)
-      if (client.revokeError) throw client.revokeError
+      if (client.revokeError) {
+        log.push("issuer-revoke-failed")
+        throw client.revokeError
+      }
     },
     forget() {
       counts.forget++
@@ -225,9 +233,9 @@ function localTo(store: AccountStore, oauth: AccountClient): LocalAccount {
   }
 }
 
-function setup() {
-  const store = new MemoryStore()
-  const fake = fakeClient()
+function setup(log: string[] = []) {
+  const store = new MemoryStore(log)
+  const fake = fakeClient(log)
   const account = createManagedAccount(localTo(store, fake.oauth))
   return { store, fake, account }
 }
@@ -306,8 +314,9 @@ test("cancellation during active cleanup with a failed revoking write keeps no s
   expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
 })
 
-test("double failure leaves a fail-closed pending marker and retries revocation on logout", async () => {
-  const { store, fake, account } = setup()
+test("issuer-first double failure fences canonical metadata and retries the same grant on restart", async () => {
+  const log: string[] = []
+  const { store, fake, account } = setup(log)
   const entered = store.holdCleanup()
   const authorization = await account.authorize("device", signal)
   fake.gates[0]!.resolve()
@@ -321,19 +330,22 @@ test("double failure leaves a fail-closed pending marker and retries revocation 
   await expect(authorization.complete()).rejects.toMatchObject({ reason: "revocation_pending" })
   expect(store.record?.phase).toBe("active")
   expect(store.revoking).toBe(true)
+  expect(log).toEqual(["fence", "issuer-revoke-failed", "native-write-failed"])
   expect(await account.status(signal)).toEqual({ state: "failed", reason: "revocation_pending" })
   await expect(account.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
 
+  // Reopen the durable metadata with a fresh controller and issuer: the same grant is retried.
   store.failRevoking = false
-  fake.client.revokeError = undefined
-  await account.logout(signal)
+  const retry = fakeClient()
+  const restarted = createManagedAccount(localTo(store, retry.oauth))
+  await restarted.logout(signal)
+  expect(retry.revoked).toEqual([fake.grants[0]!.refresh])
   expect(store.record).toBeUndefined()
   expect(store.revoking).toBe(false)
-  expect(fake.revoked).toEqual([fake.grants[0]!.refresh, fake.grants[0]!.refresh])
-  expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  expect(await restarted.status(signal)).toEqual({ state: "signed_out" })
 })
 
-test("issuer revoke failure after a durable revoking write stays fail-closed", async () => {
+test("issuer revoke failure followed by a durable native revoking write stays fail-closed", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()
   fake.client.revokeError = new AccountError("Kilo did not acknowledge revocation")
@@ -571,21 +583,29 @@ test("does not present signed-in state for an inactive or missing grant", async 
   expect(await account.status(signal)).toEqual({ state: "signed_out" })
 })
 
-function memoryKeyring() {
+function memoryKeyring(log: string[] = []) {
   const items = new Map<string, string>()
   const counters = { reads: 0, writes: 0, clears: 0 }
+  const state = { failRead: false, failWrite: false }
   return {
     items,
     counters,
+    state,
     factory: (env: Environment, handle: string) => {
       const name = env + ":" + handle
       return {
         async read() {
           counters.reads++
+          if (state.failRead)
+            throw new AccountError("Kilo could not read the credential; unlock your keyring and retry")
           return items.get(name)
         },
         async write(value: string) {
           counters.writes++
+          if (state.failWrite) {
+            log.push("native-write-failed")
+            throw new AccountError("Kilo could not save the credential; unlock your keyring and retry")
+          }
           items.set(name, value)
         },
         async clear() {
@@ -688,6 +708,57 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
     expect(keys.items.size).toBe(0)
     expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("issuer-first double failure survives a native outage and retries from reopened metadata", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-outage-"))
+  const log: string[] = []
+  const keys = memoryKeyring(log)
+  const fake = fakeClient(log)
+  const local: LocalAccount = {
+    run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) =>
+      withAccountStore(dir, "development", (store) => work(store, fake.oauth), keys.factory),
+    handle: () => accountMetadata(dir, "development"),
+  }
+  const account = createManagedAccount(local)
+  try {
+    const entered = fake.holdProfile()
+    const authorization = await account.authorize("device", signal)
+    fake.gates[0]!.resolve()
+    await entered
+    expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: false })
+
+    // Issuer fails first; the native store then becomes unavailable for both write and read.
+    fake.client.revokeError = new AccountError("Kilo did not acknowledge revocation")
+    keys.state.failWrite = true
+    keys.state.failRead = true
+    authorization.cancel()
+    fake.releaseProfile()
+    await expect(authorization.complete()).rejects.toMatchObject({ reason: "revocation_pending" })
+    expect(log).toEqual(["issuer-revoke-failed", "native-write-failed"])
+
+    const meta = await accountMetadata(dir, "development")
+    expect(meta.handle).not.toBeNull()
+    expect(meta.revoking).toBe(true)
+    expect((await account.status(signal)).state).toBe("failed")
+
+    // Native storage recovers; reopen the metadata and retry the same grant.
+    keys.state.failWrite = false
+    keys.state.failRead = false
+    const retry = fakeClient()
+    const restarted: LocalAccount = {
+      run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) =>
+        withAccountStore(dir, "development", (store) => work(store, retry.oauth), keys.factory),
+      handle: () => accountMetadata(dir, "development"),
+    }
+    const reopened = createManagedAccount(restarted)
+    await reopened.logout(signal)
+    expect(retry.revoked).toEqual([fake.grants[0]!.refresh])
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false })
+    expect(keys.items.size).toBe(0)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
