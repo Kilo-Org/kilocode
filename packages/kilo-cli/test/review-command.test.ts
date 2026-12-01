@@ -8,7 +8,7 @@ import path from "node:path"
 import { KiloHost } from "../src/host"
 
 const builtin = "review changes [commit|branch|pr], defaults to uncommitted"
-const kilo = "review changes; use --help for targets, effort and guidance"
+const kilo = "review changes; --help for options"
 
 // The real plugin order of the server the host starts: the built-in `review`, then the Kilo `review`, then config
 // commands. Each later definition of a name replaces the earlier one.
