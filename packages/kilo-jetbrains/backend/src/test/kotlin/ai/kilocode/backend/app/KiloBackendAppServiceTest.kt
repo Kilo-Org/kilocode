@@ -348,7 +348,7 @@ class KiloBackendAppServiceTest {
         mock.patchRelease = CountDownLatch(1)
 
         val saved = async { svc.updateConfig(ConfigPatchDto(snapshot = false)) }
-        assertTrue("the config patch reached the CLI", mock.patchEntered!!.await(5, TimeUnit.SECONDS))
+        assertTrue(mock.patchEntered!!.await(5, TimeUnit.SECONDS), "the config patch reached the CLI")
         // The independent managed probe lands between the config read and its publish.
         svc.refreshManagedAccount()
         assertEquals("failed", svc.managedAccount?.state)
