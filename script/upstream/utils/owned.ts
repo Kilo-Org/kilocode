@@ -27,6 +27,7 @@ export const owned = [
   ".github/actions/setup-zig/action.yml",
   ".github/workflows/kilo-v2.yml",
   ".github/workflows/kilo-v2-publish.yml",
+  ".github/workflows/native-key-custody.yml",
   // Review policy for the Kilo review bot. Upstream has no REVIEW.md.
   "REVIEW.md",
 ]

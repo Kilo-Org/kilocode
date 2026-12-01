@@ -62,14 +62,13 @@ export async function nativeCustody(env: Environment): Promise<Custody> {
   if (platform !== "darwin" && platform !== "win32") {
     throw new Error("Kilo native custody requires macOS Keychain or Windows Credential Manager and CNG")
   }
-  const backend = await (platform === "darwin"
-    ? import("./macos").then((mac) => mac.macBackend())
-    : import("./windows").then((windows) => windows.windowsBackend())
-  ).catch(() => {
-    throw new Error(
-      "Kilo native custody is unavailable: " +
-        (platform === "darwin" ? "macOS Keychain/SecKey" : "Windows Credential Manager/CNG"),
-    )
+  if (platform === "win32") {
+    // Preserve the binding's safe diagnostic, including the Windows ARM64 runtime refusal.
+    const windows = await import("./windows")
+    return custody(env, windows.windowsBackend())
+  }
+  const backend = await import("./macos").then((mac) => mac.macBackend()).catch(() => {
+    throw new Error("Kilo native custody is unavailable: macOS Keychain/SecKey")
   })
   return custody(env, backend)
 }

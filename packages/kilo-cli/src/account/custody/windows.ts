@@ -1,3 +1,7 @@
+// Windows custody is scoped to the Windows user, not the application. Other processes running as
+// that user can read or change the generic refresh credentials and use the non-exportable CNG key
+// to sign. The named mutex coordinates cooperating Kilo writers; it does not enforce access control.
+
 import { createHash } from "node:crypto"
 import { win32 } from "node:path"
 import type * as FFI from "bun:ffi"
@@ -23,12 +27,20 @@ const CRED = {
   CredFree: { args: ["ptr"], returns: "void" },
 } as const satisfies FFI.Symbols
 
+const MUTEX = {
+  CreateMutexExW: { args: ["ptr", "ptr", "u32", "u32"], returns: "u64" },
+  WaitForSingleObject: { args: ["u64", "u32"], returns: "u32" },
+  ReleaseMutex: { args: ["u64"], returns: "i32" },
+  CloseHandle: { args: ["u64"], returns: "i32" },
+} as const satisfies FFI.Symbols
+
 type Calls<T extends FFI.Symbols> = {
   [K in keyof T]: (...args: Parameters<FFI.Library<T>["symbols"][K]>) => ReturnType<FFI.Library<T>["symbols"][K]>
 }
 export type WindowsBindings = {
   cng: Calls<typeof CNG>
   cred: Calls<typeof CRED>
+  mutex: Calls<typeof MUTEX>
   error: () => number
   ptr: (buf: Uint8Array) => number
   view: (ptr: bigint, size: number) => Uint8Array
@@ -42,8 +54,15 @@ const NOT_FOUND = 1168 // ERROR_NOT_FOUND
 const GENERIC = 1 // CRED_TYPE_GENERIC
 const LOCAL = 2 // CRED_PERSIST_LOCAL_MACHINE
 const BLOB_LIMIT = 5 * 512 // CRED_MAX_CREDENTIAL_BLOB_SIZE
+const SYNCHRONIZE = 0x00100000
+const WAIT_OBJECT_0 = 0
+const WAIT_ABANDONED = 0x80
+const WAIT_TIMEOUT = 0x102
+const WAIT_FAILED = 0xffffffff
+const REFRESH_MUTEX_TIMEOUT_MS = 5_000
+const REFRESH_MUTEX_DOMAIN = "ai.kilo.cli.uts.windows.refresh-mutex"
 
-// CREDENTIALW (wincred.h), Windows x64 layout. Unused fields and padding stay zero.
+// CREDENTIALW (wincred.h), 64-bit Windows layout. Unused fields and padding stay zero.
 const RECORD = { size: 80, type: 4, target: 8, length: 32, blob: 40, persist: 48 }
 
 function wide(text: string) {
@@ -82,6 +101,7 @@ function load(): WindowsBindings {
   const kernel = ffi.dlopen("kernel32.dll", {
     GetLastError: { args: [], returns: "u32" },
     GetSystemDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
+    ...MUTEX,
   })
   try {
     const dir = windowsSystem32(kernel.symbols.GetSystemDirectoryW)
@@ -91,6 +111,7 @@ function load(): WindowsBindings {
       return {
         cng: cng.symbols,
         cred: cred.symbols,
+        mutex: kernel.symbols,
         error: kernel.symbols.GetLastError,
         ptr: ffi.ptr,
         view: (ptr, size) => new Uint8Array(ffi.toArrayBuffer(ptr, 0, size)),
@@ -108,13 +129,14 @@ function load(): WindowsBindings {
 let native: NativeBackend | undefined
 
 export function windowsBackend(): NativeBackend {
-  if (process.platform !== "win32" || process.arch !== "x64") {
-    throw new Error("Windows native custody requires the Windows x64 Bun runtime")
+  if (process.platform !== "win32" || (process.arch !== "x64" && process.arch !== "arm64")) {
+    throw new Error("Windows native custody requires the Windows x64 or ARM64 Bun runtime")
   }
   if (native) return native
   try {
     return (native = windowsBackendFrom(load()))
   } catch {
+    if (process.arch === "arm64") throw new Error("Windows native custody is not supported on this ARM64 Bun runtime")
     throw new Error("Windows native custody could not load the System32 APIs through Bun FFI")
   }
 }
@@ -141,6 +163,7 @@ function handle(out: BigUint64Array) {
 export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
   const cng = api.cng
   const cred = api.cred
+  const mutex = api.mutex
 
   function free(key: bigint) {
     check("NCryptFreeObject", cng.NCryptFreeObject(key))
@@ -208,6 +231,30 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
     const ptr = out.at(0) ?? 0n
     if (ptr === 0n) throw new Error("Windows Credential Manager returned an empty credential pointer")
     return ptr
+  }
+
+  function withRefreshMutex(name: string, run: () => undefined) {
+    // Local-machine credentials cross logon sessions. Match the case-insensitive ASCII target names.
+    const digest = createHash("sha256").update(`${REFRESH_MUTEX_DOMAIN}\0`).update(name.toLowerCase()).digest("hex")
+    const id = mutex.CreateMutexExW(null, wide(`Global\\${REFRESH_MUTEX_DOMAIN}.${digest}`), 0, SYNCHRONIZE)
+    if (id === 0n) throw failure("CreateMutexExW", api.error())
+    try {
+      const status = mutex.WaitForSingleObject(id, REFRESH_MUTEX_TIMEOUT_MS)
+      if (status === WAIT_FAILED) throw failure("WaitForSingleObject", api.error())
+      if (status === WAIT_TIMEOUT) {
+        throw new Error("Windows Credential Manager timed out waiting for the refresh credential mutex")
+      }
+      if (status !== WAIT_OBJECT_0 && status !== WAIT_ABANDONED) throw failure("WaitForSingleObject", status)
+      // An abandoned mutex grants ownership too. Writes recheck Credential Manager before the upsert.
+      // Keep the critical section synchronous: mutex ownership belongs to the calling thread.
+      try {
+        run()
+      } finally {
+        if (mutex.ReleaseMutex(id) === 0) throw failure("ReleaseMutex", api.error())
+      }
+    } finally {
+      if (mutex.CloseHandle(id) === 0) throw failure("CloseHandle", api.error())
+    }
   }
 
   return {
@@ -298,33 +345,36 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
       if (size === 0 || size > BLOB_LIMIT || !token.isWellFormed()) {
         throw new Error("Windows Credential Manager requires 1–2560 bytes of UTF-8 refresh data")
       }
-      // The vault lock and reserved names serialize this check with writes; CredWriteW itself is an upsert.
-      const existing = credential(name)
-      if (existing !== 0n) {
-        cred.CredFree(existing)
-        throw new Error("Windows Credential Manager already contains this refresh credential")
-      }
-      // Embed the pointed-to buffers in the same allocation to keep them live across the FFI call.
-      const start = RECORD.size + (name.length + 1) * 2
-      const buf = Buffer.alloc(start + size)
-      const ptr = BigInt(api.ptr(buf))
-      buf.writeUInt32LE(GENERIC, RECORD.type)
-      buf.writeBigUInt64LE(ptr + BigInt(RECORD.size), RECORD.target)
-      buf.writeUInt32LE(size, RECORD.length)
-      buf.writeBigUInt64LE(ptr + BigInt(start), RECORD.blob)
-      buf.writeUInt32LE(LOCAL, RECORD.persist)
-      buf.write(name, RECORD.size, "utf16le")
-      try {
-        buf.write(token, start, size, "utf8")
-        if (cred.CredWriteW(buf, 0) === 0) throw failure("CredWriteW", api.error())
-      } finally {
-        buf.fill(0, start)
-      }
+      withRefreshMutex(name, () => {
+        const existing = credential(name)
+        if (existing !== 0n) {
+          cred.CredFree(existing)
+          throw new Error("Windows Credential Manager already contains this refresh credential")
+        }
+        // Embed the pointed-to buffers in the same allocation to keep them live across the FFI call.
+        const start = RECORD.size + (name.length + 1) * 2
+        const buf = Buffer.alloc(start + size)
+        const ptr = BigInt(api.ptr(buf))
+        buf.writeUInt32LE(GENERIC, RECORD.type)
+        buf.writeBigUInt64LE(ptr + BigInt(RECORD.size), RECORD.target)
+        buf.writeUInt32LE(size, RECORD.length)
+        buf.writeBigUInt64LE(ptr + BigInt(start), RECORD.blob)
+        buf.writeUInt32LE(LOCAL, RECORD.persist)
+        buf.write(name, RECORD.size, "utf16le")
+        try {
+          buf.write(token, start, size, "utf8")
+          if (cred.CredWriteW(buf, 0) === 0) throw failure("CredWriteW", api.error())
+        } finally {
+          buf.fill(0, start)
+        }
+      })
     },
     deleteRefresh(name) {
-      if (cred.CredDeleteW(wide(name), GENERIC, 0) !== 0) return
-      const status = api.error()
-      if (status !== NOT_FOUND) throw failure("CredDeleteW", status)
+      withRefreshMutex(name, () => {
+        if (cred.CredDeleteW(wide(name), GENERIC, 0) !== 0) return
+        const status = api.error()
+        if (status !== NOT_FOUND) throw failure("CredDeleteW", status)
+      })
     },
   }
 }
