@@ -43,8 +43,6 @@ export const Args = Schema.Struct({
 })
 export type Args = typeof Args.Type
 
-type ParseFailure = { readonly reason: string; readonly repair?: false }
-
 /**
  * Reads the arguments deterministically, and asks the model to repair ambiguous input. An option-like base is rejected
  * without repair. The model's answer is decoded against `Args`; `refs` are the repository's branch names, so a token can
@@ -111,7 +109,10 @@ ${text}`
  * base ref. A later `base=<ref>` supplies a branch that otherwise has no base. An unmarked token that does not resolve
  * as a commit or ref is guidance, not a failed target.
  */
-export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): Args | ParseFailure {
+export function parseArgs(
+  text: string,
+  refs: ReadonlySet<string> = new Set(),
+): Args | { readonly reason: string; readonly repair?: false } {
   const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
   const claims: Claim[] = []
   const efforts: { effort: Effort; tokens: readonly number[] }[] = []
@@ -152,9 +153,12 @@ type Token =
   | { readonly kind: "guidance" }
   | { readonly kind: "effort"; readonly effort: Effort; readonly tokens: readonly number[] }
   | { readonly kind: "claim"; readonly claim: Claim; readonly tokens: readonly number[] }
-  | ParseFailure
 
-function readToken(tokens: readonly string[], index: number, refs: ReadonlySet<string>): Token {
+function readToken(
+  tokens: readonly string[],
+  index: number,
+  refs: ReadonlySet<string>,
+): Token | { readonly reason: string; readonly repair?: false } {
   const token = tokens[index]
   const word = token.toLowerCase()
   if (token === "--effort") return effort(tokens[index + 1], [index, index + 1])
@@ -208,7 +212,7 @@ function readBase(tokens: readonly string[], index: number, refs: ReadonlySet<st
   if (resolves(token) && (afterBranch || refs.has(token))) return { ref: token, tokens: [index] }
 }
 
-function effort(value: string | undefined, tokens: readonly number[]): Token {
+function effort(value: string | undefined, tokens: readonly number[]): Token | { readonly reason: string } {
   const level = Number(value)
   if (!Number.isInteger(level) || level < 1 || level > 10) return { reason: "`--effort` takes a number from 1 to 10." }
   if (level <= 3) return { kind: "effort", effort: "quick", tokens }

@@ -140,7 +140,8 @@ function infer(input: ScopeInput) {
   const hasBranch = !!input.info.branch.current && !!input.base && !!input.branchDiff
   // From a subdirectory a clean view may hide changes elsewhere. A branch review read from the root covers both its
   // commits and any work in progress there; without a branch, the working tree is the best guess.
-  if (hasBranch && ((input.branchDiff?.length ?? 0) > 0 || input.visible !== undefined)) return diverged("branch", input)
+  if (hasBranch && ((input.branchDiff?.length ?? 0) > 0 || input.visible !== undefined))
+    return diverged("branch", input)
   if (input.visible !== undefined) return uncommitted(input)
   if (!hasBranch) return { target: "commit", ref: "HEAD" } as const
   return diverged("branch", input)
@@ -149,7 +150,13 @@ function infer(input: ScopeInput) {
 function inferredPullRequest(input: ScopeInput) {
   const pr = input.context?.pullRequest
   if (!pr) return undefined
-  if (pr.localHead === pr.head && pr.baseRef && pr.localBase === pr.head && input.base?.source === "pull-request" && input.branchDiff) {
+  if (
+    pr.localHead === pr.head &&
+    pr.baseRef &&
+    pr.localBase === pr.head &&
+    input.base?.source === "pull-request" &&
+    input.branchDiff
+  ) {
     return diverged("branch", input)
   }
   if (pr.localHead && (pr.localHead === pr.head || pr.localHead === pr.localBase)) {
@@ -160,7 +167,8 @@ function inferredPullRequest(input: ScopeInput) {
   }
   return {
     target: "unavailable",
-    reason: "The current pull request was found, but its head cannot be compared with local commits. Fetch the PR head or review the PR explicitly.",
+    reason:
+      "The current pull request was found, but its head cannot be compared with local commits. Fetch the PR head or review the PR explicitly.",
   } as const
 }
 
@@ -174,7 +182,8 @@ function uncommitted(input: ScopeInput) {
 
 function diverged(target: "branch" | "worktree", input: ScopeInput) {
   const current = input.info.branch.current
-  if (!current) return { target: "unavailable", reason: `HEAD is detached, so there is no ${target} to review.` } as const
+  if (!current)
+    return { target: "unavailable", reason: `HEAD is detached, so there is no ${target} to review.` } as const
   if (!input.base) {
     return { target: "unavailable", reason: `No base branch was found to compare \`${current}\` against.` } as const
   }
@@ -192,7 +201,7 @@ function diverged(target: "branch" | "worktree", input: ScopeInput) {
   return { target, branch: current, base: input.base, ...changes } as const
 }
 
-// Small, medium and large decide how many track reviewers the prompt asks the model to spawn.
+// Small, medium and large decide how many track reviewers to spawn.
 function size(files: readonly Vcs.FileStatus[]): Size {
   const lines = files.reduce((sum, file) => sum + file.additions + file.deletions, 0)
   const tier = lines < 100 && files.length <= 3 ? "small" : lines > 300 || files.length > 10 ? "large" : "medium"
@@ -279,7 +288,12 @@ type Gathered = {
   readonly context: ScopeContext
 }
 
-const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (args: Args, env: Env, info: Vcs.Info, gathered: Gathered) {
+const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (
+  args: Args,
+  env: Env,
+  info: Vcs.Info,
+  gathered: Gathered,
+) {
   const branch = needsBase(args.target, gathered.status.length, info)
   const base = branch ? yield* reviewBase(env, args.target, gathered.context, gathered.visible) : null
   if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))

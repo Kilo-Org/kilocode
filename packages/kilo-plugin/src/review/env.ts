@@ -5,10 +5,11 @@ import { Effect } from "effect"
 import { run } from "./exec"
 import { auth, github, githubRemote, type Github } from "./github"
 
-/** The slice of `ctx.vcs` review needs: a structural pick, not a new abstraction. */
+/** structural pick off of a slice of `ctx.vcs`
+ * open to better ways of encoding this, but short-term, this is at least typesafe, if duplicative
+ */
 export type VcsHandle = Pick<Context["vcs"], "get" | "status" | "base" | "diff" | "branch">
 
-/** Capabilities probed once at registration. `remote` is absent when no usable GitHub remote exists. */
 export type Env = {
   readonly location: Context["location"]
   readonly directory: string
@@ -45,11 +46,21 @@ function remoteFrom(
   return Effect.gen(function* () {
     if (!githubRemote(urls)) return
     const state = yield* auth(directory, path)
-    if (state === "missing") return
-    if (state === "unauthenticated") {
-      yield* bus.publish(TuiEvent.ToastShow, { message: NOTICE, variant: "warning", duration: 10_000 })
-      return
+    switch (state) {
+      case "missing": {
+        return
+      }
+      case "unauthenticated": {
+        yield* bus.publish(TuiEvent.ToastShow, { message: NOTICE, variant: "warning", duration: 10_000 })
+        return
+      }
+      case "ok": {
+        return github(directory, path)
+      }
+      default: {
+        const _: never = state
+        throw new Error("unhandled", _)
+      }
     }
-    return github(directory, path)
   })
 }
