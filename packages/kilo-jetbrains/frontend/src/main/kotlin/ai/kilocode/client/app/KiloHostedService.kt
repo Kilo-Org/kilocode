@@ -189,6 +189,7 @@ class KiloHostedService internal constructor(
     internal var afterDrainCheck: ((Boolean) -> Unit)? = null
     internal var afterQueueCommit: (() -> Unit)? = null
     internal var onWatchInstalled: ((String) -> Unit)? = null
+    internal var afterWatchEvent: (() -> Unit)? = null
     internal var beforeReconcile: (() -> Unit)? = null
     internal var afterInvalidation: (() -> Unit)? = null
     private val lock = Any()
@@ -260,21 +261,12 @@ class KiloHostedService internal constructor(
             _state.value = HostedState(enabled = false)
             return
         }
-        // Admission and publication share one lock so a sign-out cannot be
-        // overwritten by a paused refresh.
-        val immediate = synchronized(refreshLock) {
-            if (requestedDir == directory && _state.value.loading) null else admit(directory)
-        }
-        if (immediate != null) {
-            launch(directory, immediate)
-            return
-        }
-        // A request that started while a run was loading pauses outside the lock;
-        // the decision is revalidated after the pause, so a run that settled in
-        // between starts a fresh discovery instead of an orphaned queue entry.
-        beforeQueueCommit?.invoke()
+        // One admission decision under the lock: a request cannot be split around
+        // a test seam, cannot replace a newer directory, and a run that drains
+        // cannot miss a request queued at the same time.
         val run = synchronized(refreshLock) {
             if (requestedDir == directory && _state.value.loading) {
+                beforeQueueCommit?.invoke()
                 queued = directory
                 afterQueueCommit?.invoke()
                 null
@@ -725,7 +717,8 @@ class KiloHostedService internal constructor(
                             call { systemEvents(ref, session, null).collect { event ->
                                 failures = 0
                                 synchronized(lock) {
-                                    if (watches[key] === item && event.sessionID == key && gate()) fold(item, event)
+                                    if (watches[key] === item && event.sessionID == key && gate() && !_state.value.signedOut) fold(item, event)
+                                    afterWatchEvent?.invoke()
                                 }
                             } }
                             failures = 0
@@ -785,6 +778,7 @@ class KiloHostedService internal constructor(
     }
 
     private fun fold(item: Watch, event: HostedSystemEventDto) {
+        if (_state.value.signedOut) return
         if (!event.observedAt.isFinite() || event.observedAt < 0) return
         val ref = item.ref
         val old = _state.value.preparations[event.sessionID]
