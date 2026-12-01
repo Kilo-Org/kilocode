@@ -373,6 +373,13 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             attemptID: Integration.AttemptID.make(input.attemptID),
             code: input.code,
           }),
+        confirm: (input) =>
+          response(
+            integration.oauth.confirm({
+              integrationID: Integration.ID.make(input.integrationID),
+              attemptID: Integration.AttemptID.make(input.attemptID),
+            }),
+          ),
         cancel: (input) =>
           integration.oauth.cancel({
             integrationID: Integration.ID.make(input.integrationID),

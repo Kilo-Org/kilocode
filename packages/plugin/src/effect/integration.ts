@@ -75,6 +75,14 @@ export type IntegrationOAuthAuthorization = {
 export type IntegrationManagedCompletion =
   | { readonly type: "active"; readonly displayName: string }
   | { readonly type: "failed"; readonly failure: { readonly message: string } }
+  // kilocode_change(managed-account) - a profile-verified grant held for this exact attempt's confirmation
+  | {
+      readonly type: "confirm"
+      readonly displayName: string
+      readonly email: string
+      readonly name?: string
+      readonly confirm: () => Effect.Effect<IntegrationManagedCompletion, unknown>
+    }
 
 export type IntegrationOAuthResult = Credential.OAuth | IntegrationManagedCompletion
 // kilocode_change end
