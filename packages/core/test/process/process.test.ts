@@ -26,6 +26,17 @@ const waitForFile = (file: string) =>
     }
   })
 
+// Publishes markers atomically and installs the SIGTERM handler before readiness, so a reader never
+// observes a truncated marker and the process cannot miss the signal that it advertises.
+const markerScript = (ready: string, settled: string) =>
+  [
+    "const fs=require('fs')",
+    "const publish=(file,value)=>{const temp=file+'.tmp';fs.writeFileSync(temp,value);fs.renameSync(temp,file)}",
+    `process.on('SIGTERM',()=>{publish(${JSON.stringify(settled)},'settled');process.exit(0)})`,
+    `publish(${JSON.stringify(ready)},String(process.pid))`,
+    "setInterval(()=>{},60000)",
+  ].join(";")
+
 describe("AppProcess", () => {
   describe("run", () => {
     it.effect(
@@ -159,7 +170,7 @@ describe("AppProcess", () => {
           (directory) => {
             const ready = path.join(directory, "ready")
             const settled = path.join(directory, "settled")
-            const script = `const fs=require('fs');fs.writeFileSync(${JSON.stringify(ready)},String(process.pid));process.on('SIGTERM',()=>{fs.writeFileSync(${JSON.stringify(settled)},'settled');process.exit(0)});setInterval(()=>{},60000)`
+            const script = markerScript(ready, settled)
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const exit = yield* Effect.exit(svc.run(cmd("-e", script), { timeout: "250 millis" }))
@@ -180,7 +191,7 @@ describe("AppProcess", () => {
           (directory) => {
             const ready = path.join(directory, "ready")
             const settled = path.join(directory, "settled")
-            const script = `const fs=require('fs');fs.writeFileSync(${JSON.stringify(ready)},String(process.pid));process.on('SIGTERM',()=>{fs.writeFileSync(${JSON.stringify(settled)},'settled');process.exit(0)});setInterval(()=>{},60000)`
+            const script = markerScript(ready, settled)
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const fiber = yield* svc.run(cmd("-e", script)).pipe(Effect.forkChild)
