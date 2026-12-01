@@ -314,7 +314,7 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
   return {
     start: async () => {
       const { data } = await client.provider.oauth.authorize(
-        { providerID: "kilo", method: 0, directory: directory(), flow: "device" },
+        { providerID: "kilo", method: 0, directory: directory(), flow: "device", reconnect: true },
         { throwOnError: true },
       )
       if (!data) throw new Error("The Kilo CLI did not return a sign-in challenge")

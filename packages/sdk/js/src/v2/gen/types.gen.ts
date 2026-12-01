@@ -14279,6 +14279,10 @@ export type ProviderOauthAuthorizeData = {
       [key: string]: string
     }
     flow?: "device" | "loopback"
+    /**
+     * Request the managed reconnect selector instead of ordinary sign-in
+     */
+    reconnect?: boolean
   }
   path: {
     providerID: string

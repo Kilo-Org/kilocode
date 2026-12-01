@@ -94,7 +94,7 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
         "POST /provider/kilo/oauth/callback",
         "GET /kilo/profile",
       ])
-      expect(site.requests[0].body).toEqual({ method: 0, flow: "device" })
+      expect(site.requests[0].body).toEqual({ method: 0, flow: "device", reconnect: true })
       expect(site.requests[0].query.get("directory")).toBe("/workspace")
       expect(site.requests[1].body).toEqual({ method: 0, attemptID: "attempt-1" })
       expect(committed).toEqual([ACCOUNT])

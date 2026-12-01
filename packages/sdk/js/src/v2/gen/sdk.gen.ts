@@ -4207,6 +4207,7 @@ export class Oauth extends HeyApiClient {
         [key: string]: string
       }
       flow?: "device" | "loopback"
+      reconnect?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4221,6 +4222,7 @@ export class Oauth extends HeyApiClient {
             { in: "body", key: "method" },
             { in: "body", key: "inputs" },
             { in: "body", key: "flow" },
+            { in: "body", key: "reconnect" },
           ],
         },
       ],
