@@ -17,6 +17,7 @@ interface Scope {
   account: { signedIn: boolean }
   connects: string[]
   cancels: Array<{ attemptID: string; resolve: () => void }>
+  connectCalls(): number
   deferConnect(): () => void
   failConnect(error: unknown): void
 }
@@ -26,6 +27,7 @@ function scope(): Scope {
   const connects: string[] = []
   const cancels: Array<{ attemptID: string; resolve: () => void }> = []
   const gates: Array<Promise<void>> = []
+  let connectCalls = 0
   let connectError: unknown
   const gateway = {
     authStatus: async () => ({
@@ -54,6 +56,7 @@ function scope(): Scope {
       integration: {
         oauth: {
           connect: async () => {
+            connectCalls++
             const gate = gates.shift()
             if (gate) await gate
             if (connectError !== undefined) throw connectError
@@ -95,6 +98,7 @@ function scope(): Scope {
     account,
     connects,
     cancels,
+    connectCalls: () => connectCalls,
     deferConnect: () => {
       const { promise, resolve } = Promise.withResolvers<void>()
       gates.push(promise)
@@ -181,23 +185,23 @@ describe("profile sign-in cancellation", () => {
       const open = site.deferConnect()
       await profile.login()
       await flush()
-      expect(site.connects).toHaveLength(1)
+      expect(site.connectCalls()).toBe(1)
 
       // Try Again before the first connect named an attempt: it must not enroll a second one behind it.
       await profile.login()
       await flush()
-      expect(site.connects).toHaveLength(1)
+      expect(site.connectCalls()).toBe(1)
 
       open()
       await flush()
       // The superseded connect ends its attempt first; the retry waits for that cancel too.
-      expect(site.connects).toHaveLength(1)
+      expect(site.connectCalls()).toBe(1)
       expect(site.cancels).toHaveLength(1)
       site.cancels[0].resolve()
       await flush()
-      return { connects: site.connects.length, auth: profile.auth().status }
+      return { calls: site.connectCalls(), auth: profile.auth().status }
     })
-    expect(result).toEqual({ connects: 2, auth: "pending" })
+    expect(result).toEqual({ calls: 2, auth: "pending" })
   })
 
   it("queues a retry behind the cancel request still on the wire", async () => {
