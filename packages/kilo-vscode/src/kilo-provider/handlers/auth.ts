@@ -114,10 +114,9 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
 
     // Step 3: Fetch profile and push to webview
     const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
-    if (!current()) return
-    ctx.postMessage({ type: "profileData", data: profile })
-    // The terminal signal belongs to this attempt only: once a new sign-in supersedes it, its success
-    // would clobber that attempt's device card.
+    // A superseded generation must not publish its account, but the card belongs to this local attempt: leaving it
+    // pending would hide the account another surface already committed.
+    if (current()) ctx.postMessage({ type: "profileData", data: profile })
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {
     await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start)
@@ -137,10 +136,10 @@ async function failLogin(
   generation: number,
 ): Promise<void> {
   const committed = await client.kilo.profile(undefined).catch(() => undefined)
-  // A sign-out or a newer commit owns the account now, so this flow must not publish into it.
-  if (ctx.accountCurrent?.(generation) === false) return
   if (committed?.data) {
-    ctx.postMessage({ type: "profileData", data: committed.data })
+    // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
+    // still this attempt's: it must leave the device code, or the committed account stays hidden behind it.
+    if (ctx.accountCurrent?.(generation) !== false) ctx.postMessage({ type: "profileData", data: committed.data })
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
     return
   }

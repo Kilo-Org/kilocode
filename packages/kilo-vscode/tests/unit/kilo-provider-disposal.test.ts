@@ -286,6 +286,8 @@ describe("KiloProvider disposal reconciliation", () => {
 
     expect(sidebar.broadcasts).toEqual([])
     expect(sidebar.messages.some((message) => message.type === "profileData")).toBe(false)
+    // Its own attempt is still current, so its card must leave the device code even though the account moved.
+    expect(sidebar.messages.some((message) => message.type === "deviceAuthComplete")).toBe(true)
     expect(panel.broadcasts).toEqual([{ type: "profileData", data: panelAccount }])
   })
 
