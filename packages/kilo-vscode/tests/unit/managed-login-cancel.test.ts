@@ -8,19 +8,34 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
-function context(authorize: Deferred<unknown>, callback?: Deferred<unknown>, profile?: Deferred<unknown>) {
+/** The account store's refusal of a second enrollment, as the real managed account reports it. */
+function alreadySignedIn() {
+  return new Error("A Kilo grant already exists; run account logout before signing in again")
+}
+
+function context(
+  authorize: Deferred<unknown>,
+  callback?: Deferred<unknown>,
+  profile?: Deferred<unknown>,
+  dispose?: Deferred<unknown>,
+) {
   const posted: unknown[] = []
   const cancelled: string[] = []
   const cleared: (string | undefined)[] = []
   let callbackCalls = 0
   let profileCalls = 0
+  // The grant the fake server keeps: once the callback completes, Sign In refuses to enroll again.
+  const store = { committed: false }
   const client = {
     provider: {
       oauth: {
-        authorize: () => authorize.promise,
+        authorize: () => (store.committed ? Promise.reject(alreadySignedIn()) : authorize.promise),
         callback: () => {
           callbackCalls++
-          return callback?.promise ?? Promise.resolve({ data: true })
+          return (callback?.promise ?? Promise.resolve({ data: true })).then((result) => {
+            store.committed = true
+            return result
+          })
         },
       },
     },
@@ -36,15 +51,17 @@ function context(authorize: Deferred<unknown>, callback?: Deferred<unknown>, pro
     client,
     postMessage: (message: unknown) => posted.push(message),
     getWorkspaceDirectory: () => "/workspace",
-    disposeGlobal: () => Promise.resolve(),
+    disposeGlobal: () => dispose?.promise ?? Promise.resolve(),
     invalidateProviderUsage: () => undefined,
     invalidateProviders: () => undefined,
     fetchAndSendProviders: () => Promise.resolve(),
     fetchAndSendAgents: () => Promise.resolve(),
     fetchAndSendSpeechToTextModels: () => Promise.resolve(),
     setManagedAttempt: () => undefined,
+    // A cancel ends the enrollment the server is still polling, so the blocked callback fails.
     cancelManagedAttempt: async (attemptID: string) => {
       cancelled.push(attemptID)
+      callback?.resolve(Promise.reject(new Error("The Kilo account operation was cancelled.")))
     },
     clearManagedAttempt: (attemptID: string | undefined) => {
       cleared.push(attemptID)
@@ -55,9 +72,17 @@ function context(authorize: Deferred<unknown>, callback?: Deferred<unknown>, pro
     posted,
     cancelled,
     cleared,
+    store,
     calls: () => ({ callbackCalls, profileCalls }),
   }
 }
+
+function postedType(message: unknown): string | undefined {
+  if (typeof message !== "object" || message === null || !("type" in message)) return undefined
+  return typeof message.type === "string" ? message.type : undefined
+}
+
+const stopped = (posted: unknown[], type: string) => posted.some((message) => postedType(message) === type)
 
 describe("managed sign-in cancellation races", () => {
   test("a cancel while authorize is in flight cancels the returned attempt and publishes nothing", async () => {
@@ -97,21 +122,22 @@ describe("managed sign-in cancellation races", () => {
     })
     await Promise.resolve()
     await Promise.resolve()
-    expect(site.posted).toContainEqual(expect.objectContaining({ type: "deviceAuthStarted" }))
+    expect(stopped(site.posted, "deviceAuthStarted")).toBe(true)
 
     attempt = 2
-    callback.resolve(true)
+    await site.ctx.cancelManagedAttempt!("attempt-b")
     await flow
 
     expect(site.cleared).toEqual(["attempt-b"])
-    expect(site.posted.some((message) => (message as { type?: string }).type === "profileData")).toBe(false)
-    expect(site.posted.some((message) => (message as { type?: string }).type === "deviceAuthComplete")).toBe(false)
+    expect(site.store.committed).toBe(false)
+    expect(stopped(site.posted, "profileData")).toBe(false)
+    expect(stopped(site.posted, "deviceAuthComplete")).toBe(false)
   })
 
-  test("a cancel after the callback drops a late managed profile result", async () => {
+  test("a cancel during disposal after the commit still shows the signed-in account", async () => {
     const authorize = deferred<unknown>()
-    const profile = deferred<unknown>()
-    const site = context(authorize, undefined, profile)
+    const dispose = deferred<unknown>()
+    const site = context(authorize, undefined, undefined, dispose)
     let attempt = 1
     const flow = handleLogin(site.ctx, 1, () => attempt)
 
@@ -125,14 +151,22 @@ describe("managed sign-in cancellation races", () => {
     await Promise.resolve()
     await Promise.resolve()
     await Promise.resolve()
-    await Promise.resolve()
+    // The server committed the grant; the profile refresh now runs through global disposal.
+    expect(site.store.committed).toBe(true)
+    expect(site.calls().profileCalls).toBe(0)
 
-    attempt = 2
-    profile.resolve({ data: { profile: { email: "late@example.test" } } })
+    attempt = 2 // the user cancels while disposal is still running: the commitment stands
+    dispose.resolve(undefined)
     await flow
 
-    expect(site.calls().profileCalls).toBe(1)
-    expect(site.posted.some((message) => (message as { type?: string }).type === "profileData")).toBe(false)
-    expect(site.posted.some((message) => (message as { type?: string }).type === "deviceAuthComplete")).toBe(false)
+    expect(site.cleared).toEqual(["attempt-c"])
+    expect(stopped(site.posted, "profileData")).toBe(true)
+    // The stale flow must not report its own success into a newer device card; the published account is what shows.
+    expect(stopped(site.posted, "deviceAuthComplete")).toBe(false)
+    // The fake rejects a retry exactly as the real store does, so a suppressed profile would have stranded the panel.
+    await handleLogin(site.ctx, 1, () => 1)
+    expect(site.posted.at(-1)).toEqual(
+      expect.objectContaining({ type: "deviceAuthFailed", error: alreadySignedIn().message }),
+    )
   })
 })

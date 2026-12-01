@@ -85,22 +85,21 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
       ctx.clearManagedAttempt?.(attemptID)
     }
 
-    // Check if this attempt was cancelled
-    if (attempt !== getAttempt()) return
-
+    // The callback resolved, so the grant is committed and a Cancel can no longer undo it: cancel ends an
+    // enrollment still in progress, and after the commit it does not sign out. Publishing is owed from here,
+    // otherwise the panel stays signed out while Sign In fails as `already_signed_in`.
     console.log("[Kilo New] KiloProvider: 🔐 Login successful")
 
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
-    await ctx.disposeGlobal(() => attempt === getAttempt())
-    if (attempt !== getAttempt()) return
+    await ctx.disposeGlobal()
 
     // Step 3: Fetch profile and push to webview
     const { data: profile } = await ctx.client.kilo.profile(undefined, { throwOnError: true })
-    // A cancel can land while the post-login reads run; a late managed account must not publish.
-    if (attempt !== getAttempt()) return
     ctx.postMessage({ type: "profileData", data: profile })
-    ctx.postMessage({ type: "deviceAuthComplete" })
+    // The terminal signal belongs to this attempt only: once a new sign-in supersedes it, its success
+    // would clobber that attempt's device card.
+    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {
     if (attempt !== getAttempt()) return
     const seconds = retryDelay(error)
