@@ -219,8 +219,13 @@ internal class ProfileUi(
      */
     @RequiresEdt
     fun dispose() {
+        val attemptID = when (val current = login) {
+            is LoginState.Pending -> current.auth.attemptID
+            else -> null
+        }
         attempt++
         out.dispose()
+        if (attemptID != null) cs.launch { runCatching { app.cancelLogin(attemptID) } }
     }
 
     private fun checkEdt() {
@@ -237,13 +242,20 @@ internal class ProfileUi(
         cs.launch {
             try {
                 val next = app.startLogin()
-                withContext(edt) {
-                    if (id != attempt) return@withContext
+                val current = withContext(edt) {
+                    if (id != attempt) return@withContext false
                     login = LoginState.Pending(next, timers.now())
                     sync()
                     browse(next.verificationUrl)
+                    true
                 }
-                val result = app.completeLogin()
+                if (!current) {
+                    // The authorize finished after cancel/supersede: the returned attempt is not
+                    // ours to show or complete, so end exactly that attempt.
+                    next.attemptID?.let { runCatching { app.cancelLogin(it) } }
+                    return@launch
+                }
+                val result = app.completeLogin(attemptID = next.attemptID)
                 val error = result.error
                 if (error == null) {
                     telemetry("Account Connect Success", mapOf("surface" to "settings", "hasOrganizations" to ((result.profile?.organizations?.isNotEmpty()) == true).toString()))
@@ -275,10 +287,15 @@ internal class ProfileUi(
     }
 
     private fun cancel() {
+        val attemptID = when (val current = login) {
+            is LoginState.Pending -> current.auth.attemptID
+            else -> null
+        }
         attempt++
         login = LoginState.Idle
         telemetry("Account Connect Failed", mapOf("stage" to "cancel", "errorClass" to "cancelled"))
         sync()
+        if (attemptID != null) cs.launch { runCatching { app.cancelLogin(attemptID) } }
     }
 
     private fun logout() {

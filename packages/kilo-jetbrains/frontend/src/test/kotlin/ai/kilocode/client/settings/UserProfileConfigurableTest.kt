@@ -574,6 +574,11 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
     fun `test login shows device auth card before completion`() {
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-login-1",
+        )
         rpc.completeGate = CompletableDeferred()
 
         edt {
@@ -604,9 +609,10 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
         assertEquals(listOf("https://auth.kilo.ai/device"), urls)
 
-        // Complete login
+        // Complete login with the exact managed attempt the panel displayed.
         edt { rpc.completeGate!!.complete(Unit) }
         flushUntil { text(panel).contains("Alice") }
+        assertEquals(listOf<String?>("attempt-login-1"), rpc.completeAttempts)
 
         edt {
             val t = text(panel)
@@ -618,6 +624,11 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
     fun `test cancel login invalidates stale completion`() {
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-profile-1",
+        )
         rpc.completeGate = CompletableDeferred()
 
         edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
@@ -626,6 +637,10 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         // Click Cancel
         edt { buttons(panel).first { it.text == "Cancel" }.doClick() }
         flush()
+
+        // The managed attempt the panel showed is cancelled exactly, by id.
+        flushUntil { rpc.cancelAttempts.isNotEmpty() }
+        assertEquals(listOf<String?>("attempt-profile-1"), rpc.cancelAttempts)
 
         edt {
             val t = text(panel)

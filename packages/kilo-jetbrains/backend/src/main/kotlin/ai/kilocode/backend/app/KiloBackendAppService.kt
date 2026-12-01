@@ -55,14 +55,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.ConnectException
+import java.net.URLEncoder
 import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
@@ -714,6 +719,17 @@ class KiloBackendAppService private constructor(
             ?: return FetchResult.fail("notifications", detail = "Not connected")
         return try {
             FetchResult.ok(client.kiloNotifications())
+        } catch (e: ClientException) {
+            // A managed CLI reports unsupported destinations as a typed refusal. Notifications are
+            // not a managed destination yet, so the required-load read projects an empty list
+            // instead of failing startup; every other 403 keeps its failure.
+            if (e.statusCode == 403 && failureBody(e)?.toString().orEmpty().contains("not_available_in_this_mode")) {
+                log.info("Notifications: unavailable in this CLI mode")
+                FetchResult.ok(emptyList())
+            } else {
+                logFailure("Notifications fetch failed", e)
+                FetchResult.fail("notifications", e)
+            }
         } catch (e: Exception) {
             logFailure("Notifications fetch failed", e)
             FetchResult.fail("notifications", e)
@@ -1025,16 +1041,30 @@ class KiloBackendAppService private constructor(
     /**
      * Start the Kilo device auth login flow.
      * Returns [DeviceAuthDto] containing the verification URL and code for display in the UI.
+     *
+     * A managed CLI names the attempt it started, so the UI can later complete or cancel exactly
+     * that attempt. The legacy flow has no attempt id and keeps its generated-client path.
      */
     suspend fun startLogin(directory: String?): DeviceAuthDto {
-        val client = connection.api ?: throw IllegalStateException("Not connected")
-        val body = ProviderOauthAuthorizeRequest(method = 0.0)
-        val response = client.providerOauthAuthorize(providerID = "kilo", directory = directory, providerOauthAuthorizeRequest = body)
-        val match = response.instructions.let { Regex("""code:\s*(\S+)""", RegexOption.IGNORE_CASE).find(it) }
+        // Same request the generated client sends: the managed CLI answers it with an attempt id,
+        // the legacy CLI with the historical authorization only.
+        val raw = loopbackPost(
+            "/provider/kilo/oauth/authorize" + directoryQuery(directory),
+            JsonObject(mapOf("method" to JsonPrimitive(0))).toString(),
+        )
+        val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            ?: throw IllegalStateException("Kilo authorize returned no authorization")
+        log.debug { "Kilo authorize fields=${obj.keys.sorted()}" }
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull
+            ?: throw IllegalStateException("Kilo authorize returned no verification URL")
+        val instructions = obj["instructions"]?.jsonPrimitive?.contentOrNull
+        val attempt = obj["attemptID"]?.jsonPrimitive?.contentOrNull
+        val match = instructions?.let { Regex("""code:\s*(\S+)""", RegexOption.IGNORE_CASE).find(it) }
         return DeviceAuthDto(
             code = match?.groupValues?.get(1),
-            verificationUrl = response.url,
+            verificationUrl = url,
             expiresIn = 900,
+            attemptID = attempt,
         )
     }
 
@@ -1043,10 +1073,63 @@ class KiloBackendAppService private constructor(
      * Blocks until the user completes authentication on the browser side.
      * Returns the user profile on success; null only when the CLI reports nobody signed in.
      */
-    suspend fun completeLogin(directory: String?): KiloProfile200Response? {
+    suspend fun completeLogin(directory: String?, attemptID: String? = null): KiloProfile200Response? {
+        if (attemptID != null) {
+            loopbackPost(
+                "/provider/kilo/oauth/callback" + directoryQuery(directory),
+                JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attemptID))).toString(),
+            )
+            return refreshAccount()
+        }
         val client = connection.api ?: throw IllegalStateException("Not connected")
         client.providerOauthCallback(providerID = "kilo", directory = directory, providerOauthCallbackRequest = ProviderOauthCallbackRequest(method = 0.0))
         return refreshAccount()
+    }
+
+    /**
+     * Cancel one exact managed sign-in attempt. A legacy attempt carries no id, so this is a
+     * no-op and an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelLogin(attemptID: String?): Boolean {
+        val attempt = attemptID?.takeIf { it.isNotBlank() } ?: return false
+        return runCatching {
+            loopbackDelete("/provider/kilo/oauth?attemptID=" + URLEncoder.encode(attempt, "UTF-8"))
+        }.getOrDefault(false)
+    }
+
+    private fun directoryQuery(directory: String?): String =
+        directory?.takeIf { it.isNotBlank() }?.let { "?directory=" + URLEncoder.encode(it, "UTF-8") } ?: ""
+
+    private suspend fun loopbackPost(path: String, body: String): String {
+        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+        return withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("http://127.0.0.1:$port$path")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            KiloBackendHttpClients.bounded(http, 15).newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    // Surface only the typed reason, never the body: it can carry account material.
+                    val reason = runCatching {
+                        val obj = Json.parseToJsonElement(text).jsonObject
+                        obj["error"]?.jsonPrimitive?.contentOrNull
+                            ?: obj["reason"]?.jsonPrimitive?.contentOrNull
+                            ?: obj["data"]?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull
+                    }.getOrNull()
+                    throw IllegalStateException("Kilo account request failed: HTTP ${response.code}" + (reason?.let { " ($it)" } ?: ""))
+                }
+                text
+            }
+        }
+    }
+
+    private suspend fun loopbackDelete(path: String): Boolean {
+        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+        return withContext(Dispatchers.IO) {
+            val request = Request.Builder().url("http://127.0.0.1:$port$path").delete().build()
+            KiloBackendHttpClients.bounded(http, 5).newCall(request).execute().use { it.isSuccessful }
+        }
     }
 
     /**

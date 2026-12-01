@@ -480,10 +480,14 @@ class FakeAppRpcApi : KiloAppRpcApi {
         return fakeDeviceAuth
     }
 
-    override suspend fun completeLogin(directory: String?): ProfileSyncDto {
+    /** Attempt ids passed to [completeLogin] in order. */
+    val completeAttempts = mutableListOf<String?>()
+
+    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto {
         assertNotEdt("completeLogin")
         completes++
         completeDirectories.add(directory)
+        completeAttempts.add(attemptID)
         completeGate?.await()
         completeError?.let { throw it }
         completeResult?.let { result ->
@@ -491,6 +495,18 @@ class FakeAppRpcApi : KiloAppRpcApi {
             return result
         }
         return ProfileSyncDto(profile = fakeProfile)
+    }
+
+    /** Attempt ids passed to [cancelLogin] in order. */
+    val cancelAttempts = mutableListOf<String?>()
+
+    /** When set, [cancelLogin] returns this result. */
+    var cancelLoginResult = true
+
+    override suspend fun cancelLogin(attemptID: String?): Boolean {
+        assertNotEdt("cancelLogin")
+        cancelAttempts.add(attemptID)
+        return cancelLoginResult
     }
 
     override suspend fun logout(): Boolean {

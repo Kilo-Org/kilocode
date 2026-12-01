@@ -1234,7 +1234,12 @@ object KiloCliDataParser {
         return json.encodeToString(JsonObject.serializer(), obj)
     }
 
-    fun buildProviderOAuthJson(method: String, inputs: Map<String, String> = emptyMap(), code: String? = null): String {
+    fun buildProviderOAuthJson(
+        method: String,
+        inputs: Map<String, String> = emptyMap(),
+        code: String? = null,
+        attemptID: String? = null,
+    ): String {
         val obj = buildJsonObject {
             val index = method.toLongOrNull()
             if (index != null) {
@@ -1244,6 +1249,7 @@ object KiloCliDataParser {
             }
             if (inputs.isNotEmpty()) put("inputs", buildJsonObject { inputs.forEach { (k, v) -> put(k, v) } })
             if (code != null) put("code", code)
+            if (attemptID != null) put("attemptID", attemptID)
         }
         return json.encodeToString(JsonObject.serializer(), obj)
     }
@@ -1323,6 +1329,9 @@ object KiloCliDataParser {
         }
         return json.encodeToString(JsonObject.serializer(), root)
     }
+
+    /** The managed CLI attempt id, present only when the CLI runs the UTS opt-in. */
+    fun parseOAuthAttempt(raw: String): String? = tryParseObject(raw)?.str("attemptID")
 
     fun parseOAuthReady(raw: String): Triple<String?, String, String?> {
         val obj = tryParseObject(raw) ?: return Triple(null, "auto", null)

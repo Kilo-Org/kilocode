@@ -28,6 +28,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
@@ -149,6 +150,7 @@ internal class ProvidersSettingsUi(
     private var busy = false
     private var timer: Timer? = null
     private var oauth: DeviceOAuthPanel? = null
+    private var oauthCancel: ProviderOAuthCancelDto? = null
 
     init {
         setHeader(header())
@@ -196,7 +198,15 @@ internal class ProvidersSettingsUi(
         if (!launch("authorize provider=${provider.id}") { id ->
             val ready = service<KiloProviderService>().authorize(ProviderOAuthAuthorizeDto(directory, provider.id, method))
             val code = withContext(edt) {
-                if (!active(id)) return@withContext null
+                if (!active(id)) {
+                    // The authorize finished after cancel/supersede: end exactly the attempt it
+                    // returned instead of showing or completing it.
+                    ready.attemptID?.let { attempt ->
+                        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, provider.id, attempt)) } }
+                    }
+                    return@withContext null
+                }
+                oauthCancel = ready.attemptID?.let { ProviderOAuthCancelDto(directory, provider.id, it) }
                 ready.url?.let(BrowserUtil::browse)
                 if (ready.method == "code") {
                     val input = Messages.showInputDialog(this@ProvidersSettingsUi, ready.instructions ?: "Enter OAuth code", provider.name, null)
@@ -216,6 +226,7 @@ internal class ProvidersSettingsUi(
                                 code = oauthCode(ready.instructions),
                                 expiresIn = (KiloProviderService.OAUTH_RPC_TIMEOUT_MS / 1000).toInt(),
                                 started = System.currentTimeMillis(),
+                                attemptID = ready.attemptID,
                             ),
                         )
                     }
@@ -227,7 +238,7 @@ internal class ProvidersSettingsUi(
             withContext(edt) {
                 if (oauth == null) syncOAuthWaiting(id)
             }
-            val result = service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code))
+            val result = service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code, ready.attemptID))
             apply(id, result.state, result.error)
         }) return
         showProgress(
@@ -408,6 +419,7 @@ internal class ProvidersSettingsUi(
     private fun cancelOAuth(id: Int) {
         checkEdt()
         if (!active(id)) return
+        cancelManagedOAuth()
         request++
         job?.cancel()
         job = null
@@ -445,6 +457,13 @@ internal class ProvidersSettingsUi(
         setModalContent(null)
     }
 
+    /** Cancel the exact managed attempt this panel started; legacy flows carry no attempt. */
+    private fun cancelManagedOAuth() {
+        val cancel = oauthCancel ?: return
+        oauthCancel = null
+        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(cancel) } }
+    }
+
     @RequiresEdt
     private fun stopTimer() {
         checkEdt()
@@ -466,6 +485,7 @@ internal class ProvidersSettingsUi(
     @RequiresEdt
     override fun dispose() {
         checkEdt()
+        cancelManagedOAuth()
         disposed = true
         request++
         stopTimer()

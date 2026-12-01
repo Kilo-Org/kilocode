@@ -17,6 +17,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import com.intellij.util.EnvironmentUtil
@@ -108,14 +109,26 @@ internal class KiloBackendProviderSettingsManager(
         val body = KiloCliDataParser.buildProviderOAuthJson(input.method, input.inputs)
         val raw = post("/provider/${enc(input.providerId)}/oauth/authorize?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
         val parsed = KiloCliDataParser.parseOAuthReady(raw)
-        return ProviderOAuthReadyDto(parsed.first, parsed.second, parsed.third)
+        val attempt = KiloCliDataParser.parseOAuthAttempt(raw)
+        return ProviderOAuthReadyDto(parsed.first, parsed.second, parsed.third, attemptID = attempt)
     }
 
     suspend fun callback(input: ProviderOAuthCallbackDto): ProviderActionResultDto {
-        val body = KiloCliDataParser.buildProviderOAuthJson(input.method, code = input.code)
+        val body = KiloCliDataParser.buildProviderOAuthJson(input.method, code = input.code, attemptID = input.attemptID)
         post("/provider/${enc(input.providerId)}/oauth/callback?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
         dispose()
         return ProviderActionResultDto(state(input.directory))
+    }
+
+    /**
+     * Cancels one exact managed attempt. Legacy flows carry no attempt id and cancel nothing, so
+     * an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelOAuth(input: ProviderOAuthCancelDto): Boolean {
+        val attempt = input.attemptID.takeIf { it.isNotBlank() } ?: return false
+        return runCatching {
+            delete("/provider/kilo/oauth?attemptID=${enc(attempt)}")
+        }.getOrDefault(false)
     }
 
     suspend fun disconnect(input: ProviderDisconnectDto): ProviderActionResultDto {
@@ -275,6 +288,13 @@ internal class KiloBackendProviderSettingsManager(
     private suspend fun get(path: String) = request(Request.Builder().url(url(path)).get().build())
     private suspend fun post(path: String, body: String, timeoutSeconds: Long = CALL_TIMEOUT_SECONDS) = request(Request.Builder().url(url(path)).post(body.toRequestBody(JSON)).build(), timeoutSeconds)
     private suspend fun put(path: String, body: String) = request(Request.Builder().url(url(path)).put(body.toRequestBody(JSON)).build())
+    private suspend fun delete(path: String): Boolean {
+        val http = app.http?.let { KiloBackendHttpClients.bounded(it, CALL_TIMEOUT_SECONDS) }
+            ?: throw IllegalStateException("Kilo HTTP client is unavailable")
+        return withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url(url(path)).delete().build()).execute().use { it.isSuccessful }
+        }
+    }
     private suspend fun patch(directory: String, scope: String, body: String) {
         val path = if (scope == "workspace") "/config?directory=${enc(directory)}" else "/global/config"
         request(Request.Builder().url(url(path)).patch(body.toRequestBody(JSON)).build())
