@@ -7,6 +7,12 @@ import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 
 export { ensurePluginRuntime }
 
+// Load the account implementation only in opt-in mode; static imports would evaluate it on legacy startup.
+if (process.env.KILO_CLI_TOKEN_ISSUER !== undefined && process.env.KILO_CLI_TOKEN_ISSUER !== "legacy") {
+  const [{ runAccount }, { KiloBinary }] = await Promise.all([import("./account"), import("./binary")])
+  process.exit(await runAccount(process.argv.slice(2), KiloBinary))
+}
+
 // The session database file, before a server reads it. After ./preload, so the upstream modules it loads go through
 // the same loader as the rest of the CLI.
 const { KiloDatabase } = await import("./database")
