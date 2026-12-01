@@ -19,7 +19,6 @@ import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
 import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
-import { Credential } from "@opencode/core/credential"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
@@ -103,7 +102,6 @@ const pluginLayer = Layer.unwrap(
         const sdk = yield* SdkPlugins.Service
         const services = Context.pick(
           Bus.Service,
-          Credential.Service,
           FSUtil.Service,
           Global.Service,
           Npm.Service,
@@ -129,7 +127,7 @@ const pluginLayer = Layer.unwrap(
             { phase },
           )
         const registerManaged = (
-          plugin: PluginDefinition<HostServices | ManagedAccount | Credential.Service>,
+          plugin: PluginDefinition<HostServices | ManagedAccount>,
           account: ManagedAccountController,
           phase?: "post",
         ) =>

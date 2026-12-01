@@ -8,7 +8,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
 import { Credential } from "@opencode/core/credential"
-import { Context, Effect, Scope } from "effect"
+import { Context, Effect, Option, Scope } from "effect"
 
 const id = IntegrationID.make("kilo")
 // The existing Gateway device method keeps its stable ID; the browser (loopback PKCE) sign-in is an explicit partner
@@ -167,15 +167,17 @@ function authStatus(status: ManagedAccountStatus, legacyAccount: boolean): KiloG
   }
 }
 
-export const KiloManagedGatewayPlugin = define<ManagedAccount | Credential.Service | Scope.Scope>({
+export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
   id: "kilocode.gateway.managed",
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
-    const credentials = yield* Credential.Service
-    // Kilo's own existing credential row, existence only; an unavailable query stays unknown (ordinary sign-in).
-    const legacyPresent = credentials.present
-      ? credentials.present(id).pipe(Effect.orElseSucceed(() => false))
-      : Effect.succeed(false)
+    // Kilo's own existing credential row, existence only. A host without the shared credential service keeps the
+    // fact unknown, which offers ordinary sign-in only (fail closed for reconnect).
+    const credentials = yield* Effect.serviceOption(Credential.Service)
+    const legacyPresent =
+      Option.isSome(credentials) && credentials.value.present
+        ? credentials.value.present(id).pipe(Effect.orElseSucceed(() => false))
+        : Effect.succeed(false)
 
     const readStatus = Effect.tryPromise({
       try: (signal) => account.status(signal),
