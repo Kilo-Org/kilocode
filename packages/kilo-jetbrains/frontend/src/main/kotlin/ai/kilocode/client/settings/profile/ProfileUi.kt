@@ -67,6 +67,7 @@ internal class ProfileUi(
 
     private val out = LoggedOutProfileUi(
         login = ::start,
+        reconnect = ::start,
         retry = { app.retryAsync() },
         cancel = ::cancel,
         browse = browse,

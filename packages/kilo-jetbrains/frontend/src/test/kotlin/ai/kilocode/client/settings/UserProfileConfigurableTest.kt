@@ -684,7 +684,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test managed mode labels the sign-in action Reconnect Kilo`() {
+    fun `test managed mode offers the guided Reconnect action beside sign-in`() {
         app._state.value = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("signed_out"),
@@ -692,7 +692,10 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
 
         edt { panel.update(app._state.value) }
-        edt { assertTrue(buttons(panel).any { it.text == "Reconnect Kilo" }) }
+        edt {
+            assertTrue("ordinary sign-in stays available", buttons(panel).any { it.text == "Login with Kilo Code" })
+            assertTrue(buttons(panel).any { it.text == "Reconnect Kilo" })
+        }
         edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
         flushUntil { text(panel).contains("Alice") }
 

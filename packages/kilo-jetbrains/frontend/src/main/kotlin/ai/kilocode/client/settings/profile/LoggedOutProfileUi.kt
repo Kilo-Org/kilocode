@@ -33,6 +33,7 @@ internal enum class OutMode { CONNECTING, APP_ERROR, INITIATING, AUTH, LOGIN_ERR
  */
 internal class LoggedOutProfileUi(
     private val login: () -> Unit,
+    private val reconnect: () -> Unit,
     private val retry: () -> Unit,
     private val cancel: () -> Unit,
     private val browse: (String) -> Unit,
@@ -47,6 +48,17 @@ internal class LoggedOutProfileUi(
     // -- retained buttons --
     val loginBtn = JButton(KiloBundle.message("profile.action.login"))
         .also { it.addActionListener { login() } }
+
+    /**
+     * The guided same-account migration. Shown only for an eligible managed CLI account state;
+     * the ordinary sign-in stays available beside it.
+     */
+    val reconnectBtn = JButton(KiloBundle.message("profile.action.reconnect"))
+        .also {
+            it.name = "kilo.profile.reconnect"
+            it.isVisible = false
+            it.addActionListener { reconnect() }
+        }
 
     private val retryBtnConnecting = JButton(KiloBundle.message("profile.action.retry"))
         .also { it.addActionListener { retry() } }
@@ -127,6 +139,7 @@ internal class LoggedOutProfileUi(
             horizontalAlignment = SwingConstants.CENTER
         }, gbc(1, UiStyle.Gap.pad()))
         p.add(loginBtn, gbc(2, UiStyle.Gap.sm()).centered())
+        p.add(reconnectBtn, gbc(3, UiStyle.Gap.sm()).centered())
         return p
     }
 
@@ -204,10 +217,11 @@ internal class LoggedOutProfileUi(
      * "Reconnect Kilo" action; an older CLI keeps its legacy sign-in label.
      */
     @RequiresEdt
-    fun setReconnect(reconnect: Boolean) {
-        val text = if (reconnect) KiloBundle.message("profile.action.reconnect")
-        else KiloBundle.message("profile.action.login")
-        if (loginBtn.text != text) loginBtn.text = text
+    fun setReconnect(show: Boolean) {
+        if (reconnectBtn.isVisible == show) return
+        reconnectBtn.isVisible = show
+        reconnectBtn.parent?.revalidate()
+        repaint()
     }
 
     /** Stop the timer and suspend all animated icons. Safe to call multiple times. */
