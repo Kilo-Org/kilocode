@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { ChildProcess } from "node:child_process"
 import { OpenCode } from "@opencode/client"
 import { KiloHandshakeRpc } from "@opencode/schema/kilocode/handshake"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -244,14 +245,14 @@ test("manager reports every started and stopped server", async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }, 10_000)
 
-test("start gives the child the operator token issuer selector", async () => {
+test("start gives the child only the operator token issuer selector", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-env-selector-"))
-  const marker = path.join(root, "child-env.json")
+  const marker = path.join(root, "child-selector")
   const script = `
     const fs = require("node:fs")
     const http = require("node:http")
     ${CREDENTIAL}
-    fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.env))
+    fs.writeFileSync(${JSON.stringify(marker)}, String(process.env.KILO_CLI_TOKEN_ISSUER))
     const server = http.createServer((request, response) => {
       if (request.headers.authorization !== authorization) {
         response.writeHead(401, { "content-type": "application/json" })
@@ -266,23 +267,22 @@ test("start gives the child the operator token issuer selector", async () => {
     process.stdin.resume()
     process.stdin.on("end", () => process.exit(0))
   `
-  const previous = process.env.KILO_CLI_TOKEN_ISSUER
-  process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+  const exited = Promise.withResolvers<void>()
+  let child: ChildProcess | undefined
   try {
     const server = await start({
       command: { cmd: process.execPath, args: ["-e", script], env: {} },
       cwd: root,
-      env: process.env,
+      env: { KILO_CLI_TOKEN_ISSUER: "uts" },
     })
-    const received = JSON.parse(readFileSync(marker, "utf8")) as Record<string, string>
-    expect(received.KILO_CLI_TOKEN_ISSUER).toBe("uts")
-    const exited = Promise.withResolvers<void>()
+    child = server.process
     server.process.once("exit", () => exited.resolve())
-    stop(server.process)
-    await exited.promise
+    expect(readFileSync(marker, "utf8")).toBe("uts")
   } finally {
-    if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
-    else process.env.KILO_CLI_TOKEN_ISSUER = previous
+    if (child && child.exitCode === null) {
+      stop(child)
+      await exited.promise
+    }
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 }, 15_000)

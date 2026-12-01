@@ -64,7 +64,8 @@ function containsCredential(text: string) {
 type Recorded = { method: string; path: string; query: string; body: string }
 const requests: Recorded[] = []
 const rawBodies: string[] = []
-let status: "pending" | "complete" | "failed" = "pending"
+/** Held until the pending state has been asserted; then the next poll reports complete. */
+let released = false
 
 const attempt = {
   attemptID: "synthetic-attempt",
@@ -90,7 +91,11 @@ const api = OpenCode.make({
       return json({ location: { directory: "/repo" }, data: { ...attempt, time: time() }, ...credentials })
     if (url.pathname === "/api/integration/kilo/connect/oauth/synthetic-attempt") {
       if (request.method === "DELETE") return new Response(null, { status: 204 })
-      return json({ location: { directory: "/repo" }, data: { status, time: time() }, ...credentials })
+      return json({
+        location: { directory: "/repo" },
+        data: { status: released ? "complete" : "pending", time: time() },
+        ...credentials,
+      })
     }
     return new Response(null, { status: 404 })
   },
@@ -164,6 +169,13 @@ const delay = (ms: number) => {
   setTimeout(resolve, ms)
   return promise
 }
+const waitFor = async (predicate: () => boolean, timeoutMs: number) => {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for the signed-in profile")
+    await delay(20)
+  }
+}
 
 const dispose = render(
   () => (
@@ -192,6 +204,8 @@ try {
   assert.equal(JSON.stringify(decoded.data).includes("ABCD-1234"), true, "the client result carries the typed code")
 
   await settle()
+  // Snapshot the log immediately before the UI login so only its own requests are asserted.
+  requests.length = 0
   control!.login()
   await settle()
 
@@ -207,10 +221,10 @@ try {
   assert.equal(containsCredential(JSON.stringify(state)), false, "the device state carries no credential")
   assert.equal(containsCredential(root.textContent ?? ""), false, "the pending view carries no credential")
 
-  // Controlled completion: the next poll reports complete, the profile is read, the view signs in.
+  // Controlled completion: hold pending until asserted, then release and wait for the profile.
+  released = true
   signedIn = true
-  status = "complete"
-  await delay(1_200)
+  await waitFor(() => control!.auth().status === "idle" && control!.data()?.profile.name === "Test User", 6_000)
   await settle()
 
   const statusRequests = requests.filter(
