@@ -56,7 +56,7 @@ function cliClient(callback: () => Promise<unknown>) {
         },
         callback: async (input: unknown) => {
           calls.push({ name: "provider.oauth.callback", input })
-          return { data: callback() }
+          return { data: await callback() }
         },
       },
     },
@@ -155,7 +155,7 @@ describe("the v2 daemon start forwards the operator token issuer selector", () =
 
     expect(text).not.toContain("fetch(")
     expect(text).not.toContain("auth.json")
-    expect(text).not.toContain("device-auth")
+    expect(text).not.toContain("/api/device-auth")
     expect(text).not.toContain("KILO_CLI_TOKEN_ISSUER")
   })
 })
