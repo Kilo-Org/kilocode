@@ -16,8 +16,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.io.IOException
 import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 import java.net.Authenticator as JdkAuthenticator
 
@@ -39,7 +39,11 @@ object KiloBackendHttpClients {
     private const val HEALTH_TIMEOUT_MS = 3_000L
     private const val CONCURRENCY = 256
 
-    private val registries = ConcurrentHashMap<OkHttpClient, CallRegistry>()
+    // Weak keys: a client that is dropped without [shutdown] must not stay pinned by
+    // this map with its pooled connections. An entry survives while its caller holds
+    // the client, which is exactly when [shutdown] can still reach it.
+    private val registries: MutableMap<OkHttpClient, CallRegistry> =
+        Collections.synchronizedMap(WeakHashMap())
 
     // Test seam: holds a call before admission so a shutdown can interleave.
     @Volatile internal var beforeRegister: (() -> Unit)? = null
