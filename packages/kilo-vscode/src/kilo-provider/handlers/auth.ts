@@ -19,6 +19,15 @@ export interface AuthContext {
   fetchAndSendProviders(): Promise<void>
   fetchAndSendAgents(): Promise<void>
   fetchAndSendSpeechToTextModels(): Promise<void>
+  /**
+   * The managed enrollment attempt the CLI returned for this sign-in, or `undefined`
+   * for the legacy flow. The host needs it to name the exact attempt when cancelling.
+   */
+  setManagedAttempt?(attemptID: string | undefined): void
+  /** End the exact managed attempt, even when it arrived after the user cancelled. */
+  cancelManagedAttempt?(attemptID: string): Promise<void>
+  /** Forget the stored attempt only when it is still the one this flow named. */
+  clearManagedAttempt?(attemptID: string | undefined): void
 }
 
 /**
@@ -43,6 +52,16 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     )
     console.log("[Kilo New] KiloProvider: 🔐 Got auth URL:", auth.url)
 
+    // The managed CLI names its enrollment attempt; the legacy flow has no such field.
+    const attemptID = "attemptID" in auth && typeof auth.attemptID === "string" ? auth.attemptID : undefined
+    // A cancel that landed while authorize was in flight must not publish a challenge:
+    // end the exact managed attempt it named and stop.
+    if (attempt !== getAttempt()) {
+      if (attemptID !== undefined) await ctx.cancelManagedAttempt?.(attemptID)
+      return
+    }
+    ctx.setManagedAttempt?.(attemptID)
+
     // Parse code from instructions (format: "Open URL and enter code: ABCD-1234")
     const match = auth.instructions?.match(/code:\s*(\S+)/i)
     const code = match ? match[1] : undefined
@@ -56,7 +75,15 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     })
 
     // Step 2: Wait for callback (blocks until polling completes)
-    await ctx.client.provider.oauth.callback({ providerID: "kilo", method: 0, directory: dir }, { throwOnError: true })
+    const settlement = { providerID: "kilo", method: 0, directory: dir }
+    try {
+      await ctx.client.provider.oauth.callback(
+        attemptID === undefined ? settlement : { ...settlement, attemptID },
+        { throwOnError: true },
+      )
+    } finally {
+      ctx.clearManagedAttempt?.(attemptID)
+    }
 
     // Check if this attempt was cancelled
     if (attempt !== getAttempt()) return
@@ -69,6 +96,8 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
 
     // Step 3: Fetch profile and push to webview
     const { data: profile } = await ctx.client.kilo.profile(undefined, { throwOnError: true })
+    // A cancel can land while the post-login reads run; a late managed account must not publish.
+    if (attempt !== getAttempt()) return
     ctx.postMessage({ type: "profileData", data: profile })
     ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {

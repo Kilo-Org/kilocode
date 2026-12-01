@@ -454,6 +454,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private connectionState: "connecting" | "connected" | "disconnected" | "error" = "connecting"
   private connectionGeneration = 0
   private loginAttempt = 0
+  /** The managed CLI enrollment attempt for the in-flight sign-in, if it named one. */
+  private managedAttempt: string | undefined
   private isWebviewReady = false
   private readonly extensionVersion =
     vscode.extensions.getExtension("kilocode.kilo-code")?.packageJSON?.version ?? "unknown"
@@ -1479,10 +1481,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
           break
         }
-        case "cancelLogin":
+        case "cancelLogin": {
           this.loginAttempt++
+          const attemptID = this.managedAttempt
+          this.managedAttempt = undefined
+          void this.cancelManagedLogin(attemptID)
           this.postMessage({ type: "deviceAuthCancelled" })
           break
+        }
         case "logout":
           await handleLogout(this.authCtx)
           break
@@ -5333,7 +5339,30 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       fetchAndSendProviders: () => this.fetchAndSendProviders(),
       fetchAndSendAgents: () => this.fetchAndSendAgents(),
       fetchAndSendSpeechToTextModels: () => this.fetchAndSendSpeechToTextModels(),
+      setManagedAttempt: (attemptID) => {
+        this.managedAttempt = attemptID
+      },
+      cancelManagedAttempt: (attemptID) => this.cancelManagedLogin(attemptID),
+      clearManagedAttempt: (attemptID) => {
+        if (this.managedAttempt === attemptID) this.managedAttempt = undefined
+      },
     }
+  }
+
+  /**
+   * End the exact managed enrollment the CLI named, so a late approval cannot
+   * publish a grant for a sign-in the user already cancelled. The legacy flow
+   * has no managed attempt and sends no cancellation.
+   */
+  private async cancelManagedLogin(attemptID: string | undefined): Promise<void> {
+    const client = this.client
+    if (!client || attemptID === undefined) return
+    const params = { directory: this.getWorkspaceDirectory(), attemptID }
+    await client.provider.oauth
+      .cancelKilo(params, { throwOnError: true })
+      .catch((error: unknown) =>
+        console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error),
+      )
   }
 
   private invalidateProviderUsage(): void {
