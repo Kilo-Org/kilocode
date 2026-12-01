@@ -664,7 +664,6 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
     fun testHeaderUsesSharedChangesAndClickableStatusWithoutCloudSpecificControls() {
         val browser = installBrowser()
         val cell = edtWait { descendants(panel).filterIsInstance<ActiveBadgeCell>().single { it.cellId == "cloud-compute" } }
-        val initial = edtWait { badge() }
         val header = edtWait { descendants(panel).filterIsInstance<WorkspaceSessionHeader>().single() }
         val changes = edtWait { descendants(header).filterIsInstance<ChangesPanel>().single() }
         assertTrue(coroutines.pumpUntil { edtWait {
@@ -674,9 +673,9 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
         } })
         val count = edtWait { descendants(header).size }
         edtWait {
-            val status = HostedWorkspaceStatus.of(hosted.state.value.presentation(ref)).badge()
-            assertEquals(status.text, initial.segments.single().text)
-            assertSame(status.style, initial.segments.single().style)
+            val status = badge().segments.single()
+            assertEquals("Sleeping", status.text)
+            assertSame(HostedWorkspaceStatus.SLEEPING.badge().style, status.style)
             assertTrue(descendants(header).filterIsInstance<JBLabel>().none { it.text.orEmpty().endsWith("/h") })
             assertTrue(descendants(header).filterIsInstance<JButton>().none { it.text == "Open" || it.text.contains("Build/Run") })
         }

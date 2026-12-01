@@ -5,7 +5,7 @@ import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveBadge
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 
-/** The editor header shows compute status; the tree shows it only during startup. */
+/** Cloud compute status labels for tooltips, and badges for the editor and tree startup. */
 internal enum class HostedWorkspaceStatus(private val value: String, private val style: UiStyle.Badge.Style) {
     LOADING("loading", UiStyle.Badge.Secondary),
     // The Marketplace Agents chip is the canonical Kilo green; Cloud Active reuses it verbatim.
@@ -21,8 +21,10 @@ internal enum class HostedWorkspaceStatus(private val value: String, private val
     UNKNOWN("unknown", UiStyle.Badge.Secondary),
     ;
 
+    fun label(): String = KiloBundle.message("hosted.workspace.status.$value")
+
     fun badge(): ActiveBadge = ActiveBadge(
-        text = KiloBundle.message("hosted.workspace.status.$value"),
+        text = label(),
         style = style,
         id = "cloud-compute",
     )

@@ -6,7 +6,6 @@ import ai.kilocode.client.agentManager.AgentManagerElement
 import ai.kilocode.client.agentManager.AgentManagerWorkspaceRow
 import ai.kilocode.client.agentManager.LocalWorkspaceRowData
 import ai.kilocode.client.testing.FakeAgentManagerFacade
-import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.session.SessionActivityKind
 import ai.kilocode.client.agentManager.worktree.WorktreeIcons
 import ai.kilocode.client.session.SpinnerIcon
@@ -16,6 +15,7 @@ import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.list.ActiveListRenderer
 import ai.kilocode.client.ui.active.activeLayout
 import ai.kilocode.client.ui.PrIcons
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.style
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.GhChecks
@@ -54,7 +54,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             dto.copy(name = " ", branch = " \t") to "wrk_1",
         )
         for ((item, expected) in cases) {
-            val row = row(HostedWorkspaceRowData(item, null))
+            val row = row(HostedWorkspaceRowData(item))
             val params = hostedWorkspaceParams(item)
             service<HostedWorkspaceCache>().put(item)
             assertEquals(expected, row.title)
@@ -70,24 +70,48 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             branch = "feature/cloud",
             sessions = listOf(HostedWorkspaceSessionDto("hosted:cloud:wrk_1:ses_1", "ses_1")),
         )
-        assertEquals("feature/cloud", row(HostedWorkspaceRowData(dto, null)).description)
-        assertNull(row(HostedWorkspaceRowData(dto.copy(branch = null), null)).description)
-        assertNull(row(HostedWorkspaceRowData(dto.copy(branch = " \t"), null)).description)
+        assertEquals("feature/cloud", row(HostedWorkspaceRowData(dto)).description)
+        assertNull(row(HostedWorkspaceRowData(dto.copy(branch = null))).description)
+        assertNull(row(HostedWorkspaceRowData(dto.copy(branch = " \t"))).description)
+    }
+
+    fun `test non-startup compute status stays discoverable in the tooltip without tree badges`() {
+        val item = HostedWorkspaceDto(
+            HostedWorkspaceRefDto("cloud", "wrk_1"),
+            name = "Cloud workspace",
+            branch = "feature/cloud",
+        )
+        val cases = mapOf(
+            "active" to "Active",
+            "running" to "Active",
+            "failed" to "Failed",
+            "error" to "Unavailable",
+            "stopping" to "Stopping",
+            "stopped" to "Stopped",
+            "sleeping" to "Sleeping",
+            "unknown" to "Unknown",
+        )
+        for ((state, text) in cases) {
+            val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
+            val row = row(HostedWorkspaceRowData(item, status))
+            assertEmpty(row.badges)
+            assertEquals(listOf("feature/cloud", item.ref.key, text), row.tooltip.orEmpty().lines())
+        }
+        assertEquals(listOf("feature/cloud", item.ref.key), row(HostedWorkspaceRowData(item)).tooltip.orEmpty().lines())
     }
 
     fun `test rows tabs and file types use the same cloud icon`() {
-        val row = row("sleeping")
+        val row = row()
         val params = hostedWorkspaceParams(row.data.dto)
         assertSame(HostedWorkspaceIcons.cloud, row.icon)
         assertSame(row.icon, HostedWorkspaceEditorKind.icon(params))
         assertSame(row.icon, HostedWorkspaceFileType.getIcon())
     }
 
-    fun `test deleting progress replaces the status badge with a spinner`() {
+    fun `test deleting progress shows a spinner`() {
         val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_1"), name = "Cloud workspace")
         val row = row(HostedWorkspaceRowData(
             item,
-            HostedWorkspaceStatusDto(item.ref, "active", "active", "sandbox_ready", 100.0),
             progress = "Deleting…",
         ))
 
@@ -132,49 +156,19 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertEquals("Workspace 256", latest?.name)
     }
 
-    fun `test only startup compute statuses appear in the tree`() {
-        for (state in listOf("active", "running", "sleeping", "stopping", "stopped", "failed", "error", "unknown")) {
-            val row = row(state)
-            assertEmpty(row.badges)
-            assertEquals("main", row.description)
+    fun `test startup compute states show a themed tree badge`() {
+        val item = row().data.dto
+        for ((state, text) in mapOf("starting" to "Starting", "setting_up" to "Setting Up")) {
+            val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
+            val badge = row(HostedWorkspaceRowData(item, status)).badges.single()
+            assertEquals("cloud-compute", badge.id)
+            assertEquals(text, badge.text)
+            assertSame(UiStyle.Badge.Secondary, badge.style)
         }
-        assertEmpty(row(HostedWorkspaceRowData(row("active").data.dto, null)).badges)
-        assertEquals("Starting", row("starting").badges.single().text)
-        assertEquals("Setting Up", row("setting_up").badges.single().text)
-    }
-
-    fun `test canonical compute states and sandbox aliases map to shared themed badges`() {
-        val cases = mapOf(
-            "active" to "Active", "running" to "Active", "setting_up" to "Setting Up",
-            "sleeping" to "Sleeping", "starting" to "Starting", "stopping" to "Stopping",
-            "failed" to "Failed",
-            "stopped" to "Stopped", "error" to "Unavailable", "unreachable" to "Unavailable",
-            "unknown" to "Unknown",
-        )
-        cases.forEach { (state, text) ->
-            assertEquals(text, HostedWorkspaceStatus.of(row(state).data.status).badge().text)
-        }
-        assertEquals("Loading Cloud status...", HostedWorkspaceStatus.of(null).badge().text)
-    }
-
-    fun `test setup in progress reads as a grey Setting Up badge until the chat is ready`() {
-        val settingUp = row("setting_up")
-        assertEquals("Setting Up", settingUp.badges.single().text)
-        assertSame(UiStyle.Badge.Secondary, settingUp.badges.single().style)
-        val starting = row("starting")
-        assertEquals("Starting", starting.badges.single().text)
-        assertSame(UiStyle.Badge.Secondary, starting.badges.single().style)
-    }
-
-    fun `test active badge reuses the marketplace Agents green`() {
-        val active = HostedWorkspaceStatus.ACTIVE.badge().style as UiStyle.Badge.Type
-        val marketplace = UiStyle.Badge.typeAgent(true)
-        assertEquals(marketplace.bg(), active.bg())
-        assertEquals(marketplace.fg(), active.fg())
     }
 
     fun `test workspace busy and attention icons reuse local worktree indicators`() {
-        val idle = row("active")
+        val idle = row()
         val busy = row(idle.data.copy(kind = SessionActivityKind.RUNNING))
         assertSame(SpinnerIcon.icon, busy.icon)
         assertFalse(busy.tinted)
@@ -187,8 +181,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
     fun `test cloud verdict badges use the same trailing column regardless of title width`() {
         val cloud = listOf("Short", "A longer Cloud workspace title").map { name ->
             val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", name.replace(' ', '_')), name = name)
-            row(HostedWorkspaceRowData(item, HostedWorkspaceStatusDto(item.ref, "active", "sleeping", "", 0.0)),
-                pull(item.ref, GhState.OPEN))
+            row(HostedWorkspaceRowData(item), pull(item.ref, GhState.OPEN))
         }
         val localDto = WorktreeDto("/repo/local", "Local", "feature/local", "/repo/local")
         val localPr = pull(HostedWorkspaceRefDto("local", "row"), GhState.OPEN).copy(path = localDto.path)
@@ -217,10 +210,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
 
     fun `test linked pull request adds the worktree verdict glyphs and number pill`() {
         val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_pr"), name = "Cloud PR", branch = "feature/pr")
-        val row = row(HostedWorkspaceRowData(
-            item,
-            HostedWorkspaceStatusDto(item.ref, "active", "active", "sandbox_ready", 100.0),
-        ), pull(item.ref, GhState.OPEN))
+        val row = row(HostedWorkspaceRowData(item), pull(item.ref, GhState.OPEN))
 
         assertEquals(listOf("pr-comments", "pr-review", "pr-checks"), row.badges.map { it.id })
         assertEquals("2", row.badges.single { it.id == "pr-comments" }.text)
@@ -233,10 +223,16 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertTrue(row.search.contains("#42"))
     }
 
+    fun `test workspace without a pull request has no badges`() {
+        val row = row()
+        assertEmpty(row.badges)
+        assertEmpty(row.secondaryBadges)
+    }
+
     fun `test pull request badges do not depend on the selected sibling session`() {
         val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_pr"), name = "Cloud PR")
         val pr = pull(item.ref, GhState.DRAFT)
-        val data = HostedWorkspaceRowData(item, null, kind = SessionActivityKind.RUNNING)
+        val data = HostedWorkspaceRowData(item, kind = SessionActivityKind.RUNNING)
         val idle = row(data.copy(kind = null), pr)
         val busy = row(data, pr)
 
@@ -245,9 +241,9 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertSame(style(GhState.DRAFT), busy.secondaryBadges.single().style)
     }
 
-    fun `test facade evidence and capabilities determine row badges without changing compute or metrics`() = edtWait {
+    fun `test facade evidence and capabilities determine row badges without adding metrics`() = edtWait {
         val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_pr"), name = "Cloud PR")
-        val data = HostedWorkspaceRowData(item, HostedWorkspaceStatusDto(item.ref, "active", "sleeping", "", 0.0))
+        val data = HostedWorkspaceRowData(item)
         val facade = FakeAgentManagerFacade(AgentManagerBadgeState(pr = pull(item.ref, GhState.OPEN)))
         val row = hostedWorkspaceRow(data, facade)
         assertEquals(AgentManagerElement.Cloud(item), row.element)
@@ -284,15 +280,12 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         merge = GhMerge.CLEAN,
     )
 
-    private fun row(state: String, name: String = "Cloud workspace"): AgentManagerWorkspaceRow<HostedWorkspaceRowData> {
-        val ref = HostedWorkspaceRefDto("cloud", name.replace(' ', '_'))
-        return row(HostedWorkspaceRowData(
-            HostedWorkspaceDto(ref, name = name, branch = "main"),
-            HostedWorkspaceStatusDto(ref, "active", state, "detail", 100.0, rateMicrodollarsPerHour = 1_000_000),
-        ))
-    }
-
-    private fun row(data: HostedWorkspaceRowData, pr: WorktreePrDto? = null): AgentManagerWorkspaceRow<HostedWorkspaceRowData> = hostedWorkspaceRow(
+    private fun row(
+        data: HostedWorkspaceRowData = HostedWorkspaceRowData(
+            HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_1"), name = "Cloud workspace", branch = "main"),
+        ),
+        pr: WorktreePrDto? = null,
+    ): AgentManagerWorkspaceRow<HostedWorkspaceRowData> = hostedWorkspaceRow(
         data,
         FakeAgentManagerFacade(AgentManagerBadgeState(
             pr = pr,

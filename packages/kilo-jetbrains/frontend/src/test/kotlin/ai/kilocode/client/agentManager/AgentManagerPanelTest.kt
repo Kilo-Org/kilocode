@@ -3169,7 +3169,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             branch = "kilo/branch",
             sessions = listOf(old, latest),
         )
-        val row = hostedWorkspaceRow(HostedWorkspaceRowData(dto, null), FakeAgentManagerFacade())
+        val row = hostedWorkspaceRow(HostedWorkspaceRowData(dto), FakeAgentManagerFacade())
         assertEquals("OpenRouter API access", row.title)
         assertEquals("kilo/branch", row.description)
         assertTrue(row.search.contains("OpenRouter API access"))
@@ -3281,7 +3281,9 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
         edt { controller.reload() }
         waitUntil {
-            leaves(tree(panel)).any { ((it.item as? AgentManagerWorkspaceRow<*>)?.element as? AgentManagerElement.Cloud)?.dto?.ref == ref }
+            leaves(tree(panel)).map { it.item }.filterIsInstance<AgentManagerWorkspaceRow<*>>().any {
+                (it.element as? AgentManagerElement.Cloud)?.dto?.ref == ref && it.icon === SpinnerIcon.icon
+            }
         }
 
         val row = leaves(tree(panel)).map { it.item }.filterIsInstance<AgentManagerWorkspaceRow<*>>()
