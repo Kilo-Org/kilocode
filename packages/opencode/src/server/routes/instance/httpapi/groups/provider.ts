@@ -115,7 +115,7 @@ export const ProviderApi = HttpApi.make("provider")
         HttpApiEndpoint.delete("cancelKiloOAuth", `${root}/kilo/oauth`, {
           query: Schema.Struct({ ...WorkspaceRoutingQueryFields, attemptID: Schema.optional(Schema.String) }),
           success: described(Schema.Boolean, "Pending managed enrollment canceled"),
-          error: [HttpApiError.NotFound, ManagedAccountApiError],
+          error: [HttpApiError.NotFound, HttpApiError.Forbidden, ManagedAccountApiError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "provider.oauth.cancelKilo",
@@ -126,7 +126,7 @@ export const ProviderApi = HttpApi.make("provider")
         HttpApiEndpoint.post("confirmKiloOAuth", `${root}/kilo/oauth/confirm`, {
           payload: Schema.Struct({ attemptID: Schema.String }),
           success: described(ReconnectCompletion, "Managed reconnect confirmed"),
-          error: [HttpApiError.NotFound, ManagedAccountApiError],
+          error: [HttpApiError.NotFound, HttpApiError.Forbidden, ManagedAccountApiError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "provider.oauth.confirmKilo",

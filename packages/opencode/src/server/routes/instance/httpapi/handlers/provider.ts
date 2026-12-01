@@ -18,6 +18,7 @@ import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" //
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
 import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
+import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
@@ -58,7 +59,6 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const cfg = yield* Config.Service
     const provider = yield* Provider.Service
     const svc = yield* ProviderAuth.Service
-    const auth = yield* Auth.Service // kilocode_change - managed reconnect eligibility
     const cache = yield* ModelCache.Service // kilocode_change
     const access = yield* Auth.Service // kilocode_change
 
@@ -180,7 +180,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        if (payload.reconnect === true && !(yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
+        if (payload.reconnect === true && !(yield* access.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
         const start = payload.reconnect === true
@@ -261,6 +261,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       query: { attemptID?: string }
     }) {
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const { attemptID } = ctx.query
       if (!attemptID) return yield* new ManagedAccountApiError({ error: "invalid_request" })
       yield* managedAccountOperation((account) => account.cancelEnrollment(attemptID))
@@ -273,6 +274,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       payload: { attemptID: string }
     }) {
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       return yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
     })
     // kilocode_change end
