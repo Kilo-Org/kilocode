@@ -32,6 +32,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const language = useLanguage()
   const [target, setTarget] = createSignal<string | null>(null)
   const [reconnectOpen, setReconnectOpen] = createSignal(false)
+  const [reconnectAvailable, setReconnectAvailable] = createSignal(false)
   const profileData = () => props.profile.data()
   const profileStatus = () => props.profile.status()
 
@@ -41,6 +42,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   onMount(() => {
     props.profile.refresh()
     props.profile.requestUsage()
+    void props.profile.checkReconnect().then(setReconnectAvailable)
   })
 
   // Reset pending target whenever profileData or profileStatus changes (success or failure both load a fresh profile)
@@ -313,7 +315,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 </p>
               </Card>
 
-              {/* Reconnect: move this account onto the managed sign-in without switching accounts. */}
+              {/* Reconnect: only for a legacy account the managed CLI can move; never over an active account. */}
+              <Show when={reconnectAvailable()}>
               <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
                 <p
                   style={{
@@ -353,6 +356,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   </div>
                 </Show>
               </Card>
+              </Show>
 
               {/* Organization selector */}
               <Show when={orgOptions().length > 0}>

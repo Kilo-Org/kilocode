@@ -37,6 +37,18 @@ export type ReconnectReason = "account_choice_required" | "account_mismatch" | s
 const MISMATCH =
   "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first."
 
+/**
+ * Whether this CLI/account may offer Reconnect: presence of a legacy account marker plus a settled managed
+ * state. Only presence is read; no credential, subject, or token is inspected.
+ */
+export function reconnectEligible(status: unknown): boolean {
+  if (status === null || typeof status !== "object") return false
+  if (!("legacyAccount" in status) || status.legacyAccount !== true) return false
+  const uts = "uts" in status ? status.uts : undefined
+  if (typeof uts !== "object" || uts === null || !("state" in uts)) return false
+  return uts.state === "signed_out" || uts.state === "failed"
+}
+
 /** A held reconnect projection from an attempt status, when this server reports one. */
 export function reconnectProjection(
   value: unknown,
@@ -298,7 +310,13 @@ export function createProfile(v2: V2 = useV2()) {
         ?.find((item) => item.id === KILO)
         ?.methods.find((item) => item.type === "oauth")
       if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
-      const connect = v2.api.integration.oauth.connect({ integrationID: KILO, location, methodID: method.id })
+      // Only the explicit selector reaches `managed.reconnect`; without it this would be ordinary sign-in.
+      const connect = v2.api.integration.oauth.connect({
+        integrationID: KILO,
+        location,
+        methodID: method.id,
+        ...(request.mode === "reconnect" ? { reconnect: true } : {}),
+      } as Parameters<typeof v2.api.integration.oauth.connect>[0])
       state.connecting = connect.then(
         () => undefined,
         () => undefined,
@@ -368,6 +386,13 @@ export function createProfile(v2: V2 = useV2()) {
     refreshUsage: () => loadUsage(true),
     login() {
       begin({ mode: "login" })
+    },
+    /** Whether Reconnect Kilo may be offered here; false on an active managed account or a legacy-only CLI. */
+    async checkReconnect() {
+      return rpc
+        .authStatus({}, { location })
+        .then(reconnectEligible)
+        .catch(() => false)
     },
     /** Reconnect the existing Kilo account. */
     reconnect() {
