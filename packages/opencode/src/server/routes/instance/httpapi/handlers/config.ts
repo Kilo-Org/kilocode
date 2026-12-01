@@ -6,6 +6,7 @@ import { Option } from "effect"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { filterPromptTrainingModels, nonEmptyProviders } from "@/kilocode/provider/model-filter"
+import { publicAccountConfig } from "@/kilocode/account/public-config"
 // kilocode_change end
 import { Provider } from "@/provider/provider"
 import * as InstanceState from "@/effect/instance-state"
@@ -21,13 +22,13 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     const auth = yield* Auth.Service // kilocode_change
 
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
-      return yield* configSvc.get()
+      return publicAccountConfig(yield* configSvc.get()) // kilocode_change
     })
 
     const update = Effect.fn("ConfigHttpApi.update")(function* (ctx) {
       yield* configSvc.update(ctx.payload)
       yield* markInstanceForDisposal(yield* InstanceState.context)
-      return ctx.payload
+      return publicAccountConfig(ctx.payload) // kilocode_change
     })
 
     // kilocode_change start

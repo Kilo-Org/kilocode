@@ -9,6 +9,7 @@ import { overlay } from "@/kilocode/anaconda-desktop/provider"
 import { compatible, organization, token } from "@/kilocode/provider/catalog"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 
 export const Model = Core.Model
 export type Model = Core.Model
@@ -53,7 +54,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
         const cfg = yield* config.get()
         const disabled = new Set(cfg.disabled_providers ?? [])
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : undefined
-        const allowed = (!enabled || enabled.has("kilo")) && !disabled.has("kilo")
+        const allowed = !usesManagedKiloAccount() && (!enabled || enabled.has("kilo")) && !disabled.has("kilo")
         const apt = cfg.provider?.apertis?.options
         const aptURL = apt?.baseURL ?? "https://api.apertis.ai/v1"
         const aptOpts = apt?.baseURL ? { baseURL: apt.baseURL } : {}

@@ -1,9 +1,11 @@
 import type { Auth } from "@/auth"
 import { fetchDefaultModel, getKiloUrlFromToken, KILO_API_BASE } from "@kilocode/kilo-gateway"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 type Options = { kilocodeOrganizationId?: string; baseURL?: string; apiKey?: string; kilocodeToken?: string }
 
 export function token(options: Options | undefined, info: Auth.Info | undefined) {
+  if (usesManagedKiloAccount()) return undefined
   if (process.env.KILO_API_KEY) return process.env.KILO_API_KEY
   if (info?.type === "oauth") return info.access
   if (info?.type === "api") return info.key
@@ -18,6 +20,7 @@ function scoped(url: string) {
 }
 
 export function organization(options: Options | undefined, info: Auth.Info | undefined) {
+  if (usesManagedKiloAccount()) return undefined
   return (
     process.env.KILO_ORG_ID ||
     (info?.type === "oauth" ? info.accountId : undefined) ||
@@ -37,6 +40,7 @@ export async function recommend(
   info: Auth.Info | undefined,
   known = true,
 ) {
+  if (usesManagedKiloAccount()) return undefined
   const first = Object.keys(models).at(0)
   if (!first || !known) return first
   const org = organization(options, info)

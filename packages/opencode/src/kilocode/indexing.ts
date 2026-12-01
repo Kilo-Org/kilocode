@@ -27,6 +27,7 @@ import { IndexingWorker } from "./indexing-worker-client"
 import { LanceDBRuntime } from "./lancedb"
 import { indexingWithKiloDefault, resolveKiloIndexingAuth, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 const log = Log.create({ service: "kilocode-indexing" })
 const auth = makeRuntime(Auth.Service, Auth.defaultLayer)
@@ -300,11 +301,15 @@ export namespace KiloIndexing {
     const globalConfig = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
     const global = globalConfig.indexing
     const merged = indexingWithKiloDefault({ ...global, ...cfg.indexing }, auth) ?? {}
+    const indexingConfig = input({ ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled }, global)
+    if (usesManagedKiloAccount() && indexingConfig.embedderProvider === "kilo") {
+      return track(hit, await inert(() => disabledIndexingStatus("not_available_in_this_mode")))
+    }
     let cfgInput: Awaited<ReturnType<typeof model>>
     try {
       cfgInput = await model(
         enrichKilo(
-          input({ ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled }, global),
+          indexingConfig,
           auth,
         ),
         auth,

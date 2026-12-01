@@ -79,7 +79,7 @@ jobs:
         id: slack
         env:
           POST: ${{ github.event_name != 'workflow_dispatch' || inputs.slack }}
-          SLACK_CHANNEL: ${{ secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
+          SLACK_CHANNEL: ${{ vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
         run: |
           echo "post=$POST" >> "$GITHUB_OUTPUT"
           if [ -n "$SLACK_CHANNEL" ]; then echo "api=true" >> "$GITHUB_OUTPUT"; fi
@@ -95,7 +95,7 @@ jobs:
           # in a thread. Without them, or if that post fails, the webhook
           # below is used. Both stay empty when a manual run turns Slack off.
           SLACK_TOKEN: ${{ steps.slack.outputs.post == 'true' && steps.creds.outputs.KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN || '' }}
-          SLACK_CHANNEL: ${{ steps.slack.outputs.post == 'true' && secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL || '' }}
+          SLACK_CHANNEL: ${{ steps.slack.outputs.post == 'true' && (vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL) || '' }}
         run: bun --no-install script/kilocode/community-triage.ts sweep
 
       - name: Notify Slack

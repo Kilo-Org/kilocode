@@ -541,6 +541,14 @@ export const kiloScenarios: Scenario[] = [
     }))
     .status(401),
   http.protected
+    .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
+    .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })
+    .at((ctx) => ({
+      path: "/kilocode/session-host/workspace/repositories/catalog?personal=true",
+      headers: ctx.headers(),
+    }))
+    .status(401),
+  http.protected
     .post("/kilocode/session-host/workspace/profiles/personal-default", "sessionHost.setWorkspacePersonalDefaultProfile")
     .at((ctx) => ({
       path: "/kilocode/session-host/workspace/profiles/personal-default",
