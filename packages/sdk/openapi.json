@@ -13650,6 +13650,16 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "accountVersion": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": ["profile", "balance", "kiloPass", "currentOrgId"],
@@ -13726,6 +13736,111 @@
                     },
                     "organizationId": {
                       "type": "string"
+                    },
+                    "uts": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "pending"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "signed_in"
+                              ]
+                            },
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "displayName"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "signed_out"
+                              ]
+                            },
+                            "version": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "already_signed_in",
+                                "account_busy",
+                                "account_mismatch",
+                                "cancelled",
+                                "denied",
+                                "expired",
+                                "inactive",
+                                "invalid_request",
+                                "revocation_pending",
+                                "store_unavailable",
+                                "unavailable",
+                                "sign_in_in_progress",
+                                "not_available_in_this_mode",
+                                "rate_limited"
+                              ]
+                            },
+                            "retryAfterSeconds": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 600
+                            },
+                            "version": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "legacyAccount": {
+                      "type": "boolean"
                     }
                   },
                   "required": ["authenticated"],

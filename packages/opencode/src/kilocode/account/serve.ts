@@ -1,21 +1,45 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount } from "./local"
+import type { AccountStore } from "./store"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
-import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState } from "./wire"
+import {
+  MAX_RETRY_AFTER_SECONDS,
+  type AccountFailureReason,
+  type AccountState,
+  type ReconnectCompletion,
+} from "./wire"
 import { waitForAccount } from "./wait"
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
 type Failed = Extract<AccountState, { state: "failed" }>
-type SignedIn = Extract<AccountState, { state: "signed_in" }>
+type SignedInState = Extract<AccountState, { state: "signed_in" }>
+type SignedIn = SignedInState & { version: string }
 type Completion = SignedIn | Failed
 
 type AccountRead =
-  | { state: Exclude<AccountState, SignedIn> }
+  | { state: Exclude<AccountState, SignedInState> }
   | { state: SignedIn; profile: PersonalProfile; balance?: number }
 
 type FlowState =
-  | { phase: "idle"; settled?: { attemptID: string; result: Completion; version?: string | null }; failure?: Failed }
-  | { phase: "enrolling"; attemptID: string; cancel: AbortController; arm: () => void; completion: Promise<Completion> }
+  | {
+      phase: "idle"
+      settled?: {
+        attemptID: string
+        result: Completion
+        version?: string | null
+        projection?: ReconnectCompletion
+        expiredHold?: boolean
+      }
+      failure?: Failed
+    }
+  | {
+      phase: "enrolling"
+      attemptID: string
+      cancel: AbortController
+      arm: () => void
+      completion: Promise<Completion>
+      reconnect?: Waiting
+    }
   | { phase: "cancelling"; attemptID: string; finished: Promise<void> }
   | { phase: "logging_out"; finished: Promise<void> }
   | { phase: "cooldown"; retryNotBefore: number }
@@ -42,10 +66,37 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
   return { state: "failed", reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
 }
 
+function project(profile: PersonalProfile, stamp: string | null): Snapshot["projection"] {
+  if (stamp === null) throw fail("store_unavailable")
+  // Keep the native record handle private; the public version is only for equality checks.
+  const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
+  return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
+}
+
+/**
+ * The two-phase reconnect result. A host finishes the browser/device attempt with `complete`: a known prior identity is
+ * published on the spot (`confirmationRequired: false`), while an unknown one stays non-active as `pending` and names
+ * the verified account so the user can choose it. `confirm` then publishes exactly that attempt; cancelling or a
+ * stale confirmation never replaces the current state.
+ */
+type Waiting = {
+  report: PromiseWithResolvers<ReconnectCompletion>
+  confirmed: PromiseWithResolvers<void>
+  hold?: Hold
+  projection?: ReconnectCompletion
+}
+
+type Hold = { deadline: AbortSignal; expiresAt: number; projection: ReconnectCompletion }
+
+function expired(hold: Hold) {
+  return hold.deadline.aborted || performance.now() >= hold.expiresAt
+}
+
 export function managedAccount(
   run: LocalAccount = localAccount,
   version = localAccountVersion,
   now = Date.now,
+  timeout = 600_000,
 ) {
   let state: FlowState = { phase: "idle" }
   let cached: Snapshot | undefined
@@ -66,7 +117,7 @@ export function managedAccount(
     return Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil((retryNotBefore - now()) / 1000))
   }
 
-  async function start(flow: "device" | "loopback"): Promise<Authorization> {
+  async function start(flow: "device" | "loopback", reconnect?: Waiting): Promise<Authorization> {
     if (state.phase === "enrolling" || state.phase === "cancelling") throw fail("sign_in_in_progress")
     if (state.phase === "logging_out") throw fail("account_busy")
     if (state.phase === "cooldown") {
@@ -78,12 +129,16 @@ export function managedAccount(
     const { signal } = cancel
     const challenge = Promise.withResolvers<Authorization>()
     const armed = Promise.withResolvers<void>()
-    const deadline = AbortSignal.timeout(600_000)
+    const until = performance.now() + timeout
+    const deadline = AbortSignal.timeout(timeout)
     const completion = Promise.resolve().then(async (): Promise<Completion> => {
       let result: Completion
       try {
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
         return await run(async (store, oauth) => {
+          // The only identity a reconnect may attach without asking is one this store already published after a
+          // verified profile exchange; anything else waits for the user's confirmation below.
+          const prior = reconnect ? store.verifiedSubject() : null
           const { grant, validated } = await enroll(
             store,
             oauth,
@@ -110,7 +165,30 @@ export function managedAccount(
                 if (deadline.aborted) throw fail("expired")
                 throw error
               }
-              return { grant, validated: await oauth.profile(grant, signal) }
+              const validated = await oauth.profile(grant, signal)
+              signal.throwIfAborted()
+              if (reconnect) {
+                const displayName = validated.profile.name ?? validated.profile.email
+                const account = { email: validated.profile.email, name: validated.profile.name }
+                reconnect.projection = { displayName, account, confirmationRequired: false }
+                if (prior !== null) {
+                  // The profile exchange proved this subject is the grant's; it must also be the one published here.
+                  if (grant.sub !== prior) throw fail("account_mismatch")
+                  reconnect.report.resolve(reconnect.projection)
+                } else {
+                  reconnect.hold = { deadline, expiresAt: until, projection: reconnect.projection }
+                  reconnect.report.resolve({ ...reconnect.projection, confirmationRequired: true })
+                  try {
+                    await waitForAccount(reconnect.confirmed.promise, AbortSignal.any([signal, deadline]))
+                  } catch (error) {
+                    signal.throwIfAborted()
+                    if (deadline.aborted) throw fail("expired")
+                    throw error
+                  }
+                  signal.throwIfAborted()
+                }
+              }
+              return { result: { grant, validated }, subject: grant.sub }
             },
             false,
           )
@@ -119,24 +197,45 @@ export function managedAccount(
             await revokeAccount(store, oauth, AbortSignal.timeout(40_000))
             throw fail("cancelled")
           }
-          const projection = { state: { state: "signed_in", displayName: profile.name ?? profile.email }, profile } as const
           const version = store.version()
+          const projection = project(profile, version)
           cached = { lease: { version, grant, oauth }, projection, expiresAt }
-          state = { phase: "idle", settled: { attemptID, result: projection.state, version } }
+          state = {
+            phase: "idle",
+            settled: {
+              attemptID,
+              result: projection.state,
+              version,
+              ...(reconnect?.projection
+                ? { projection: { ...reconnect.projection, confirmationRequired: false } }
+                : {}),
+            },
+          }
           return projection.state
         })
       } catch (error) {
         result = error === signal.reason && signal.aborted ? failure("cancelled") : accountFailure(error)
+        reconnect?.report.reject(fail(result.reason, result.retryAfterSeconds))
         challenge.reject(fail(result.reason, result.retryAfterSeconds))
       }
       if (state === owner) {
         state = result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
           ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
-          : { phase: "idle", settled: { attemptID, result } }
+          : {
+              phase: "idle",
+              settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
+            }
       }
       return result
     })
-    const owner = { phase: "enrolling", attemptID, cancel, arm: armed.resolve, completion } satisfies FlowState
+    const owner = {
+      phase: "enrolling",
+      attemptID,
+      cancel,
+      arm: armed.resolve,
+      completion,
+      ...(reconnect ? { reconnect } : {}),
+    } satisfies FlowState
     cached = undefined
     state = owner
     return challenge.promise
@@ -168,7 +267,7 @@ export function managedAccount(
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth },
-      projection: { state: { state: "signed_in", displayName: profile.name ?? profile.email }, profile },
+      projection: project(profile, local.version),
       expiresAt,
     }
   }
@@ -186,8 +285,9 @@ export function managedAccount(
         continue
       }
       if (owner.failure) return { state: owner.failure }
+      let stamp: string | null | undefined
       try {
-        const stamp = version()
+        stamp = version()
         let snapshot = cached
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
           cached = undefined
@@ -214,6 +314,13 @@ export function managedAccount(
         return { ...snapshot.projection, balance: balance.balance }
       } catch (error) {
         if (error === staleRead || owner !== state) continue
+        if (stamp !== undefined) {
+          try {
+            if (stamp !== version()) continue
+          } catch (error) {
+            return { state: accountFailure(error) }
+          }
+        }
         const failure = accountFailure(error)
         if (failure.reason === "inactive") cached = undefined
         return { state: failure }
@@ -222,15 +329,31 @@ export function managedAccount(
     return { state: failure("account_busy") }
   }
 
-  async function complete(attemptID: string) {
+  async function complete(attemptID: string): Promise<ReconnectCompletion | void> {
     const owner = state
     if (owner.phase === "cancelling" && owner.attemptID === attemptID) throw fail("cancelled")
     let result: Completion | undefined
+    let projection: ReconnectCompletion | undefined
     if (owner.phase === "enrolling" && owner.attemptID === attemptID) {
       owner.arm()
+      if (owner.reconnect) {
+        const held = await owner.reconnect.report.promise
+        projection = held
+        // An unknown identity that is still held is not published: return it so the host can ask the user. Once a
+        // confirmation has cleared the hold, join the in-flight publish and report its terminal outcome instead.
+        const hold = owner.reconnect.hold
+        if (held.confirmationRequired && hold) {
+          if (state !== owner) throw fail("cancelled")
+          if (expired(hold)) throw fail("expired")
+          return held
+        }
+      }
       result = await owner.completion
     } else if (owner.phase === "idle" && owner.settled?.attemptID === attemptID) {
+      if (owner.settled.expiredHold) throw fail("expired")
       result = owner.settled.result
+      // A retried callback reports the terminal outcome of this attempt, never a stale confirmation request.
+      if (owner.settled.projection) projection = owner.settled.projection
     }
     if (state !== owner && !(state.phase === "idle" && state.settled?.attemptID === attemptID)) throw fail("cancelled")
     if (result?.state !== "signed_in") {
@@ -239,6 +362,25 @@ export function managedAccount(
     }
     if (state.phase !== "idle" || state.settled?.attemptID !== attemptID || state.settled.version !== version())
       throw fail("cancelled")
+    if (projection) return { ...projection, confirmationRequired: false }
+  }
+
+  async function confirm(attemptID: string): Promise<ReconnectCompletion> {
+    const owner = state
+    if (owner.phase === "idle" && owner.settled?.attemptID === attemptID && owner.settled.expiredHold)
+      throw fail("expired")
+    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect)
+      throw fail("account_busy")
+    const { reconnect } = owner
+    const { hold } = reconnect
+    if (!hold) throw fail("account_busy")
+    if (expired(hold)) throw fail("expired")
+    reconnect.hold = undefined
+    reconnect.confirmed.resolve()
+    const result = await owner.completion
+    if (result.state !== "signed_in") throw fail(result.reason, result.retryAfterSeconds)
+    if (state.phase !== "idle" || state.settled?.attemptID !== attemptID) throw fail("account_busy")
+    return hold.projection
   }
 
   async function cancelEnrollment(attemptID: string) {
@@ -286,7 +428,23 @@ export function managedAccount(
     return finished
   }
 
-  return { start, read, complete, cancelEnrollment, logout }
+  return {
+    start,
+    reconnect: (flow: "device" | "loopback") => {
+      const reconnect = {
+        report: Promise.withResolvers<ReconnectCompletion>(),
+        confirmed: Promise.withResolvers<void>(),
+      }
+      // A host may start and never complete; keep the unobserved report rejection handled.
+      reconnect.report.promise.catch(() => undefined)
+      return start(flow, reconnect)
+    },
+    read,
+    complete,
+    confirm,
+    cancelEnrollment,
+    logout,
+  }
 }
 
 export const serveAccount = managedAccount()
