@@ -20,8 +20,8 @@ import {
   accountSignedOut,
   beginSignOut,
   claimAccount,
-  currentSignOutSerial,
   finishSignOut,
+  signedOutCount,
 } from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
 import { previewSound, testOSNotification } from "./services/attention"
@@ -5368,7 +5368,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       claimAccount,
       accountCurrent,
       accountSignedOut,
-      signOutSerial: currentSignOutSerial,
+      signedOutSerial: signedOutCount,
     }
   }
 
