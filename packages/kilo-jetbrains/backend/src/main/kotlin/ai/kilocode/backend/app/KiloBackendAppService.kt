@@ -498,6 +498,7 @@ class KiloBackendAppService private constructor(
                                 throw LoadFailure(err)
                             }
                         }
+                        }
                     }
 
                     ensureActive()
