@@ -1064,6 +1064,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
     const deniedKey = `flow-run:v1:${deniedRun.flowID}:${deniedRun.id}`
     yield* context.storage.set(deniedKey, JSON.stringify(deniedRun))
     yield* hooks.trigger("tool", "execute.after", {
+      codemode: false,
       tool: "shell",
       sessionID: deniedSession.id,
       agent: Agent.ID.make("build"),

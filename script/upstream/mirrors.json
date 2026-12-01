@@ -3,7 +3,7 @@
   "mirrors": {
     "packages/cli/src/index.ts": {
       "mirror": "packages/kilo-cli/src/main.ts",
-      "sha": "267bd24d9dbfe3509276a0b591a744fa380d47fe",
+      "sha": "e5a47e6c3d874e88b520748edc36ad593fbb6e04",
       "why": "The host owns the CLI entry: it must run upstream's CLI with Kilo's plugins, service replacements, product identity and extra commands, and upstream's entry exposes no hook for any of that.",
       "invariants": [
         "Everything upstream's entry does to start a command still runs here, and upstream fixes to this file (teardown and exit codes, the shutdown deadline, observability, heap and CPU profiling) are taken as-is.",
@@ -74,7 +74,7 @@
     },
     "packages/cli/script/build.ts": {
       "mirror": "packages/kilo-cli/script/build.ts",
-      "sha": "a9ae9e606975bb38fc3b324c435c8c783e094fd4",
+      "sha": "d9f1df9caea6e82a400b891f3d66ec590fb152cd",
       "why": "Upstream's build compiles its own entry as `opencode` and takes no entry option, so compiling the Kilo host needs a copy of the script rather than a Kilo edit in an upstream file.",
       "invariants": [
         "`../../../script/kilocode/release-env` is imported before `@opencode/script`, which reads the `OPENCODE_*` names when it loads.",

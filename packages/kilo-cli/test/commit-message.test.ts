@@ -35,6 +35,7 @@ const generate = makeLocationNode({
       image: () => Effect.fail(new Generate.UnavailableError({ message: "unused" })),
       decisions: () => Effect.fail(new Generate.UnavailableError({ message: "unused" })),
       video: {
+        cancel: () => Effect.die("unused"),
         start: () => Effect.fail(new Generate.UnavailableError({ message: "unused" })),
         status: () => Effect.fail(new Generate.UnavailableError({ message: "unused" })),
         result: () => Effect.fail(new Generate.UnavailableError({ message: "unused" })),

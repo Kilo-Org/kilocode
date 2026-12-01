@@ -125,7 +125,7 @@ function decorate(base: Environment.Interface): Environment.Interface {
         })
       }),
   }
-  return { files, spawner }
+  return { ...base, files, spawner }
 }
 
 /** Decorates the Location's Environment so that sandboxed tool calls spawn and write inside the sandbox. */

@@ -7,7 +7,6 @@ import { PluginGitSource } from "@kilocode/kilo-plugin/plugin/git-source"
 import { networkHttpLayer } from "@kilocode/sandbox"
 import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
-import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
@@ -32,7 +31,6 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { ToolOutput } from "@opencode/core/tool-output"
-import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Npm } from "@opencode/util/npm"
@@ -140,10 +138,9 @@ const plugins = makeGlobalNode({
  * `-automations` (or legacy `-schedules`) entry stays an escape hatch so a release can stop unattended automations
  * without a new build.
  */
-export function schedulingOverrides(overrides: string | undefined) {
+export function schedulingEnabled(overrides: string | undefined) {
   const entries = overrides?.split(",").map((flag) => flag.trim()) ?? []
-  if (entries.some((flag) => flag === "-automations" || flag === "-schedules")) return overrides
-  return [overrides, "automations"].filter(Boolean).join(",")
+  return !entries.some((flag) => flag === "-automations" || flag === "-schedules")
 }
 
 /**
@@ -156,9 +153,6 @@ export const overrides: LayerNode.Replacements = [
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
   SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   ToolOutput.node.replace(SessionSyncOutput.node),
-  // Read Office documents and notebooks as text through the native read tool (rung 2, service
-  // replacement): upstream keeps ownership of the tool, its description, pages and instructions.
-  ReadToolFileSystem.node.replace(KiloRead.node),
   SdkPlugins.node.replace(plugins),
   // `git:` plugin specs clone into a cache directory and load from there; npm and local path targets keep the
   // upstream loader. kilo_port(plugin:25cfde80052f)
@@ -196,23 +190,11 @@ export const overrides: LayerNode.Replacements = [
     ),
   ),
   App.node.replace(App.configured(KiloApp)),
-  // Automations are always on: the wakeup and Flow plugins own Kilo's timed work, so the scheduler reads
-  // `experimental.automations` as on whatever a config says. Only an explicit `-automations` (or legacy `-schedules`)
-  // in OPENCODE_FLAGS turns it off (see schedulingOverrides).
-  // The scheduler resolves flags through each Location's Flag service, which reads the overrides when it is built.
-  Flag.node.replace(
-    Flag.node.mapLayer((layer) =>
-      layer.pipe(
-        Layer.provide(
-          Layer.effect(
-            Flag.Overrides,
-            Effect.gen(function* () {
-              return schedulingOverrides(yield* Flag.Overrides)
-            }),
-          ),
-        ),
-      ),
-    ),
+  // The host keeps timed Flows and wakeups enabled unless the operator set the kill switch.
+  Automation.node.replace(
+    Automation.node.mapLayer((layer) => layer.pipe(Layer.provide(
+      Layer.effect(Automation.EnabledOverride, Effect.map(Flag.Overrides, schedulingEnabled)),
+    ))),
   ),
   // MCP servers see the Kilo client identity, the hosted Kilo client document and its issuer binding, and a
   // non-SSE body on the optional GET stream probe is normalized so it cannot start a reconnect loop. The Pages wrapper

@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 169,
-    "markedLines": 3170,
-    "unmarkedLines": 560,
+    "files": 168,
+    "markedLines": 3154,
+    "unmarkedLines": 565,
     "deletedFiles": 0
   },
   "files": {
@@ -14,7 +14,7 @@
     "packages/cli/test/run/process.test.ts": {
       "rung": 4,
       "seam": "The scripted server in the one-shot CLI test now answers `GET /api/model`, optionally holding the catalog until the test releases it, and `POST /api/session/:id/model`, so the test can cover the Kilo catalog wait before a prompt is sent (the product change is the `packages/cli/src/run/run.ts` entry). Upstream has no such wait, so this coverage exists only for Kilo behavior. The added lines are test-only harness code in an upstream test file, so they carry no product seam and no markers.",
-      "unmarked": "Test-only scripted server and spawn options for the Kilo catalog wait; the seam above explains why the harness lines are not marked."
+      "unmarked": "Test-only scripted server and spawn options for the Kilo catalog wait; the seam above explains why the harness lines are not marked. The v2.4.0 reconciliation adds one counted harness line."
     },
     "packages/cli/src/run/noninteractive.ts": {
       "rung": 4,
@@ -122,7 +122,7 @@
     },
     "packages/client/src/promise/generated/types.ts": {
       "rung": 3,
-      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file."
     },
     "packages/protocol/openapi.json": {
@@ -141,7 +141,7 @@
     },
     "packages/core/src/automation.ts": {
       "rung": 3,
-      "seam": "Generic due-automation claim seam for location plugins. Only a hook-owned row is offered to the experimental session hook, after plugin activation has finished (hooks register during activation), so native prompt and code rows keep upstream behavior exactly. Claiming a row suppresses its prompt and advances it through the existing settle path, preserving leader election, advancement and outcome bookkeeping. A hook-owned action stays suppressed when its owner is unavailable. The hook runs after the native experimental.automations flag check, which the Kilo host turns on through Flag.Overrides; a hook defect propagates instead of counting as fired, so the row keeps its due time and uses the existing failed-retry backoff. Kilo managed Flows and the wakeup plugin use the hook, but no Kilo value lives here. Rungs 1 and 2 cannot reach the scheduler between its due-time claim and prompt admission, and a second plugin-owned timing loop would duplicate leader election and advancement behavior."
+      "seam": "Generic due-automation claim seam for location plugins. Only a hook-owned row is offered to the experimental session hook, after plugin activation has finished (hooks register during activation), so native prompt and code rows keep upstream behavior exactly. Claiming a row suppresses its prompt and advances it through the existing settle path, preserving leader election, advancement and outcome bookkeeping. A hook-owned action stays suppressed when its owner is unavailable. The hook runs after the location config check, which the Kilo host controls through EnabledOverride to retain its scheduling policy and kill switch; a hook defect propagates instead of counting as fired, so the row keeps its due time and uses the existing failed-retry backoff. Kilo managed Flows and the wakeup plugin use the hook, but no Kilo value lives here. Rungs 1 and 2 cannot reach the scheduler between its due-time claim and prompt admission, and a second plugin-owned timing loop would duplicate leader election and advancement behavior."
     },
     "packages/schema/src/automation.ts": {
       "rung": 3,
@@ -563,11 +563,11 @@
     },
     "packages/core/src/tool/read-filesystem.ts": {
       "rung": 3,
-      "seam": "Generic ReaderError (a resource, a caller-supplied message and that message as .message) in the ReadError union, so a host-provided reader implementation can report why it could not extract a file. The reader service is the rung-2 replacement; this is only the typed failure it needs because the read tool passes known errors through and maps every other error to a bare \"Unable to read <path>\". No Kilo path, identifier, value or default; without a reader that raises it, upstream behavior is identical."
+      "seam": "The Reader reference defaults to native read. Kilo’s read plugin provides a document extractor only around its invocation; the native tool supplies the authorized target filesystem. ReaderError preserves extraction errors."
     },
     "packages/core/src/tool/plugin/read.ts": {
       "rung": 3,
-      "seam": "One condition in the existing typed-message list so the generic ReadToolFileSystem.ReaderError reaches the model instead of the fallback message. The read tool, its schema, codemode setting, bounding and instruction loading are unchanged; no Kilo identifier or value."
+      "seam": "Select the Reader at the authorized target read and preserve its typed error message. The plugin cannot supply a reader between native path authorization and result processing without this seam. Virtual skill reads remain native."
     },
     "packages/core/src/tool/plugin/automation.ts": {
       "rung": 4,
@@ -628,7 +628,7 @@
     },
     "packages/server/src/location.ts": {
       "rung": 4,
-      "seam": "Location boot fix (feature `location-boot`). Two changes in the location middleware module: (1) `awaitPlugins` waits for plugin activation without the 5-second deadline that turned a slow cold start into a 503 `Location plugins did not finish activating` on `agent.list`, `model.list` and `provider.list`; the catalog is complete a moment later, and `rpc.call` already waits the same way. Upstream removes the wait entirely in bcaf561d949, which the next sync brings; until Kilo clients refresh on `*.updated` and handle `rpc.unavailable` on a cold Location, waiting without a deadline is the reliable behavior. (2) `permission.request.list` and `form.list` answer an empty list for an existing directory whose Location isn't loaded instead of booting it (a missing directory still boots and fails with `LocationNotFoundError`), the rule upstream already applies to `session.form.list` in `middleware/form-location.ts`: pending permissions and forms live in memory, so an unloaded Location has none. Clients poll every worktree they show, and each poll booted a whole Location with all plugins, which starved the root's activation. No hook or host replacement reaches the server's location middleware (`routes.ts` provides `layer` directly), so this needs lines in the upstream file. Rung 4 because the first change alters the deadline behavior; the second is generic and a candidate for upstream."
+      "seam": "The pending permission and form list endpoints return an empty list for an existing, unloaded location without booting it. Only the server middleware sees both the endpoint and the location cache. Upstream now handles asynchronous plugin activation natively."
     },
     "packages/tui/test/session-panel.test.tsx": {
       "rung": 4,
@@ -649,10 +649,6 @@
     "packages/client/test/service.test.ts": {
       "rung": 4,
       "seam": "The Effect eviction test observes the three probes at the caller and starts an early contender that cannot claim an occupied registration. The fixture and timing are selected at the call site of the shared lifecycle test; the Kilo helpers leave production service behavior unchanged."
-    },
-    "packages/codemode/test/suspend.test.ts": {
-      "rung": 4,
-      "seam": "Test timing only, Kilo CI stability: the suspend/resume test over 200,000 host round trips gets a 20 s budget (5.31 s on a loaded CI runner). The suspension assertions still decide the result. No seam: bun's per-test deadline is the test's third argument inside an upstream test file (inline patch, option 4)."
     },
     "packages/merman/src/state/diagram.test.ts": {
       "rung": 4,
