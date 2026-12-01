@@ -1,10 +1,25 @@
 # Pinned upstream v2 baseline
 
-Status: living. Refreshed 2026-11-20 on the `v2.3.2` sync branch `sync-v2-3-2`. This capture covers `v2.3.2` on top of the merged `v2.3.1` (#16372); the `v2.3.1` sync has no separate capture. The base moves with every upstream sync, so re-measure after each sync. The earlier captures remain below. The 2026-08-13 capture at `76dbaf20` (old branch `johnnyeric/v2-baseline`) survives in git history only.
+Status: living. The latest capture is for the `v2.4.1` sync stacked on `v2.4.0` (#16719). The base moves with every upstream sync, so re-measure after each sync. Earlier captures are below; the 2026-08-13 capture at `76dbaf20` survives in git history only.
 
 This file records the upstream release `origin/v2` is synced to, the validation commands that this tree defines, and the result of running them. Compare any failing check against this file, and against `origin/v2` before your change, before you attribute it to a change.
 
-## Current capture: `v2.3.2` (2026-11-20)
+## Current capture: `v2.4.1` (2026-12-01)
+
+Compared `sync-v2-4-1` (upstream release commit `698800f59cf`) with its first-parent stack base `9a878941be5` (upstream `609e4bb6aed`), not with the older pin on `origin/v2`. Both checkouts used Bun 1.4.4 on macOS arm64, frozen installs, per-suite temporary home and XDG directories, and the package `bun run test` scripts.
+
+| Suite | v2.4.0 stack base (pass / fail) | v2.4.1 sync (pass / fail) | Comparison |
+|---|---|---|---|
+| Core | 8,257 / 4 | 8,265 / 4 | Same failures: Bash conditional process substitution (`once`, `always`), Bash compound syntax, unresolved MCP working-directory pool key. |
+| CLI | 463 / 0 | 462 / 1 | Unresponsive managed-port occupancy did not identify the owner PID in the full run. Passed alone on the sync and pristine release. |
+| Server | 166 / 1 | 167 / 0 | The paired-machine add/invite/list/remove case timed out on base only and passed alone there. |
+| TUI | 2,061 / 24 | 2,074 / 24 | Identical failing test names: caffeine, browser commands, auto-approval, privacy commands, connect/auth, profile/teams, and remote. |
+| Gateway core / upstream plugin | 140 / 0; 38 / 0 | 140 / 0; 38 / 0 | Both suites passed. |
+| Kilo CLI branding | 180 / 1 | 180 / 1 | Source and compiled TSX and OAuth controls passed on the sync. The missing-model-API case returned 404 instead of 422 on both refs. |
+
+Workspace lint and all 33 typecheck tasks passed on both refs. Workflow, annotations, shared-patch limits, mirror drift, branding audit, generated protocol/client, migration progress and metrics checks passed on the sync. No new skips. In fresh signed-out profiles the standalone CLI returned `ok` and listed the same 12 `kilo/` model IDs on both refs. On the sync the TUI answered `ok`, listed Kilo models, and showed Kilo Gateway under `/connect`, with no error log entries.
+
+## Previous capture: `v2.3.2` (2026-11-20)
 
 `v2.3.1` moved Kilo Flows onto upstream Automations and replaced the exact-match branding adapter with the rule engine plus its audit. `v2.3.2` is a small release on top of it: four commits, 42 files, mostly `packages/ai` Responses protocol code and recorded fixtures, plus a Code Mode extension `modules` option and a `webfetch` output change (no `url` or `format`).
 
