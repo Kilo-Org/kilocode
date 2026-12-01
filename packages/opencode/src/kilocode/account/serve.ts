@@ -22,7 +22,13 @@ type AccountRead =
 type FlowState =
   | {
       phase: "idle"
-      settled?: { attemptID: string; result: Completion; version?: string | null; projection?: ReconnectCompletion }
+      settled?: {
+        attemptID: string
+        result: Completion
+        version?: string | null
+        projection?: ReconnectCompletion
+        expiredHold?: boolean
+      }
       failure?: Failed
     }
   | {
@@ -68,14 +74,21 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
 type Waiting = {
   report: PromiseWithResolvers<ReconnectCompletion>
   confirmed: PromiseWithResolvers<void>
-  held: boolean
+  hold?: Hold
   projection?: ReconnectCompletion
+}
+
+type Hold = { deadline: AbortSignal; expiresAt: number; projection: ReconnectCompletion }
+
+function expired(hold: Hold) {
+  return hold.deadline.aborted || performance.now() >= hold.expiresAt
 }
 
 export function managedAccount(
   run: LocalAccount = localAccount,
   version = localAccountVersion,
   now = Date.now,
+  timeout = 600_000,
 ) {
   let state: FlowState = { phase: "idle" }
   let cached: Snapshot | undefined
@@ -108,7 +121,8 @@ export function managedAccount(
     const { signal } = cancel
     const challenge = Promise.withResolvers<Authorization>()
     const armed = Promise.withResolvers<void>()
-    const deadline = AbortSignal.timeout(600_000)
+    const until = performance.now() + timeout
+    const deadline = AbortSignal.timeout(timeout)
     const completion = Promise.resolve().then(async (): Promise<Completion> => {
       let result: Completion
       try {
@@ -154,7 +168,7 @@ export function managedAccount(
                   if (grant.sub !== prior) throw fail("account_mismatch")
                   reconnect.report.resolve(reconnect.projection)
                 } else {
-                  reconnect.held = true
+                  reconnect.hold = { deadline, expiresAt: until, projection: reconnect.projection }
                   reconnect.report.resolve({ ...reconnect.projection, confirmationRequired: true })
                   try {
                     await waitForAccount(reconnect.confirmed.promise, AbortSignal.any([signal, deadline]))
@@ -199,7 +213,10 @@ export function managedAccount(
       if (state === owner) {
         state = result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
           ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
-          : { phase: "idle", settled: { attemptID, result } }
+          : {
+              phase: "idle",
+              settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
+            }
       }
       return result
     })
@@ -308,13 +325,16 @@ export function managedAccount(
         projection = held
         // An unknown identity that is still held is not published: return it so the host can ask the user. Once a
         // confirmation has cleared the hold, join the in-flight publish and report its terminal outcome instead.
-        if (held.confirmationRequired && owner.reconnect.held) {
+        const hold = owner.reconnect.hold
+        if (held.confirmationRequired && hold) {
           if (state !== owner) throw fail("cancelled")
+          if (expired(hold)) throw fail("expired")
           return held
         }
       }
       result = await owner.completion
     } else if (owner.phase === "idle" && owner.settled?.attemptID === attemptID) {
+      if (owner.settled.expiredHold) throw fail("expired")
       result = owner.settled.result
       // A retried callback reports the terminal outcome of this attempt, never a stale confirmation request.
       if (owner.settled.projection) projection = owner.settled.projection
@@ -331,17 +351,20 @@ export function managedAccount(
 
   async function confirm(attemptID: string): Promise<ReconnectCompletion> {
     const owner = state
-    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect?.held)
+    if (owner.phase === "idle" && owner.settled?.attemptID === attemptID && owner.settled.expiredHold)
+      throw fail("expired")
+    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect)
       throw fail("account_busy")
     const { reconnect } = owner
-    const projection = await reconnect.report.promise
-    if (!reconnect.held) throw fail("account_busy")
-    reconnect.held = false
+    const { hold } = reconnect
+    if (!hold) throw fail("account_busy")
+    if (expired(hold)) throw fail("expired")
+    reconnect.hold = undefined
     reconnect.confirmed.resolve()
     const result = await owner.completion
     if (result.state !== "signed_in") throw fail(result.reason, result.retryAfterSeconds)
     if (state.phase !== "idle" || state.settled?.attemptID !== attemptID) throw fail("account_busy")
-    return { ...projection, confirmationRequired: false }
+    return hold.projection
   }
 
   async function cancelEnrollment(attemptID: string) {
@@ -395,7 +418,6 @@ export function managedAccount(
       const reconnect = {
         report: Promise.withResolvers<ReconnectCompletion>(),
         confirmed: Promise.withResolvers<void>(),
-        held: false,
       }
       // A host may start and never complete; keep the unobserved report rejection handled.
       reconnect.report.promise.catch(() => undefined)

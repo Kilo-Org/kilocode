@@ -15,7 +15,7 @@ const grant = { sub: "fixture-subject", sid, refresh, key: "fixture-key" }
 const profile = { email: "fixture@example.invalid", name: "Fixture" }
 const signedIn = { state: "signed_in", displayName: "Fixture" } as const
 
-function fixture() {
+function fixture(timeout?: number) {
   const issued = Promise.withResolvers<typeof grant>()
   const events: string[] = []
   const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false, fence: false }
@@ -80,7 +80,7 @@ function fixture() {
     if (faults.locked || storeState.held) throw new AccountError("private lock location", "account_busy")
     storeState.held = true
     try { return await run(store, issuer) } finally { storeState.held = false }
-  }, store.version, () => clock.now)
+  }, store.version, () => clock.now, timeout)
   return { account: create(), create, issued, events, faults, store, storeState, issuer, counts, clock }
 }
 
@@ -496,6 +496,43 @@ test("holds an unknown account non-active until the user confirms the verified i
   })
   expect(await account.read()).toMatchObject({ state: signedIn })
   expect(storeState.subject).toBe("fixture-subject")
+})
+
+test("an expired reconnect refuses exact callback and confirm while revocation is held", async () => {
+  const { account, events, issued, issuer, store, storeState } = fixture(1_000)
+  const revoking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const cleared = Promise.withResolvers<void>()
+  const revoke = issuer.revoke
+  const clear = store.clear
+  issuer.revoke = async (value, signal) => {
+    revoking.resolve()
+    await release.promise
+    await revoke(value, signal)
+  }
+  store.clear = async (signal) => {
+    await clear(signal)
+    cleared.resolve()
+  }
+  const { attemptID } = await account.reconnect("device")
+  issued.resolve(grant)
+  try {
+    await expect(account.complete(attemptID)).resolves.toMatchObject({ confirmationRequired: true })
+    await revoking.promise
+    expect((await store.read())?.phase).toBe("revoking")
+    await expect(account.complete(attemptID)).rejects.toMatchObject({ reason: "expired" })
+    await expect(account.confirm(attemptID)).rejects.toMatchObject({ reason: "expired" })
+    await expect(account.confirm(randomUUID())).rejects.toMatchObject({ reason: "account_busy" })
+  } finally {
+    release.resolve()
+  }
+  await cleared.promise
+  await expect(account.complete(attemptID)).rejects.toMatchObject({ reason: "expired" })
+  await expect(account.confirm(attemptID)).rejects.toMatchObject({ reason: "expired" })
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "expired" } })
+  expect(await store.read()).toBeUndefined()
+  expect(storeState.subject).toBeNull()
+  expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
 })
 
 test("a stale confirmation after cancel publishes nothing", async () => {
