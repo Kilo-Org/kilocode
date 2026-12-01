@@ -44,32 +44,39 @@ class AccountPublicationTest {
     }
 
     @Test
-    fun `overlapping login claims require a distinct observed version or newer request order`() {
-        data class Row(
-            val before: CliAccountVersion?,
-            val observed: CliAccountVersion.Active?,
-            val startedAfterRemove: Boolean,
-            val claims: Boolean,
-        )
-        val rows = listOf(
-            Row(original, original, false, false),
-            Row(original, newer, false, true),
-            Row(original, null, false, false),
-            Row(null, newer, false, false),
-            Row(null, null, false, false),
-            Row(null, null, true, true),
-        )
-        for ((before, observed, beganAfterRemove, claims) in rows) {
+    fun `an overlapping removed account requires exact outcome and not a global version`() {
+        for (beganDuringRemoval in listOf(false, true)) {
             val account = AccountPublication()
-            account.observeVersion(before)
-            val early = if (beganAfterRemove) null else account.startLogin()
+            val early = if (beganDuringRemoval) null else account.startLogin()
             val removal = account.beginSignOut()
             val login = early ?: account.startLogin()
             assertFalse(account.canPublish(account.revision))
-            account.finishSignOut(removal, true, null)
+            account.finishSignOut(removal, true, CliAccountVersion.SignedOut)
             assertTrue(removal.settled.isCompleted)
-            assertEquals(claims, account.claim(login, observed) != null, "before=$before observed=$observed newerRequest=$beganAfterRemove")
+            assertTrue(account.removalSince(login))
+            account.observeVersion(newer)
+            assertEquals(beganDuringRemoval, account.claim(login) != null, "unversioned legacy request order")
+            assertNotNull(account.claim(login, exactOutcome = true))
         }
+    }
+
+    @Test
+    fun `only an explicit account change fences held profile reads`() {
+        val account = AccountPublication()
+        assertFalse(account.matchesProfile(original), "unknown never matches an explicit version")
+        assertTrue(account.matchesProfile(null), "an old CLI profile can publish under the host fence")
+        account.observeVersion(original)
+        account.observeProfile(signedIn = true, definitivelySignedOut = false)
+        val held = account.revision
+        account.observeVersion(null)
+        account.observeVersion(original)
+        assertTrue(account.canPublish(held))
+        assertTrue(account.matchesProfile(original))
+        account.observeVersion(newer)
+        assertEquals(Phase.SIGNED_IN, account.phase)
+        assertFalse(account.canPublish(held))
+        assertFalse(account.matchesProfile(original))
+        assertTrue(account.matchesProfile(newer))
     }
 
     @Test

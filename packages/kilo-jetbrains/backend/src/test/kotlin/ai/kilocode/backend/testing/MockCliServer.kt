@@ -660,10 +660,13 @@ class MockCliServer : AutoCloseable {
                 }
                 path.matches(Regex("/provider/[^/]+/oauth/callback.*")) && method == "POST" -> {
                     lastCallbackBody = body
+                    val status = callbackStatus
+                    val reply = callbackBody
+                    val headers = callbackHeaders
                     callbackEntered?.countDown()
                     callbackRelease?.await(60, TimeUnit.SECONDS)
                     if (callbackDelayMs > 0) Thread.sleep(callbackDelayMs)
-                    respond(output, callbackStatus, callbackBody, callbackHeaders)
+                    respond(output, status, reply, headers)
                 }
                 bare == "/provider/kilo/oauth" && method == "DELETE" -> {
                     lastCancelPath = path

@@ -6,7 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 internal class AccountPublication {
     enum class Phase { UNKNOWN, SIGNED_IN, SIGNED_OUT, SIGNING_OUT }
 
-    data class Login(val order: Long, val version: CliAccountVersion?)
+    data class Login(val order: Long, val removals: Long)
     class SignOut(val order: Long, val settled: CompletableDeferred<Unit> = CompletableDeferred())
 
     var revision = 0L
@@ -14,6 +14,9 @@ internal class AccountPublication {
     private var order = 0L
     private var committed = 0L
     private var removed = 0L
+    private var removals = 0L
+    var signOutEpoch = 0L
+        private set
     private var resetAt = 0L
     private var confirmed = Phase.UNKNOWN
     val phase: Phase get() = if (signOut != null) Phase.SIGNING_OUT else confirmed
@@ -21,23 +24,28 @@ internal class AccountPublication {
     var signOut: SignOut? = null
         private set
 
-    fun startLogin() = Login(++order, version)
+    fun startLogin() = Login(++order, removals)
 
     fun accepts(login: Login): Boolean = login.order > resetAt
 
     fun beginSignOut(): SignOut = SignOut(++order).also {
         signOut = it
+        signOutEpoch++
         revision++
     }
 
-    fun finishSignOut(request: SignOut, gone: Boolean, observed: CliAccountVersion?) {
+    fun finishSignOut(request: SignOut, gone: Boolean, observed: CliAccountVersion?, removalApplied: Boolean = gone) {
         if (signOut !== request) return
-        if (gone) {
+        if (removalApplied) {
             removed = request.order
+            removals++
+        }
+        if (gone) {
             confirmed = Phase.SIGNED_OUT
             version = observed
         }
         signOut = null
+        signOutEpoch++
         revision++
         request.settled.complete(Unit)
     }
@@ -46,18 +54,21 @@ internal class AccountPublication {
 
     fun needsReconciliation(login: Login): Boolean = login.order < removed
 
+    fun removalSince(login: Login): Boolean = login.removals != removals
+
+    fun ownsLogin(login: Login): Boolean = accepts(login) && login.order >= committed
+
     fun mayReportLoginFailure(login: Login): Boolean =
-        accepts(login) && login.order >= committed && !needsReconciliation(login)
+        ownsLogin(login) && !needsReconciliation(login)
 
     fun mayRecoverClaim(login: Login): Boolean =
         login.order == committed && mayReportLoginFailure(login) && phase == Phase.SIGNED_IN
 
-    fun claim(login: Login, reconciled: CliAccountVersion.Active? = null): Long? {
-        if (signOut != null || login.order < committed || !accepts(login)) return null
-        if (needsReconciliation(login) && (reconciled == null || login.version == null || reconciled == login.version)) return null
+    fun claim(login: Login, exactOutcome: Boolean = false): Long? {
+        if (signOut != null || !ownsLogin(login)) return null
+        if (needsReconciliation(login) && !exactOutcome) return null
         committed = login.order
         confirmed = Phase.SIGNED_IN
-        version = reconciled
         return ++revision
     }
 
@@ -69,14 +80,18 @@ internal class AccountPublication {
         }
         if (next != confirmed) {
             confirmed = next
-            version = null
+            if ((next == Phase.SIGNED_IN) != (version is CliAccountVersion.Active)) version = null
             revision++
         }
     }
 
     fun observeVersion(observed: CliAccountVersion?) {
+        if (observed == null || observed == version) return
         version = observed
+        revision++
     }
+
+    fun matchesProfile(observed: CliAccountVersion.Active?): Boolean = observed == null || observed == version
 
     fun reset() {
         resetAt = ++order

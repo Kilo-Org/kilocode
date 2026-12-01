@@ -1431,6 +1431,87 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `ordinary refresh reconciles its version against the current account`() = runBlocking {
+        setVersionedAccount("alice")
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        for (observeBeforeRelease in listOf(true, false)) {
+            setVersionedAccount("alice")
+            assertEquals("alice@test.com", svc.refreshProfile()?.profile?.email)
+            val late = withProfileHeld(svc::refreshProfile) {
+                setVersionedAccount("bob")
+                if (observeBeforeRelease) {
+                    assertEquals("bob@test.com", svc.refreshProfile()?.profile?.email)
+                }
+            }
+            assertNull(late, "the earlier account read no longer owns publication")
+            if (observeBeforeRelease) assertEquals("bob@test.com", appStateDto(svc.appState.value).profile?.email)
+            assertEquals("bob@test.com", svc.refreshProfile()?.profile?.email)
+        }
+
+        mock.authStatus = """{"authenticated":true,"type":"oauth"}"""
+        mock.profile = """{"profile":{"email":"legacy@test.com","name":"Legacy"}}"""
+        assertEquals("legacy@test.com", svc.refreshProfile()?.profile?.email)
+    }
+
+    @Test
+    fun `a reconnect across sign out settles only from the same attempt`() = runBlocking {
+        setVersionedAccount("prior")
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val rpc = KiloAppRpcApiImpl(svc)
+        val path = "/provider/kilo/oauth/callback"
+        val success = """{"displayName":"Alice","account":{"email":"alice@test.com"},"confirmationRequired":false}"""
+
+        for (sameAttempt in listOf(false, true)) {
+            setVersionedAccount("prior")
+            assertNotNull(svc.refreshProfile())
+            val id = "reconnect-$sameAttempt"
+            mock.authorizeResponse = """{"attemptID":"$id","url":"http://127.0.0.1:9/device","method":"auto"}"""
+            assertEquals(id, svc.startLogin(null, reconnect = true).attemptID)
+            mock.callbackStatus = 200
+            mock.callbackBody = success
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            mock.callbackEntered = entered
+            mock.callbackRelease = release
+            val before = mock.requestCount(path)
+            val completed = async(Dispatchers.IO) { rpc.completeLogin(null, id) }
+            val current = if (sameAttempt) "alice" else "bob"
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                mock.profileStatus = 401
+                mock.authStatus = """{"authenticated":false,"uts":{"state":"signed_out","version":null}}"""
+                assertTrue(svc.logout())
+                assertNull(appStateDto(svc.appState.value).profile)
+                setVersionedAccount(current)
+                if (!sameAttempt) {
+                    mock.callbackStatus = 400
+                    mock.callbackBody = """{"name":"BadRequest","data":{"reason":"cancelled"}}"""
+                }
+            } finally {
+                mock.callbackRelease = null
+                release.countDown()
+            }
+            val result = completed.await()
+            assertEquals(!sameAttempt, result.superseded)
+            assertEquals(if (sameAttempt) "alice@test.com" else null, result.profile?.email)
+            assertEquals("$current@test.com", appStateDto(svc.appState.value).profile?.email)
+            assertEquals(before + 2, mock.requestCount(path))
+            assertEquals("""{"method":0,"attemptID":"$id"}""", mock.lastCallbackBody)
+        }
+    }
+
+    private fun setVersionedAccount(account: String) {
+        mock.profileStatus = 200
+        mock.profile = """{"profile":{"email":"$account@test.com","name":"$account"},"accountVersion":"version-$account"}"""
+        mock.authStatus = """{"authenticated":true,"uts":{"state":"signed_in","version":"version-$account"}}"""
+    }
+
+    @Test
     fun `a late removal response publishes the current versioned CLI account`() = runBlocking {
         reconcileLateRemoval("""{"authenticated":true,"uts":{"state":"signed_in","version":"newer"}}""")
     }
