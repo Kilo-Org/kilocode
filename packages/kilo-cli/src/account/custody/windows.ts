@@ -58,25 +58,33 @@ const KEY_USAGE = wide("Key Usage")
 const PUBLIC_BLOB = wide("ECCPUBLICBLOB")
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-export function windowsSystem32(root: string | undefined): string {
+export function windowsSystem32(get: (out: Buffer, capacity: number) => number): string {
+  const capacity = 260
+  const out = Buffer.alloc(capacity * 2)
+  const length = get(out, capacity)
+  if (length <= 0 || length >= capacity) throw new Error("Windows native custody could not locate System32")
+  const dir = out.toString("utf16le", 0, length * 2)
   if (
-    !root ||
-    !/^[A-Z]:[\\/]/i.test(root) ||
-    /[:*?"<>|]/.test(root.slice(2)) ||
-    root.includes("\0") ||
-    root.split(/[\\/]/).some((part) => part === "." || part === "..")
+    !/^[A-Z]:\\/i.test(dir) ||
+    /[/:*?"<>|]/.test(dir.slice(2)) ||
+    dir.includes("\0") ||
+    dir.split("\\").some((part) => part === "." || part === "..")
   ) {
-    throw new Error("Windows native custody requires an absolute SystemRoot directory")
+    throw new Error("Windows native custody requires an absolute system directory")
   }
-  return win32.join(root, "System32")
+  return dir
 }
 
-function load(dir: string): WindowsBindings {
+function load(): WindowsBindings {
   const ffi: typeof FFI = require("bun:ffi")
-  const kernel = ffi.dlopen(win32.join(dir, "kernel32.dll"), {
+  // kernel32 is already loaded in the process and is a Windows Known DLL. Resolve the other DLLs
+  // from the OS-reported directory, not from the working directory or environment variables.
+  const kernel = ffi.dlopen("kernel32.dll", {
     GetLastError: { args: [], returns: "u32" },
+    GetSystemDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
   })
   try {
+    const dir = windowsSystem32(kernel.symbols.GetSystemDirectoryW)
     const cred = ffi.dlopen(win32.join(dir, "advapi32.dll"), CRED)
     try {
       const cng = ffi.dlopen(win32.join(dir, "ncrypt.dll"), CNG)
@@ -104,9 +112,8 @@ export function windowsBackend(): NativeBackend {
     throw new Error("Windows native custody requires the Windows x64 Bun runtime")
   }
   if (native) return native
-  const dir = windowsSystem32(process.env.SystemRoot)
   try {
-    return (native = windowsBackendFrom(load(dir)))
+    return (native = windowsBackendFrom(load()))
   } catch {
     throw new Error("Windows native custody could not load the System32 APIs through Bun FFI")
   }
