@@ -190,6 +190,7 @@ class KiloHostedService internal constructor(
     internal var afterQueueCommit: (() -> Unit)? = null
     internal var onWatchInstalled: ((String) -> Unit)? = null
     internal var afterWatchEvent: (() -> Unit)? = null
+    internal var beforeFoldPublish: (() -> Unit)? = null
     internal var beforeReconcile: (() -> Unit)? = null
     internal var afterInvalidation: (() -> Unit)? = null
     private val lock = Any()
@@ -916,7 +917,9 @@ class KiloHostedService internal constructor(
             }
             else -> null
         }
+        beforeFoldPublish?.invoke()
         _state.update { current ->
+            if (current.signedOut) return@update current
             val status = current.statuses[ref.key] ?: HostedWorkspaceStatusDto(ref, "active", "unknown", "", 0.0)
             val sandbox = event.sandboxStatus?.takeIf { event.kind == "cloud.sandbox.status" }
             val next = if (sandbox != null && event.observedAt >= status.observedAt) {

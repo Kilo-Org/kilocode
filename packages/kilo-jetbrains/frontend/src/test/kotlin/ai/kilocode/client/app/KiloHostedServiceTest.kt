@@ -1411,6 +1411,46 @@ class KiloHostedServiceTest {
     }
 
     @Test
+    fun `fold racing sign-out cannot repopulate the signed-out state`() = runBlocking {
+        val ready = KiloAppStateDto(KiloAppStatusDto.READY,
+            profile = ProfileDto("test@test.com", currentOrgId = "org_one"))
+        val signedOut = ready.copy(progress = LoadProgressDto(profile = ProfileStatusDto.NOT_LOGGED_IN))
+        val app = KiloAppService(cs, null)
+        app._state.value = ready
+        val ws = workspace("1")
+        val rpc = FakeRpc(mapOf(null to HostedWorkspaceListDto(items = listOf(ws))))
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog(), repo = { "repo" })
+        val parent = Disposer.newDisposable()
+        val folding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val handled = CompletableDeferred<Unit>()
+        val key = "${ws.ref.key}:ses_1"
+        service.beforeFoldPublish = {
+            folding.complete(Unit)
+            runBlocking { release.await() }
+        }
+        service.afterWatchEvent = { handled.complete(Unit) }
+        try {
+            service.observe(ws.ref, "ses_1", parent)
+            withTimeout(WAIT) { rpc.opened.receive() }
+            thread(isDaemon = true) {
+                runBlocking { rpc.events.emit(HostedSystemEventDto(key, "cloud.status", cloudStatus = "preparing", observedAt = 100.0)) }
+            }
+            withTimeout(WAIT) { folding.await() }
+            app._state.value = signedOut
+            withTimeout(WAIT) { service.state.first { it.signedOut } }
+            release.complete(Unit)
+            withTimeout(WAIT) { handled.await() }
+            assertTrue(service.state.value.signedOut)
+            assertTrue(service.state.value.preparations.isEmpty())
+            assertTrue(service.state.value.statuses.isEmpty())
+        } finally {
+            release.complete(Unit)
+            Disposer.dispose(parent)
+        }
+    }
+
+    @Test
     fun `collection failures reconnect and consumer disposal cancels the recovered feed`() = runBlocking {
         val rpc = FakeRpc().also { it.fail = true }
         val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog())
