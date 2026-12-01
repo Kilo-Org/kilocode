@@ -10,22 +10,30 @@ const cancel = "/provider/kilo/oauth"
 const authorize = "/provider/{providerID}/oauth/authorize"
 const callback = "/provider/{providerID}/oauth/callback"
 
-function api(mode?: "legacy" | "uts") {
+function api(mode?: "legacy" | "uts", capability?: "1" | "true") {
   const previous = process.env.KILO_CLI_TOKEN_ISSUER
+  const previousCapability = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
   try {
     if (mode === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
     else process.env.KILO_CLI_TOKEN_ISSUER = mode
+    if (capability === undefined) delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+    else process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE = capability
     return accountDocApi(PublicApi)
   } finally {
     if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
     else process.env.KILO_CLI_TOKEN_ISSUER = previous
+    if (previousCapability === undefined) delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+    else process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE = previousCapability
   }
 }
 
 test("serve's legacy account document leaves the full SDK spec intact", async () => {
   expect(api("legacy") === PublicApi).toBe(false)
   const old = OpenApi.fromApi(api())
-  const uts = OpenApi.fromApi(api("uts"))
+  expect(api("uts") === PublicApi).toBe(false)
+  expect(api("uts", "true") === PublicApi).toBe(false)
+  expect(api("legacy", "1") === PublicApi).toBe(false)
+  const uts = OpenApi.fromApi(api("uts", "1"))
   const sdk = await Server.openapi()
   expect(uts === sdk).toBe(true)
   const schema = ["get", "responses", "200", "content", media, "schema", "properties"]

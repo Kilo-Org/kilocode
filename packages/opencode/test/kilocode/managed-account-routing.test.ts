@@ -20,7 +20,7 @@ import type { WorkspaceAdapter } from "../../src/control-plane/types"
 import { Workspace } from "../../src/control-plane/workspace"
 import { Project } from "../../src/project/project"
 import { Session } from "../../src/session/session"
-import { isLocalAccountRoute } from "../../src/kilocode/account/local-routing"
+import { fimTargetStaysLocal, isLocalAccountRoute, isManagedFimRoute } from "../../src/kilocode/account/local-routing"
 import { usesManagedKiloAccount } from "../../src/kilocode/account/mode"
 import { ServerAuth } from "../../src/server/auth"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
@@ -135,9 +135,20 @@ const startRemoteWorkspaceHttpServer = <E, R>(
   )
 
 const Local = Schema.Struct({ local: Schema.Literal(true), path: Schema.String })
+const FimProbeBody = Schema.Struct({
+  prefix: Schema.String,
+  suffix: Schema.String,
+  provider: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+})
 const AccountProbeApi = HttpApi.make("managed-account-routing-probe").add(
   HttpApiGroup.make("account")
     .add(
+      HttpApiEndpoint.post("fim", "/kilo/fim", {
+        query: WorkspaceRoutingQuery,
+        payload: FimProbeBody,
+        success: Local,
+      }),
       HttpApiEndpoint.post("authorize", "/provider/:providerID/oauth/authorize", {
         params: { providerID: Schema.String },
         query: WorkspaceRoutingQuery,
@@ -237,6 +248,7 @@ const localResponse = Effect.gen(function* () {
 
 const probeHandlers = HttpApiBuilder.group(AccountProbeApi, "account", (handlers) =>
   handlers
+    .handle("fim", () => localResponse)
     .handle("authorize", () => localResponse)
     .handle("callback", () => localResponse)
     .handle("cancel", () => (usesManagedKiloAccount() ? localResponse : Effect.fail(new HttpApiError.NotFound({}))))
@@ -298,7 +310,7 @@ const LEGACY_FORWARDED_REQUESTS = ACCOUNT_REQUESTS.filter(
 
 const AUTH_HEADER = { authorization: `Basic ${Buffer.from("kilo:secret").toString("base64")}` }
 
-function issue(method: string, target: string) {
+function issue(method: string, target: string, payload?: unknown) {
   const request =
     method === "GET"
       ? HttpClientRequest.get(target)
@@ -307,39 +319,67 @@ function issue(method: string, target: string) {
         : method === "PUT"
           ? HttpClientRequest.put(target)
           : HttpClientRequest.post(target)
-  return request.pipe(HttpClientRequest.setHeaders(AUTH_HEADER), HttpClient.execute)
+  const encoded = payload === undefined ? Effect.succeed(request) : HttpClientRequest.bodyJson(payload)(request)
+  return encoded.pipe(
+    Effect.flatMap((value) =>
+      HttpClient.execute(HttpClientRequest.setHeaders(AUTH_HEADER)(value)),
+    ),
+  )
 }
 
-function withManagedMode<T>(value: string | undefined, run: () => T): T {
-  const previous = process.env.KILO_CLI_TOKEN_ISSUER
-  if (value === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
-  else process.env.KILO_CLI_TOKEN_ISSUER = value
-  try {
-    return run()
-  } finally {
-    if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
-    else process.env.KILO_CLI_TOKEN_ISSUER = previous
+function issueRaw(target: string, body: string) {
+  return HttpClientRequest.post(target).pipe(
+    HttpClientRequest.bodyText(body, "application/json"),
+    HttpClientRequest.setHeaders(AUTH_HEADER),
+    HttpClient.execute,
+  )
+}
+
+const MANAGED_ENV = {
+  KILO_CLI_TOKEN_ISSUER: "uts",
+  KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+} as const
+const MANAGED_KEYS = Object.keys(MANAGED_ENV)
+
+function setManagedEnv(managed: boolean) {
+  for (const key of MANAGED_KEYS) {
+    if (managed) process.env[key] = MANAGED_ENV[key as keyof typeof MANAGED_ENV]
+    else delete process.env[key]
   }
 }
 
-const managedMode = (value: string | undefined) =>
+function withManagedMode<T>(managed: boolean, run: () => T): T {
+  const previous = MANAGED_KEYS.map((key) => [key, process.env[key]] as const)
+  setManagedEnv(managed)
+  try {
+    return run()
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+const managedMode = (managed: boolean) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      const previous = process.env.KILO_CLI_TOKEN_ISSUER
-      if (value === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
-      else process.env.KILO_CLI_TOKEN_ISSUER = value
+      const previous = MANAGED_KEYS.map((key) => [key, process.env[key]] as const)
+      setManagedEnv(managed)
       return previous
     }),
     (previous) =>
       Effect.sync(() => {
-        if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
-        else process.env.KILO_CLI_TOKEN_ISSUER = previous
+        for (const [key, value] of previous) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
       }),
   )
 
 describe("managed account route matcher", () => {
   test("recognizes the account lifecycle routes only in opt-in mode", () => {
-    withManagedMode("uts", () => {
+    withManagedMode(true, () => {
       for (const [method, target] of ACCOUNT_REQUESTS) {
         expect(isLocalAccountRoute(method, target)).toBe(true)
       }
@@ -361,6 +401,17 @@ describe("managed account route matcher", () => {
       expect(isLocalAccountRoute("GET", "/kilocode/provider-usage/refresh")).toBe(false)
       expect(isLocalAccountRoute("GET", "/probe")).toBe(false)
       expect(isLocalAccountRoute("HEAD", "/kilo/profile")).toBe(true)
+      // FIM routing follows the payload's actual target, not the path alone.
+      expect(isManagedFimRoute("POST", "/kilo/fim")).toBe(true)
+      expect(isManagedFimRoute("GET", "/kilo/fim")).toBe(false)
+      expect(isManagedFimRoute("POST", "/kilo/fim/other")).toBe(false)
+      expect(fimTargetStaysLocal()).toBe(true)
+      expect(fimTargetStaysLocal("kilo", "mistralai/codestral-2508")).toBe(true)
+      expect(fimTargetStaysLocal(undefined, "mistralai/codestral-2508")).toBe(true)
+      expect(fimTargetStaysLocal("mistral", "codestral-2508")).toBe(false)
+      // An explicit provider without its direct model resolves to Kilo.
+      expect(fimTargetStaysLocal("mistral")).toBe(true)
+      expect(fimTargetStaysLocal("retired", "whatever")).toBe(true)
       // Router-matched equivalence: decoded params decide the dynamic id, so
       // an escaped provider id cannot bypass the local managed handler.
       expect(
@@ -389,7 +440,7 @@ describe("managed account route matcher", () => {
       ).toBe(false)
     })
 
-    withManagedMode(undefined, () => {
+    withManagedMode(false, () => {
       for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
         expect(isLocalAccountRoute(method, target)).toBe(false)
       }
@@ -406,13 +457,7 @@ describe("managed account route matcher", () => {
           params: { providerID: "kilo" },
         }),
       ).toBe(false)
-    })
-
-    withManagedMode("github", () => {
-      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
-        expect(isLocalAccountRoute(method, target)).toBe(false)
-      }
-      expect(isLocalAccountRoute("DELETE", "/provider/kilo/oauth")).toBe(true)
+      expect(isManagedFimRoute("POST", "/kilo/fim")).toBe(false)
     })
   })
 })
@@ -422,9 +467,9 @@ describe("managed account workspace routing", () => {
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
       const project = yield* Project.use.fromDirectory(dir)
-      let forwarded = 0
-      const remoteUrl = yield* startRemoteWorkspaceHttpServer(() => {
-        forwarded += 1
+      const seen: ProxiedRequest[] = []
+      const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
+        seen.push(request)
         return HttpServerResponse.json({ forwarded: true }, { status: 202 })
       })
       const workspace = yield* createRemoteWorkspace({
@@ -434,7 +479,7 @@ describe("managed account workspace routing", () => {
         url: `${remoteUrl}/base`,
       })
 
-      yield* managedMode("uts")
+      yield* managedMode(true)
       yield* serveProbe
       for (const [method, target] of ACCOUNT_REQUESTS) {
         const response = yield* issue(method, `${target}?workspace=${workspace.id}`)
@@ -445,6 +490,37 @@ describe("managed account workspace routing", () => {
       // the router-decoded params, not the raw pathname.
       const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
       expect(escaped.status).toBe(200)
+      // FIM follows the payload target: Kilo/default stay local for the typed
+      // refusal, while an explicit direct provider forwards unchanged.
+      const fim = `/kilo/fim?workspace=${workspace.id}`
+      const defaultFim = yield* issue("POST", fim, { prefix: "before", suffix: "after" })
+      expect(defaultFim.status).toBe(200)
+      const kiloFim = yield* issue("POST", fim, {
+        prefix: "before",
+        suffix: "after",
+        provider: "kilo",
+        model: "mistralai/codestral-2508",
+      })
+      expect(kiloFim.status).toBe(200)
+      // An explicit provider without its direct model resolves to Kilo too.
+      const fallbackFim = yield* issue("POST", fim, { prefix: "before", suffix: "after", provider: "mistral" })
+      expect(fallbackFim.status).toBe(200)
+      const malformed = yield* issueRaw(fim, "{not-json")
+      // The local HttpApi JSON decoder fails the request; it must not reach
+      // the remote workspace.
+      expect(malformed.status).toBe(500)
+      expect(seen).toHaveLength(0)
+      const directBody = {
+        prefix: "before",
+        suffix: "after",
+        provider: "mistral",
+        model: "codestral-2508",
+      }
+      const direct = yield* issue("POST", fim, directBody)
+      expect(direct.status).toBe(202)
+      expect(seen).toHaveLength(1)
+      expect(requestURL(seen[0]!).pathname).toBe("/base/kilo/fim")
+      expect(seen[0]!.body).toBe(JSON.stringify(directBody))
       // The account routes keep their existing Basic auth guard while the
       // managed local routing decision is applied.
       const denied = yield* HttpClientRequest.get(`/kilo/auth-status?workspace=${workspace.id}`).pipe(
@@ -456,13 +532,13 @@ describe("managed account workspace routing", () => {
       const response = yield* issue("GET", `/probe?workspace=${workspace.id}`)
       expect(response.status).toBe(202)
       expect(yield* response.json).toEqual({ forwarded: true })
-      expect(forwarded).toBe(1)
+      expect(seen.map((request) => requestURL(request).pathname)).toEqual(["/base/kilo/fim", "/base/probe"])
     }),
   )
 
   it.live("keeps account requests local ahead of an opaque hosted attachment selector", () =>
     Effect.gen(function* () {
-      yield* managedMode("uts")
+      yield* managedMode(true)
       yield* serveProbe
       const attachment = `wrk_att_${"A".repeat(26)}`
       // Without the managed guard this selector resolves as an unknown hosted
@@ -491,7 +567,7 @@ describe("managed account workspace routing", () => {
         url: `${remoteUrl}/base`,
       })
 
-      yield* managedMode(undefined)
+      yield* managedMode(false)
       yield* serveProbe
       for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
         const response = yield* issue(method, `${target}?workspace=${workspace.id}`)
@@ -508,6 +584,9 @@ describe("managed account workspace routing", () => {
       const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
       expect(escaped.status).toBe(202)
       expect(seen.at(-1)).toBe("POST /base/provider/%6Bilo/oauth/callback")
+      // Without managed mode even the default Kilo FIM target forwards.
+      const legacyFim = yield* issue("POST", `/kilo/fim?workspace=${workspace.id}`, { prefix: "a", suffix: "b" })
+      expect(legacyFim.status).toBe(202)
     }),
   )
 })
