@@ -28,13 +28,14 @@ Object.assign(globalThis, {
   getComputedStyle: window.getComputedStyle.bind(window),
 })
 
-// Dynamic imports: these UI modules must load after happy-dom installs the browser globals above.
+// Dynamic imports: these modules must load after happy-dom installs the browser globals above.
 const { render } = await import("solid-js/web")
+const { OpenCode } = await import("@opencode/client")
 const { LanguageContext } = await import("../../webview-ui/src/context/language")
 const { resolveTemplate } = await import("../../webview-ui/src/context/language-utils")
 const { dict } = await import("../../webview-ui/src/i18n/en")
-const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
+const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { createProfile } = await import("../../webview-ui/src/v2/profile")
 const { default: ProfileView } = await import("../../webview-ui/src/components/profile/ProfileView")
 
@@ -49,67 +50,96 @@ const language = {
 const CREDENTIAL_NAME = /^(access_?token|refresh_?token|authorization|bearer|secret|credential)$/i
 const CREDENTIAL_VALUE = /^(ey[A-Za-z0-9_-]{10,}\.|Bearer\s|kilo_pat_|sk-)/
 
-/** Synthetic server credentials, built at runtime; the login must never copy them into the view state. */
+/** Synthetic server credentials, built at runtime; the OAuth endpoint returns them below the client. */
 const credentials = {
   access_token: ["ey" + "JhbGciOiJIUzI1NiJ9", "synthetic", "access"].join("."),
   refresh_token: "kilo_pat_" + "synthetic_refresh",
 }
+const VALUES = Object.values(credentials)
 
-function strings(value: unknown, out: string[] = []): string[] {
-  if (typeof value === "string") out.push(value)
-  else if (Array.isArray(value)) for (const item of value) strings(item, out)
-  else if (value && typeof value === "object") {
-    for (const [key, item] of Object.entries(value)) {
-      out.push(key)
-      strings(item, out)
-    }
-  }
-  return out
+function containsCredential(text: string) {
+  return VALUES.some((value) => text.includes(value))
 }
 
+type Recorded = { method: string; path: string; query: string; body: string }
+const requests: Recorded[] = []
+const rawBodies: string[] = []
+let status: "pending" | "complete" | "failed" = "pending"
+
+const attempt = {
+  attemptID: "synthetic-attempt",
+  url: "https://example.test/device?code=ABCD-1234",
+  instructions: "Open URL and enter code: ABCD-1234",
+  mode: "auto",
+}
+const time = () => ({ created: Date.now(), expires: Date.now() + 600_000 })
+const json = (body: unknown) => {
+  rawBodies.push(JSON.stringify(body))
+  return Response.json(body)
+}
+
+/** The real webview client, pointed at a stand-in that serves the actual OAuth routes. */
+const api = OpenCode.make({
+  baseUrl: "http://kilo.invalid",
+  fetch: async (input, init) => {
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    const body = request.method === "POST" ? await request.text() : ""
+    requests.push({ method: request.method, path: url.pathname, query: url.search, body })
+    if (url.pathname === "/api/integration/kilo/connect/oauth")
+      return json({ ...attempt, time: time(), ...credentials })
+    if (url.pathname === "/api/integration/kilo/connect/oauth/synthetic-attempt") {
+      if (request.method === "DELETE") return new Response(null, { status: 204 })
+      return json({ status, time: time(), ...credentials })
+    }
+    return new Response(null, { status: 404 })
+  },
+})
+
+const sampleProfile = {
+  email: "user@example.test",
+  name: "Test User",
+  organizations: [],
+  hasPersonalAccount: true,
+  organizationID: null,
+}
+let signedIn = false
 const gatewayRpc = {
-  authStatus: async () => ({ authenticated: false, organizationID: null, server: "https://api.kilo.ai" }),
-  profile: async () => ({ email: "", name: "", organizations: [], hasPersonalAccount: true, organizationID: null }),
+  authStatus: async () => ({
+    authenticated: signedIn,
+    organizationID: null,
+    server: "https://api.kilo.ai",
+    method: "oauth",
+  }),
+  profile: async () => {
+    if (!signedIn) throw { type: "unauthorized", message: "Not signed in" }
+    return sampleProfile
+  },
   balance: async () => null,
   kiloPass: async () => null,
 }
-
 const usageRpc = {
   get: async () => ({ items: [], fetchedAt: 0 }),
   refresh: async () => ({ items: [], fetchedAt: 0 }),
 }
-
-let attempts = 0
-const integrationOauth = {
-  connect: async () => {
-    attempts++
-    return {
-      data: {
-        attemptID: "synthetic-attempt",
-        url: "https://example.test/device?code=ABCD-1234",
-        instructions: "Open URL and enter code: ABCD-1234",
-        time: { expires: Date.now() + 600_000 },
-        ...credentials,
-      },
-    }
+/** The gateway/usage RPCs are separate from the OAuth boundary under test. */
+const scopedApi = new Proxy(api, {
+  get(target, property) {
+    if (property === "rpc")
+      return (definition: { id: string }) => (definition.id === "kilocode.gateway" ? gatewayRpc : usageRpc)
+    return Reflect.get(target, property)
   },
-  status: async () => ({ data: { status: "pending" } }),
-  cancel: async () => undefined,
-}
+})
 
 const scope = {
   directory: "/repo",
-  api: {
-    rpc: (def: { id: string }) => (def.id === "kilocode.gateway" ? gatewayRpc : usageRpc),
-    integration: { oauth: integrationOauth },
-    credential: { remove: async () => undefined },
-  },
+  api: scopedApi,
   data: {
     on: () => () => undefined,
     location: {
       integration: {
         sync: async () => undefined,
-        list: () => [{ id: "kilo", methods: [{ id: "device", type: "oauth" }], connections: [] }],
+        list: () => [{ id: "kilo", methods: [{ id: "device", type: "oauth", label: "Kilo" }], connections: [] }],
       },
     },
   },
@@ -120,7 +150,6 @@ const scope = {
 }
 
 let control: Profile | undefined
-
 const View = () => {
   const profile = createProfile()
   control = profile
@@ -133,6 +162,11 @@ document.body.append(root)
 const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
   await window.happyDOM.waitUntilComplete()
+}
+const delay = (ms: number) => {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  setTimeout(resolve, ms)
+  return promise
 }
 
 const dispose = render(
@@ -149,35 +183,55 @@ const dispose = render(
 )
 
 try {
+  // The real client decodes the endpoint response before any view sees it; the synthetic
+  // credentials in the raw body must not survive that boundary.
+  const decoded = await api.integration.oauth.connect({
+    integrationID: "kilo",
+    location: { directory: "/repo" },
+    methodID: "device",
+  })
+  assert.equal(decoded.data.attemptID, "synthetic-attempt")
+  assert.equal(containsCredential(JSON.stringify(decoded)), false, "the client result carries no credential")
+  assert.equal(JSON.stringify(decoded).includes("ABCD-1234"), true, "the client result carries the typed code")
+
   await settle()
   control!.login()
   await settle()
 
-  assert.equal(attempts, 1, "the login calls the server OAuth connect once")
+  const connect = requests.find((request) => request.path === "/api/integration/kilo/connect/oauth" && request.body)
+  assert.ok(connect, "the login connects through the real OAuth route")
+  assert.equal(connect.method, "POST")
+  assert.match(connect.body, /"methodID":"device"/, "the listed method is the one connected")
+  assert.equal(decodeURIComponent(connect.query).includes("/repo"), true, "the workspace directory is bound")
+
   const state = control!.auth()
   assert.equal(state.status, "pending", "the device authorization is pending")
   assert.equal(state.code, "ABCD-1234", "the typed code comes from the verification URL")
-  assert.equal(state.verificationUrl, "https://example.test/device?code=ABCD-1234")
+  assert.equal(containsCredential(JSON.stringify(state)), false, "the device state carries no credential")
+  assert.equal(containsCredential(root.textContent ?? ""), false, "the pending view carries no credential")
 
-  const stateFields = strings(state)
-  assert.deepEqual(
-    stateFields.filter((field) => CREDENTIAL_NAME.test(field)),
-    [],
-    "the device state carries no credential-shaped field",
+  // Controlled completion: the next poll reports complete, the profile is read, the view signs in.
+  signedIn = true
+  status = "complete"
+  await delay(1_200)
+  await settle()
+
+  const statusRequests = requests.filter(
+    (request) => request.path === "/api/integration/kilo/connect/oauth/synthetic-attempt",
   )
-  assert.deepEqual(
-    stateFields.filter((field) => CREDENTIAL_VALUE.test(field)),
-    [],
-    "the device state carries no credential-shaped value",
-  )
+  assert.ok(statusRequests.length > 0, "the attempt ID returned by connect is the one polled")
+  assert.equal(decodeURIComponent(statusRequests[0]!.query).includes("/repo"), true, "the poll binds the workspace")
 
-  const text = root.textContent ?? ""
-  assert.equal(text.includes("ABCD-1234"), true, "the view shows the typed code")
-  assert.equal(text.includes(credentials.access_token), false, "the view does not show the access credential")
-  assert.equal(text.includes(credentials.refresh_token), false, "the view does not show the refresh credential")
+  assert.equal(control!.auth().status, "idle", "the completed attempt settles")
+  assert.equal(control!.data()?.profile.name, "Test User", "the signed-in profile loads")
+  assert.equal((root.textContent ?? "").includes("Test User"), true, "the view shows the signed-in profile")
+  assert.equal(containsCredential(JSON.stringify(control!.auth())), false, "the settled state carries no credential")
+  assert.equal(containsCredential(JSON.stringify(control!.data())), false, "the profile carries no credential")
+  assert.equal(containsCredential(root.textContent ?? ""), false, "the signed-in view carries no credential")
 
-  // Load-bearing control: the same scan finds the synthetic credentials in the fixture result.
-  const fixture = strings(credentials)
+  // Load-bearing controls: the endpoint bodies did carry both values, and the scanner finds the shape.
+  assert.equal(containsCredential(rawBodies.join("\n")), true, "the raw endpoint responses carried the credentials")
+  const fixture = Object.entries(credentials).flat()
   assert.equal(fixture.filter((field) => CREDENTIAL_NAME.test(field)).length, 2)
   assert.equal(fixture.filter((field) => CREDENTIAL_VALUE.test(field)).length, 2)
 } finally {
