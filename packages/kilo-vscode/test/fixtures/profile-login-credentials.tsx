@@ -34,6 +34,7 @@ const { LanguageContext } = await import("../../webview-ui/src/context/language"
 const { resolveTemplate } = await import("../../webview-ui/src/context/language-utils")
 const { dict } = await import("../../webview-ui/src/i18n/en")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
+const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
 const { createProfile } = await import("../../webview-ui/src/v2/profile")
 const { default: ProfileView } = await import("../../webview-ui/src/components/profile/ProfileView")
 
@@ -136,11 +137,13 @@ const settle = async () => {
 
 const dispose = render(
   () => (
-    <LanguageContext.Provider value={language}>
-      <V2Scope value={scope as never}>
-        <View />
-      </V2Scope>
-    </LanguageContext.Provider>
+    <DialogProvider>
+      <LanguageContext.Provider value={language}>
+        <V2Scope value={scope as never}>
+          <View />
+        </V2Scope>
+      </LanguageContext.Provider>
+    </DialogProvider>
   ),
   root,
 )
