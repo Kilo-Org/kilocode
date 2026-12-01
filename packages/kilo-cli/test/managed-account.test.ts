@@ -11,8 +11,8 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, type Environment, type Grant } from "../src/account/uts"
-import { accountHandle, withAccountStore } from "../src/account/store"
+import { AccountError, RateLimitError, type Environment, type Grant } from "../src/account/uts"
+import { accountMetadata, withAccountStore } from "../src/account/store"
 
 const signal = new AbortController().signal
 
@@ -47,19 +47,40 @@ function abortable(gate: Promise<void>, signal: AbortSignal) {
 class MemoryStore implements AccountStore {
   record: StoredAccountRecord | undefined
   pointer: string | null = null
+  revoking = false
   writes: StoredAccountRecord[] = []
   reads = 0
-  handleCalls = 0
+  metadataCalls = 0
   failRevoking = false
+  cleanupWait: PromiseWithResolvers<void> | undefined
+  cleanupEntered: PromiseWithResolvers<void> | undefined
 
-  async handle() {
-    this.handleCalls++
-    return this.pointer
+  holdCleanup() {
+    this.cleanupWait = deferred()
+    this.cleanupEntered = deferred()
+    return this.cleanupEntered.promise
+  }
+
+  releaseCleanup() {
+    this.cleanupWait?.resolve()
+  }
+
+  async metadata() {
+    this.metadataCalls++
+    return { handle: this.pointer, revoking: this.revoking }
+  }
+
+  async fenceRevocation() {
+    if (this.pointer === null) throw new AccountError("Kilo account credential is missing")
+    this.revoking = true
   }
 
   async read() {
     this.reads++
-    return this.pointer === null ? undefined : this.record
+    if (this.pointer === null) return undefined
+    if (this.revoking && (this.record?.phase === "active" || this.record?.phase === "verifying"))
+      return { phase: "revoking" as const, refresh: this.record.grant.refresh }
+    return this.record
   }
 
   async write(record: StoredAccountRecord) {
@@ -68,16 +89,23 @@ class MemoryStore implements AccountStore {
     this.writes.push(record)
     this.record = record
     this.pointer = randomUUID()
+    this.revoking = false
+    if (record.phase === "active" && this.cleanupWait) {
+      this.cleanupEntered?.resolve()
+      await this.cleanupWait.promise
+    }
     return this.pointer
   }
 
   seed(record: StoredAccountRecord) {
     this.record = record
     this.pointer = randomUUID()
+    this.revoking = false
   }
 
   async clear() {
     this.pointer = null
+    this.revoking = false
     this.record = undefined
   }
 }
@@ -109,6 +137,7 @@ function fakeClient() {
     statusError: undefined as Error | undefined,
     profileError: undefined as Error | undefined,
     revokeError: undefined as Error | undefined,
+    rateLimit: undefined as number | undefined,
   }
   async function profileSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void) {
     counts.profileSession++
@@ -123,6 +152,7 @@ function fakeClient() {
   const oauth: AccountClient = {
     async acquire(kind, _key, display, _open, acquireSignal) {
       counts.acquire++
+      if (client.rateLimit !== undefined) throw new RateLimitError(client.rateLimit)
       const gate = deferred()
       gates.push(gate)
       const grant = grantFor()
@@ -191,7 +221,7 @@ function fakeClient() {
 function localTo(store: AccountStore, oauth: AccountClient): LocalAccount {
   return {
     run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) => work(store, oauth),
-    handle: () => store.handle(),
+    handle: () => store.metadata(),
   }
 }
 
@@ -259,6 +289,71 @@ test("cancel aborts the pending attempt, revokes the durable verifying grant and
   expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
 })
 
+test("cancellation during active cleanup with a failed revoking write keeps no signed-in account", async () => {
+  const { store, fake, account } = setup()
+  const entered = store.holdCleanup()
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await entered
+  expect(store.record?.phase).toBe("active")
+
+  store.failRevoking = true
+  authorization.cancel()
+  store.releaseCleanup()
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "cancelled" })
+  expect(store.record).toBeUndefined()
+  expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
+})
+
+test("double failure leaves a fail-closed pending marker and retries revocation on logout", async () => {
+  const { store, fake, account } = setup()
+  const entered = store.holdCleanup()
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await entered
+  expect(store.record?.phase).toBe("active")
+
+  store.failRevoking = true
+  fake.client.revokeError = new AccountError("Kilo did not acknowledge revocation")
+  authorization.cancel()
+  store.releaseCleanup()
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "revocation_pending" })
+  expect(store.record?.phase).toBe("active")
+  expect(store.revoking).toBe(true)
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "revocation_pending" })
+  await expect(account.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
+
+  store.failRevoking = false
+  fake.client.revokeError = undefined
+  await account.logout(signal)
+  expect(store.record).toBeUndefined()
+  expect(store.revoking).toBe(false)
+  expect(fake.revoked).toEqual([fake.grants[0]!.refresh, fake.grants[0]!.refresh])
+  expect(await account.status(signal)).toEqual({ state: "signed_out" })
+})
+
+test("issuer revoke failure after a durable revoking write stays fail-closed", async () => {
+  const { store, fake, account } = setup()
+  const entered = fake.holdProfile()
+  fake.client.revokeError = new AccountError("Kilo did not acknowledge revocation")
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await entered
+  authorization.cancel()
+  fake.releaseProfile()
+
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "revocation_pending" })
+  expect(store.record).toEqual({ phase: "revoking", refresh: fake.grants[0]!.refresh })
+  expect(store.revoking).toBe(false)
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "revocation_pending" })
+
+  fake.client.revokeError = undefined
+  await account.logout(signal)
+  expect(store.record).toBeUndefined()
+  expect(fake.revoked).toEqual([fake.grants[0]!.refresh, fake.grants[0]!.refresh])
+})
+
 test("refuses a second sign-in while the first attempt is still active", async () => {
   const { fake, account } = setup()
   const first = await account.authorize("device", signal)
@@ -270,6 +365,26 @@ test("refuses a second sign-in while the first attempt is still active", async (
 
   fake.gates[0]!.resolve()
   expect(await first.complete()).toEqual({ displayName: "Fixture" })
+})
+
+test("reports a bounded rate limit and refuses a new device enrollment before retry", async () => {
+  const { fake, account } = setup()
+  fake.client.rateLimit = 60
+  const error = await account.authorize("device", signal).catch((failure: unknown) => failure)
+  expect(error).toBeInstanceOf(ManagedAccountError)
+  expect((error as ManagedAccountError).reason).toBe("rate_limited")
+  expect((error as ManagedAccountError).retryAfterSeconds).toBe(60)
+  expect(await account.status(signal)).toEqual({
+    state: "failed",
+    reason: "rate_limited",
+    retryAfterSeconds: 60,
+  })
+
+  const second = await account.authorize("device", signal).catch((failure: unknown) => failure)
+  expect(second).toBeInstanceOf(ManagedAccountError)
+  expect((second as ManagedAccountError).reason).toBe("rate_limited")
+  expect((second as ManagedAccountError).retryAfterSeconds).toBeGreaterThan(0)
+  expect(fake.counts.acquire).toBe(1)
 })
 
 test("refuses replacement while an active grant exists", async () => {
@@ -288,13 +403,13 @@ test("status is served from the validated profile cache and logout forgets the s
   await authorization.complete()
 
   store.reads = 0
-  store.handleCalls = 0
+  store.metadataCalls = 0
   fake.counts.profileSession = 0
   fake.counts.status = 0
   for (let i = 0; i < 3; i++)
     expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
   expect(store.reads).toBe(0)
-  expect(store.handleCalls).toBe(3)
+  expect(store.metadataCalls).toBe(3)
   expect(fake.counts.profileSession).toBe(0)
   expect(fake.counts.status).toBe(0)
 
@@ -507,7 +622,7 @@ test("the metadata-only fence catches a cross-process logout without keyring or 
       withAccountStore(dir, "development", (store) => work(store, fake.oauth), keys.factory),
     handle: async () => {
       handles++
-      return accountHandle(dir, "development")
+      return accountMetadata(dir, "development")
     },
   }
   const account = createManagedAccount(local)
@@ -535,6 +650,49 @@ test("the metadata-only fence catches a cross-process logout without keyring or 
   }
 })
 
+test("another CLI's canonical revoking fence prevents signed-in status and clears on safe logout", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-interop-"))
+  const keys = memoryKeyring()
+  const fake = fakeClient()
+  const local: LocalAccount = {
+    run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) =>
+      withAccountStore(dir, "development", (store) => work(store, fake.oauth), keys.factory),
+    handle: () => accountMetadata(dir, "development"),
+  }
+  const account = createManagedAccount(local)
+  try {
+    const authorization = await account.authorize("device", signal)
+    fake.gates[0]!.resolve()
+    await authorization.complete()
+    expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+
+    // Another CLI fences revocation through the shared canonical account.revoking column while
+    // the active record remains readable.
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.fenceRevocation()
+        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true })
+        expect(await store.read()).toEqual({ phase: "revoking", refresh: fake.grants[0]!.refresh })
+      },
+      keys.factory,
+    )
+    expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: true })
+
+    expect(await account.status(signal)).toEqual({ state: "failed", reason: "revocation_pending" })
+    await expect(account.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
+
+    await account.logout(signal)
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false })
+    expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
+    expect(keys.items.size).toBe(0)
+    expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 const realStore = test.skipIf(process.platform !== "linux" || process.env.KILO_REAL_ACCOUNT_STORE !== "1")
 
 realStore("persists and clears the managed grant through the Linux Secret Service store", async () => {
@@ -543,7 +701,7 @@ realStore("persists and clears the managed grant through the Linux Secret Servic
   const local: LocalAccount = {
     run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) =>
       withAccountStore(dir, "development", (store) => work(store, fake.oauth)),
-    handle: () => accountHandle(dir, "development"),
+    handle: () => accountMetadata(dir, "development"),
   }
   const account = createManagedAccount(local)
   const authorization = await account.authorize("device", signal)

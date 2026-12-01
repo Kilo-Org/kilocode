@@ -34,11 +34,18 @@ export type Profile = typeof Profile.Type
 // The account mode served by the CLI's opt-in token issuer (`KILO_CLI_TOKEN_ISSUER=uts`): the sign-in lives in the
 // Linux Secret Service grant store, so it is not a Gateway credential. Additive: a client that ignores `uts` still
 // reads `authenticated`, and the top-level fields keep their old shape (no organization, a placeholder `server`).
+// A rate limit's retry hint is a bounded positive integer of seconds; the adapter also clamps a controller value.
+const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 }))
+
 export const ManagedAuthStatus = Schema.Union([
   Schema.Struct({ state: Schema.Literal("signed_out") }),
   Schema.Struct({ state: Schema.Literal("pending") }),
   Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("failed"), reason: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    reason: Schema.String,
+    retryAfterSeconds: optional(RetryAfterSeconds),
+  }),
 ])
 
 export type ManagedAuthStatus = typeof ManagedAuthStatus.Type

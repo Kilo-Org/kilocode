@@ -26,6 +26,13 @@ export function environment(input: string | undefined): Environment {
 
 export class AccountError extends Error {}
 
+export class RateLimitError extends AccountError {
+  constructor(readonly retryAfterSeconds: number) {
+    super("Kilo sign-in is rate limited; retry later")
+    this.name = "RateLimitError"
+  }
+}
+
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -118,6 +125,11 @@ class OAuthError extends AccountError {
         : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
     )
   }
+}
+
+function boundedRetry(ms: number) {
+  const seconds = ms > 0 ? Math.ceil(ms / 1000) : 60
+  return Math.min(Math.max(seconds, 1), 600)
 }
 
 function devicePollInterval(error: OAuthError, interval: number) {
@@ -280,10 +292,17 @@ export function client(
     signal: AbortSignal,
   ) {
     const started = Date.now()
-    const challenge = checked(
-      Device,
-      await json(await post("/device_authorization", new URLSearchParams({ scope: PROFILE_SCOPE }), signal)),
-    )
+    let challenge
+    try {
+      challenge = checked(
+        Device,
+        await json(await post("/device_authorization", new URLSearchParams({ scope: PROFILE_SCOPE }), signal)),
+      )
+    } catch (error) {
+      if (error instanceof OAuthError && error.status === 429 && error.code === "slow_down")
+        throw new RateLimitError(boundedRetry(error.retryAfter))
+      throw error
+    }
     const verify = where.issuer + "/device"
     if (
       challenge.verification_uri !== verify ||
@@ -339,42 +358,69 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  let minted: { refresh: string; sub: string; sid: string; access: string; expiresAt: number } | undefined
+  type Mint = { refresh: string; sub: string; sid: string; access: string; expiresAt: number }
+  const minted = new Map<string, Mint>()
+  const minting = new Map<string, Promise<Mint>>()
+  let epoch = 0
+
+  function key(grant: Grant, path: "" | "/balance") {
+    return path + "|" + grant.sub + "|" + grant.sid + "|" + grant.refresh
+  }
+
+  async function mint(grant: Grant, signal: AbortSignal): Promise<Mint> {
+    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
+    const token = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
+      if (error instanceof OAuthError && error.code === "invalid_grant")
+        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+      throw error
+    })
+    if (
+      token.answer.refresh_token !== undefined ||
+      token.answer.refresh_token_expires_in !== undefined ||
+      token.sub !== grant.sub ||
+      token.sid !== grant.sid
+    ) {
+      throw new AccountError("Unexpected Kilo grant binding")
+    }
+    return {
+      refresh: grant.refresh,
+      sub: token.sub,
+      sid: token.sid,
+      access: token.answer.access_token,
+      expiresAt: token.expiresAt,
+    }
+  }
+
+  async function accessToken(grant: Grant, path: "" | "/balance", signal: AbortSignal): Promise<Mint> {
+    const id = key(grant, path)
+    const cached = minted.get(id)
+    if (cached && Date.now() < cached.expiresAt - 1_000) return cached
+    const flight = minting.get(id)
+    if (flight) return flight
+    const start = epoch
+    const promise = mint(grant, signal).then((value) => {
+      if (start === epoch) minted.set(id, value)
+      return value
+    })
+    minting.set(id, promise)
+    void promise.then(
+      () => {
+        if (minting.get(id) === promise) minting.delete(id)
+      },
+      () => {
+        if (minting.get(id) === promise) minting.delete(id)
+      },
+    )
+    return promise
+  }
 
   async function receive(grant: Grant, path: "" | "/balance", signal: AbortSignal, beforeSend?: () => void) {
-    let access: string
-    let expiresAt: number
-    if (
-      minted &&
-      minted.refresh === grant.refresh &&
-      minted.sub === grant.sub &&
-      minted.sid === grant.sid &&
-      Date.now() < minted.expiresAt - 1_000
-    ) {
-      access = minted.access
-      expiresAt = minted.expiresAt
-    } else {
-      const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
-      const token = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
-        if (error instanceof OAuthError && error.code === "invalid_grant")
-          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
-        throw error
-      })
-      if (
-        token.answer.refresh_token !== undefined ||
-        token.answer.refresh_token_expires_in !== undefined ||
-        token.sub !== grant.sub ||
-        token.sid !== grant.sid
-      ) {
-        throw new AccountError("Unexpected Kilo grant binding")
-      }
-      access = token.answer.access_token
-      expiresAt = token.expiresAt
-      minted = { refresh: grant.refresh, sub: token.sub, sid: token.sid, access, expiresAt }
-    }
+    const token = await accessToken(grant, path, signal)
+    if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
+      throw new AccountError("Unexpected Kilo grant binding")
     beforeSend?.()
     const response = await request(where.profile + path, {
-      headers: { Authorization: "Bearer " + access },
+      headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
@@ -383,7 +429,7 @@ export function client(
         throw new AccountError("Kilo personal receiver does not accept UTS")
       throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
     }
-    return { body: await json(response), expiresAt }
+    return { body: await json(response), expiresAt: token.expiresAt }
   }
 
   async function profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void) {
@@ -402,7 +448,9 @@ export function client(
   }
 
   function forget() {
-    minted = undefined
+    epoch++
+    minted.clear()
+    minting.clear()
   }
 
   return { acquire, status, revoke, profile, profileSession, balance, forget }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client } from "../src/account/uts"
+import { client, RateLimitError } from "../src/account/uts"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
@@ -153,6 +153,28 @@ test("validates callback origin and state, then retries an explicit issuer outag
   expect(waits).toEqual([3000])
 })
 
+test("reports a bounded rate limit from device authorization with the server Retry-After", async () => {
+  const oauth = client(
+    "development",
+    transport((request) => {
+      expect(request.url).toBe(issuer + "/device_authorization")
+      return Response.json({ error: "slow_down" }, { status: 429, headers: { "Retry-After": "60" } })
+    }),
+  )
+  const error = await oauth
+    .acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    )
+    .catch((failure: unknown) => failure)
+  expect(error).toBeInstanceOf(RateLimitError)
+  expect((error as RateLimitError).retryAfterSeconds).toBe(60)
+  expect((error as Error).message).not.toContain("60")
+})
+
 test("backs off pending, slowdown and explicit temporary device responses; uses a fresh signing proof each time", async () => {
   const waits: number[] = []
   const proofs = new Set<string>()
@@ -257,7 +279,7 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
         return fresh.clone()
       }
       expect(request.url).toBe(receivers.shift()!)
-      expect(mints).toBe(1)
+      expect(mints).toBe(2 - receivers.length)
       expect(request.headers.get("DPoP")).toBeNull()
       expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
       expect(request.redirect).toBe("error")
@@ -269,6 +291,32 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
   expect(await oauth.balance(grant, signal)).toEqual({ balance: 12.5, isDepleted: false })
   expect(receivers).toEqual([])
   expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("single-flights per grant and destination while a sibling destination mints independently", async () => {
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        await gate.promise
+        return tokens()
+      }
+      if (request.url.endsWith("/balance")) return Response.json({ balance: 9, isDepleted: false })
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const first = oauth.profile(grant, signal)
+  const second = oauth.profile(grant, signal)
+  const sibling = oauth.balance(grant, signal)
+  await Promise.resolve()
+  gate.resolve()
+  expect(await first).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await second).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await sibling).toEqual({ balance: 9, isDepleted: false })
+  expect(mints).toBe(2)
 })
 
 test("reuses the scoped mint until expiry and forget mints again", async () => {
@@ -288,10 +336,10 @@ test("reuses the scoped mint until expiry and forget mints again", async () => {
   )
   expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
   expect(await oauth.balance(grant, signal)).toEqual({ balance: 4, isDepleted: false })
-  expect(mints).toBe(1)
+  expect(mints).toBe(2)
   oauth.forget()
   await oauth.profile(grant, signal)
-  expect(mints).toBe(2)
+  expect(mints).toBe(3)
   expect(receivers).toEqual([
     "http://localhost:3000/api/profile",
     "http://localhost:3000/api/profile/balance",
@@ -324,7 +372,7 @@ test("does not send a receiver request when the caller rejects a stale mint", as
 })
 
 test("distinguishes a closed receiver from a transient receiver failure", async () => {
-  const statuses = [403, 503]
+  const statuses = [401, 403, 503]
   const oauth = client(
     "development",
     transport((request) => {
@@ -333,6 +381,7 @@ test("distinguishes a closed receiver from a transient receiver failure", async 
       return new Response("refused", { status })
     }),
   )
+  await rejects(oauth.profile(grant, signal), /does not accept UTS/)
   await rejects(oauth.profile(grant, signal), /does not accept UTS/)
   await rejects(oauth.profile(grant, signal), /profile request failed \(HTTP 503\)/)
 })

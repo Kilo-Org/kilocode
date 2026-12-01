@@ -28,7 +28,7 @@ export type ManagedAccountStatus =
   | { readonly state: "signed_out" }
   | { readonly state: "pending" }
   | { readonly state: "signed_in"; readonly displayName: string }
-  | { readonly state: "failed"; readonly reason: string }
+  | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
 export interface ManagedProfile {
   readonly email: string
@@ -60,6 +60,7 @@ type FailureCode =
   | "account_busy"
   | "sign_in_in_progress"
   | "cancelled"
+  | "rate_limited"
   | "denied"
   | "expired"
   | "inactive"
@@ -74,6 +75,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
   account_busy: true,
   sign_in_in_progress: true,
   cancelled: true,
+  rate_limited: true,
   denied: true,
   expired: true,
   inactive: true,
@@ -88,6 +90,7 @@ const FAILURE_MESSAGE: Record<FailureCode, string> = {
   already_signed_in: "A Kilo personal account is already signed in.",
   account_busy: "Another Kilo account operation is in progress.",
   sign_in_in_progress: "A Kilo sign-in is already in progress.",
+  rate_limited: "Kilo rate limited this account request; retry later.",
   cancelled: "The Kilo account operation was cancelled.",
   denied: "The Kilo sign-in was denied.",
   expired: "The Kilo sign-in expired.",
@@ -107,13 +110,34 @@ function failureCode(error: unknown): FailureCode {
   return error instanceof Error && error.name === "AbortError" ? "cancelled" : "unavailable"
 }
 
+const MAX_RETRY_AFTER_SECONDS = 600
+
+// The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
+// reports. Other failures never carry a retry hint.
+function boundedRetryAfter(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.max(1, Math.ceil(value)))
+    : undefined
+}
+
+function failureRetryAfter(error: unknown): number | undefined {
+  return typeof error === "object" && error !== null && "retryAfterSeconds" in error
+    ? boundedRetryAfter(error.retryAfterSeconds)
+    : undefined
+}
+
+function failedStatus(reason: string, retryAfterSeconds?: number) {
+  const retry = boundedRetryAfter(retryAfterSeconds)
+  return { state: "failed" as const, reason, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
+}
+
 function authStatus(status: ManagedAccountStatus): KiloGatewayRpc.AuthStatus {
   return {
     // Legacy readers that ignore `uts` see a usable account while signed in and none otherwise.
     authenticated: status.state === "signed_in",
     organizationID: null,
     server: MANAGED_SERVER,
-    uts: status,
+    uts: status.state === "failed" ? failedStatus(status.reason, status.retryAfterSeconds) : status,
   }
 }
 
@@ -128,7 +152,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     }).pipe(
       // A store or keyring failure must not hide the account mode: report its closed failure code in `uts` instead of
       // failing `authStatus`, and never echo the underlying message.
-      Effect.catch((error) => Effect.succeed({ state: "failed" as const, reason: failureCode(error) })),
+      Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
 
     const begin = (flow: "device" | "loopback") =>

@@ -1,8 +1,8 @@
 import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { AccountError, client, environment, type Display, type Environment, type Grant } from "./uts"
-import { accountHandle, withAccountStore } from "./store"
+import { AccountError, RateLimitError, client, environment, type Display, type Environment, type Grant } from "./uts"
+import { accountMetadata, withAccountStore, type AccountMetadata } from "./store"
 
 export type ManagedFailure =
   | "already_signed_in"
@@ -13,6 +13,7 @@ export type ManagedFailure =
   | "inactive"
   | "invalid_request"
   | "not_available_in_this_mode"
+  | "rate_limited"
   | "revocation_pending"
   | "sign_in_in_progress"
   | "store_unavailable"
@@ -22,7 +23,7 @@ export type ManagedStatus =
   | { state: "signed_out" }
   | { state: "pending" }
   | { state: "signed_in"; displayName: string }
-  | { state: "failed"; reason: ManagedFailure }
+  | { state: "failed"; reason: ManagedFailure; retryAfterSeconds?: number }
 
 export type ManagedAuthorization = {
   url: string
@@ -44,7 +45,10 @@ export type ManagedAccount = {
 }
 
 export class ManagedAccountError extends Error {
-  constructor(readonly reason: ManagedFailure) {
+  constructor(
+    readonly reason: ManagedFailure,
+    readonly retryAfterSeconds?: number,
+  ) {
     super("Kilo managed account operation failed")
     this.name = "ManagedAccountError"
   }
@@ -57,7 +61,8 @@ export type StoredAccountRecord =
   | { phase: "revoking"; refresh: string }
 
 export interface AccountStore {
-  handle(): Promise<string | null>
+  metadata(): Promise<AccountMetadata>
+  fenceRevocation(): Promise<void>
   read(signal?: AbortSignal): Promise<StoredAccountRecord | undefined>
   write(record: StoredAccountRecord, signal?: AbortSignal): Promise<string>
   clear(signal?: AbortSignal): Promise<void>
@@ -85,7 +90,7 @@ export interface AccountClient {
 
 export type LocalAccount = {
   run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
-  handle: () => Promise<string | null>
+  handle: () => Promise<AccountMetadata>
 }
 
 function localAccount(): LocalAccount {
@@ -104,7 +109,7 @@ function localAccount(): LocalAccount {
     },
     handle: () => {
       const { env, dir } = location()
-      return accountHandle(dir, env)
+      return accountMetadata(dir, env)
     },
   }
 }
@@ -133,8 +138,10 @@ function deviceKey() {
     .toString("base64url")
 }
 
+type Failure = { reason: ManagedFailure; retryAfterSeconds?: number }
+
 type Attempt =
-  | { kind: "idle"; failure?: ManagedFailure }
+  | { kind: "idle"; failure?: Failure }
   | { kind: "sign_in"; revision: number; controller: AbortController }
   | { kind: "sign_out"; promise: Promise<void> }
 
@@ -152,6 +159,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
   let revision = 0
   let generation = 0
   let cached: CachedProfile | undefined
+  let retryAt = 0
   let tail = Promise.resolve()
 
   function queued<T>(work: () => Promise<T>): Promise<T> {
@@ -170,7 +178,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
   function normalize(error: unknown, signal: AbortSignal) {
     if (error instanceof ManagedAccountError) return error
     if (signal.aborted) return new ManagedAccountError("cancelled")
+    if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
     return new ManagedAccountError(classify(error))
+  }
+
+  function detail(error: ManagedAccountError): Failure {
+    return error.retryAfterSeconds === undefined
+      ? { reason: error.reason }
+      : { reason: error.reason, retryAfterSeconds: error.retryAfterSeconds }
   }
 
   function fence(version: number) {
@@ -190,14 +205,23 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     }
   }
 
+  async function revoking(store: AccountStore, record: StoredAccountRecord | undefined) {
+    return (await store.metadata()).revoking || record?.phase === "verifying" || record?.phase === "revoking"
+  }
+
   async function snapshot(signal: AbortSignal) {
     return queued(() =>
       local.run(async (store, oauth) => ({
         oauth,
         record: await store.read(signal),
-        handle: await store.handle(),
+        meta: await store.metadata(),
       })),
     )
+  }
+
+  function cooldown() {
+    const seconds = Math.min(600, Math.max(1, Math.ceil((retryAt - Date.now()) / 1_000)))
+    return new ManagedAccountError("rate_limited", seconds)
   }
 
   async function start(
@@ -211,8 +235,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
         local.run(async (store, oauth) => {
           if (rev !== revision) throw new ManagedAccountError("cancelled")
           const record: StoredAccountRecord | undefined = await store.read(signal)
-          if (record?.phase === "verifying" || record?.phase === "revoking")
-            throw new ManagedAccountError("revocation_pending")
+          if (await revoking(store, record)) throw new ManagedAccountError("revocation_pending")
           if (record?.phase === "active") throw new ManagedAccountError("already_signed_in")
           const key = deviceKey()
           let enrolling = false
@@ -248,10 +271,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
             const session = await oauth.profileSession(acquired, signal, () => signal.throwIfAborted())
             signal.throwIfAborted()
             const handle = await store.write({ phase: "active", grant: acquired }, signal)
+            // The publish is durable before its old-item cleanup finishes, so re-check cancellation
+            // after the write: a cancel that won during cleanup must still transition to revoking.
+            signal.throwIfAborted()
             remember(acquired, session, handle)
             return { displayName: session.profile.name ?? session.profile.email }
           } catch (error) {
             if (grant) {
+              await store.fenceRevocation().catch(() => undefined)
               if (durable) {
                 try {
                   await store.write({ phase: "revoking", refresh: grant.refresh })
@@ -284,11 +311,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
           }
         }),
       )
+      retryAt = 0
       if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle" }
       return result
     } catch (error) {
       const failed = normalize(error, signal)
-      if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: failed.reason }
+      if (failed.reason === "rate_limited" && failed.retryAfterSeconds !== undefined)
+        retryAt = Date.now() + failed.retryAfterSeconds * 1_000
+      if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: detail(failed) }
       challenge.reject(failed)
       throw failed
     }
@@ -298,6 +328,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     if (signal.aborted) throw new ManagedAccountError("cancelled")
     if (attempt.kind === "sign_in") throw new ManagedAccountError("sign_in_in_progress")
     if (attempt.kind === "sign_out") throw new ManagedAccountError("account_busy")
+    if (flow === "device" && Date.now() < retryAt) throw cooldown()
     const rev = ++revision
     const controller = new AbortController()
     attempt = { kind: "sign_in", revision: rev, controller }
@@ -312,14 +343,17 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       value = await pending.promise
     } catch (error) {
       const failed = normalize(error, controller.signal)
-      if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: failed.reason }
+      if (failed.reason === "rate_limited" && failed.retryAfterSeconds !== undefined)
+        retryAt = Date.now() + failed.retryAfterSeconds * 1_000
+      if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: detail(failed) }
       throw failed
     }
     return {
       ...value,
       complete: () => completion,
       cancel: () => {
-        if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: "cancelled" }
+        if (attempt.kind === "sign_in" && attempt.revision === rev)
+          attempt = { kind: "idle", failure: { reason: "cancelled" } }
         controller.abort()
       },
     }
@@ -331,16 +365,26 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return undefined
   }
 
+  function failureStatus(failure: Failure): ManagedStatus {
+    if (failure.reason === "rate_limited") {
+      const seconds = Math.min(600, Math.max(1, Math.ceil((retryAt - Date.now()) / 1_000)))
+      return { state: "failed", reason: "rate_limited", retryAfterSeconds: seconds }
+    }
+    return failure.retryAfterSeconds === undefined
+      ? { state: "failed", reason: failure.reason }
+      : { state: "failed", reason: failure.reason, retryAfterSeconds: failure.retryAfterSeconds }
+  }
+
   function idleStatus(): ManagedStatus {
     const idle = current()
     if (idle.kind === "sign_in") return { state: "pending" }
     if (idle.kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
-    return idle.failure ? { state: "failed", reason: idle.failure } : { state: "signed_out" }
+    return idle.failure ? failureStatus(idle.failure) : { state: "signed_out" }
   }
 
   async function cachedStatus(signal: AbortSignal): Promise<ManagedStatus | undefined> {
     if (!cached || cached.generation !== generation || Date.now() >= cached.expiresAt - 1_000) return undefined
-    let live: string | null
+    let live: AccountMetadata
     try {
       live = await local.handle()
     } catch (error) {
@@ -348,7 +392,11 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     }
     const status = attemptStatus()
     if (status) return status
-    if (live === cached.handle) return { state: "signed_in", displayName: cached.displayName }
+    if (live.revoking) {
+      cached = undefined
+      return { state: "failed", reason: "revocation_pending" }
+    }
+    if (live.handle === cached.handle) return { state: "signed_in", displayName: cached.displayName }
     cached = undefined
     return undefined
   }
@@ -361,7 +409,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       const hit = await cachedStatus(signal)
       if (hit) return hit
       const version = generation
-      let read: { oauth: AccountClient; record: StoredAccountRecord | undefined; handle: string | null }
+      let read: { oauth: AccountClient; record: StoredAccountRecord | undefined; meta: AccountMetadata }
       try {
         read = await snapshot(signal)
       } catch (error) {
@@ -369,7 +417,8 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       }
       const after = attemptStatus()
       if (after) return after
-      if (!read.record || read.record.phase === "enrolling" || read.handle === null) return idleStatus()
+      if (read.meta.revoking) return { state: "failed", reason: "revocation_pending" }
+      if (!read.record || read.record.phase === "enrolling" || read.meta.handle === null) return idleStatus()
       if (read.record.phase === "verifying" || read.record.phase === "revoking")
         return { state: "failed", reason: "revocation_pending" }
       if (version !== generation) continue
@@ -378,7 +427,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
         if (version !== generation) continue
         const settled = attemptStatus()
         if (settled) return settled
-        remember(read.record.grant, session, read.handle)
+        remember(read.record.grant, session, read.meta.handle)
         return { state: "signed_in", displayName: session.profile.name ?? session.profile.email }
       } catch (error) {
         return { state: "failed", reason: normalize(error, signal).reason }
@@ -393,11 +442,12 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     if (attempt.kind === "sign_out") throw new ManagedAccountError("account_busy")
     const read = await snapshot(signal)
     if (current().kind !== "idle") throw new ManagedAccountError("account_busy")
-    if (!read.record || read.record.phase === "enrolling" || read.handle === null)
+    if (read.meta.revoking) throw new ManagedAccountError("revocation_pending")
+    if (!read.record || read.record.phase === "enrolling" || read.meta.handle === null)
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
-    return { oauth: read.oauth, grant: read.record.grant, handle: read.handle }
+    return { oauth: read.oauth, grant: read.record.grant, handle: read.meta.handle }
   }
 
   async function profile(signal: AbortSignal): Promise<ManagedProfile> {
@@ -431,7 +481,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     generation++
     cached = undefined
     if (attempt.kind === "sign_in") attempt.controller.abort()
-    let failure: ManagedFailure | undefined
+    let failure: Failure | undefined
     let promise!: Promise<void>
     const work = queued(async () => {
       if (signal.aborted) throw new ManagedAccountError("cancelled")
@@ -456,8 +506,9 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     })
     promise = work
       .catch((error: unknown) => {
-        failure = signal.aborted ? "cancelled" : classify(error)
-        throw new ManagedAccountError(failure)
+        const failed = new ManagedAccountError(signal.aborted ? "cancelled" : classify(error))
+        failure = detail(failed)
+        throw failed
       })
       .finally(() => {
         if (attempt.kind === "sign_out" && attempt.promise === promise) attempt = { kind: "idle", failure }
