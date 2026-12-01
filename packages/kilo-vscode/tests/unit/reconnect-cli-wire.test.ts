@@ -118,7 +118,7 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
       await flow.confirm()
 
       expect(site.requests.at(-2)?.pathname).toBe("/provider/kilo/oauth/confirm")
-      expect(site.requests.at(-2)?.body).toEqual({ method: 0, attemptID: "attempt-1" })
+      expect(site.requests.at(-2)?.body).toEqual({ attemptID: "attempt-1" })
       expect(committed).toEqual([ACCOUNT])
       expect(types(posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthComplete"])
     } finally {

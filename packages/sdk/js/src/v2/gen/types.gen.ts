@@ -14364,10 +14364,6 @@ export type KiloReconnectProjection = {
 export type ProviderOauthConfirmKiloData = {
   body?: {
     /**
-     * Auth method index
-     */
-    method: number
-    /**
      * The attempt whose held grant is approved
      */
     attemptID: string
