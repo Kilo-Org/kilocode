@@ -90,7 +90,11 @@ export type IntegrationOAuthResult = Credential.OAuth | IntegrationManagedComple
 export type IntegrationOAuthMethodRegistration = {
   readonly integrationID: string
   readonly method: IntegrationOAuthMethod
-  readonly authorize: (answer: Form.Answer) => Effect.Effect<IntegrationOAuthAuthorization, unknown, Scope.Scope>
+  readonly authorize: (answer: Form.Answer, selection?: { reconnect: boolean }) => Effect.Effect<
+    IntegrationOAuthAuthorization,
+    unknown,
+    Scope.Scope
+  >
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
   // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection

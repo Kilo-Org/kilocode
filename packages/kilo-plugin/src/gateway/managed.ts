@@ -51,7 +51,7 @@ export interface ManagedBalance {
 export interface ManagedAccountController {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
-  reconnect(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
+  reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
   status(signal: AbortSignal): Promise<ManagedAccountStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
@@ -199,7 +199,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Credential.Servi
             )
         }
         const attempt = yield* Effect.tryPromise({
-          try: () => (reconnect ? account.reconnect(flow, abort.signal) : account.authorize(flow, abort.signal)),
+          try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
           catch: (error) => authorizationFailure(error),
         })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
