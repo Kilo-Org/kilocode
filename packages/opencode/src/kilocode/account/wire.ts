@@ -3,6 +3,7 @@ import { Schema } from "effect"
 export const AccountFailureReason = Schema.Literals([
   "already_signed_in",
   "account_busy",
+  "account_mismatch",
   "cancelled",
   "denied",
   "expired",
