@@ -948,7 +948,8 @@ const layer = Layer.effect(
             return { status: attempt.status, message: attempt.message ?? "Authorization failed", time: attempt.time }
           }
           // kilocode_change start - managed-account: a held managed attempt reports its recognition fields
-          if (attempt.status === "pending" && attempt.confirmation) {
+          // A claimed confirmation is publishing: report pending so no chooser is resurrected during the write.
+          if (attempt.status === "pending" && attempt.confirmation && !attempt.completing) {
             const { displayName, email, name } = attempt.confirmation
             return {
               status: "confirm" as const,
