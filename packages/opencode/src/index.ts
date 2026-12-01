@@ -37,8 +37,17 @@ import {
   waitForLazyCommands,
 } from "@/kilocode/cli/lazy-commands"
 // kilocode_change end
+import openBrowser from "open"
+import { Flock } from "@opencode-ai/core/util/flock"
+import { runAccount } from "@/kilocode/account"
 
 const args = hideBin(process.argv)
+
+// Keep the narrow UTS account mode out of legacy auth migration and CLI bootstrap.
+if (process.env.KILO_CLI_TOKEN_ISSUER !== undefined && process.env.KILO_CLI_TOKEN_ISSUER !== "legacy") {
+  process.exit(await runAccount(args, Flock.withLock, openBrowser))
+}
+
 const metadata = ensureProcessMetadata("main") // kilocode_change - correlate logs across the CLI and TUI worker
 
 if (await KiloCli.runner()) process.exit() // kilocode_change - run persistent process guardians before CLI bootstrap
