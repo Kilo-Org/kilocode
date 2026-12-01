@@ -230,7 +230,9 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
   })
 
   test("a legacy marker with a settled managed state is allowed, and an in-flight one is not", () => {
-    expect(reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "signed_out" } })).toBeUndefined()
+    expect(
+      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "signed_out" } }),
+    ).toBeUndefined()
     expect(
       reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason: "account_busy" } }),
     ).toBeUndefined()
@@ -241,9 +243,9 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
         uts: { state: "failed", reason: "sign_in_in_progress" },
       }),
     ).toBeUndefined()
-    expect(
-      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "pending" } }),
-    ).toContain("operation is in progress")
+    expect(reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "pending" } })).toContain(
+      "operation is in progress",
+    )
   })
 })
 
