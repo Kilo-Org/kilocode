@@ -338,11 +338,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 <Show
                   when={reconnectOpen()}
                   fallback={
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      onClick={() => setReconnectOpen(true)}
-                    >
+                    <Button variant="secondary" size="small" onClick={() => setReconnectOpen(true)}>
                       {language.t("profile.reconnect.action")}
                     </Button>
                   }

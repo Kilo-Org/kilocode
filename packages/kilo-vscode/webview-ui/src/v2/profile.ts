@@ -38,12 +38,13 @@ const MISMATCH =
   "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first."
 
 /** A held reconnect projection from an attempt status, when this server reports one. */
-export function reconnectProjection(value: unknown):
-  | { confirmationRequired: boolean; email?: string; name?: string; displayName?: string }
-  | undefined {
+export function reconnectProjection(
+  value: unknown,
+): { confirmationRequired: boolean; email?: string; name?: string; displayName?: string } | undefined {
   if (typeof value !== "object" || value === null) return undefined
   if (!("confirmationRequired" in value) || typeof value.confirmationRequired !== "boolean") return undefined
-  const account = "account" in value && typeof value.account === "object" && value.account !== null ? value.account : undefined
+  const account =
+    "account" in value && typeof value.account === "object" && value.account !== null ? value.account : undefined
   const email = account && "email" in account && typeof account.email === "string" ? account.email : undefined
   const name = account && "name" in account && typeof account.name === "string" ? account.name : undefined
   const displayName = "displayName" in value && typeof value.displayName === "string" ? value.displayName : undefined
@@ -194,7 +195,8 @@ export function createProfile(v2: V2 = useV2()) {
         if (result.data.status !== "complete") {
           state.attempt = undefined
           const mismatch = reconnectReason(result.data) === "account_mismatch"
-          const error = result.data.status === "failed" ? (mismatch ? MISMATCH : result.data.message) : "Authorization expired"
+          const error =
+            result.data.status === "failed" ? (mismatch ? MISMATCH : result.data.message) : "Authorization expired"
           return void setAuth({ status: "error", error })
         }
         setAuth({ status: "success" })
@@ -330,7 +332,11 @@ export function createProfile(v2: V2 = useV2()) {
         setAuth({ status: "idle" })
         return
       }
-      setAuth({ status: "error", error: text(error), ...(request.mode === "reconnect" ? { kind: "reconnect" as const } : {}) })
+      setAuth({
+        status: "error",
+        error: text(error),
+        ...(request.mode === "reconnect" ? { kind: "reconnect" as const } : {}),
+      })
     })
   }
 
