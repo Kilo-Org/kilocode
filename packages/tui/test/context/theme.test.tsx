@@ -101,9 +101,9 @@ test("names the new theme opencode and the previous one opencode-classic", async
     expect(theme.background.base.equals(newTheme)).toBeTrue()
 
     // kilocode_change start - theme-preview: preview-only theme changes stay out of the config
-    expect(themes.set("opencode", false)).toBeTrue()
-    expect(themes.selected).toBe("opencode")
-    expect(settings.theme?.name).toBe("opencode2")
+    expect(themes.set("opencode-classic", false)).toBeTrue()
+    expect(themes.selected).toBe("opencode-classic")
+    expect(settings.theme?.name).toBe("opencode")
     expect(themes.set("opencode2")).toBeTrue()
     // kilocode_change end
     // The names do not depend on the new designs experiment.
