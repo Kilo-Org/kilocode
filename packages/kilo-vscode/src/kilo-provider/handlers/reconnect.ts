@@ -318,10 +318,7 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
       return data
     },
     confirm: async (attemptID) => {
-      await client.provider.oauth.confirmKilo(
-        { directory: directory(), method: 0, attemptID },
-        { throwOnError: true },
-      )
+      await client.provider.oauth.confirmKilo({ directory: directory(), method: 0, attemptID }, { throwOnError: true })
     },
     cancel: async (attemptID) => {
       if (attemptID === undefined) return

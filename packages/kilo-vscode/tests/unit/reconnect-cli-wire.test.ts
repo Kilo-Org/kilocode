@@ -62,19 +62,24 @@ function flowFor(origin: string) {
   const client = createKiloClient({ baseUrl: origin })
   const posted: unknown[] = []
   const committed: string[] = []
-  const flow: ReconnectFlow = createReconnect(cliReconnect(client, () => "/workspace"), {
-    post: (message) => posted.push(message),
-    commit: async () => {
-      const { data } = await client.kilo.profile(undefined, { throwOnError: true })
-      committed.push(data.profile.email)
-      return true
+  const flow: ReconnectFlow = createReconnect(
+    cliReconnect(client, () => "/workspace"),
+    {
+      post: (message) => posted.push(message),
+      commit: async () => {
+        const { data } = await client.kilo.profile(undefined, { throwOnError: true })
+        committed.push(data.profile.email)
+        return true
+      },
     },
-  })
+  )
   return { flow, posted, committed }
 }
 
 function types(posted: unknown[]) {
-  return posted.map((message) => (typeof message === "object" && message !== null && "type" in message ? message.type : ""))
+  return posted.map((message) =>
+    typeof message === "object" && message !== null && "type" in message ? message.type : "",
+  )
 }
 
 describe("Reconnect Kilo drives the managed CLI routes", () => {

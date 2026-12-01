@@ -416,10 +416,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     <Button
                       variant="secondary"
                       size="small"
-                      onClick={() => {
-                        setReconnectAccount(data().profile.email)
-                        setReconnectOpen(true)
-                      }}
+                      onClick={() => setReconnectOpen(true)}
                     >
                       {language.t("profile.reconnect.action")}
                     </Button>

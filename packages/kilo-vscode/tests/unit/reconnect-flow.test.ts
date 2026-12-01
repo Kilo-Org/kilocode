@@ -76,7 +76,9 @@ function standin(options: {
 }
 
 function types(posted: unknown[]) {
-  return posted.map((message) => (typeof message === "object" && message !== null && "type" in message ? message.type : ""))
+  return posted.map((message) =>
+    typeof message === "object" && message !== null && "type" in message ? message.type : "",
+  )
 }
 
 const PROJECTION = {
@@ -125,11 +127,7 @@ describe("Reconnect Kilo keeps the same account", () => {
 
     expect(site.confirmed).toEqual(["attempt-1"])
     expect(site.committed).toHaveLength(1)
-    expect(types(site.posted)).toEqual([
-      "deviceAuthStarted",
-      "reconnectConfirmRequired",
-      "deviceAuthComplete",
-    ])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthComplete"])
   })
 
   test("a known mismatch stays failed and publishes nothing", async () => {

@@ -613,7 +613,8 @@ export const dict = {
   "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
   "profile.action.login": "Login with Kilo Code",
   "profile.reconnect.title": "Kilo account mode",
-  "profile.reconnect.description": "Reconnect Kilo to move this account onto the new secure sign-in. Your account stays the same.",
+  "profile.reconnect.description":
+    "Reconnect Kilo to move this account onto the new secure sign-in. Your account stays the same.",
   "profile.reconnect.action": "Reconnect Kilo",
   "profile.reconnect.confirm": "Reconnect as {account}",
   "profile.reconnect.confirm.title": "Is this your Kilo account?",
