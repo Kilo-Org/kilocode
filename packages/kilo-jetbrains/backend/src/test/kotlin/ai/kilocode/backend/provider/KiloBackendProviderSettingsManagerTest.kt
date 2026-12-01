@@ -56,7 +56,10 @@ class KiloBackendProviderSettingsManagerTest {
         }
 
         assertContains(failure.message.orEmpty(), "HTTP 400")
-        assertFalse("the provider body must never reach the message", failure.message.orEmpty().contains("eyJ"))
+        assertFalse(
+            failure.message.orEmpty().contains("eyJ"),
+            "the provider body must never reach the message",
+        )
     }
 
     @Test
