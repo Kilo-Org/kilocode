@@ -127,7 +127,7 @@ describe("Reconnect Kilo on the v2 profile store", () => {
     expect(result).toEqual({ attempts: 2, shown: true })
   })
 
-  it("holds an unknown prior account until the verified identity is approved", async () => {
+  it("holds an unknown prior account and publishes nothing while the confirm route is pending", async () => {
     const result = await run(async (profile, site) => {
       site.status.value = {
         status: "pending",
@@ -144,10 +144,11 @@ describe("Reconnect Kilo on the v2 profile store", () => {
       site.account.signedIn = true
       profile.confirm()
       await flush()
-      return { confirms: site.confirms, shown: profile.data() !== null }
+      return { confirms: site.confirms, shown: profile.data() !== null, error: profile.auth().error }
     })
-    expect(result.confirms).toEqual(["attempt-1"])
-    expect(result.shown).toBe(true)
+    expect(result.confirms).toEqual([])
+    expect(result.shown).toBe(false)
+    expect(result.error).toContain("newer Kilo server")
   })
 
   it("keeps a known mismatch failed and publishes no account", async () => {

@@ -387,29 +387,14 @@ export function createProfile(v2: V2 = useV2()) {
       const attempt = stop()
       const held = auth().confirmRequired
       if (!attempt || !held) return
-      const flow = state.flow
-      const oauth = v2.api.integration.oauth as {
-        confirm?: (input: { integrationID: string; attemptID: string; location: unknown }) => Promise<unknown>
-      }
-      if (typeof oauth.confirm !== "function") {
-        setAuth({ status: "error", kind: "reconnect", error: "This Kilo server cannot confirm a reconnect yet." })
-        return
-      }
-      setAuth({ status: "pending", kind: "reconnect", confirmRequired: held })
-      void oauth
-        .confirm({ integrationID: KILO, attemptID: attempt, location })
-        .then(() => {
-          if (flow !== state.flow) return
-          state.attempt = undefined
-          loadUsage(true)
-          return refresh()
-        })
-        .catch((error: unknown) => {
-          if (flow !== state.flow) return
-          state.attempt = undefined
-          const mismatch = reconnectReason(error) === "account_mismatch"
-          setAuth({ status: "error", kind: "reconnect", error: mismatch ? MISMATCH : text(error) })
-        })
+      // The v2 confirm seam is the attempt's own `confirm()` on the serve side; no RPC route exists yet
+      // (ReconnectV2, #16741). Until that route/schema lands, approval cannot be sent and nothing is published.
+      void attempt
+      setAuth({
+        status: "error",
+        kind: "reconnect",
+        error: "Approving a reconnect needs a newer Kilo server. Cancel and sign in again, or update Kilo.",
+      })
     },
     cancel,
     logout() {
