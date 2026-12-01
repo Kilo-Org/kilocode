@@ -34,9 +34,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     return 1
   }
   if (process.platform !== "linux") {
-    console.error(
-      "Kilo UTS account commands currently require Linux with an available Secret Service credential store.",
-    )
+    console.error("Kilo UTS account commands currently require Linux with Secret Service, gdbus, and secret-tool.")
     return 1
   }
   const cancel = new AbortController()
@@ -50,14 +48,14 @@ export async function runAccount(args: string[], binary: string): Promise<number
     const xdg = process.env.XDG_DATA_HOME
     const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
     return await withAccountStore(dir, env, async (store) => {
-      const record = await store.read()
+      const record = await store.read(signal)
       if (action === "logout") {
         if (record && record.phase !== "enrolling") {
           const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
-          if (record.phase === "active") await store.write({ phase: "revoking", refresh })
+          if (record.phase === "active") await store.write({ phase: "revoking", refresh }, signal)
           await oauth.revoke(refresh, signal)
         }
-        if (record) await store.clear()
+        if (record) await store.clear(signal)
         console.log("Signed out of the Kilo personal account")
         return 0
       }
@@ -71,7 +69,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
-        await store.write({ phase: "enrolling", key })
+        await store.write({ phase: "enrolling", key }, signal)
         const browser =
           option !== "--device" &&
           process.stdin.isTTY &&
@@ -105,7 +103,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
           })
         try {
           signal.throwIfAborted()
-          await store.write({ phase: "active", grant })
+          await store.write({ phase: "active", grant }, signal)
         } catch (error) {
           try {
             await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))

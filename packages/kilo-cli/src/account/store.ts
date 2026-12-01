@@ -5,6 +5,7 @@ import { lstat, mkdir, open, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
+import { keyring } from "./keyring"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -13,7 +14,6 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.strictObject({ handle: z.string().uuid() })
-const SERVICE = "ai.kilo.cli.uts"
 
 async function privateFile(file: string, flags: number) {
   const fd = await open(file, flags | constants.O_NOFOLLOW, 0o600)
@@ -88,31 +88,20 @@ export async function withAccountStore<T>(
 }
 
 function credentialStore(env: Environment, handle: string) {
-  const id = { service: SERVICE, name: env + ":" + handle }
-  const unavailable = () => new AccountError("Kilo needs an available, unlocked system credential store")
+  const native = keyring(env, handle)
   return {
-    async read() {
-      const value = await Bun.secrets.get(id).catch(() => {
-        throw unavailable()
-      })
-      if (value === null) return undefined
+    async read(signal?: AbortSignal) {
+      const value = await native.read(signal)
+      if (value === undefined) return undefined
       const parsed = Record.safeParse(JSON.parse(value))
       if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
       return parsed.data
     },
-    async write(record: Record) {
-      const value = JSON.stringify(record)
-      try {
-        await Bun.secrets.set({ ...id, value })
-        if ((await Bun.secrets.get(id)) !== value) throw unavailable()
-      } catch {
-        throw unavailable()
-      }
+    write(record: Record, signal?: AbortSignal) {
+      return native.write(JSON.stringify(record), signal)
     },
-    async clear() {
-      await Bun.secrets.delete(id).catch(() => {
-        throw unavailable()
-      })
+    clear(signal?: AbortSignal) {
+      return native.clear(signal)
     },
   }
 }
