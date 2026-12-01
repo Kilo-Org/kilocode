@@ -107,13 +107,15 @@ class KiloHostedServiceTest {
     }
 
     @Test
-    fun `Personal Cloud creation is available without a project remote`() {
+    fun `Cloud creation is available in both scopes without a project remote`() {
         val app = KiloAppService(cs, null)
         val service = KiloHostedService(cs, FakeRpc(), app, gate = { true }, log = TestLog())
         val profile = ProfileDto("test@example.com")
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
         assertTrue(service.canCreateWorkspace())
         app._state.value = app.state.value.copy(profile = profile.copy(currentOrgId = "org"))
+        assertTrue(service.canCreateWorkspace())
+        app._state.value = app.state.value.copy(profile = null)
         assertFalse(service.canCreateWorkspace())
     }
 

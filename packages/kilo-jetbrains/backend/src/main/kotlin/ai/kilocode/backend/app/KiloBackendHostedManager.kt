@@ -16,9 +16,9 @@ import ai.kilocode.rpc.dto.HostedDeletionDto
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedIDs
 import ai.kilocode.rpc.dto.HostedMutationResultDto
-import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
+import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
@@ -121,12 +121,13 @@ class KiloBackendHostedManager(
         private val UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
         private const val MAX_REPOSITORY_ID = 9_007_199_254_740_991L
         private const val UNSUPPORTED = "hosted_workspace_repository_unsupported"
+        private const val ACCESS_DENIED = "hosted_workspace_repository_access_denied"
         private const val CATALOG_UNAVAILABLE = "hosted_workspace_repository_catalog_unavailable"
         private val REPOSITORY_ERRORS = mapOf(
             "hosted_workspace_repository_scope_required" to 400,
             "hosted_workspace_repository_duplicate" to 400,
             "hosted_workspace_repository_path_conflict" to 400,
-            "hosted_workspace_repository_access_denied" to 403,
+            ACCESS_DENIED to 403,
             "hosted_workspace_repository_unavailable" to 404,
             "hosted_workspace_repository_integration_ambiguous" to 409,
             CATALOG_UNAVAILABLE to 503,
@@ -535,17 +536,19 @@ class KiloBackendHostedManager(
 
     suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?): HostedWorkspaceDto =
         withContext(Dispatchers.IO) {
-            val model = requireApi().sessionHostGetWorkspace(
-                providerID = ref.providerID,
-                workspaceID = ref.workspaceID,
-                sessionLimit = SESSION_LIMIT,
-                sessionCursor = sessionCursor,
-                organizationID = organizationID,
-            )
-            val dto = dto(model)
-            dto.sessions.forEach { sessions[it.id] = it }
-            dto
+            val workspace = readWorkspace(ref, sessionCursor, organizationID)
+            workspace.sessions.forEach { sessions[it.id] = it }
+            workspace
         }
+
+    private suspend fun readWorkspace(ref: HostedWorkspaceRefDto, cursor: String?, organizationID: String?): HostedWorkspaceDto =
+        dto(requireApi().sessionHostGetWorkspace(
+            providerID = ref.providerID,
+            workspaceID = ref.workspaceID,
+            sessionLimit = SESSION_LIMIT,
+            sessionCursor = cursor,
+            organizationID = organizationID,
+        ))
 
     suspend fun workspaceStatus(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspaceStatusDto =
         withContext(Dispatchers.IO) {
@@ -621,32 +624,40 @@ class KiloBackendHostedManager(
             )
         }
 
-    suspend fun personalRepositories(): HostedPersonalRepositoryListDto = withContext(Dispatchers.IO) {
-        val response = control("GET", "/kilocode/session-host/workspace/repositories/personal", null)
-        if (response.code !in 200..299) {
-            // The older CLI can match the workspace detail route instead and reject provider "repositories".
-            val missing = response.code == 503 &&
-                parse(response.body)?.wireString("message") == "Session host provider is not registered: repositories"
-            val failure = if (missing) null else repositoryFailure(response, "Personal repository list")
-            return@withContext HostedPersonalRepositoryListDto(
-                failure = failure?.takeUnless { it.code == "not_found" }
-                    ?: HostedFailureDto(UNSUPPORTED, "Repository selection is unavailable"),
+    internal suspend fun repositoryCatalog(organizationID: String?, scope: () -> HostedFailureDto?): HostedRepositoryCatalogDto =
+        withContext(Dispatchers.IO) {
+            val query = if (organizationID == null) "personal=true" else "organizationID=${encode(organizationID)}"
+            scope()?.let { return@withContext HostedRepositoryCatalogDto(failure = it) }
+            val response = control("GET", "/kilocode/session-host/workspace/repositories/catalog?$query", null)
+            scope()?.let { return@withContext HostedRepositoryCatalogDto(failure = it) }
+            if (response.code !in 200..299) {
+                // Older CLIs can match the workspace detail route and reject provider "repositories".
+                val missing = response.code == 503 &&
+                    parse(response.body)?.wireString("message") == "Session host provider is not registered: repositories"
+                val failure = when {
+                    missing -> null
+                    organizationID != null && response.code == 403 -> HostedFailureDto(ACCESS_DENIED, ACCESS_DENIED)
+                    else -> repositoryFailure(response, "repository catalog").takeUnless { it.code == "not_found" }
+                } ?: HostedFailureDto(UNSUPPORTED, "Repository selection is unavailable")
+                return@withContext HostedRepositoryCatalogDto(failure = failure)
+            }
+            val wire = try {
+                json.decodeFromString<RepositoryCatalog>(response.body.orEmpty())
+            } catch (_: SerializationException) {
+                return@withContext invalidRepositoryCatalog()
+            }
+            if (wire.organizationID != organizationID ||
+                wire.repositories.any { it.id !in 1L..MAX_REPOSITORY_ID || !GITHUB.matches(it.fullName) }
+            ) {
+                return@withContext invalidRepositoryCatalog()
+            }
+            HostedRepositoryCatalogDto(
+                repositories = wire.repositories.map { HostedWorkspaceRepositoryDto(it.id, it.fullName, it.isPrivate) },
+                hasIntegration = wire.hasIntegration,
+                partial = wire.partial,
+                organizationID = wire.organizationID,
             )
         }
-        val wire = try {
-            json.decodeFromString<PersonalRepositories>(response.body.orEmpty())
-        } catch (_: SerializationException) {
-            return@withContext invalidPersonalRepositories()
-        }
-        if (wire.repositories.any { it.id !in 1L..MAX_REPOSITORY_ID || !GITHUB.matches(it.fullName) }) {
-            return@withContext invalidPersonalRepositories()
-        }
-        HostedPersonalRepositoryListDto(
-            repositories = wire.repositories.map { HostedWorkspaceRepositoryDto(it.id, it.fullName, it.isPrivate) },
-            hasIntegration = wire.hasIntegration,
-            partial = wire.partial,
-        )
-    }
 
     suspend fun workspacePullRequest(
         ref: HostedWorkspaceRefDto,
@@ -718,8 +729,12 @@ class KiloBackendHostedManager(
         )
     }
 
-    suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto =
+    internal suspend fun createWorkspace(
+        request: HostedCreateWorkspaceDto,
+        scope: () -> HostedFailureDto? = { null },
+    ): HostedMutationResultDto =
         withContext(Dispatchers.IO) {
+            scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
             val selected = request.additionalRepositoryIDs.isNotEmpty()
             if (selected && (request.organizationID?.let(UUID::matches) != true ||
                     request.integrationID?.let(UUID::matches) != true || request.repository.type != "github" ||
@@ -729,6 +744,7 @@ class KiloBackendHostedManager(
             }
             val body = createBody(request)
             val response = control("POST", "/kilocode/session-host/workspace", body)
+            scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
             if (response.code !in 200..299) {
                 if (!selected) return@withContext mutationFailure(response, "create workspace")
                 return@withContext HostedMutationResultDto(failure = repositoryFailure(response, "create workspace"))
@@ -741,10 +757,12 @@ class KiloBackendHostedManager(
                 )
             }
             val ref = HostedWorkspaceRefDto(result.provider, result.workspace)
-            val workspace = runCatching { workspace(ref, null, request.organizationID) }.getOrElse {
+            val workspace = runCatching { readWorkspace(ref, null, request.organizationID) }.getOrElse {
                 if (it is CancellationException) throw it
                 null
             } ?: HostedWorkspaceDto(ref)
+            scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
+            workspace.sessions.forEach { sessions[it.id] = it }
             val session = workspacesession(ref, result.session, workspace)
             HostedMutationResultDto(
                 workspace = workspace,
@@ -1469,10 +1487,11 @@ class KiloBackendHostedManager(
     private data class PersonalWorkspacePage(val items: List<JsonObject>, val cursor: String? = null)
 
     @Serializable
-    private data class PersonalRepositories(
+    private data class RepositoryCatalog(
         val repositories: List<Repository>,
         val hasIntegration: Boolean,
         val partial: Boolean,
+        val organizationID: String? = null,
     )
 
     @Serializable
@@ -1482,8 +1501,8 @@ class KiloBackendHostedManager(
         failure = HostedFailureDto("invalid_response", "Cloud returned an invalid repository page", retryable = true),
     )
 
-    private fun invalidPersonalRepositories() = HostedPersonalRepositoryListDto(
-        failure = HostedFailureDto("invalid_response", "Cloud returned an invalid Personal repository list", retryable = true),
+    private fun invalidRepositoryCatalog() = HostedRepositoryCatalogDto(
+        failure = HostedFailureDto("invalid_response", "Cloud returned an invalid repository catalog", retryable = true),
     )
 
     private fun repositoryScopeFailure() = HostedFailureDto(

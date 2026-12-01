@@ -237,11 +237,12 @@ data class HostedWorkspaceRepositoryDto(
 )
 
 @Serializable
-data class HostedPersonalRepositoryListDto(
+data class HostedRepositoryCatalogDto(
     val repositories: List<HostedWorkspaceRepositoryDto> = emptyList(),
     val hasIntegration: Boolean = false,
     val partial: Boolean = false,
     val failure: HostedFailureDto? = null,
+    val organizationID: String? = null,
 )
 
 @Serializable

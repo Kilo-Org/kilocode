@@ -10,7 +10,7 @@ import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedIDs
 import ai.kilocode.rpc.dto.HostedMutationResultDto
-import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
+import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedPullRequestChecksDto
 import ai.kilocode.rpc.dto.HostedPullRequestConversationsDto
 import ai.kilocode.rpc.dto.HostedPullRequestMergeabilityDto
@@ -55,10 +55,11 @@ class KiloHostedManagementTest {
         private const val WAIT = 10_000L
         private const val PATH = "/kilocode/session-host/workspace/cloud/wrk_1/pull-request"
         private const val CATALOG = "/kilocode/session-host/workspace/repositories"
-        private const val PERSONAL = "$CATALOG/personal"
+        private const val PERSONAL = "$CATALOG/catalog?personal=true"
         private const val ACCOUNT = "test@test.com"
         private const val ORG = "00000000-0000-4000-8000-000000000001"
         private const val PIN = "00000000-0000-4000-8000-000000000002"
+        private const val ORGANIZATION = "$CATALOG/catalog?organizationID=$ORG"
         private const val SCOPE_REQUIRED = "hosted_workspace_repository_scope_required"
         private const val LIMIT = 65_536
     }
@@ -104,6 +105,12 @@ class KiloHostedManagementTest {
 
     private fun personal() = selection().copy(
         organizationID = null, additionalRepositoryIDs = emptyList(), integrationID = null, personal = true,
+    )
+
+    private fun primary() = selection().copy(
+        repository = HostedRepositoryDto("github", repo = "other-owner/nonlocal"),
+        additionalRepositoryIDs = emptyList(),
+        integrationID = null,
     )
 
     private fun summary(): JsonObject = Json.parseToJsonElement(
@@ -517,21 +524,21 @@ class KiloHostedManagementTest {
     }
 
     @Test
-    fun `Personal repository list is passive and sends only local CLI authentication`() = runBlocking(Dispatchers.Default) {
+    fun `Personal repository catalog is passive and sends only local CLI authentication`() = runBlocking(Dispatchers.Default) {
         val app = app(TestLog())
         ready(app)
         val api = KiloHostedRpcApiImpl(app)
-        val empty = api.personalRepositories(ACCOUNT)
-        assertEquals(HostedPersonalRepositoryListDto(), empty)
+        val empty = api.repositoryCatalog(ACCOUNT, null)
+        assertEquals(HostedRepositoryCatalogDto(), empty)
 
-        mock.hostedPersonalRepositories = """{
+        mock.hostedRepositoryCatalog = """{
             "repositories":[
                 {"id":9007199254740991,"fullName":"Kilo-Org/Private","private":true,"token":"not forwarded"},
                 {"id":8,"fullName":"Kilo-Org/Public","private":false}
             ],"hasIntegration":true,"partial":true
         }""".trimIndent()
         assertEquals(
-            HostedPersonalRepositoryListDto(
+            HostedRepositoryCatalogDto(
                 repositories = listOf(
                     HostedWorkspaceRepositoryDto(9_007_199_254_740_991L, "Kilo-Org/Private", true),
                     HostedWorkspaceRepositoryDto(8L, "Kilo-Org/Public", false),
@@ -539,16 +546,16 @@ class KiloHostedManagementTest {
                 hasIntegration = true,
                 partial = true,
             ),
-            api.personalRepositories(ACCOUNT),
+            api.repositoryCatalog(ACCOUNT, null),
         )
 
         val call = MockCliServer.PullRequestCall("GET", PERSONAL, "", okhttp3.Credentials.basic("kilo", mock.password))
-        assertEquals(listOf(call, call), mock.hostedPersonalRepositoryCalls)
+        assertEquals(listOf(call, call), mock.hostedRepositoryCatalogCalls)
         assertEquals(listOf(PERSONAL, PERSONAL), mock.paths.filter { it.startsWith("/kilocode/session-host/") })
     }
 
     @Test
-    fun `Personal repository list distinguishes an older CLI from transient and malformed responses`() = runBlocking(Dispatchers.Default) {
+    fun `Personal repository catalog distinguishes an older CLI from transient and malformed responses`() = runBlocking(Dispatchers.Default) {
         val app = app(TestLog())
         ready(app)
         val api = KiloHostedRpcApiImpl(app)
@@ -560,17 +567,55 @@ class KiloHostedManagementTest {
             Triple(401, """{"message":"signed out"}""", "signed_out" to false),
             Triple(200, """{"repositories":[],"hasIntegration":true}""", "invalid_response" to true),
             Triple(200, """{"repositories":[{"id":1,"fullName":"org/repo"}],"hasIntegration":true,"partial":false}""", "invalid_response" to true),
+            Triple(200, """{"organizationID":"$ORG","repositories":[],"hasIntegration":true,"partial":false}""", "invalid_response" to true),
         )
         for ((status, body, expected) in cases) {
-            mock.hostedPersonalRepositoriesStatus = status
-            mock.hostedPersonalRepositories = body
-            val actual = api.personalRepositories(ACCOUNT)
+            mock.hostedRepositoryCatalogStatus = status
+            mock.hostedRepositoryCatalog = body
+            val actual = api.repositoryCatalog(ACCOUNT, null)
             val failure = assertNotNull(actual.failure, body)
             assertEquals(expected, failure.code to failure.retryable, body)
-            assertEquals(HostedPersonalRepositoryListDto(failure = failure), actual)
+            assertEquals(HostedRepositoryCatalogDto(failure = failure), actual)
         }
-        assertEquals(cases.size, mock.hostedPersonalRepositoryCalls.size)
+        assertEquals(List(cases.size) { PERSONAL }, mock.hostedRepositoryCatalogCalls.map { it.path })
         assertTrue(mock.hostedRepositoryCalls.isEmpty())
+    }
+
+    @Test
+    fun `organization repository catalog requires a matching response scope and never falls back to Personal`() = runBlocking(Dispatchers.Default) {
+        val api = KiloHostedRpcApiImpl(scoped())
+        val response = """{
+            "organizationID":"$ORG","repositories":[{"id":8,"fullName":"other-owner/nonlocal","private":true}],
+            "hasIntegration":true,"partial":false
+        }""".trimIndent()
+        mock.hostedRepositoryCatalog = response
+        assertEquals(
+            HostedRepositoryCatalogDto(
+                repositories = listOf(HostedWorkspaceRepositoryDto(8L, "other-owner/nonlocal", true)),
+                hasIntegration = true,
+                organizationID = ORG,
+            ),
+            api.repositoryCatalog(ACCOUNT, ORG),
+        )
+
+        for (body in listOf(response.replace(ORG, PIN), response.replace("\"organizationID\":\"$ORG\",", ""))) {
+            mock.hostedRepositoryCatalog = body
+            val result = api.repositoryCatalog(ACCOUNT, ORG)
+            val failure = assertNotNull(result.failure, body)
+            assertEquals("invalid_response", failure.code)
+            assertEquals(HostedRepositoryCatalogDto(failure = failure), result)
+        }
+
+        val denied = "hosted_workspace_repository_access_denied"
+        mock.hostedRepositoryCatalogStatus = 403
+        for (body in listOf("""{"_tag":"ForbiddenError","message":"$denied"}""", "Forbidden")) {
+            mock.hostedRepositoryCatalog = body
+            assertEquals(HostedRepositoryCatalogDto(failure = HostedFailureDto(denied, denied)), api.repositoryCatalog(ACCOUNT, ORG))
+        }
+
+        val call = MockCliServer.PullRequestCall("GET", ORGANIZATION, "", okhttp3.Credentials.basic("kilo", mock.password))
+        assertEquals(List(5) { call }, mock.hostedRepositoryCatalogCalls)
+        assertEquals(List(5) { ORGANIZATION }, mock.paths.filter { it.startsWith("/kilocode/session-host/") })
     }
 
     @Test
@@ -642,7 +687,33 @@ class KiloHostedManagementTest {
         val workspace = assertNotNull(mock.lastHostedWorkspacePath)
         assertEquals("/kilocode/session-host/workspace/cloud/wrk_1", workspace.substringBefore('?'))
         assertFalse(workspace.contains("organizationID="))
-        assertTrue(mock.hostedPersonalRepositoryCalls.isEmpty())
+        assertTrue(mock.hostedRepositoryCatalogCalls.isEmpty())
+    }
+
+    @Test
+    fun `organization create posts an explicit scope for a nonlocal primary without a branch or additional repositories`() = runBlocking(Dispatchers.Default) {
+        val api = KiloHostedRpcApiImpl(scoped())
+        val request = primary()
+        val result = api.createWorkspace(request)
+
+        assertNull(result.failure)
+        assertEquals(HostedIDs.session("cloud", "wrk_1", "ses_cloud"), result.session?.id)
+        val call = mock.hostedCreateCalls.single()
+        assertEquals("POST", call.method)
+        assertEquals("/kilocode/session-host/workspace", call.path)
+        assertEquals(okhttp3.Credentials.basic("kilo", mock.password), call.authorization)
+        assertEquals(
+            Json.parseToJsonElement("""{
+                "repository":{"type":"github","repo":"other-owner/nonlocal"},
+                "profile":{"id":"${request.profileID}"},"prompt":"Build it","messageID":"${request.messageID}",
+                "agent":{"mode":"code","model":"kilo/kilo-auto/free","variant":"high"},
+                "operationKey":"${request.operationKey}","organizationID":"$ORG"
+            }""".trimIndent()),
+            Json.parseToJsonElement(call.body),
+        )
+        assertTrue(assertNotNull(mock.lastHostedWorkspacePath).contains("organizationID=$ORG"))
+        assertTrue(mock.hostedRepositoryCatalogCalls.isEmpty())
+        assertTrue(mock.hostedRepositoryCalls.isEmpty())
     }
 
     @Test
@@ -651,31 +722,31 @@ class KiloHostedManagementTest {
         ready(app)
         val api = KiloHostedRpcApiImpl(app)
         val request = personal()
-        assertEquals(SCOPE_REQUIRED, api.personalRepositories("").failure?.code)
+        assertEquals(SCOPE_REQUIRED, api.repositoryCatalog("", null).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.personalWorkspaces("", null).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.createWorkspace(request.copy(account = null)).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.createWorkspace(request.copy(organizationID = ORG)).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.createWorkspace(request.copy(additionalRepositoryIDs = listOf(1L))).failure?.code)
-        assertEquals("account_mismatch", api.personalRepositories("other@test.com").failure?.code)
+        assertEquals("account_mismatch", api.repositoryCatalog("other@test.com", null).failure?.code)
         assertEquals("account_mismatch", api.personalWorkspaces("other@test.com", null).failure?.code)
         assertEquals("account_mismatch", api.createWorkspace(request.copy(account = "other@test.com")).failure?.code)
 
         mock.profile = mock.profile.replace("\"currentOrgId\":null", "\"currentOrgId\":\"$ORG\"")
         app.refreshProfile()
-        assertEquals("organization_mismatch", api.personalRepositories(ACCOUNT).failure?.code)
+        assertEquals("organization_mismatch", api.repositoryCatalog(ACCOUNT, null).failure?.code)
         assertEquals("organization_mismatch", api.personalWorkspaces(ACCOUNT, null).failure?.code)
         assertEquals("organization_mismatch", api.createWorkspace(request).failure?.code)
 
         mock.profileStatus = 401
         app.refreshProfile()
-        assertEquals("signed_out", api.personalRepositories(ACCOUNT).failure?.code)
+        assertEquals("signed_out", api.repositoryCatalog(ACCOUNT, null).failure?.code)
         assertTrue(api.personalWorkspaces(ACCOUNT, null).signedOut)
         assertEquals("signed_out", api.createWorkspace(request).failure?.code)
         assertTrue(mock.paths.none { it.startsWith("/kilocode/session-host/") })
     }
 
     @Test
-    fun `Personal hosted RPCs discard responses after the account or organization changes`() = runBlocking(Dispatchers.Default) {
+    fun `scoped hosted RPCs discard responses after the account or organization changes`() = runBlocking(Dispatchers.Default) {
         val app = app(TestLog())
         ready(app)
         val api = KiloHostedRpcApiImpl(app)
@@ -700,16 +771,17 @@ class KiloHostedManagementTest {
             return withTimeout(WAIT) { pending.await() }
         }
 
-        mock.hostedPersonalRepositories = """{
+        mock.hostedRepositoryCatalog = """{
             "repositories":[{"id":1,"fullName":"org/private","private":true}],"hasIntegration":true,"partial":false
         }""".trimIndent()
-        val list = switch(profile.replace(ACCOUNT, "other@test.com")) { api.personalRepositories(ACCOUNT) }
+        val list = switch(profile.replace(ACCOUNT, "other@test.com")) { api.repositoryCatalog(ACCOUNT, null) }
         assertEquals("account_mismatch", list.failure?.code)
-        assertEquals(HostedPersonalRepositoryListDto(failure = list.failure), list)
+        assertEquals(HostedRepositoryCatalogDto(failure = list.failure), list)
 
+        val org = profile.replace("\"currentOrgId\":null", "\"currentOrgId\":\"$ORG\"")
         mock.profile = profile
         app.refreshProfile()
-        val created = switch(profile.replace("\"currentOrgId\":null", "\"currentOrgId\":\"$ORG\"")) { api.createWorkspace(personal()) }
+        val created = switch(org) { api.createWorkspace(personal()) }
         assertEquals("organization_mismatch", created.failure?.code)
         assertEquals(HostedMutationResultDto(failure = created.failure), created)
 
@@ -720,8 +792,26 @@ class KiloHostedManagementTest {
         val page = switch(profile.replace(ACCOUNT, "other@test.com")) { api.personalWorkspaces(ACCOUNT, null) }
         assertEquals("account_mismatch", page.failure?.code)
         assertEquals(HostedWorkspaceListDto(failure = page.failure), page)
-        assertEquals(1, mock.hostedPersonalRepositoryCalls.size)
-        assertEquals(1, mock.hostedCreateCalls.size)
+
+        mock.profile = org
+        app.refreshProfile()
+        mock.hostedRepositoryCatalog = """{
+            "organizationID":"$ORG","repositories":[{"id":1,"fullName":"org/private","private":true}],
+            "hasIntegration":true,"partial":false
+        }""".trimIndent()
+        val changed = org.replace(ORG, PIN)
+        val catalog = switch(changed) { api.repositoryCatalog(ACCOUNT, ORG) }
+        assertEquals("organization_mismatch", catalog.failure?.code)
+        assertEquals(HostedRepositoryCatalogDto(failure = catalog.failure), catalog)
+
+        mock.profile = org
+        app.refreshProfile()
+        val rejected = switch(changed) { api.createWorkspace(primary()) }
+        assertEquals("organization_mismatch", rejected.failure?.code)
+        assertEquals(HostedMutationResultDto(failure = rejected.failure), rejected)
+        assertEquals(listOf(PERSONAL, ORGANIZATION), mock.hostedRepositoryCatalogCalls.map { it.path })
+        assertEquals(2, mock.hostedCreateCalls.size)
+        assertTrue(mock.paths.none { it.startsWith("/kilocode/session-host/workspace/cloud/wrk_1") })
         assertEquals(1, mock.hostedWorkspaceCalls.size)
     }
 
@@ -782,7 +872,7 @@ class KiloHostedManagementTest {
     }
 
     @Test
-    fun `catalog and selected create refuse stale signed out or incomplete scopes without dispatch`() = runBlocking(Dispatchers.Default) {
+    fun `organization catalogs and explicit creates refuse stale signed out or incomplete scopes without dispatch`() = runBlocking(Dispatchers.Default) {
         val app = scoped()
         val api = KiloHostedRpcApiImpl(app)
         val request = HostedWorkspaceRepositoryRequestDto(ACCOUNT, ORG, "Kilo-Org/kilocode")
@@ -790,6 +880,8 @@ class KiloHostedManagementTest {
 
         assertEquals(SCOPE_REQUIRED, api.workspaceRepositories(request.copy(organizationID = "")).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.workspaceRepositories(request.copy(page = 2)).failure?.code)
+        assertEquals(SCOPE_REQUIRED, api.repositoryCatalog(ACCOUNT, "").failure?.code)
+        assertEquals(SCOPE_REQUIRED, api.createWorkspace(primary().copy(organizationID = null)).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.createWorkspace(selected.copy(account = null)).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.createWorkspace(selected.copy(organizationID = null)).failure?.code)
         assertEquals(SCOPE_REQUIRED, api.createWorkspace(selected.copy(integrationID = null)).failure?.code)
@@ -799,16 +891,22 @@ class KiloHostedManagementTest {
         mock.profile = mock.profile.replace(ORG, PIN)
         app.refreshProfile()
         assertEquals("organization_mismatch", api.workspaceRepositories(request).failure?.code)
+        assertEquals("organization_mismatch", api.repositoryCatalog(ACCOUNT, ORG).failure?.code)
+        assertEquals("organization_mismatch", api.createWorkspace(primary()).failure?.code)
         assertEquals("organization_mismatch", api.createWorkspace(selected).failure?.code)
 
         mock.profile = mock.profile.replace(PIN, ORG).replace(ACCOUNT, "other@test.com")
         app.refreshProfile()
         assertEquals("account_mismatch", api.workspaceRepositories(request).failure?.code)
+        assertEquals("account_mismatch", api.repositoryCatalog(ACCOUNT, ORG).failure?.code)
+        assertEquals("account_mismatch", api.createWorkspace(primary()).failure?.code)
         assertEquals("account_mismatch", api.createWorkspace(selected).failure?.code)
 
         mock.profileStatus = 401
         app.refreshProfile()
         assertEquals("signed_out", api.workspaceRepositories(request).failure?.code)
+        assertEquals("signed_out", api.repositoryCatalog(ACCOUNT, ORG).failure?.code)
+        assertEquals("signed_out", api.createWorkspace(primary()).failure?.code)
         assertEquals("signed_out", api.createWorkspace(selected).failure?.code)
         assertTrue(mock.paths.none { it.startsWith("/kilocode/session-host/") })
     }
@@ -866,7 +964,7 @@ class KiloHostedManagementTest {
         val request = selection().copy(prompt = "", profileID = null)
         mock.hostedCreate = mock.hostedCreate.replace("\"messageID\":\"msg_create\",", "")
         assertNull(api.createWorkspace(request).failure)
-        assertNull(api.createWorkspace(request.copy(additionalRepositoryIDs = emptyList(), organizationID = null, account = "stale@test.com")).failure)
+        assertNull(api.createWorkspace(request.copy(additionalRepositoryIDs = emptyList(), organizationID = null, account = null)).failure)
 
         val bodies = mock.hostedCreateBodies.map { Json.parseToJsonElement(it).jsonObject }
         assertEquals(2, bodies.size)

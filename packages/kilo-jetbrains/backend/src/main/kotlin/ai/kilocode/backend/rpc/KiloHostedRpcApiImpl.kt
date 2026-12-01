@@ -9,9 +9,9 @@ import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
-import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
+import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
@@ -89,11 +89,11 @@ class KiloHostedRpcApiImpl internal constructor(
         return scopeFailure(request.account, request.organizationID)?.let { HostedWorkspaceRepositoryPageDto(failure = it) } ?: result
     }
 
-    override suspend fun personalRepositories(account: String): HostedPersonalRepositoryListDto {
+    override suspend fun repositoryCatalog(account: String, organizationID: String?): HostedRepositoryCatalogDto {
         app.requireReady()
-        scopeFailure(account, null, personal = true)?.let { return HostedPersonalRepositoryListDto(failure = it) }
-        val result = app.hosted.personalRepositories()
-        return scopeFailure(account, null, personal = true)?.let { HostedPersonalRepositoryListDto(failure = it) } ?: result
+        fun scope() = scopeFailure(account, organizationID, personal = organizationID == null)
+        val result = app.hosted.repositoryCatalog(organizationID, ::scope)
+        return scope()?.let { HostedRepositoryCatalogDto(failure = it) } ?: result
     }
 
     override suspend fun workspacePullRequest(
@@ -164,25 +164,20 @@ class KiloHostedRpcApiImpl internal constructor(
 
     override suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
         app.requireReady()
-        if (request.personal) {
-            if (request.organizationID != null || request.additionalRepositoryIDs.isNotEmpty()) {
-                return HostedMutationResultDto(
-                    failure = HostedFailureDto(
-                        "hosted_workspace_repository_scope_required",
-                        "Personal creation cannot specify an organization or additional repositories",
-                    ),
-                )
-            }
-            scopeFailure(request.account, null, personal = true)?.let { return HostedMutationResultDto(failure = it) }
-            val result = app.hosted.createWorkspace(request)
-            return scopeFailure(request.account, null, personal = true)?.let { HostedMutationResultDto(failure = it) } ?: result
+        if (request.personal && (request.organizationID != null || request.additionalRepositoryIDs.isNotEmpty())) {
+            return HostedMutationResultDto(
+                failure = HostedFailureDto(
+                    "hosted_workspace_repository_scope_required",
+                    "Personal creation cannot specify an organization or additional repositories",
+                ),
+            )
         }
-        if (request.additionalRepositoryIDs.isEmpty()) {
+        if (!request.personal && request.account == null && request.additionalRepositoryIDs.isEmpty()) {
             return app.hosted.createWorkspace(request.copy(organizationID = request.organizationID ?: organization()))
         }
-        scopeFailure(request.account, request.organizationID)?.let { return HostedMutationResultDto(failure = it) }
-        val result = app.hosted.createWorkspace(request)
-        return scopeFailure(request.account, request.organizationID)?.let { HostedMutationResultDto(failure = it) } ?: result
+        fun scope() = scopeFailure(request.account, request.organizationID, personal = request.personal)
+        val result = app.hosted.createWorkspace(request, ::scope)
+        return scope()?.let { HostedMutationResultDto(failure = it) } ?: result
     }
 
     override suspend fun startWorkspaceSession(
@@ -220,7 +215,7 @@ class KiloHostedRpcApiImpl internal constructor(
         val profile = (app.appState.value as? KiloAppState.Ready)?.data?.profile
             ?: return HostedFailureDto(
                 "signed_out",
-                if (personal) "Sign in to access Personal Cloud" else "Sign in to select additional repositories",
+                if (personal) "Sign in to access Personal Cloud" else "Sign in to access Cloud workspaces",
             )
         return when {
             account.isNullOrBlank() || !personal && org.isNullOrBlank() -> HostedFailureDto(

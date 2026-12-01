@@ -4,9 +4,9 @@ import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
-import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
+import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
@@ -104,9 +104,9 @@ interface KiloHostedRpcApi : RemoteApi<Unit> {
             failure = HostedFailureDto("hosted_workspace_repository_unsupported", "Repository selection is unavailable"),
         )
 
-    /** Passive primary repository choices for an explicit signed-in Personal account. */
-    suspend fun personalRepositories(account: String): HostedPersonalRepositoryListDto =
-        HostedPersonalRepositoryListDto(
+    /** Passive primary repository choices for [account]. A null [organizationID] explicitly selects Personal. */
+    suspend fun repositoryCatalog(account: String, organizationID: String?): HostedRepositoryCatalogDto =
+        HostedRepositoryCatalogDto(
             failure = HostedFailureDto("hosted_workspace_repository_unsupported", "Repository selection is unavailable"),
         )
 

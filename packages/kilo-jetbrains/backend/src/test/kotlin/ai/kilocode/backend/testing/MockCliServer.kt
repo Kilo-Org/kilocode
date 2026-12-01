@@ -172,9 +172,9 @@ class MockCliServer : AutoCloseable {
     @Volatile var hostedRepositories = "{}"
     @Volatile var hostedRepositoriesStatus = 200
     val hostedRepositoryCalls = CopyOnWriteArrayList<PullRequestCall>()
-    @Volatile var hostedPersonalRepositories = """{"repositories":[],"hasIntegration":false,"partial":false}"""
-    @Volatile var hostedPersonalRepositoriesStatus = 200
-    val hostedPersonalRepositoryCalls = CopyOnWriteArrayList<PullRequestCall>()
+    @Volatile var hostedRepositoryCatalog = """{"repositories":[],"hasIntegration":false,"partial":false}"""
+    @Volatile var hostedRepositoryCatalogStatus = 200
+    val hostedRepositoryCatalogCalls = CopyOnWriteArrayList<PullRequestCall>()
     @Volatile var hostedCreate = """{"workspace":{"providerID":"cloud","workspaceID":"wrk_1"},"session":{"providerID":"cloud","sessionID":"ses_cloud"},"messageID":"msg_create","replayed":false}"""
     @Volatile var hostedCreateStatus: Int? = null
     val hostedCreateCalls = CopyOnWriteArrayList<PullRequestCall>()
@@ -779,10 +779,10 @@ class MockCliServer : AutoCloseable {
                     hostedRepositoryCalls.add(PullRequestCall(method, path, body, authorization))
                     respond(output, hostedRepositoriesStatus, hostedRepositories)
                 }
-                bare == "/kilocode/session-host/workspace/repositories/personal" && method == "GET" -> {
-                    hostedPersonalRepositoryCalls.add(PullRequestCall(method, path, body, authorization))
+                bare == "/kilocode/session-host/workspace/repositories/catalog" && method == "GET" -> {
+                    hostedRepositoryCatalogCalls.add(PullRequestCall(method, path, body, authorization))
                     beforeHostedResponse?.invoke()
-                    respond(output, hostedPersonalRepositoriesStatus, hostedPersonalRepositories)
+                    respond(output, hostedRepositoryCatalogStatus, hostedRepositoryCatalog)
                 }
                 bare == "/kilocode/session-host/workspace/profiles/personal-default" && method == "POST" -> {
                     lastHostedProfileDefaultPath = path

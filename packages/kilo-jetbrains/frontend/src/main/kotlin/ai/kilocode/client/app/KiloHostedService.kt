@@ -6,7 +6,7 @@ import ai.kilocode.rpc.KiloHostedRpcApi
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
 import ai.kilocode.rpc.dto.HostedFailureDto
-import ai.kilocode.rpc.dto.HostedPersonalRepositoryListDto
+import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
 import ai.kilocode.rpc.dto.HostedIDs
@@ -66,19 +66,17 @@ import kotlin.coroutines.suspendCoroutine
 
 enum class HostedReadiness { Unknown, Preparing, Ready, Failed }
 
-internal data class HostedOrganization(val account: String, val id: String)
+internal data class HostedScope(val account: String, val organizationID: String?)
 
-internal fun KiloAppStateDto.hostedPersonalAccount(): String? {
-    if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
-    return profile?.takeIf { it.currentOrgId == null }?.email?.takeIf { it.isNotBlank() }
-}
-
-internal fun KiloAppStateDto.hostedOrganization(): HostedOrganization? {
+internal fun KiloAppStateDto.hostedScope(): HostedScope? {
     if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
     val profile = profile ?: return null
-    val org = profile.currentOrgId?.takeIf { it.isNotBlank() } ?: return null
-    return HostedOrganization(profile.email, org)
+    if (profile.email.isBlank() || profile.currentOrgId?.isBlank() == true) return null
+    return HostedScope(profile.email, profile.currentOrgId)
 }
+
+private fun KiloAppStateDto.hostedPersonalAccount(): String? =
+    hostedScope()?.takeIf { it.organizationID == null }?.account
 
 /**
  * Project-level hosted Cloud workspace discovery.
@@ -257,7 +255,7 @@ class KiloHostedService internal constructor(
     fun enabled(): Boolean = gate()
 
     internal fun canCreateWorkspace(): Boolean = enabled() &&
-        (!_state.value.repositoryUrl.isNullOrBlank() || app?.state?.value?.hostedPersonalAccount() != null)
+        (!_state.value.repositoryUrl.isNullOrBlank() || app?.state?.value?.hostedScope() != null)
 
     /**
      * Reloads Personal workspaces across repositories or organization workspaces for [directory]'s
@@ -445,10 +443,8 @@ class KiloHostedService internal constructor(
         HostedWorkspaceProfileListDto(error = failure(e, "Cloud profiles unavailable"))
     }
 
-    internal fun inOrganization(account: String?, org: String?): Boolean {
-        val active = app?.state?.value?.hostedOrganization() ?: return false
-        return gate() && active.account == account && active.id == org
-    }
+    internal fun inOrganization(account: String?, org: String?): Boolean =
+        account != null && org != null && inScope(HostedScope(account, org))
 
     internal suspend fun repositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto = try {
         call {
@@ -468,18 +464,20 @@ class KiloHostedService internal constructor(
     internal fun inPersonal(account: String?): Boolean =
         account != null && gate() && app?.state?.value?.hostedPersonalAccount() == account
 
-    internal suspend fun personalRepositories(account: String): HostedPersonalRepositoryListDto = try {
+    internal fun inScope(scope: HostedScope): Boolean = gate() && app?.state?.value?.hostedScope() == scope
+
+    internal suspend fun repositoryCatalog(scope: HostedScope): HostedRepositoryCatalogDto = try {
         call {
-            if (inPersonal(account)) personalRepositories(account)
-            else HostedPersonalRepositoryListDto(failure = scopeFailure())
+            if (inScope(scope)) repositoryCatalog(scope.account, scope.organizationID)
+            else HostedRepositoryCatalogDto(failure = scopeFailure())
         }.let { list ->
-            if (inPersonal(account)) list else HostedPersonalRepositoryListDto(failure = scopeFailure())
+            if (inScope(scope)) list else HostedRepositoryCatalogDto(failure = scopeFailure())
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("personal hosted repository catalog unavailable", e)
-        HostedPersonalRepositoryListDto(failure = failure(e, "Cloud repository catalog unavailable"))
+        log.warn("hosted repository catalog unavailable", e)
+        HostedRepositoryCatalogDto(failure = failure(e, "Cloud repository catalog unavailable"))
     }
 
     suspend fun create(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
@@ -487,7 +485,7 @@ class KiloHostedService internal constructor(
         val selected = request.additionalRepositoryIDs.isNotEmpty()
         fun active() = when {
             request.personal -> inPersonal(request.account)
-            selected -> inOrganization(request.account, request.organizationID)
+            selected || request.account != null -> inOrganization(request.account, request.organizationID)
             else -> true
         }
         return try {

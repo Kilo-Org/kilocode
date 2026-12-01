@@ -84,6 +84,7 @@ internal class PickerPopup<T>(
     private val emptyListHeight: Int = 120,
     private val emptyText: String = KiloBundle.message("model.picker.no.matches"),
     private val searchPlaceholder: String = KiloBundle.message("model.picker.search"),
+    private val status: JComponent? = null,
 ) {
     enum class Placement { ABOVE, BELOW, UNDERNEATH }
     enum class Mode { Single, Multi }
@@ -236,7 +237,9 @@ internal class PickerPopup<T>(
     }
 
     private fun footer(): JComponent? {
-        if (autoClose) return null
+        if (autoClose) return status?.apply {
+            border = JBUI.Borders.empty(UiStyle.Gap.sm(), UiStyle.Gap.pad())
+        }
         val btn = JButton(CommonBundle.getCloseButtonText()).apply {
             putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
             background = popupBackground
@@ -380,7 +383,7 @@ internal class PickerPopup<T>(
         val bar = if (list.model.size > maxVisibleRows) scroll.verticalScrollBar.preferredSize.width else 0
         val listWidth = width + bar
         val detailWidth = if (expanded && details != null) width else 0
-        val footHeight = foot?.preferredSize?.height ?: 0
+        val footHeight = foot?.takeIf { it.isVisible }?.preferredSize?.height ?: 0
         val size = Dimension(listWidth + detailWidth, head.preferredSize.height + height + footHeight)
         scroll.preferredSize = Dimension(listWidth, height)
         return size

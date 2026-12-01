@@ -24,7 +24,7 @@ import ai.kilocode.client.agentManager.worktree.worktreeBaseUpdatePrompt
 import ai.kilocode.client.agentManager.worktree.runWorktreeSetupScript
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloHostedService
-import ai.kilocode.client.app.hostedPersonalAccount
+import ai.kilocode.client.app.hostedScope
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.agentManager.worktree.WorktreeEditorMatchers
 import ai.kilocode.client.agentManager.worktree.WorktreeSessionEditorMatcher
@@ -41,7 +41,6 @@ import ai.kilocode.client.agentManager.hosted.HostedWorkspaceDialog
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceEditorKind
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceEditorMatcher
 import ai.kilocode.client.agentManager.hosted.hostedMessageID
-import ai.kilocode.client.agentManager.hosted.hostedRepository
 import ai.kilocode.client.agentManager.hosted.hostedWorkspaceParams
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceRemoval
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceStatus
@@ -53,10 +52,8 @@ import ai.kilocode.client.agentManager.hosted.openHostedWorkspace
 import ai.kilocode.client.agentManager.hosted.reloadHostedWorkspace
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.agentManager.worktree.aggregateSessionActivity
-import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedIDs
-import ai.kilocode.rpc.dto.HostedRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
 import ai.kilocode.client.agentManager.worktree.normalizeWorktreePath
@@ -562,8 +559,7 @@ class AgentManagerPanel(
             return
         }
         val repo = hostedState.repositoryUrl
-        val account = service<KiloAppService>().state.value.hostedPersonalAccount()
-        if (repo.isNullOrBlank() && account == null) {
+        if (repo.isNullOrBlank() && service<KiloAppService>().state.value.hostedScope() == null) {
             KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.noRepo"))
             return
         }
@@ -578,24 +574,7 @@ class AgentManagerPanel(
         )
         if (!dialog.showAndGet()) return
         val plan = dialog.plan() ?: return
-        val additional = plan.additional
-        val personal = plan.personal
-        val repository = if (personal != null) {
-            HostedRepositoryDto("github", repo = personal.repository.fullName, branch = plan.branch)
-        } else hostedRepository(repo ?: return, plan.branch)
-        val request = HostedCreateWorkspaceDto(
-            organizationID = additional?.scope?.organizationID,
-            repository = repository,
-            profileID = plan.profileID,
-            prompt = plan.prompt,
-            agent = HostedAgentDto(plan.agent, plan.model, plan.variant),
-            operationKey = java.util.UUID.randomUUID().toString(),
-            messageID = hostedMessageID(),
-            additionalRepositoryIDs = additional?.repositories?.map { it.id }.orEmpty(),
-            integrationID = additional?.integrationID,
-            account = personal?.account ?: additional?.scope?.account,
-            personal = personal != null,
-        )
+        val request = plan.request(repo, java.util.UUID.randomUUID().toString(), hostedMessageID()) ?: return
         createHosted(request, plan.section) {
             if (hostedState.repositoryUrl == repo) createHosted(anchor, plan)
         }
@@ -615,7 +594,7 @@ class AgentManagerPanel(
         val epoch = hostedEpoch
         val hosted = target.service<KiloHostedService>()
         val selected = request.additionalRepositoryIDs.isNotEmpty()
-        val scoped = selected || request.personal
+        val scoped = selected || request.personal || request.account != null
         fun sameScope() = !target.isDisposed && epoch == hostedEpoch &&
             (if (request.personal) hosted.inPersonal(request.account) else hosted.inOrganization(request.account, request.organizationID))
         if (scoped && !sameScope()) {
