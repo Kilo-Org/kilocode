@@ -755,6 +755,7 @@ function harness(initial: Partial<State> = {}) {
 function auth(info: Auth.Info | null = new Auth.Api({ type: "api", key: TOKEN })) {
   return {
     get: (id: string) => Effect.succeed(id === "kilo" ? (info ?? undefined) : undefined),
+    present: (id: string) => Effect.succeed(id === "kilo"),
     all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
     set: () => Effect.void,
     remove: () => Effect.void,
