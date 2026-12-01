@@ -4,7 +4,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import type { Args, Target } from "./args"
 import type { Env, VcsHandle } from "./env"
-import { loadLocal, loadPullRequest } from "./snapshot"
+import { loadLocal, loadPullRequest, loadSplit } from "./snapshot"
 import { readWorktreeBase } from "./worktree"
 
 export type Size = {
@@ -48,6 +48,8 @@ type Changes = {
    * partial and the model reads the complete diff from the worktree root.
    */
   readonly visible?: string
+  /** Files with both staged and unstaged changes, read separately because their net patch can hide the staged edit. */
+  readonly split?: readonly string[]
 }
 
 type Diverged = { readonly branch: string; readonly base: Base } & Changes
@@ -82,6 +84,8 @@ type ScopeInput = {
   readonly branchDiff?: readonly FileDiff.Info[]
   /** `diff({ mode: "working" })`, the uncommitted changes with their patches. */
   readonly working?: readonly FileDiff.Info[]
+  /** Files with both staged and unstaged changes; undefined when Git could not be read. */
+  readonly split?: readonly string[]
   /** The session's subdirectory, relative to the worktree root, when `ctx.vcs` sees only that part of the checkout. */
   readonly visible?: string
   readonly target?: Target
@@ -177,7 +181,10 @@ function uncommitted(input: ScopeInput) {
     return { target: "uncommitted", files: input.status, size: size(input.status), visible: input.visible } as const
   }
   if (input.status.length === 0) return { target: "empty" } as const
-  return { target: "uncommitted", files: input.status, size: size(input.status), patches: input.working } as const
+  const changes = { target: "uncommitted", files: input.status, size: size(input.status) } as const
+  // The net patch is only the whole change when no file is split between the index and the working tree.
+  if (input.split?.length === 0) return { ...changes, patches: input.working }
+  return input.split ? { ...changes, split: input.split } : changes
 }
 
 function diverged(target: "branch" | "worktree", input: ScopeInput) {
@@ -231,6 +238,7 @@ const diff = (vcs: VcsHandle, input: Parameters<VcsHandle["diff"]>[0]) =>
 // The user's base, the worktree's recorded parent, the inferred PR base, or the repository's inferred base.
 const reviewBase = (
   env: Env,
+  info: Vcs.Info,
   target: Target | undefined,
   context: ScopeContext,
   visible: string | undefined,
@@ -250,7 +258,14 @@ const reviewBase = (
       Effect.map((result) => result.data),
       Effect.orElseSucceed(() => null),
     )
-    return inferred ? ({ ref: inferred.ref, source: inferred.source } satisfies Base) : null
+    if (inferred) return { ref: inferred.ref, source: inferred.source } satisfies Base
+    // A branch cut from `HEAD` has no named reflog origin; for an explicit `branch` review, fall back to the default
+    // branch. The branch diff then verifies it. Inferred reviews keep failing over to `HEAD` instead.
+    const fallback = info.branch.default
+    if (target?.kind === "branch" && fallback && fallback !== info.branch.current) {
+      return { ref: fallback, source: "default" } satisfies Base
+    }
+    return null
   })
 
 /** Why a resolved scope cannot run, or undefined when it is a review. */
@@ -296,14 +311,15 @@ const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (
   gathered: Gathered,
 ) {
   const branch = needsBase(args.target, gathered.status.length, info)
-  const base = branch ? yield* reviewBase(env, args.target, gathered.context, gathered.visible) : null
+  const base = branch ? yield* reviewBase(env, info, args.target, gathered.context, gathered.visible) : null
   if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))
   // `branch` mode diffs the merge base against the working tree, so a branch review includes work in progress.
   const branchDiff =
     branch && base && info.branch.current ? yield* diff(env.vcs, { mode: "branch", base: base.ref }) : undefined
-  const working =
-    gathered.status.length > 0 && !gathered.visible ? yield* diff(env.vcs, { mode: "working" }) : undefined
-  return { base, branchDiff, working }
+  const uncommitted = gathered.status.length > 0 && !gathered.visible
+  const working = uncommitted ? yield* diff(env.vcs, { mode: "working" }) : undefined
+  const split = uncommitted ? yield* loadSplit(env.directory) : undefined
+  return { base, branchDiff, working, split }
 })
 
 /** The resolved review for this invocation: gathers what the target needs, then resolves it or fails. */
@@ -312,7 +328,7 @@ export const initScope = Effect.fn("KiloReview.initScope")(function* (args: Args
   if (!info.provider) return yield* Effect.fail(new Error("No repository to review."))
 
   const gathered = yield* gather(args, env, info)
-  const { base, branchDiff, working } = yield* loadDiffs(args, env, info, gathered)
+  const { base, branchDiff, working, split } = yield* loadDiffs(args, env, info, gathered)
 
   if (args.target?.kind === "pull-request" && env.remote === undefined)
     return yield* Effect.fail(new Error(PR_REQUIRED))
@@ -323,6 +339,7 @@ export const initScope = Effect.fn("KiloReview.initScope")(function* (args: Args
     base,
     branchDiff,
     working,
+    split,
     visible: gathered.visible,
     target: args.target,
     context: gathered.context,

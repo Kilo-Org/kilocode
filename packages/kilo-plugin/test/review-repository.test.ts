@@ -6,7 +6,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import { auth, github } from "../src/review/github"
 import { generatePrompt } from "../src/review/prompt"
-import { loadLocal, loadPullRequest } from "../src/review/snapshot"
+import { loadLocal, loadPullRequest, loadSplit } from "../src/review/snapshot"
 import type { Args } from "../src/review/args"
 
 const args: Args = { effort: "normal", guidance: "" }
@@ -42,7 +42,7 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
   try {
     await mkdir(bin)
     await mkdir(repo)
-    const env = `${bin}:${process.env.PATH}`
+    const env = `${bin}${path.delimiter}${process.env.PATH}`
     git("init", "-b", "main")
     commit("base")
     expect((await Effect.runPromise(loadLocal(repo, bin))).upstream).toBeUndefined()
@@ -110,3 +110,29 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
     await rm(dir, { recursive: true, force: true })
   }
 }, 20_000)
+
+test("a staged edit undone in the working tree is split, before and after the first commit", async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), "review-split-"))
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" })
+  try {
+    git("init", "-b", "main")
+    git("config", "core.autocrlf", "false")
+    await writeFile(path.join(repo, "f.txt"), "a\n")
+    // Unborn HEAD: staged and then edited, with no commit to diff against.
+    git("add", "f.txt")
+    await writeFile(path.join(repo, "f.txt"), "b\n")
+    expect(await Effect.runPromise(loadSplit(repo))).toEqual(["f.txt"])
+    git("add", "f.txt")
+    expect(await Effect.runPromise(loadSplit(repo))).toEqual([])
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-m", "base")
+    // The staged edit is undone in the working tree, so `git diff HEAD` is empty but the index still changes.
+    await writeFile(path.join(repo, "f.txt"), "c\n")
+    git("add", "f.txt")
+    await writeFile(path.join(repo, "f.txt"), "b\n")
+    expect(git("diff", "HEAD")).toBe("")
+    expect(await Effect.runPromise(loadSplit(repo))).toEqual(["f.txt"])
+    expect(await Effect.runPromise(loadSplit(path.join(repo, "missing")))).toBeUndefined()
+  } finally {
+    await rm(repo, { recursive: true, force: true })
+  }
+})

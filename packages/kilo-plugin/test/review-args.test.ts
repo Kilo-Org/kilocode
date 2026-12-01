@@ -179,6 +179,28 @@ describe("parseArgs", () => {
     expect(parseArgs("focus on 123")).toMatchObject({ target: undefined, guidance: "focus on 123" })
   })
 
+  test("`pull-request <ref>` and `pr <ref>` select a pull request anywhere in the input", () => {
+    expect(parseArgs("pull-request 42")).toEqual({ target: { kind: "pull-request", ref: "42" }, effort: "normal", guidance: "" })
+    expect(parseArgs("quick pr #7 check auth")).toEqual({
+      target: { kind: "pull-request", ref: "7" },
+      effort: "quick",
+      guidance: "check auth",
+    })
+    expect(parseArgs("check the pr flow")).toEqual({ target: undefined, effort: "normal", guidance: "check the pr flow" })
+    for (const text of ["pull-request", "pull-request abc"])
+      expect(parseArgs(text)).toEqual({ reason: "`pull-request` takes a pull request number or GitHub URL." })
+  })
+
+  test("a pull request URL on another host is rejected, not reviewed as guidance", () => {
+    for (const url of ["https://github.example.com/o/r/pull/3", "https://gitlab.com/o/r/merge_requests/3"])
+      expect(parseArgs(`${url} focus`)).toEqual({ reason: "Only github.com pull request URLs are supported." })
+  })
+
+  test("guidance naming an Object.prototype member is not a target", () => {
+    for (const text of ["focus on constructor usage", "toString", "check __proto__ and hasOwnProperty"])
+      expect(parseArgs(text)).toEqual({ target: undefined, effort: "normal", guidance: text })
+  })
+
   test("the effort flags", () => {
     for (const word of ["-q", "--quick", "quick"]) expect(parseArgs(word)).toMatchObject({ effort: "quick" })
     for (const word of ["-d", "--deep", "deep"]) expect(parseArgs(word)).toMatchObject({ effort: "deep" })

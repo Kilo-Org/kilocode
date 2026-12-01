@@ -25,6 +25,27 @@ export function loadLocal(directory: string, path = process.env.PATH): Effect.Ef
   })
 }
 
+/**
+ * Files with both staged and unstaged changes. Their net working-tree patch can hide the staged edit (staged, then
+ * reverted in the working tree), so such a review must read the index and the working tree separately. Undefined when
+ * Git cannot be read. `git diff --cached` compares against the empty tree before the first commit, so this needs no HEAD.
+ */
+export function loadSplit(directory: string, path = process.env.PATH): Effect.Effect<readonly string[] | undefined> {
+  return Effect.promise(async () => {
+    const names = (args: string[]) =>
+      run({
+        directory,
+        path,
+        command: "git",
+        args: ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", ...args],
+      })
+    const [staged, unstaged] = await Promise.all([names(["--cached"]), names([])])
+    if (staged === undefined || unstaged === undefined) return undefined
+    const working = new Set(unstaged.split("\0").filter(Boolean))
+    return staged.split("\0").filter((file) => file && working.has(file))
+  })
+}
+
 /** Fetches the open PR and adds the local anchors that PR inference compares against. */
 export function loadPullRequest(
   remote: Github,

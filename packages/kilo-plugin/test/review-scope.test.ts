@@ -98,6 +98,22 @@ describe("resolveScope inferred from the repository", () => {
   })
 })
 
+describe("resolveScope with staged and unstaged changes to one file", () => {
+  const working: FileDiff.Info = { ...changed, patch: "@@ -1 +1 @@\n-a\n+b" }
+  const dirty = { info: info("feature"), status: [changed], base: null, working: [working] }
+
+  test("the net patch is inlined only when no file is split", () => {
+    expect(resolveScope({ ...dirty, split: [] })).toMatchObject({ patches: [working] })
+    const split = resolveScope({ ...dirty, split: [changed.file] })
+    expect(split).toMatchObject({ target: "uncommitted", split: [changed.file] })
+    expect(split).not.toHaveProperty("patches")
+  })
+
+  test("without a split check, the net patch is not claimed complete", () => {
+    expect(resolveScope(dirty)).not.toHaveProperty("patches")
+  })
+})
+
 describe("resolveScope from a subdirectory", () => {
   const nested = { info: info("feature"), base, visible: "packages/app" }
 

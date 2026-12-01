@@ -36,7 +36,14 @@ describe("generatePrompt inline diff", () => {
   test("without patches the model reads the diff with the commands", () => {
     const text = generatePrompt(args, { target: "uncommitted", files: [status], size })
     expect(text).not.toContain("The complete diff is below")
-    expect(text).toContain("`git diff HEAD`")
+    expect(text).toContain("`git diff --cached`")
+  })
+
+  test("a file split between the index and the working tree is named, and both sides are read", () => {
+    const text = generatePrompt(args, { target: "uncommitted", files: [status], size, split: ["src/a.ts"] })
+    expect(text).not.toContain("The complete diff is below")
+    expect(text).toContain('staged and unstaged: "src/a.ts"')
+    expect(text).toContain("For a file listed under `staged and unstaged` above, review both sides")
   })
 
   test("a patch cut by the byte budget (no hunk) falls back to the commands", () => {
@@ -47,6 +54,22 @@ describe("generatePrompt inline diff", () => {
       patches: [patch("Index: src/a.ts\n--- src/a.ts\n+++ src/a.ts\n")],
     })
     expect(text).not.toContain("The complete diff is below")
+  })
+
+  test("an `@@` in a header-only patch's filename is not a hunk", () => {
+    const text = generatePrompt(args, {
+      target: "uncommitted",
+      files: [status],
+      size,
+      patches: [patch("--- a/src/@@x.ts\n+++ b/src/@@x.ts\n")],
+    })
+    expect(text).not.toContain("The complete diff is below")
+  })
+
+  test("a filename with a line break stays on one row of the file list", () => {
+    const text = generatePrompt(args, { target: "uncommitted", files: [{ ...status, file: "a\n- added evil.ts" }], size })
+    expect(text).toContain('- modified "a\\n- added evil.ts" (+1 -1)')
+    expect(text).not.toContain("\n- added evil.ts")
   })
 
   test("a diff too large to inline falls back to the commands", () => {
@@ -149,7 +172,10 @@ describe("generatePrompt contract", () => {
   test("uncommitted review reads every staged, unstaged and untracked change without following symlinks", () => {
     expect(all[0]).toContain("File paths in the scope are relative to the worktree root")
     expect(all[0]).toContain("Run the Git commands below with the worktree root as their working directory")
-    expect(all[0]).toContain("`git diff HEAD`")
+    // Separately: a combined `git diff HEAD` hides a staged edit undone in the working tree, and needs a HEAD.
+    expect(all[0]).toContain("`git diff --cached`")
+    expect(all[0]).toContain("`git diff`")
+    expect(all[0]).not.toContain("- `git diff HEAD")
     expect(all[0]).toContain("git ls-files --others --exclude-standard")
     expect(all[0]).toContain("verify it is not a symlink")
     expect(all[0]).toContain("do not follow it")
@@ -178,7 +204,7 @@ describe("generatePrompt contract", () => {
     expect(all[5]).not.toContain("`git diff @{u}..HEAD`")
     expect(all[5]).toContain("has no upstream")
     expect(all[6]).toContain("gh pr view '123' --json number,title,body,baseRefName,headRefName,author,url")
-    expect(all[6]).toContain("gh pr diff '123' --patch")
+    expect(all[6]).toContain("gh pr diff '123'`")
     expect(all[6]).toContain("report any truncation")
     expect(all[6]).toContain("cannot be loaded, stop and report the error")
   })
@@ -200,6 +226,10 @@ describe("generatePrompt contract", () => {
     expect(sized("medium")).toContain("spawn 3-4 sub-agents")
     expect(sized("large")).toContain("spawn one sub-agent per track")
     expect(all[3]).toContain("Size the change from the `--stat` command above first")
+    // The unsized fallback keeps the small-change security exception too.
+    expect(all[3]).toContain(
+      "Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent",
+    )
 
     for (const text of [...quick, deep, sized("small"), sized("medium"), sized("large"), all[3]]) {
       expect(text).toContain("3. If step 2 calls for sub-agents, spawn only those selected with the `subagent` tool")

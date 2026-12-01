@@ -237,6 +237,49 @@ describe("review command registration", () => {
     }),
   )
 
+  it.effect("an explicit branch review falls back to the default branch when no reflog base is found", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const attempted: (string | undefined)[] = []
+      const prompts: string[] = []
+      const changed = { file: "a.ts", additions: 1, deletions: 0, status: "modified" as const, patch: "" }
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({
+              location: publicLocation,
+              data: { provider: "git", branch: { current: "feature", default: "main" } },
+            }),
+          status: () => Effect.die("unexpected vcs.status"),
+          base: () => Effect.succeed({ location: publicLocation, data: null }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
+          diff: (input) =>
+            Effect.sync(() => {
+              attempted.push(input.base)
+              return { location: publicLocation, data: [changed] }
+            }),
+        },
+        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        session: {
+          prompt: (input) =>
+            Effect.sync(() => {
+              prompts.push(input.text)
+              return {} as never
+            }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+      yield* command.execute({
+        name: "review",
+        invocation: { sessionID: Session.ID.make("ses_review_default"), prompt: { text: "branch" }, delivery: "steer" },
+      })
+      expect(attempted).toEqual(["main"])
+      expect(prompts[0]).toContain("base: main (from default)")
+    }),
+  )
+
   // The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
   unixLive("resolves a PR base for published and local commits and preserves divergent histories", () =>
     Effect.gen(function* () {
@@ -302,7 +345,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
         chmodSync(path.join(bin, "gh"), 0o755)
       }
       gh(published)
-      process.env.PATH = `${bin}:${originalPath}`
+      process.env.PATH = `${bin}${path.delimiter}${originalPath}`
       const command = yield* Command.Service
       const bus = yield* Bus.Service
       const notices: string[] = []
@@ -365,7 +408,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       yield* run("")
       expect(bases.at(-1)).toBe(base)
       expect(prompts.at(-1)).toContain("target: pull-request and local commits")
-      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain("gh pr diff '" + prURL + "'`")
       expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
 
       const ghCalled = path.join(root, "gh-called")
@@ -386,7 +429,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       gh(published, "f".repeat(40))
       yield* run("")
       expect(prompts.at(-1)).toContain("target: pull-request and local commits")
-      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain("gh pr diff '" + prURL + "'`")
       expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
 
       git("checkout", "-b", "published", published)
@@ -398,7 +441,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       gh(remoteHead)
       yield* run("")
       expect(prompts.at(-1)).toContain("target: pull-request and local commits")
-      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain("gh pr diff '" + prURL + "'`")
       expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
       expect(prompts.at(-1)).toContain(`git log '${remoteHead}'..HEAD`)
       expect(git("diff", published, "HEAD")).toContain("+local")
@@ -415,7 +458,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       git("revert", "--no-edit", published)
       yield* run("")
       expect(prompts.at(-1)).toContain("target: pull-request and local commits")
-      expect(prompts.at(-1)).toContain(`gh pr diff '${prURL}' --patch`)
+      expect(prompts.at(-1)).toContain("gh pr diff '" + prURL + "'`")
       expect(prompts.at(-1)).toContain(`git diff '${published}' HEAD`)
 
       gh("e".repeat(40))

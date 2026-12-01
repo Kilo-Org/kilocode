@@ -17,7 +17,9 @@ export const Target = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("pull-request"),
-    ref: Schema.String.check(Schema.isPattern(/^(?:\d+|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/)).annotate({
+    ref: Schema.String.check(
+      Schema.isPattern(/^(?:\d+|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/),
+    ).annotate({
       description: "The pull request number without `#`, or its GitHub URL.",
     }),
   }),
@@ -84,10 +86,7 @@ Examples:
  * base ref. A later `base=<ref>` supplies a branch that otherwise has no base. An unmarked token that does not resolve
  * as a commit or ref is guidance, not a failed target.
  */
-export function parseArgs(
-  text: string,
-  refs: ReadonlySet<string> = new Set(),
-): Args | { readonly reason: string } {
+export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): Args | { readonly reason: string } {
   const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
   const claims: Claim[] = []
   const efforts: { effort: Effort; tokens: readonly number[] }[] = []
@@ -121,7 +120,10 @@ function selectTarget(claims: readonly Claim[], tokens: readonly string[]) {
             BASE_ASSIGNMENT.test(tokens[candidate.tokens[0]]),
         )
       : undefined
-  return { target: assigned?.target ?? chosen?.target, tokens: [...(chosen?.tokens ?? []), ...(assigned?.tokens ?? [])] }
+  return {
+    target: assigned?.target ?? chosen?.target,
+    tokens: [...(chosen?.tokens ?? []), ...(assigned?.tokens ?? [])],
+  }
 }
 
 type Token =
@@ -139,7 +141,8 @@ function readToken(
   if (token === "--effort") return effort(tokens[index + 1], [index, index + 1])
   if (QUICK.has(word)) return { kind: "effort", effort: "quick", tokens: [index] }
   if (DEEP.has(word)) return { kind: "effort", effort: "deep", tokens: [index] }
-  const scope = SCOPES[word]
+  // Own keys only: guidance like "constructor" must not match an inherited `Object.prototype` member.
+  const scope = Object.hasOwn(SCOPES, word) ? SCOPES[word] : undefined
   if (scope) return claim({ rank: scope.rank, target: scope.target, tokens: [index] })
   if (word === "branch") {
     const base = readBase(tokens, index + 1, refs, true)
@@ -147,13 +150,30 @@ function readToken(
     return claim({ rank: 5, target: { kind: "branch", base: base?.ref }, tokens: [index, ...(base?.tokens ?? [])] })
   }
   if (COMMIT.test(token)) return claim({ rank: 6, target: { kind: "commit", ref: token }, tokens: [index] })
-  if (index === 0 && PULL_REQUEST.test(token)) {
-    return claim({ rank: 7, target: { kind: "pull-request", ref: token.replace(/^#/, "") }, tokens: [index] })
-  }
+  const pr = readPullRequest(tokens, index)
+  if (pr) return pr
   const base = readBase(tokens, index, refs, false)
   if (base && "reason" in base) return base
   if (base) return claim({ rank: 8, target: { kind: "branch", base: base.ref }, tokens: base.tokens })
   return { kind: "guidance" }
+}
+
+/** `pull-request <ref>`, `pr <ref>`, a leading number or `#number`, or a github.com PR URL. */
+function readPullRequest(tokens: readonly string[], index: number): Token | { readonly reason: string } | undefined {
+  const token = tokens[index]
+  const word = token.toLowerCase()
+  const next = tokens[index + 1]
+  // `pr <ref>` selects a pull request; a bare `pr` in prose stays guidance, but `pull-request` without a ref is an error.
+  if (word === "pull-request" || (word === "pr" && PULL_REQUEST.test(next ?? ""))) {
+    if (next === undefined || !PULL_REQUEST.test(next))
+      return { reason: "`pull-request` takes a pull request number or GitHub URL." }
+    return claim({ rank: 7, target: { kind: "pull-request", ref: next.replace(/^#/, "") }, tokens: [index, index + 1] })
+  }
+  if (index === 0 && PULL_REQUEST.test(token)) {
+    return claim({ rank: 7, target: { kind: "pull-request", ref: token.replace(/^#/, "") }, tokens: [index] })
+  }
+  // A PR URL on another host must not fall through to guidance and silently review something else.
+  if (OTHER_HOST_PR.test(token)) return { reason: "Only github.com pull request URLs are supported." }
 }
 
 function claim(input: Claim): Token {
@@ -201,6 +221,7 @@ const SCOPES: Record<string, { rank: number; target: Target } | undefined> = {
   commits: { rank: 3, target: { kind: "unpushed" } },
   uncommitted: { rank: 4, target: { kind: "uncommitted" } },
 }
+const OTHER_HOST_PR = /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/(?:pull|merge_requests|pulls)\/\d+/i
 const BASE_WORDS = new Set(["base", "against", "vs"])
 const BASE_ASSIGNMENT = /^base=(.+)$/i
 const ARGUMENT = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi

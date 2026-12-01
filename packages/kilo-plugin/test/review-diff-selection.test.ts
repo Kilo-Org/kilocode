@@ -48,7 +48,7 @@ describe("review diff selection", () => {
               cwd: tmp.path,
               stdio: "pipe",
             })
-            process.env.PATH = `${tmp.path}:${originalPath}`
+            process.env.PATH = `${tmp.path}${path.delimiter}${originalPath}`
           }),
           () => Effect.sync(() => { process.env.PATH = originalPath }),
         )
