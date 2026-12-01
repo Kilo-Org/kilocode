@@ -6,7 +6,9 @@
  * still holding, and the reverse.
  */
 let generation = 0
-/** Whether the account's last transition was a sign-out rather than a commit. */
+/** Every sign-out request takes a serial, so a failure reconciles only the sign-out it belongs to. */
+let signOutSerial = 0
+/** Whether the account's last transition was a completed sign-out rather than a commit. */
 let signedOut = false
 
 /** The generation a publication starts from. */
@@ -20,16 +22,29 @@ export function claimAccount() {
   return ++generation
 }
 
-/** End the current claim: a sign-out supersedes every publication that started before it. */
-export function supersedeAccount() {
+/**
+ * Record a sign-out request: it supersedes every publication that started before it, and it interrupts an
+ * enrollment still in flight. The returned serial lets its outcome reconcile only its own request.
+ */
+export function beginSignOut() {
   generation++
   signedOut = true
+  return ++signOutSerial
 }
 
-/** Reconcile a sign-out that failed: the account is still there, but every older publication stays superseded. */
-export function restoreAccount() {
+/**
+ * Reconcile a sign-out outcome. A failure restores the account, but only while no newer sign-out has started:
+ * an older failure must not undo the protection a newer sign-out asked for.
+ */
+export function finishSignOut(serial: number, signedOutNow: boolean) {
+  if (serial !== signOutSerial || signedOutNow) return
   generation++
   signedOut = false
+}
+
+/** The serial of the newest sign-out request, so an enrollment can tell whether one interrupted it. */
+export function currentSignOutSerial() {
+  return signOutSerial
 }
 
 /** True when the account's last transition was a sign-out, not a commit. */
