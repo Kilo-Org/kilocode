@@ -1,4 +1,5 @@
 import { makeDefaultApi } from "@opencode/protocol/api"
+import type { HttpApi, HttpApiGroup } from "effect/http-api" // kilocode_change(managed-account) - preserve the legacy docs declaration shape
 import { LocationMiddleware } from "./location"
 import { FormLocationMiddleware } from "./middleware/form-location"
 import { SessionLocationMiddleware } from "./middleware/session-location"
@@ -17,7 +18,18 @@ export const Api = makeDefaultApi({
 })
 
 // kilocode_change start - the generated/client API is still the complete opt-in contract
-export const LegacyDocsApi = Api.add(
+type GroupsOf<A> = A extends HttpApi.HttpApi<string, infer Groups> ? Groups : never
+
+// Explicit types keep the declaration emitter from serializing the fully expanded group union (TS7056).
+type LegacyDocsGroup = HttpApiGroup.AddMiddleware<
+  HttpApiGroup.AddMiddleware<
+    HttpApiGroup.AddMiddleware<typeof LegacyIntegrationGroup, LocationMiddleware>,
+    Authorization
+  >,
+  SchemaErrorMiddleware
+>
+
+export const LegacyDocsApi: HttpApi.HttpApi<"server", GroupsOf<typeof Api> | LegacyDocsGroup> = Api.add(
   LegacyIntegrationGroup.middleware(LocationMiddleware).middleware(Authorization).middleware(SchemaErrorMiddleware),
 )
 // kilocode_change end
