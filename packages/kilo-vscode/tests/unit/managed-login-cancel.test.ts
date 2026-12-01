@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { accountSignedOut, beginSignOut, claimAccount, finishSignOut } from "../../src/kilo-provider/account-generation"
 import { handleLogin, handleLogout, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
@@ -148,7 +149,7 @@ describe("managed sign-in cancellation races", () => {
       kilo: { profile: () => Promise.resolve({ data: { profile: { email: "held@example.test" } } }) },
       global: { dispose: () => Promise.resolve() },
     }
-    const account = { generation: 0, signedOut: false }
+    const account = { generation: 0, signedOut: false, serial: 0 }
     const ctx = {
       client,
       postMessage: (message: unknown) => posted.push(message),
@@ -169,6 +170,7 @@ describe("managed sign-in cancellation races", () => {
       },
       accountCurrent: (value: number) => value === account.generation,
       accountSignedOut: () => account.signedOut,
+      signOutSerial: () => account.serial,
     } as unknown as AuthContext
 
     // The sign-out was recorded, then failed: the grant is still there and must not be hidden as signed out.
@@ -182,16 +184,63 @@ describe("managed sign-in cancellation races", () => {
     expect(stopped(posted, "deviceAuthCancelled")).toBe(false)
   })
 
+  test("a sign-out before a new enrollment does not block it", async () => {
+    const posted: unknown[] = []
+    const account = { generation: 0, signedOut: true, serial: 1 }
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => ({
+            data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "again" },
+          }),
+          callback: () => Promise.resolve({ data: true }),
+        },
+      },
+      kilo: { profile: () => Promise.resolve({ data: { profile: { email: "again@example.test" } } }) },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => account.generation,
+      claimAccount: () => {
+        account.signedOut = false
+        return ++account.generation
+      },
+      accountCurrent: (value: number) => value === account.generation,
+      accountSignedOut: () => account.signedOut,
+      signOutSerial: () => account.serial,
+    } as unknown as AuthContext
+
+    // The user signed out, then signs in again and approves: the completed sign-out must not cancel this enrollment.
+    await handleLogin(ctx, 1, () => 1)
+
+    expect(stopped(posted, "profileData")).toBe(true)
+    expect(stopped(posted, "deviceAuthComplete")).toBe(true)
+    expect(stopped(posted, "deviceAuthCancelled")).toBe(false)
+  })
+
   test("a sign-out that rejects the callback reports cancellation, not a sign-in error", async () => {
     const posted: unknown[] = []
-    const account = { generation: 0, signedOut: false }
+    const account = { generation: 0, signedOut: false, serial: 0 }
+    const callback = deferred<unknown>()
     const client = {
       provider: {
         oauth: {
           authorize: async () => ({
             data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "lost" },
           }),
-          callback: () => Promise.reject(new Error("The Kilo account operation was cancelled.")),
+          callback: () => callback.promise,
         },
       },
       kilo: { profile: () => Promise.resolve({ data: null }) },
@@ -217,12 +266,18 @@ describe("managed sign-in cancellation races", () => {
       },
       accountCurrent: (value: number) => value === account.generation,
       accountSignedOut: () => account.signedOut,
+      signOutSerial: () => account.serial,
     } as unknown as AuthContext
 
-    // The sign-out that ended this enrollment succeeded.
+    const flow = handleLogin(ctx, 1, () => 1)
+    await Promise.resolve()
+    await Promise.resolve()
+    // The sign-out that ended this enrollment succeeded while the callback was in flight.
     account.generation++
     account.signedOut = true
-    await handleLogin(ctx, 1, () => 1)
+    account.serial++
+    callback.resolve(Promise.reject(new Error("The Kilo account operation was cancelled.")))
+    await flow
 
     expect(stopped(posted, "deviceAuthFailed")).toBe(false)
     expect(stopped(posted, "deviceAuthCancelled")).toBe(true)
@@ -253,7 +308,7 @@ describe("managed sign-in cancellation races", () => {
   test("a sign-out during the enrollment drops the late commit", async () => {
     const posted: unknown[] = []
     const callback = deferred<unknown>()
-    const account = { generation: 0, signOuts: 0, signedOut: false }
+    const account = { generation: 0, serial: 0, signedOut: false }
     const client = {
       provider: {
         oauth: {
@@ -285,7 +340,7 @@ describe("managed sign-in cancellation races", () => {
         return ++account.generation
       },
       accountCurrent: (value: number) => value === account.generation,
-      signOutToken: () => account.signOuts,
+      signOutSerial: () => account.serial,
       accountSignedOut: () => account.signedOut,
     } as unknown as AuthContext
     const flow = handleLogin(ctx, 1, () => 1)
@@ -293,7 +348,7 @@ describe("managed sign-in cancellation races", () => {
     await Promise.resolve()
     // Another surface signs out while the callback answer is still in flight.
     account.generation++
-    account.signOuts++
+    account.serial++
     account.signedOut = true
     callback.resolve({ data: true })
     await flow
@@ -303,10 +358,73 @@ describe("managed sign-in cancellation races", () => {
     expect(stopped(posted, "deviceAuthCancelled")).toBe(true)
   })
 
+  test("an older failed sign-out cannot undo a newer sign-out's protection", async () => {
+    const older = beginSignOut()
+    const newer = beginSignOut()
+    // The older request fails while the newer one is still in flight: its failure must not clear the marker.
+    finishSignOut(older, false)
+    expect(accountSignedOut()).toBe(true)
+    finishSignOut(newer, true)
+    expect(accountSignedOut()).toBe(true)
+    claimAccount() // leave the shared account signed in for the tests that follow
+  })
+
+  test("a failed sign-out does not let an in-flight enrollment republish the account", async () => {
+    const posted: unknown[] = []
+    const callback = deferred<unknown>()
+    const account = { generation: 0, serial: 0, signedOut: false }
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => ({
+            data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "slow" },
+          }),
+          callback: () => callback.promise,
+        },
+      },
+      kilo: { profile: () => Promise.resolve({ data: { profile: { email: "late@example.test" } } }) },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => account.generation,
+      claimAccount: () => {
+        account.signedOut = false
+        return ++account.generation
+      },
+      accountCurrent: (value: number) => value === account.generation,
+      accountSignedOut: () => account.signedOut,
+      signOutSerial: () => account.serial,
+    } as unknown as AuthContext
+
+    const flow = handleLogin(ctx, 1, () => 1)
+    await Promise.resolve()
+    await Promise.resolve()
+    // A newer Sign Out starts; an older one then fails and (incorrectly) clears the marker.
+    account.serial++
+    account.signedOut = false
+    callback.resolve({ data: true })
+    await flow
+
+    expect(stopped(posted, "profileData")).toBe(false)
+    expect(stopped(posted, "deviceAuthCancelled")).toBe(true)
+  })
+
   test("a sign-out after the commit settles the card without reporting success", async () => {
     const posted: unknown[] = []
     const read = deferred<unknown>()
-    const account = { generation: 0, signOuts: 0, signedOut: false }
+    const account = { generation: 0, serial: 0, signedOut: false }
     const client = {
       provider: {
         oauth: {
@@ -338,7 +456,7 @@ describe("managed sign-in cancellation races", () => {
         return ++account.generation
       },
       accountCurrent: (value: number) => value === account.generation,
-      signOutToken: () => account.signOuts,
+      signOutSerial: () => account.serial,
       accountSignedOut: () => account.signedOut,
     } as unknown as AuthContext
     const flow = handleLogin(ctx, 1, () => 1)
@@ -347,7 +465,7 @@ describe("managed sign-in cancellation races", () => {
     await Promise.resolve()
     // The commit is claimed; another surface signs out before the held profile read answers.
     account.generation++
-    account.signOuts++
+    account.serial++
     account.signedOut = true
     read.resolve({ data: { profile: { email: "stale@example.test" } } })
     await flow

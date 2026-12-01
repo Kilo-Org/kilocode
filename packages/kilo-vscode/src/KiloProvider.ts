@@ -18,9 +18,10 @@ import {
   accountCurrent,
   accountGeneration,
   accountSignedOut,
+  beginSignOut,
   claimAccount,
-  restoreAccount,
-  supersedeAccount,
+  currentSignOutSerial,
+  finishSignOut,
 } from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
 import { previewSound, testOSNotification } from "./services/attention"
@@ -5361,8 +5362,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * failed sign-out leaves the grant in place, so its state is reconciled instead of hiding the account.
    */
   private async handleSignOut(): Promise<void> {
-    supersedeAccount()
-    if (!(await handleLogout(this.authCtx))) restoreAccount()
+    const serial = beginSignOut()
+    finishSignOut(serial, await handleLogout(this.authCtx))
   }
 
   private get authCtx(): AuthContext {
@@ -5387,6 +5388,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       claimAccount,
       accountCurrent,
       accountSignedOut,
+      signOutSerial: currentSignOutSerial,
     }
   }
 
