@@ -12,6 +12,7 @@ import {
   type BrowserBrokerOptions,
 } from "../src/services/browser-automation/browser-broker"
 import { BrowserDevtools } from "../src/services/browser-automation/browser-devtools"
+import { identity, userAgent } from "../src/services/browser-automation/browser-runtime"
 import type { LaunchOptions } from "playwright-core"
 import type { BrowserFrame } from "../src/shared/browser-stream"
 
@@ -240,6 +241,59 @@ describe("BrowserBroker", () => {
     theme = "light"
     broker.retheme()
     expect(emulated).toEqual(["light"])
+  })
+
+  test("presents the installed Chrome identity to pages, including client hints", async () => {
+    const contexts: Array<{ userAgent?: string }> = []
+    const configs: LaunchOptions[] = []
+    let override: Record<string, unknown> | undefined
+    let detached = 0
+    const page = {
+      url: () => "http://localhost:3000/",
+      title: async () => "Identity",
+      screenshot: async () => Buffer.from("jpeg"),
+      off: () => undefined,
+      on: () => undefined,
+      mainFrame: () => undefined,
+      goto: async () => undefined,
+    }
+    const session = {
+      send: async (method: string, params: Record<string, unknown>) => {
+        if (method === "Emulation.setUserAgentOverride") override = params
+      },
+      detach: async () => {
+        detached++
+      },
+    }
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      useSystemChrome: () => false,
+      launch: async (config) => {
+        configs.push(config)
+        return {
+          version: () => "158.0.8127.37",
+          newContext: async (opts: { userAgent?: string }) => {
+            contexts.push(opts)
+            return {
+              close: async () => undefined,
+              newPage: async () => page,
+              newCDPSession: async () => session,
+            }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    brokers.push(broker)
+    await broker.open({ sessionId: "identity", directory: "/tmp/project" }, "http://localhost:3000/")
+    expect(configs[0]?.channel).toBeUndefined()
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.userAgent).toBe(userAgent("158.0.8127.37"))
+    expect(override?.userAgent).toBe(userAgent("158.0.8127.37"))
+    expect(override?.userAgentMetadata).toEqual(identity("158.0.8127.37").userAgentMetadata)
+    expect(JSON.stringify(override?.userAgentMetadata)).not.toContain("HeadlessChrome")
+    expect(detached).toBe(0)
   })
 
   test("reloads repeated agent opens and returns fresh page diagnostics", async () => {
