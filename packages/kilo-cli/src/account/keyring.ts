@@ -89,10 +89,11 @@ export function keyring(env: Environment, handle: string) {
       }
     },
     async clear(signal?: AbortSignal) {
-      if (!(await search(signal))) return
+      if (!(await search(signal))) return false
       await command(["secret-tool", "clear", ...attributes], signal)
       if (await search(signal))
         throw new AccountError("Kilo could not remove the credential; unlock your keyring and retry")
+      return true
     },
   }
 }

@@ -55,7 +55,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
           if (record.phase === "active") await store.write({ phase: "revoking", refresh }, signal)
           await oauth.revoke(refresh, signal)
         }
-        if (record) await store.clear(signal)
+        await store.clear(signal)
         console.log("Signed out of the Kilo personal account")
         return 0
       }
