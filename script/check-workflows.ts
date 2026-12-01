@@ -43,6 +43,7 @@ const active = new Set([
   "docs-check-links.yml",
   "docs-sync.yml",
   "kilo-auto-close.yml",
+  "kilo-code-review.yml",
   "nix-eval.yml",
   "nix-hashes.yml",
   "outdated-kilo-deps.yml",
