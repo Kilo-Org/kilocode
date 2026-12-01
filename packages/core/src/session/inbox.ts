@@ -1,7 +1,7 @@
 export * as SessionInbox from "./inbox.js"
 
 import { and, asc, eq, or } from "drizzle-orm"
-import { Context, DateTime, Effect, Layer, Schema } from "effect"
+import { Array, Context, DateTime, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node" // kilocode_change(workflow-model) seam - location-scoped delivery policy node
 import {
   Compaction,
@@ -57,6 +57,13 @@ export {
  * waiting (the idle boundary, where the Session picks up fresh work).
  */
 export type Promotable = "input" | "steer"
+
+/**
+ * How far past steers a boundary may reach into the queue: "steer" takes steers only, "control"
+ * also takes a control at the queue head while queued prompts stay parked, and "input" also takes
+ * a queued prompt there.
+ */
+export type Reach = Promotable | "control"
 
 const decodeUser = Schema.decodeUnknownSync(UserPayload)
 const decodeMediaUser = Schema.decodeUnknownSync(MediaUserPayload)
@@ -488,21 +495,17 @@ export const moveIDs = Effect.fn("SessionInbox.moveIDs")(function* (db: Database
     .pipe(Effect.orDie)
 })
 
-export const nextPromotable = Effect.fn("SessionInbox.nextPromotable")(function* (
-  db: DatabaseService,
-  sessionID: SessionSchema.ID,
-  promotable: Promotable,
-) {
-  const steer = (yield* pendingSteers(db, sessionID))[0]
-  if (steer) return promotion(steer)
-  if (promotable !== "input") return undefined
-  const queued = yield* firstQueued(db, sessionID)
-  return queued ? promotion(queued) : undefined
-})
+/** A pending prompt, promoted by id. */
+export type Prompt = {
+  readonly id: SessionMessage.ID
+  readonly payload?: unknown // kilocode_change(workflow-model) seam - the host reads a selection on delivery
+  readonly type: "user" | "synthetic"
+  readonly delivery: Delivery
+}
 
-/** What a boundary decides on: prompts are promoted by id, so only a move's payload is read. */
-export type Promotion =
-  | { readonly id: SessionMessage.ID; readonly type: "user" | "synthetic" | "compaction"; readonly delivery: Delivery }
+/** A pending control the runner handles itself; only a move's payload is read. */
+export type Control =
+  | { readonly id: SessionMessage.ID; readonly type: "compaction"; readonly delivery: Delivery }
   | {
       readonly id: SessionMessage.ID
       readonly type: "move"
@@ -510,10 +513,52 @@ export type Promotion =
       readonly payload: MovePayload
     }
 
-const promotion = (row: typeof SessionInboxTable.$inferSelect): Promotion =>
-  row.type === "move"
-    ? { id: row.id, type: "move", delivery: row.delivery, payload: decodeMove(row.payload) }
-    : { id: row.id, type: row.type, delivery: row.delivery }
+/** What a boundary decides on. */
+export type Promotion = Prompt | Control
+
+/**
+ * What one boundary does with the pending inbox: handle a control first, promote prompts, or
+ * nothing, either because every pending item is parked in the queue or because none is pending.
+ */
+export type Boundary =
+  | { readonly _tag: "Control"; readonly item: Control }
+  | { readonly _tag: "Promote"; readonly items: Array.NonEmptyReadonlyArray<Prompt> }
+  | { readonly _tag: "Parked" }
+  | { readonly _tag: "Empty" }
+
+/**
+ * Plans one boundary over the pending items in admission order. Steers go first: a steered
+ * compaction ahead of every steered prompt before the first steered move, otherwise the steered
+ * prompts up to the first steered control. With no steers, the queue head goes alone, if the
+ * reach allows its kind.
+ */
+export function plan(pending: ReadonlyArray<Promotion>, reach: Reach): Boundary {
+  const steers = pending.filter((item) => item.delivery === "steer")
+  const prompts = Array.takeWhile(steers, isPrompt)
+  const control = steers.find(isControl)
+  // A move changes the context's Location: never pull compaction across it. Within that boundary,
+  // compact before promoting even earlier steers so their text stays verbatim after the checkpoint,
+  // not inside its summary.
+  if (control && (prompts.length === 0 || control.type === "compaction")) return { _tag: "Control", item: control }
+  if (Array.isReadonlyArrayNonEmpty(prompts)) return { _tag: "Promote", items: prompts }
+  const queued = pending.find((item) => item.delivery === "queue")
+  if (!queued) return { _tag: "Empty" }
+  if (isPrompt(queued)) return reach === "input" ? { _tag: "Promote", items: [queued] } : { _tag: "Parked" }
+  return reach === "steer" ? { _tag: "Parked" } : { _tag: "Control", item: queued }
+}
+
+const isPrompt = (item: Promotion): item is Prompt => item.type === "user" || item.type === "synthetic"
+
+const isControl = (item: Promotion): item is Control => item.type === "compaction" || item.type === "move"
+
+/** Reads the pending inbox and plans its next boundary. */
+export const boundary = Effect.fn("SessionInbox.boundary")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  reach: Reach,
+) {
+  return plan(yield* pending(db, sessionID), reach)
+})
 
 /** Which pending rows count: "input" means any item in either delivery mode. */
 export type Scope = "input" | Delivery
@@ -541,7 +586,7 @@ export const has = Effect.fn("SessionInbox.has")(function* (
 })
 
 // kilocode_change start - workflow-model seam: host policy can limit a batch and attach events to one delivery
-export type Pending = Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "payload">
+export type Pending = Prompt
 export interface DeliveryPolicy<E> {
   readonly batchSize: (rows: readonly Pending[], after?: Pending) => number
   /** Events committed before the delivery, such as a selection change the delivered input runs with. */
@@ -562,14 +607,12 @@ const publish = Effect.fn("SessionInbox.publish")(function* <E = never>( // kilo
   db: DatabaseService,
   bus: Bus.Interface,
   sessionID: SessionSchema.ID,
-  rows: ReadonlyArray<typeof SessionInboxTable.$inferSelect>,
+  items: ReadonlyArray<Prompt>,
   policy?: DeliveryPolicy<E>, // kilocode_change(workflow-model) seam - allow host-defined delivery events
 ) {
   yield* Effect.forEach(
-    rows,
+    items,
     (row) => {
-      if (row.type !== "move" && row.type !== "user" && row.type !== "synthetic")
-        return Effect.die(new LifecycleConflict({ id: row.id }))
       // kilocode_change start - workflow-model seam: commit host events in the delivery transaction
       const data = { sessionID, inboxID: row.id }
       const deliver = bus.publish(SessionEvent.InboxDelivered, data)
@@ -594,34 +637,23 @@ const publish = Effect.fn("SessionInbox.publish")(function* <E = never>( // kilo
     },
     { discard: true },
   )
-  return rows.length
+  return items.length
 })
 
-const promoteUnlocked = <E = never>( // kilocode_change(workflow-model) seam
-  db: DatabaseService,
-  bus: Bus.Interface,
-  sessionID: SessionSchema.ID,
-  scope: Promotable,
-  policy?: DeliveryPolicy<E>, // kilocode_change(workflow-model) seam
-) =>
+const promoteUnlocked = <E = never>(db: DatabaseService, bus: Bus.Interface, sessionID: SessionSchema.ID, scope: Promotable, policy?: DeliveryPolicy<E>) => // kilocode_change(workflow-model) seam
   Effect.gen(function* () {
-    // kilocode_change start - workflow-model seam: a host can shorten a batch but cannot reorder inputs or cross controls
-    const batch = (rows: Array<typeof SessionInboxTable.$inferSelect>, after?: Pending) => {
-      const items = beforeControl(rows)
-      return policy ? items.slice(0, policy.batchSize(items, after)) : items
-    }
+    const next = plan(yield* pending(db, sessionID), scope)
+    if (next._tag === "Control") return undefined
+    if (next._tag !== "Promote") return 0
+    // kilocode_change start - workflow-model seam: only shorten a batch selected by the native planner
+    const batch = (items: ReadonlyArray<Prompt>, after?: Prompt) => policy ? items.slice(0, policy.batchSize(items, after)) : items
+    const promoted = yield* publish(db, bus, sessionID, batch(next.items), policy)
     // kilocode_change end
-    const steers = yield* pendingSteers(db, sessionID)
-    if (steers.length > 0 || scope === "steer") {
-      if (steers.length > 0 && isControl(steers[0])) return undefined
-      return yield* publish(db, bus, sessionID, batch(steers), policy) // kilocode_change(workflow-model) seam
-    }
-
-    const queued = yield* firstQueued(db, sessionID)
-    if (!queued) return 0
-    if (isControl(queued)) return undefined
-    const promoted = yield* publish(db, bus, sessionID, [queued], policy) // kilocode_change(workflow-model) seam
-    return promoted + (yield* publish(db, bus, sessionID, batch(yield* pendingSteers(db, sessionID), queued), policy)) // kilocode_change(workflow-model) seam
+    if (next.items[0].delivery === "steer") return promoted
+    // Admission does not take the inbox lock: steers admitted while the queued prompt was
+    // published join it at this boundary.
+    const joined = plan(yield* pending(db, sessionID), "steer")
+    return promoted + (joined._tag === "Promote" ? yield* publish(db, bus, sessionID, batch(joined.items, next.items[0]), policy) : 0) // kilocode_change(workflow-model) seam
   })
 
 /**
@@ -640,38 +672,24 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   return yield* inbox.serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope))
 })
 
-const isControl = (row: typeof SessionInboxTable.$inferSelect) => row.type === "compaction" || row.type === "move"
-
-const beforeControl = (rows: Array<typeof SessionInboxTable.$inferSelect>) => {
-  const control = rows.findIndex(isControl)
-  return control === -1 ? rows : rows.slice(0, control)
-}
-
-const firstQueued = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
   db
-    .select()
+    .select({
+      id: SessionInboxTable.id,
+      type: SessionInboxTable.type,
+      delivery: SessionInboxTable.delivery,
+      payload: SessionInboxTable.payload,
+    })
     .from(SessionInboxTable)
-    .where(and(eq(SessionInboxTable.session_id, sessionID), eq(SessionInboxTable.delivery, "queue")))
-    .orderBy(asc(SessionInboxTable.enqueued_seq))
-    .limit(1)
-    .get()
-    .pipe(Effect.orDie)
-
-const pendingSteers = (db: DatabaseService, sessionID: SessionSchema.ID) =>
-  db
-    .select()
-    .from(SessionInboxTable)
-    .where(and(eq(SessionInboxTable.session_id, sessionID), eq(SessionInboxTable.delivery, "steer")))
+    .where(eq(SessionInboxTable.session_id, sessionID))
     .orderBy(asc(SessionInboxTable.enqueued_seq))
     .all()
-    .pipe(
-      Effect.orDie,
-      Effect.map((rows) => {
-        // A move changes the context's Location: never pull compaction across it.
-        // Within that boundary, compact before promoting even earlier steers so
-        // their text stays verbatim after the checkpoint, not inside its summary.
-        const control = rows.findIndex(isControl)
-        if (control > 0 && rows[control].type === "compaction") rows.unshift(...rows.splice(control, 1))
-        return rows
-      }),
-    )
+    .pipe(Effect.orDie, Effect.map(Array.map(promotion)))
+
+const promotion = (
+  row: Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "delivery" | "payload">,
+): Promotion => {
+  if (row.type === "move") return { id: row.id, type: "move", delivery: row.delivery, payload: decodeMove(row.payload) }
+  if (row.type === "compaction") return { id: row.id, type: "compaction", delivery: row.delivery }
+  return { id: row.id, type: row.type, delivery: row.delivery, payload: row.payload } // kilocode_change(workflow-model) seam
+}

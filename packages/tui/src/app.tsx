@@ -685,7 +685,8 @@ function App() {
   })
 
   const args = useArgs()
-  const startupPrompt = args.prompt ? { text: args.prompt, files: [], agents: [], pasted: [] } : undefined
+  const startupText = args.sessionID || args.continue ? args.takePrompt() : undefined
+  const startupPrompt = startupText ? { text: startupText, files: [], agents: [], pasted: [] } : undefined
   const launch = createResumedPrompt(startupPrompt) // kilocode_change(startup) - one owner above keyed session views
   onMount(() => {
     batch(() => {
