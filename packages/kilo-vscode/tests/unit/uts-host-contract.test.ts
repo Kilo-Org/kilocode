@@ -1,10 +1,11 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as vscode from "vscode"
 import { createKiloClient } from "@kilocode/sdk/v2/client"
 import { handleLogin, handleLogout, type AuthContext } from "../../src/kilo-provider/handlers/auth"
+import { ServerManager } from "../../src/services/cli-backend/server-manager"
 
 const CREDENTIAL_NAME = /^(access_?token|refresh_?token|authorization|bearer|secret|credential)$/i
 const CREDENTIAL_VALUE = /^(ey[A-Za-z0-9_-]{10,}\.|Bearer\s|kilo_pat_|sk-)/
@@ -190,11 +191,6 @@ describe("the managed CLI spawn passes the operator selector to the real child",
     })
     const previous = process.env.KILO_CLI_TOKEN_ISSUER
     process.env.KILO_CLI_TOKEN_ISSUER = "uts"
-    // The shared unit mock is an immutable module namespace without ExtensionMode; register the same
-    // shape plus that enum, then load the spawn module against it.
-    const shared = await import("vscode")
-    mock.module("vscode", () => ({ ...shared, ExtensionMode: { Development: 1, Production: 0 } }))
-    const { ServerManager } = await import("../../src/services/cli-backend/server-manager")
     const manager = new ServerManager({
       extensionPath: root,
       extensionUri: vscode.Uri.file(root),
