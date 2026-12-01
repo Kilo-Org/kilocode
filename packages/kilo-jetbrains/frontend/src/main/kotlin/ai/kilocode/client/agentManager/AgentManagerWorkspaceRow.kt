@@ -22,7 +22,7 @@ internal interface AgentManagerRowData {
     val search: String?
     val progress: String?
     val section: String?
-    /** Cloud's only additional row presentation: its passive compute status. */
+    /** Startup status for Cloud rows. */
     val compute: ActiveBadge? get() = null
 }
 

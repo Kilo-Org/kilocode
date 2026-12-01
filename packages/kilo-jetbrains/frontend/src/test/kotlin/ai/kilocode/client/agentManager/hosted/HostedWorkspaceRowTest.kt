@@ -132,16 +132,15 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertEquals("Workspace 256", latest?.name)
     }
 
-    fun `test workspace has only a standard themed status badge and no cost or duplicate description`() {
-        val sleeping = row("sleeping")
-        assertEquals(listOf("cloud-compute"), sleeping.badges.map { it.id })
-        assertEquals("Sleeping", sleeping.badges.single().text)
-        assertSame(UiStyle.Badge.Secondary, sleeping.badges.single().style)
-        assertFalse(sleeping.description.orEmpty().contains("sleeping"))
-        val active = row("active")
-        assertEquals("Active", active.badges.single().text)
-        assertEquals(UiStyle.Badge.typeAgent(true), active.badges.single().style)
+    fun `test only startup compute statuses appear in the tree`() {
+        for (state in listOf("active", "running", "sleeping", "stopping", "stopped", "failed", "error", "unknown")) {
+            val row = row(state)
+            assertEmpty(row.badges)
+            assertEquals("main", row.description)
+        }
+        assertEmpty(row(HostedWorkspaceRowData(row("active").data.dto, null)).badges)
         assertEquals("Starting", row("starting").badges.single().text)
+        assertEquals("Setting Up", row("setting_up").badges.single().text)
     }
 
     fun `test canonical compute states and sandbox aliases map to shared themed badges`() {
@@ -153,12 +152,9 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             "unknown" to "Unknown",
         )
         cases.forEach { (state, text) ->
-            val row = row(state)
-            assertEquals(text, row.badges.single().text)
-            assertEquals(HostedWorkspaceStatus.of(row.data.status).badge(), row.badges.single())
+            assertEquals(text, HostedWorkspaceStatus.of(row(state).data.status).badge().text)
         }
-        val row = row(HostedWorkspaceRowData(row("active").data.dto, null))
-        assertEquals("Loading Cloud status...", row.badges.single().text)
+        assertEquals("Loading Cloud status...", HostedWorkspaceStatus.of(null).badge().text)
     }
 
     fun `test setup in progress reads as a grey Setting Up badge until the chat is ready`() {
@@ -171,7 +167,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
     }
 
     fun `test active badge reuses the marketplace Agents green`() {
-        val active = row("active").badges.single().style as UiStyle.Badge.Type
+        val active = HostedWorkspaceStatus.ACTIVE.badge().style as UiStyle.Badge.Type
         val marketplace = UiStyle.Badge.typeAgent(true)
         assertEquals(marketplace.bg(), active.bg())
         assertEquals(marketplace.fg(), active.fg())
@@ -212,10 +208,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             val badges = descendants(cell).filterIsInstance<ActiveBadgeCell>()
             val badge = badges.single { it.cellId == "pr-checks" }
             val pill = SwingUtilities.convertRectangle(badge.parent, badge.bounds, cell)
-            badges.singleOrNull { it.cellId == "cloud-compute" }?.let { compute ->
-                val computeBounds = SwingUtilities.convertRectangle(compute.parent, compute.bounds, cell)
-                assertTrue("Compute status precedes PR verdicts", computeBounds.x + computeBounds.width <= pill.x)
-            }
+            assertTrue(badges.none { it.cellId == "cloud-compute" })
             assertTrue(cell.bounds.contains(pill))
             pill.x + pill.width
         }
@@ -229,7 +222,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
             HostedWorkspaceStatusDto(item.ref, "active", "active", "sandbox_ready", 100.0),
         ), pull(item.ref, GhState.OPEN))
 
-        assertEquals(listOf("cloud-compute", "pr-comments", "pr-review", "pr-checks"), row.badges.map { it.id })
+        assertEquals(listOf("pr-comments", "pr-review", "pr-checks"), row.badges.map { it.id })
         assertEquals("2", row.badges.single { it.id == "pr-comments" }.text)
         assertSame(PrIcons.reviewApproved, row.badges.single { it.id == "pr-review" }.icon)
         assertSame(PrIcons.checksPassed, row.badges.single { it.id == "pr-checks" }.icon)
@@ -238,12 +231,6 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertSame(style(GhState.OPEN), pill.style)
         assertTrue(row.search.contains("Fix Cloud PR"))
         assertTrue(row.search.contains("#42"))
-    }
-
-    fun `test no pull request keeps the compute badge and has no number pill`() {
-        val row = row("active")
-        assertEquals(listOf("cloud-compute"), row.badges.map { it.id })
-        assertEmpty(row.secondaryBadges)
     }
 
     fun `test pull request badges do not depend on the selected sibling session`() {
@@ -264,9 +251,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         val facade = FakeAgentManagerFacade(AgentManagerBadgeState(pr = pull(item.ref, GhState.OPEN)))
         val row = hostedWorkspaceRow(data, facade)
         assertEquals(AgentManagerElement.Cloud(item), row.element)
-        assertEquals("Sleeping", row.badges.first().text)
-        assertNull(row.badges.first().action)
-        assertEquals(listOf("cloud-compute", "pr-comments", "pr-review", "pr-checks"), row.badges.map { it.id })
+        assertEquals(listOf("pr-comments", "pr-review", "pr-checks"), row.badges.map { it.id })
         assertTrue(row.badges.all { it.action == null })
         assertNull(row.secondaryBadges.single().action)
         assertNull(row.metrics)

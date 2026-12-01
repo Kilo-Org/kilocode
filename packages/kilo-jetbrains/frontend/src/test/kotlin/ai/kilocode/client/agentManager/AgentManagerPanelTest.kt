@@ -2780,6 +2780,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
         edt { controller.reload() }
         waitUntil { rows(panel) == 4 }
+        waitUntil { row(panel, 3).icon === SpinnerIcon.icon }
         val view = tree(panel)
         edt {
             assertEquals(listOf(main().id, worktree("aardvark").id, ref.key, other.key), leaves(view).map { it.key })
@@ -2788,7 +2789,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             val row = row(panel, 2) as AgentManagerWorkspaceRow<*>
             assertEquals(row(panel, 1)::class, row::class)
             assertTrue(row(panel, 1) is AgentManagerWorkspaceRow<*>)
-            assertEquals("Active", row.badges.single().text)
+            assertEmpty(row.badges)
             assertSame(HostedWorkspaceIcons.cloud, row.icon)
             assertSame(SpinnerIcon.icon, row(panel, 3).icon)
             assertEquals("Cloud", row.section)
@@ -2985,7 +2986,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertFalse(PropertiesComponent.getInstance(project).getValue("kilo.agentManager.layout")!!.contains(createdRef.key))
     }
 
-    fun `test cloud create keeps its row through a stale discovery`() {
+    fun `test new cloud workspace shows and clears running activity before discovery catches up`() {
         val createdRef = HostedWorkspaceRefDto("cloud", "created")
         val session = HostedWorkspaceSessionDto(
             HostedIDs.session(createdRef.providerID, createdRef.workspaceID, "root"),
@@ -3033,9 +3034,10 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             override suspend fun deleteWorkspace(ref: HostedWorkspaceRefDto, organizationID: String?) =
                 HostedDeleteResultDto(ref, success = true)
         }, gate = { true }, log = TestLog(), repo = { "https://github.com/kilo-org/example" })
+        val sessions = FakeSessionRpcApi()
         project.replaceService(KiloHostedService::class.java, hosted, testRootDisposable)
         project.replaceService(KiloSessionService::class.java,
-            KiloSessionService(project, coroutines.scope, FakeSessionRpcApi()), testRootDisposable)
+            KiloSessionService(project, coroutines.scope, sessions), testRootDisposable)
         val section = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Planning") }
         rpc.listed += main()
         val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
@@ -3061,6 +3063,10 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
         create.complete(Unit)
         waitUntil { rows(panel) == 2 && edt { selectedValue(view)?.key } == createdRef.key }
+        sessions.statuses.value = mapOf(session.id to SessionStatusDto("busy"))
+        waitUntil { row(panel, 1).icon === SpinnerIcon.icon }
+        sessions.statuses.value = mapOf(session.id to SessionStatusDto("idle"))
+        waitUntil { row(panel, 1).icon === HostedWorkspaceIcons.cloud }
 
         first.complete(Unit)
         waitUntil { calls.get() == 2 }

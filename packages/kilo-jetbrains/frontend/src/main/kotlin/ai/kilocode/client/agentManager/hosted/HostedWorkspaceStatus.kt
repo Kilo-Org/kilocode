@@ -5,7 +5,7 @@ import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveBadge
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 
-/** The row and editor header use the same compute status labels and themed pills. */
+/** The editor header shows compute status; the tree shows it only during startup. */
 internal enum class HostedWorkspaceStatus(private val value: String, private val style: UiStyle.Badge.Style) {
     LOADING("loading", UiStyle.Badge.Secondary),
     // The Marketplace Agents chip is the canonical Kilo green; Cloud Active reuses it verbatim.
@@ -27,11 +27,7 @@ internal enum class HostedWorkspaceStatus(private val value: String, private val
         id = "cloud-compute",
     )
 
-    /**
-     * Sandbox boot or teardown. Rows show the same running spinner local sessions use so Cloud work
-     * in progress reads the same at a glance; the compute badge still names the phase.
-     */
-    fun busy(): Boolean = this == STARTING || this == SETTING_UP || this == LOADING || this == STOPPING
+    val starting: Boolean get() = this == STARTING || this == SETTING_UP
 
     companion object {
         fun of(status: HostedWorkspaceStatusDto?): HostedWorkspaceStatus {
