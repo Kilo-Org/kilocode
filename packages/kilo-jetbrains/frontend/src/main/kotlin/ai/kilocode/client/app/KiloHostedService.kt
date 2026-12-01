@@ -181,6 +181,7 @@ class KiloHostedService internal constructor(
     private val statusLimit = Semaphore(STATUS_CONCURRENCY)
     @Volatile private var requestedDir: String? = null
     @Volatile private var queued: String? = null
+    private val refreshLock = Any()
     private val lock = Any()
     private class Watch(val ref: HostedWorkspaceRefDto, val session: String) {
         var owners = 0
@@ -233,19 +234,27 @@ class KiloHostedService internal constructor(
      */
     fun refresh(directory: String) {
         if (!gate()) {
-            ++generation
-            queued = null
+            synchronized(refreshLock) {
+                ++generation
+                queued = null
+            }
             clear()
             _state.value = HostedState(enabled = false)
             return
         }
-        if (requestedDir == directory && _state.value.loading) {
-            queued = directory
-            return
-        }
-        requestedDir = directory
-        queued = null
-        val run = ++generation
+        // Queueing must be atomic with the in-flight run's drain, otherwise a
+        // run that finishes between the loading check and the queue write drops
+        // the newest request until some later refresh happens.
+        val run = synchronized(refreshLock) {
+            if (requestedDir == directory && _state.value.loading) {
+                queued = directory
+                null
+            } else {
+                requestedDir = directory
+                queued = null
+                ++generation
+            }
+        } ?: return
         _refreshes.value = run
         _state.update { it.copy(enabled = true, loading = true, error = null) }
         cs.launch {
@@ -320,8 +329,11 @@ class KiloHostedService internal constructor(
      * would leave [HostedState.loading] stuck.
      */
     private fun drain() {
-        val next = queued ?: return
-        queued = null
+        val next = synchronized(refreshLock) {
+            val pending = queued ?: return@synchronized null
+            queued = null
+            pending
+        } ?: return
         refresh(next)
     }
 

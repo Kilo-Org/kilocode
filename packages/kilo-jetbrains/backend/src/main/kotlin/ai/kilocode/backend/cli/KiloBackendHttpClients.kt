@@ -107,8 +107,11 @@ object KiloBackendHttpClients {
             .proxyAuthenticator(proxyAuth(proxy.authenticator))
     }
 
-    /** Shut down both dispatcher and connection pool for the given client. */
+    /** Cancel in-flight calls, then shut down the dispatcher and connection pool. */
     fun shutdown(client: OkHttpClient) {
+        // Disposing the connection must not wait for a blocking generated-client
+        // call that cancellation cannot interrupt; cancelAll closes its socket.
+        client.dispatcher.cancelAll()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
     }

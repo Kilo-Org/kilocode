@@ -1,11 +1,22 @@
 package ai.kilocode.backend.cli
 
 import ai.kilocode.backend.cli.KiloBackendHttpClients
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class KiloBackendHttpClientsTest {
@@ -122,6 +133,41 @@ class KiloBackendHttpClientsTest {
         } finally {
             KiloBackendHttpClients.shutdown(client)
         }
+    }
+
+    @Test
+    fun `shutdown cancels an in-flight blocking call`() = runBlocking {
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val accepted = CompletableDeferred<Unit>()
+        val held = AtomicReference<java.net.Socket?>()
+        thread(isDaemon = true) {
+            runCatching {
+                val socket = server.accept()
+                held.set(socket)
+                accepted.complete(Unit)
+            }
+        }
+        val client = OkHttpClient.Builder()
+            .callTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder().url("http://127.0.0.1:${server.localPort}/blocked").build()
+        val finished = CompletableDeferred<Throwable?>()
+        thread(isDaemon = true) {
+            finished.complete(runCatching { client.newCall(request).execute().close() }.exceptionOrNull())
+        }
+        try {
+            withTimeout(5_000) { accepted.await() }
+            KiloBackendHttpClients.shutdown(client)
+            // Without cancellation the call would wait out the 30s read timeout.
+            val error = withTimeout(5_000) { finished.await() }
+            assertNotNull(error, "a cancelled in-flight call must fail instead of waiting for its read timeout")
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            held.get()?.close()
+            server.close()
+        }
+        Unit
     }
 
     @Test
