@@ -96,7 +96,9 @@ const layer = Layer.effect(
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return Object.hasOwn(parsed, norm)
         } catch {}
       }
-      return Object.hasOwn((yield* readFile) as Record<string, unknown>, norm)
+      const data = yield* readFile
+      if (!data || typeof data !== "object" || Array.isArray(data)) return false
+      return Object.hasOwn(data, norm)
     })
     // kilocode_change end
     const get = Effect.fn("Auth.get")(function* (providerID: string) {

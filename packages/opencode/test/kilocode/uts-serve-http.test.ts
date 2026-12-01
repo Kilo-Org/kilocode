@@ -356,6 +356,14 @@ async function fenced() {
     expect(overlay.status).toBe(200)
     expect(await overlay.text()).not.toMatch(/test-(config|indexing)-canary/)
     expect(JSON.parse(await readFile(auth, "utf8"))).toEqual(persisted)
+    await writeFile(auth, "null")
+    const statusWithNull = await authenticated("/kilo/auth-status")
+    expect(statusWithNull.status).toBe(200)
+    expect(await statusWithNull.json()).toEqual({
+      authenticated: false,
+      uts: { state: "signed_out", version: null },
+      legacyAccount: false,
+    })
     expect(legacyRequests).toBe(0)
   } finally {
     child?.kill()
