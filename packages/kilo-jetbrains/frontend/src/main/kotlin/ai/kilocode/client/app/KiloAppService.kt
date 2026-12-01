@@ -576,6 +576,11 @@ class KiloAppService internal constructor(
         false
     }
 
+    /** End a managed attempt even when the Settings panel that started it is being disposed. */
+    internal fun cancelLoginAsync(attemptID: String) {
+        cs.launch { cancelLogin(attemptID) }
+    }
+
     /** Log out and clear the user profile. */
     suspend fun logout(): Boolean = try {
         call { logout() }.also { ok ->

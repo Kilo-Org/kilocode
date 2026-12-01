@@ -227,7 +227,7 @@ internal class ProfileUi(
         }
         attempt++
         out.dispose()
-        if (attemptID != null) cs.launch { runCatching { app.cancelLogin(attemptID) } }
+        attemptID?.let(app::cancelLoginAsync)
     }
 
     private fun checkEdt() {
@@ -309,7 +309,7 @@ internal class ProfileUi(
         login = LoginState.Idle
         telemetry("Account Connect Failed", mapOf("stage" to "cancel", "errorClass" to "cancelled"))
         sync()
-        if (attemptID != null) cs.launch { runCatching { app.cancelLogin(attemptID) } }
+        attemptID?.let(app::cancelLoginAsync)
     }
 
     private fun logout() {
