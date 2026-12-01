@@ -14,7 +14,14 @@ import type {
   Config,
 } from "@kilocode/sdk/v2/client"
 import { MaxCostNudge, type MaxCostChoice } from "@opencode-ai/core/kilocode/cost/max-cost-nudge"
-import { accountCurrent, accountGeneration, claimAccount, supersedeAccount } from "./kilo-provider/account-generation"
+import {
+  accountCurrent,
+  accountGeneration,
+  accountSignedOut,
+  claimAccount,
+  signOutToken,
+  supersedeAccount,
+} from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
 import { previewSound, testOSNotification } from "./services/attention"
 import type { EditorContext, IndexingStatus } from "./services/cli-backend/types"
@@ -5372,6 +5379,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       accountGeneration,
       claimAccount,
       accountCurrent,
+      signOutToken,
+      accountSignedOut,
     }
   }
 
