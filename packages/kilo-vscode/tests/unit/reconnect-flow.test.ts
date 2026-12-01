@@ -240,6 +240,9 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
         legacyAccount: true,
         uts: { state: "failed", reason: "sign_in_in_progress" },
       }),
+    ).toBeUndefined()
+    expect(
+      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "pending" } }),
     ).toContain("operation is in progress")
   })
 })
