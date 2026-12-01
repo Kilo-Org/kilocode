@@ -473,6 +473,45 @@ const rows: Row[] = [
     },
   ],
   [
+    "r11: a stale versioned recovery snapshot settles as cancelled after sign out, not success",
+    async () => {
+      const held = surface()
+      held.failAuthorize(new Error("A Kilo grant already exists; run account logout before signing in again"))
+      const flow = handleLogin(held.ctx, 1, () => 1)
+      await tick(6)
+      expect(held.reads).toHaveLength(1)
+      completeSignOut(beginSignOut(), true) // sign out completes while the recovery read is held
+      held.reads[0].resolve({ data: versioned("removed", "grant-a") })
+      await flow
+
+      expect(profiles(held.posted)).toEqual([])
+      expect(has(held.posted, "deviceAuthComplete")).toBe(false)
+      expect(has(held.posted, "deviceAuthCancelled")).toBe(true)
+      expect(cliAccountVersionIs("grant-a")).toBe(false) // the stale version was never recorded
+      expect(accountPhase().kind).toBe("signed-out")
+    },
+  ],
+  [
+    "r11: a nonterminal managed status after a failed removal is not a confirmed sign-out",
+    async () => {
+      const out = surface()
+      out.setAuthStatus({
+        data: {
+          authenticated: false,
+          uts: { state: "failed", reason: "revocation_pending", version: null },
+        },
+      })
+      const logout = handleLogout(out.ctx)
+      out.remove.reject(new Error("revocation pending"))
+      expect(await logout).toBe(false)
+
+      expect(profiles(out.broadcasts)).toEqual([]) // no null profile: revocation still needs attention
+      expect(has(out.posted, "error")).toBe(true)
+      expect(signedOutCount()).toBe(0)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
     "sign-out start supersedes earlier reads; its failure restores the account without counting as a sign-out",
     async () => {
       const captured = accountGeneration()

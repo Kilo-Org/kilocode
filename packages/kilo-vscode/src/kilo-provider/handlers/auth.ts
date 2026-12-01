@@ -359,7 +359,7 @@ function postCommittedProfile(
     ctx.claimAccount?.()
     phase = ctx.accountPhase?.()
   }
-  const signedIn = version !== undefined || phase === undefined || phase.kind === "signed-in"
+  const signedIn = phase === undefined || phase.kind === "signed-in" || (capturedCurrent && version !== undefined)
   // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
   // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and
   // a sign-out settles it without reporting success for the account it dropped.
@@ -500,6 +500,9 @@ async function readCliAccount(client: KiloClient): Promise<CliAccountSnapshot> {
   if (uts?.state === "signed_out") {
     return { kind: "signed-out", ...(hasVersion && uts.version === null ? { version: null } : {}) }
   }
+  // A managed pending/failed status is nonterminal (e.g. revocation still pending): its accompanying
+  // authenticated:false means "not usable yet", never a confirmed sign-out.
+  if (uts !== undefined) return { kind: "unknown" }
   if (data?.authenticated === true) return { kind: "signed-in" }
   if (data?.authenticated === false) return { kind: "signed-out" }
   return { kind: "unknown" }
