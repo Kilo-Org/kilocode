@@ -6,9 +6,9 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Location } from "@opencode/schema/location"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Context, Effect, Exit, Layer, Scope } from "effect"
-import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
-import { it } from "../../core/test/lib/effect"
-import { serveRoutes } from "./fixture/routes"
+import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
+import { it } from "../../../core/test/lib/effect"
+import { serveRoutes } from "../fixture/routes"
 
 /** Synthetic tokens, built at runtime so no credential-shaped literal sits in the file. */
 const ACCESS = ["ey" + "JhbGciOiJIUzI1NiJ9", "synthetic", "access"].join(".")
