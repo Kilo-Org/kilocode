@@ -48,7 +48,8 @@ export interface AuthContext {
  * @param getAttempt - Returns the latest attempt counter (may have changed if user cancelled).
  */
 export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt: () => number): Promise<void> {
-  if (!ctx.client) return
+  const client = ctx.client
+  if (!client) return
 
   console.log("[Kilo New] KiloProvider: 🔐 Starting login flow...")
   // The generation this sign-in starts from; a sign-out or a newer commit supersedes any publication it makes.
@@ -58,7 +59,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     const dir = ctx.getWorkspaceDirectory()
 
     // Step 1: Initiate OAuth authorization
-    const { data: auth } = await ctx.client.provider.oauth.authorize(
+    const { data: auth } = await client.provider.oauth.authorize(
       { providerID: "kilo", method: 0, directory: dir },
       { throwOnError: true },
     )
@@ -89,7 +90,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     // Step 2: Wait for callback (blocks until polling completes)
     const settlement = { providerID: "kilo", method: 0, directory: dir }
     try {
-      await ctx.client.provider.oauth.callback(attemptID === undefined ? settlement : { ...settlement, attemptID }, {
+      await client.provider.oauth.callback(attemptID === undefined ? settlement : { ...settlement, attemptID }, {
         throwOnError: true,
       })
     } finally {
@@ -109,30 +110,44 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     await ctx.disposeGlobal(current)
 
     // Step 3: Fetch profile and push to webview
-    const { data: profile } = await ctx.client.kilo.profile(undefined, { throwOnError: true })
+    const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
     if (!current()) return
     ctx.postMessage({ type: "profileData", data: profile })
     // The terminal signal belongs to this attempt only: once a new sign-in supersedes it, its success
     // would clobber that attempt's device card.
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {
-    // A sign-in that already committed refuses a retry as `already_signed_in`: publish the account that is
-    // there instead of an error card the person can only repeat. A sign-out or a newer commit drops it.
-    const committed = await ctx.client.kilo.profile(undefined).catch(() => undefined)
-    if (ctx.accountCurrent?.(start) === false) return
-    if (committed?.data) {
-      ctx.postMessage({ type: "profileData", data: committed.data })
-      if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
-      return
-    }
-    if (attempt !== getAttempt()) return
-    const seconds = retryDelay(error)
-    const failure: DeviceAuthFailedMessage =
-      seconds === undefined
-        ? { type: "deviceAuthFailed", error: getErrorMessage(error) || "Login failed" }
-        : { type: "deviceAuthFailed", retryAfterSeconds: seconds }
-    ctx.postMessage(failure)
+    await failLogin(ctx, client, error, attempt, getAttempt, start)
   }
+}
+
+/**
+ * Report a failed sign-in, unless the account it would have created already exists: a retry after a committed
+ * grant fails as `already_signed_in`, and showing that account beats an error the person can only repeat.
+ */
+async function failLogin(
+  ctx: AuthContext,
+  client: KiloClient,
+  error: unknown,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+): Promise<void> {
+  const committed = await client.kilo.profile(undefined).catch(() => undefined)
+  // A sign-out or a newer commit owns the account now, so this flow must not publish into it.
+  if (ctx.accountCurrent?.(generation) === false) return
+  if (committed?.data) {
+    ctx.postMessage({ type: "profileData", data: committed.data })
+    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
+    return
+  }
+  if (attempt !== getAttempt()) return
+  const seconds = retryDelay(error)
+  const failure: DeviceAuthFailedMessage =
+    seconds === undefined
+      ? { type: "deviceAuthFailed", error: getErrorMessage(error) || "Login failed" }
+      : { type: "deviceAuthFailed", retryAfterSeconds: seconds }
+  ctx.postMessage(failure)
 }
 
 function record(value: unknown): value is Record<string, unknown> {

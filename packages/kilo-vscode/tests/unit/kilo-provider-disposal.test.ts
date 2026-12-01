@@ -103,7 +103,9 @@ function createFixture(options?: {
     global: { dispose: async () => {} },
     provider: {
       oauth: {
-        authorize: options?.authorize ?? (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
+        authorize:
+          options?.authorize ??
+          (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
         callback: async () => ({ data: true }),
       },
     },
