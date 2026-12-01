@@ -197,9 +197,7 @@ it.live(
           expect(yield* Effect.promise<unknown>(() => response.json())).toEqual({ data: [] })
         }
       }
-      // Reading permissions or forms builds each Session's Instance and starts its plugin activation at once.
-      // Both activations start independently, so only exact multiplicity is deterministic; the assertion
-      // after the prompts proves each Session boots exactly once regardless of which activation finishes first.
+      // kilocode_change: both Session activations start independently; only exact boot multiplicity is deterministic.
 
       for (const config of configs) {
         const session = yield* sessions.get(config.id)
@@ -207,7 +205,7 @@ it.live(
         const admitted = yield* sessions.prompt({ sessionID: config.id, text: "run", resume: false })
         expect(admitted.payload.text).toBe(`run [${config.tool}]`)
       }
-      expect(boots.toSorted()).toEqual([first.id, second.id].toSorted())
+      expect(boots.toSorted()).toEqual([first.id, second.id].toSorted()) // kilocode_change
 
       for (const config of configs) {
         yield* llm.push(TestLLM.toolCall(`call_${config.tool}`, config.tool, {}), TestLLM.text(config.id, config.tool))
@@ -329,7 +327,7 @@ it.live(
           expect(yield* permissions.get(entry.permission.id)).toBeUndefined()
         }).pipe(instances.provide(entry.session))
       }
-      expect(boots.toSorted()).toEqual([first.id, second.id].toSorted())
+      expect(boots.toSorted()).toEqual([first.id, second.id].toSorted()) // kilocode_change
       expect(Array.from(yield* RcMap.keys(locations.rcMap))).toEqual([])
     }),
   15_000,
