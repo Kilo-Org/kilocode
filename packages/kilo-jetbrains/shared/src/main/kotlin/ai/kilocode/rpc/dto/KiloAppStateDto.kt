@@ -302,6 +302,11 @@ data class KiloAppStateDto(
     val profile: ProfileDto? = null,
     /** Managed-mode account projection; null when the CLI keeps the legacy credential store. */
     val managedAccount: ManagedAccountStateDto? = null,
+    /**
+     * True only when the CLI is in managed mode with no active account *and* the host still holds
+     * legacy Kilo account metadata. The guided Reconnect action is offered on exactly this signal.
+     */
+    val managedReconnectEligible: Boolean = false,
     val migration: LegacyMigrationDetectionDto? = null,
     /**
      * Whether the connected CLI allows background subagents, from `GET /experimental/capabilities`.

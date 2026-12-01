@@ -688,6 +688,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         app._state.value = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
         )
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
 
@@ -700,6 +701,52 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         flushUntil { text(panel).contains("Alice") }
 
         assertTrue(text(panel).contains("Alice"))
+    }
+
+    fun `test the guided action marks its authorize as a reconnect`() {
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
+        )
+        edt { panel.update(app._state.value) }
+
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { rpc.starts > 0 }
+
+        assertEquals(listOf(true), rpc.startReconnects)
+    }
+
+    fun `test ordinary sign-in stays a plain authorize`() {
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
+        )
+        edt { panel.update(app._state.value) }
+
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        flushUntil { rpc.starts > 0 }
+
+        assertEquals(listOf(false), rpc.startReconnects)
+    }
+
+    fun `test without host legacy metadata no guided action is offered`() {
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = false,
+        )
+
+        edt { panel.update(app._state.value) }
+
+        edt {
+            assertTrue(buttons(panel).any { it.text == "Login with Kilo Code" })
+            assertFalse(
+                "the managed projection alone is not existing-account eligibility",
+                buttons(panel).any { it.text == "Reconnect Kilo" },
+            )
+        }
     }
 
     fun `test legacy mode keeps the sign-in label`() {
@@ -735,6 +782,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         app._state.value = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("failed", reason = "account_mismatch"),
+            managedReconnectEligible = true,
         )
 
         edt { panel.update(app._state.value) }
@@ -761,6 +809,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         val managed = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
         )
         edt {
             panel = ProfileUi(
@@ -793,6 +842,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         val managed = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
         )
         edt {
             panel = ProfileUi(
@@ -825,6 +875,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         app._state.value = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("failed", reason = "account_mismatch"),
+            managedReconnectEligible = true,
         )
         edt { panel.update(app._state.value) }
         rpc.startError = ManagedAccountWire.terminal("account_mismatch")
@@ -843,6 +894,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         val managed = KiloAppStateDto(
             KiloAppStatusDto.READY,
             managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
         )
         edt {
             panel = ProfileUi(

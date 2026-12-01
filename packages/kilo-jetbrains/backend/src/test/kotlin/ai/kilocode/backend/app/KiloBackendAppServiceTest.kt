@@ -1103,6 +1103,17 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `guided authorize marks the reconnect on the wire`() = runBlocking<Unit> {
+        mock.authorizeStatus = 429
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        assertFailsWith<IllegalStateException> { svc.startLogin(null, reconnect = true) }
+        assertEquals("""{"method":0,"flow":"device","reconnect":true}""", mock.lastAuthorizeBody)
+    }
+
+    @Test
     fun `managed callback maps a bounded rate limit`() = runBlocking<Unit> {
         mock.authorizeResponse =
             """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
@@ -1115,6 +1126,45 @@ class KiloBackendAppServiceTest {
         val auth = svc.startLogin(null)
         val failure = assertFailsWith<IllegalStateException> { svc.completeLogin(null, auth.attemptID) }
         assertEquals(7, ManagedAccountWire.rateLimitedSeconds(failure.message))
+    }
+
+    @Test
+    fun `legacy presence marker gates eligibility with signed-out state`() = runBlocking<Unit> {
+        mock.authStatus = """{"authenticated":false,"legacyAccount":true,"uts":{"state":"signed_out"}}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        svc.refreshManagedAccount()
+
+        assertEquals("signed_out", svc.managedAccount?.state)
+        assertTrue(svc.managedReconnectEligible, "legacy presence plus signed_out is eligible")
+    }
+
+    @Test
+    fun `active or markerless managed states are never eligible`() = runBlocking<Unit> {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        mock.authStatus = """{"authenticated":true,"legacyAccount":true,"uts":{"state":"signed_in","displayName":"Alice"}}"""
+        svc.refreshManagedAccount()
+        assertFalse(svc.managedReconnectEligible, "an active managed account is never replaced")
+
+        mock.authStatus = """{"authenticated":false,"uts":{"state":"failed","reason":"account_mismatch"}}"""
+        svc.refreshManagedAccount()
+        assertFalse(svc.managedReconnectEligible, "a missing legacy marker never offers Reconnect")
+
+        mock.authStatus = """{"authenticated":false,"legacyAccount":true,"uts":{"state":"pending"}}"""
+        svc.refreshManagedAccount()
+        assertFalse(svc.managedReconnectEligible, "a pending attempt is not a new reconnect")
+    }
+
+    @Test
+    fun `parseManagedAuthStatus treats unknown shapes as ineligible`() {
+        assertEquals(false, parseManagedAuthStatus("""{"authenticated":false}""")?.legacyAccount)
+        assertEquals(true, parseManagedAuthStatus("""{"legacyAccount":true,"uts":{"state":"failed","reason":"cancelled"}}""")?.legacyAccount)
+        assertNull(parseManagedAuthStatus("""{"legacyAccount":true}""")?.account)
     }
 
     @Test

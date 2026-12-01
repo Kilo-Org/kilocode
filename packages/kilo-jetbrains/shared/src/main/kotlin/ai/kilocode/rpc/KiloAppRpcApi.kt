@@ -130,7 +130,7 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
      * Start the device auth login flow for Kilo Gateway.
      * Returns device auth details (verification URL and code) to show in the UI.
      */
-    suspend fun startLogin(directory: String?): DeviceAuthDto
+    suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto
 
     /**
      * Complete the device auth login flow. Blocks until the user completes authentication.

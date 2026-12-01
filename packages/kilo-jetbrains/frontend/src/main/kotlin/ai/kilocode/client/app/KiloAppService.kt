@@ -551,7 +551,7 @@ class KiloAppService internal constructor(
      * Returns [DeviceAuthDto] with the URL/code to display.
      * Throws on failure.
      */
-    suspend fun startLogin(directory: String? = null): DeviceAuthDto = call { startLogin(directory) }
+    suspend fun startLogin(directory: String? = null, reconnect: Boolean = false): DeviceAuthDto = call { startLogin(directory, reconnect) }
 
     /**
      * Complete the login flow. Blocks until authentication finishes.

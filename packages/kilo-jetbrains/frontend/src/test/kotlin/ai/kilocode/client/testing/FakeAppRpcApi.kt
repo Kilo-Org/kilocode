@@ -472,10 +472,14 @@ class FakeAppRpcApi : KiloAppRpcApi {
         return ProfileSyncDto(profile = fakeProfile)
     }
 
-    override suspend fun startLogin(directory: String?): DeviceAuthDto {
+    /** The `reconnect` flag of every [startLogin] call, in order. */
+    val startReconnects = mutableListOf<Boolean>()
+
+    override suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto {
         assertNotEdt("startLogin")
         starts++
         startDirectories.add(directory)
+        startReconnects.add(reconnect)
         startError?.let { throw it }
         return fakeDeviceAuth
     }

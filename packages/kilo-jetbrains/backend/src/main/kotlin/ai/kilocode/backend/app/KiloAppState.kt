@@ -60,4 +60,6 @@ data class AppData(
     val notifications: List<KiloNotifications200ResponseInner>,
     /** Managed-mode account state from `GET /kilo/auth-status`; null for the legacy credential store. */
     val managedAccount: ManagedAccountStateDto? = null,
+    /** Host-derived eligibility for the guided Reconnect action. */
+    val managedReconnectEligible: Boolean = false,
 )

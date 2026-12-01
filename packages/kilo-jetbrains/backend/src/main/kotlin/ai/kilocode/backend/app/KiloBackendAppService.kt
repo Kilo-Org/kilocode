@@ -58,6 +58,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -180,6 +181,10 @@ class KiloBackendAppService private constructor(
      * every account step, so the Reconnect affordance follows the CLI's real state.
      */
     @Volatile var managedAccount: ManagedAccountStateDto? = null
+        private set
+
+    /** The host-derived Reconnect eligibility; false until the CLI and legacy marker agree. */
+    @Volatile var managedReconnectEligible: Boolean = false
         private set
 
     @Volatile var config: ConfigDto? = null
@@ -756,7 +761,7 @@ class KiloBackendAppService private constructor(
      * no `uts` field — or when the read cannot complete. The Reconnect affordance therefore never
      * appears against a CLI that cannot honour it, and a failed read never fails the app load.
      */
-    private suspend fun fetchManagedAccount(): ManagedAccountStateDto? {
+    private suspend fun fetchManagedAccount(): ManagedAuthStatus? {
         val http = connection.apiClient ?: return null
         return try {
             val text = withContext(Dispatchers.IO) {
@@ -770,7 +775,7 @@ class KiloBackendAppService private constructor(
                     response.body?.string()
                 }
             }
-            text?.let(::parseManagedAccount)
+            text?.let(::parseManagedAuthStatus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -784,11 +789,19 @@ class KiloBackendAppService private constructor(
      * Reconnect affordance follows the CLI's real state instead of a client-side guess.
      */
     internal suspend fun refreshManagedAccount() {
-        val fresh = fetchManagedAccount()
+        val status = fetchManagedAccount()
+        val fresh = status?.account
+        // The CLI exposes legacy auth presence only; the host never inspects a credential.
+        val eligible = fresh != null &&
+            (fresh.state == "signed_out" || fresh.state == "failed") &&
+            status?.legacyAccount == true
         synchronized(loadLock) {
             val current = _appState.value
-            if (current is KiloAppState.Ready) setAppReady(current.data.copy(managedAccount = fresh))
+            if (current is KiloAppState.Ready) {
+                setAppReady(current.data.copy(managedAccount = fresh, managedReconnectEligible = eligible))
+            }
             managedAccount = fresh
+            managedReconnectEligible = eligible
         }
     }
 
@@ -1101,17 +1114,17 @@ class KiloBackendAppService private constructor(
      * A managed CLI names the attempt it started, so the UI can later complete or cancel exactly
      * that attempt. The legacy flow has no attempt id and keeps its generated-client path.
      */
-    suspend fun startLogin(directory: String?): DeviceAuthDto {
+    suspend fun startLogin(directory: String?, reconnect: Boolean = false): DeviceAuthDto {
         // Same request the generated client sends: the managed CLI answers it with an attempt id,
         // the legacy CLI with the historical authorization only.
         val raw = loopbackPost(
             "/provider/kilo/oauth/authorize" + directoryQuery(directory),
-            JsonObject(
-                mapOf(
-                    "method" to JsonPrimitive(0),
-                    "flow" to JsonPrimitive("device"),
-                ),
-            ).toString(),
+            buildJsonObject {
+                put("method", 0)
+                put("flow", "device")
+                // The guided same-account path; ordinary sign-in omits it.
+                if (reconnect) put("reconnect", true)
+            }.toString(),
         )
         val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: throw IllegalStateException("Kilo authorize returned no authorization")
@@ -1166,7 +1179,7 @@ class KiloBackendAppService private constructor(
             ?: throw IllegalStateException("Kilo confirm requires the attempt that was shown to the user")
         loopbackPost(
             "/provider/kilo/oauth/confirm",
-            JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attempt))).toString(),
+            JsonObject(mapOf("attemptID" to JsonPrimitive(attempt))).toString(),
             timeoutSeconds = null,
         )
         refreshManagedAccount()
@@ -1433,13 +1446,42 @@ private fun failureLogDetail(e: Exception): String {
 /** Thrown when a required data fetch exhausts all retries. */
 internal class LoadFailure(val error: LoadError) : Exception("Failed to load ${error.resource}")
 
+/** One `GET /kilo/auth-status` answer: the managed projection and legacy-presence flag. */
+internal data class ManagedAuthStatus(
+    val account: ManagedAccountStateDto?,
+    /** The CLI's presence-only marker for an existing legacy Kilo auth entry. */
+    val legacyAccount: Boolean,
+)
+
 /**
- * Parses the `uts` projection of `GET /kilo/auth-status`.
+ * Parses `GET /kilo/auth-status`.
  *
- * Returns null when the field is absent (legacy credential store) or unreadable, so a host never
- * claims managed mode the CLI did not report.
+ * The optional `uts` member marks managed mode; `legacyAccount` is a presence boolean for an
+ * existing legacy Kilo auth entry (the host never reads or decodes it). A missing `uts` or a
+ * missing/malformed `legacyAccount` never grants eligibility.
  */
-internal fun parseManagedAccount(text: String): ManagedAccountStateDto? {
+internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
+    val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+    val uts = obj["uts"] as? JsonObject
+    val legacy = (obj["legacyAccount"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+        ?: (uts?.get("legacyAccount") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+        ?: false
+    if (uts == null) return ManagedAuthStatus(account = null, legacyAccount = legacy)
+    val state = (uts["state"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        ?: return ManagedAuthStatus(account = null, legacyAccount = legacy)
+    return ManagedAuthStatus(
+        account = ManagedAccountStateDto(
+            state = state,
+            displayName = (uts["displayName"] as? JsonPrimitive)?.contentOrNull,
+            reason = (uts["reason"] as? JsonPrimitive)?.contentOrNull,
+            retryAfterSeconds = (uts["retryAfterSeconds"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
+        ),
+        legacyAccount = legacy,
+    )
+}
+
+/** Kept for callers that only need the projection. */
+internal fun parseManagedAccount(text: String): ManagedAccountStateDto? = parseManagedAuthStatus(text)?.account
     val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
     val uts = obj["uts"] as? JsonObject ?: return null
     val state = uts["state"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null

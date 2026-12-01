@@ -252,7 +252,7 @@ class KiloAppRpcApiImpl internal constructor(
         })
     }
 
-    override suspend fun startLogin(directory: String?): DeviceAuthDto = app.startLogin(directory)
+    override suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto = app.startLogin(directory, reconnect)
 
     override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto = try {
         val result = app.completeLogin(directory, attemptID)
@@ -323,6 +323,7 @@ internal fun appStateDto(state: KiloAppState, backgroundSubagents: Boolean = fal
             config = state.data.config,
             profile = state.data.profile?.let(::profileDto),
             managedAccount = state.data.managedAccount,
+            managedReconnectEligible = state.data.managedReconnectEligible,
             backgroundSubagents = backgroundSubagents,
         )
         is KiloAppState.Error -> KiloAppStateDto(

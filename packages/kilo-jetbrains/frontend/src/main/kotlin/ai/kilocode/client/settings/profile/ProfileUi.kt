@@ -66,8 +66,8 @@ internal class ProfileUi(
     private val cardLayout = cards.layout as CardLayout
 
     private val out = LoggedOutProfileUi(
-        login = ::start,
-        reconnect = ::start,
+        login = { start(reconnect = false) },
+        reconnect = { start(reconnect = true) },
         retry = { app.retryAsync() },
         cancel = ::cancel,
         browse = browse,
@@ -99,6 +99,9 @@ internal class ProfileUi(
 
     /** Managed-mode account state from the CLI; null when it keeps the legacy credential store. */
     private var managed: ManagedAccountStateDto? = null
+
+    /** The host-derived eligibility for the guided action (never for an active account). */
+    private var eligible = false
 
     /** A failed reconnect's reason, kept on the signed-in card without replacing the account. */
     private var notice: String? = null
@@ -151,6 +154,7 @@ internal class ProfileUi(
         checkEdt()
         this.status = state.status
         this.managed = state.managedAccount
+        this.eligible = state.managedReconnectEligible
         val fresh = state.profile
         if (fresh != null && prof != null && fresh != prof) notice = null
         if (fresh != null && unavailable && fresh != held) clearUnavailable()
@@ -193,10 +197,9 @@ internal class ProfileUi(
     private fun sync(skipAccount: Boolean = false) {
         checkEdt()
         val target = targetCard()
-        // Availability: offer the action only when the CLI has no active managed account. A
-        // signed-in or pending account is never replaced, and the CLI rejects `already_signed_in`.
-        val reconnect = managed?.state == "signed_out" || managed?.state == "failed"
-        out.setReconnect(reconnect)
+        // Availability is host-derived: managed mode, no active account, and legacy metadata
+        // present. An active or pending managed account is never offered a replacing flow.
+        out.setReconnect(eligible)
         if (target == Card.LOGGED_OUT) {
             out.update(status, login)
         } else if (!skipAccount) {
@@ -259,16 +262,16 @@ internal class ProfileUi(
         }
     }
 
-    private fun start() {
+    private fun start(reconnect: Boolean) {
         val id = ++attempt
-        val reconnecting = managed != null
+        val reconnecting = reconnect
         login = LoginState.Initiating
         telemetry(if (reconnecting) "Account Reconnect Clicked" else "Account Connect Clicked", mapOf("surface" to "settings"))
         sync()
         cs.launch {
             var attemptID: String? = null
             try {
-                val next = app.startLogin()
+                val next = app.startLogin(reconnect = reconnect)
                 attemptID = next.attemptID
                 val current = withContext(edt) {
                     if (id != attempt) return@withContext false
