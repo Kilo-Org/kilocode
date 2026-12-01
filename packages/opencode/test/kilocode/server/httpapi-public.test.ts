@@ -217,7 +217,8 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     })
     const sibling = schemas.SessionHostWorkspaceSessionStartBody
-    expect(sibling?.properties).toBeDefined()
+    expect(sibling?.properties?.personal).toMatchObject({ type: "boolean", enum: [true] })
+    expect(sibling?.required).not.toContain("personal")
     expect(sibling?.properties).not.toHaveProperty("integrationID")
     expect(sibling?.properties).not.toHaveProperty("additionalRepositoryIDs")
   })

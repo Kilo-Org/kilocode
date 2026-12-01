@@ -1135,13 +1135,22 @@ export const WorkspaceSessionStartBody = Schema.Struct({
   operationKey: Schema.String.check(Schema.isUUID()),
   messageID: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255)),
   organizationID: Schema.optional(OrganizationID),
-}).annotate({ identifier: "SessionHostWorkspaceSessionStartBody" })
+  personal: Schema.optional(Schema.Literal(true)),
+})
+  .check(
+    Schema.makeFilter((input) =>
+      input.personal && input.organizationID !== undefined
+        ? "personal cannot be combined with organizationID"
+        : undefined,
+    ),
+  )
+  .annotate({ identifier: "SessionHostWorkspaceSessionStartBody" })
 export type WorkspaceSessionStartBody = Schema.Schema.Type<typeof WorkspaceSessionStartBody>
 
-export const WorkspaceSessionStartInput = Schema.Struct({
-  ...WorkspaceSessionStartBody.fields,
-  id: HostedWorkspaceID,
-}).annotate({ identifier: "SessionHostWorkspaceSessionStartInput" })
+export const WorkspaceSessionStartInput = WorkspaceSessionStartBody.mapFields(
+  (fields) => ({ ...fields, id: HostedWorkspaceID }),
+  { unsafePreserveChecks: true },
+).annotate({ identifier: "SessionHostWorkspaceSessionStartInput" })
 export type WorkspaceSessionStartInput = Schema.Schema.Type<typeof WorkspaceSessionStartInput>
 
 export const WorkspaceSessionStartResult = Schema.Struct({

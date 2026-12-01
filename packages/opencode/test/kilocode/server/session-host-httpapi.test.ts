@@ -2153,6 +2153,62 @@ describe("session host HttpApi", () => {
     }),
   )
 
+  itScoped.live("starts a session after promptless Personal workspace creation despite a default organization", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const workspace = { providerID: "kilo-cloud", workspaceID: WORKSPACE }
+      const created = yield* Effect.promise(() =>
+        client.sessionHost.createWorkspace({ sessionHostCreateWorkspaceInput: { ...create, personal: true } }),
+      )
+      expect(created.response?.status).toBe(200)
+      expect(created.data?.workspace).toEqual(workspace)
+      expect(created.data?.messageID).toBeUndefined()
+      const path = sessionsPath()
+      const input = {
+        prompt: "First turn",
+        agent: create.agent,
+        operationKey: ORG,
+        messageID: MESSAGE,
+      }
+      for (const scope of [{ personal: true, organizationID: ORG }, { personal: false }]) {
+        const rejected = yield* HttpClientRequest.post(path).pipe(
+          HttpClientRequest.bodyJson({ ...input, ...scope }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        expect(rejected.status).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before + 2)
+
+      const started = yield* Effect.promise(() =>
+        client.sessionHost.startWorkspaceSession({
+          ...workspace,
+          sessionHostWorkspaceSessionStartBody: { ...input, personal: true },
+        }),
+      )
+      expect(started.response?.status).toBe(200)
+      expect(started.data).toEqual({
+        workspace,
+        session: { providerID: "kilo-cloud", sessionID: OTHER },
+        messageID: MESSAGE,
+        replayed: false,
+      })
+      const calls = app.calls.slice(before)
+      expect(calls).toMatchObject([
+        { path: "/api/cloud-agent-next/token", auth: `Bearer ${TOKEN}`, org: null, body: "{}" },
+        { path: CREATE, auth: `Bearer ${CONTROL}`, org: null },
+        { path: "/trpc/createHostedWorkspaceSession", auth: `Bearer ${CONTROL}`, org: null },
+      ])
+      expect(parse(calls.at(-1)?.body ?? "{}")).toEqual({
+        workspaceId: WORKSPACE,
+        operationKey: input.operationKey,
+        clientProvenance: "agent-manager",
+        message: { prompt: input.prompt, id: MESSAGE },
+        agent: input.agent,
+      })
+    }),
+  )
+
   itRepositories.live("rejects invalid repository queries and selections before calling Cloud", () =>
     Effect.gen(function* () {
       const before = app.calls.length

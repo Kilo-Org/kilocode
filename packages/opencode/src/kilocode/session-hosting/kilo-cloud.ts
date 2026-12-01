@@ -1629,7 +1629,7 @@ export function provider(options: Options): Provider {
   ): Effect.Effect<WorkspaceSessionStartResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceSessionStartInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const body = yield* mutation(auth, "createHostedWorkspaceSession", {
         workspaceId: input.id.workspaceID,
         operationKey: input.operationKey,

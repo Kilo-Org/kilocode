@@ -5492,6 +5492,7 @@ export type SessionHostWorkspaceSessionStartBody = {
   operationKey: string
   messageID: string
   organizationID?: SessionHostOrganizationId
+  personal?: true
 }
 
 export type SessionHostWorkspaceSessionStartResult = {
