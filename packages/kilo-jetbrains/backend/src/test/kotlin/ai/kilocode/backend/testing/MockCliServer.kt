@@ -68,6 +68,21 @@ class MockCliServer : AutoCloseable {
     @Volatile var authorizeResponse = """{"url":"https://auth.kilo.ai/device","method":"code","instructions":"Open URL and enter code: TEST-1234"}"""
     @Volatile var authorizeStatus = 200
     @Volatile var callbackStatus = 200
+    @Volatile var callbackBody = "true"
+
+    /** Response headers for the OAuth endpoints (for example a bounded Retry-After). */
+    @Volatile var authorizeHeaders: Map<String, String> = emptyMap()
+    @Volatile var callbackHeaders: Map<String, String> = emptyMap()
+
+    /** Holds the callback open like the real long poll; null = answer immediately. */
+    @Volatile var callbackEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var callbackRelease: java.util.concurrent.CountDownLatch? = null
+    @Volatile var callbackDelayMs = 0L
+
+    /** Last exact-cancel request (`DELETE /provider/kilo/oauth?attemptID=...`) and its status. */
+    @Volatile var lastCancelPath: String? = null
+    @Volatile var cancelStatus = 200
+    @Volatile var cancelBody = "true"
     @Volatile var authRemoveStatus = 200
 
     /** Response body of `DELETE /auth/{id}`; `false` models a CLI that refused the removal. */
@@ -610,11 +625,18 @@ class MockCliServer : AutoCloseable {
                 }
                 path.matches(Regex("/provider/[^/]+/oauth/authorize.*")) && method == "POST" -> {
                     lastAuthorizeBody = body
-                    respond(output, authorizeStatus, authorizeResponse)
+                    respond(output, authorizeStatus, authorizeResponse, authorizeHeaders)
                 }
                 path.matches(Regex("/provider/[^/]+/oauth/callback.*")) && method == "POST" -> {
                     lastCallbackBody = body
-                    respond(output, callbackStatus, "true")
+                    callbackEntered?.countDown()
+                    callbackRelease?.await(60, TimeUnit.SECONDS)
+                    if (callbackDelayMs > 0) Thread.sleep(callbackDelayMs)
+                    respond(output, callbackStatus, callbackBody, callbackHeaders)
+                }
+                bare == "/provider/kilo/oauth" && method == "DELETE" -> {
+                    lastCancelPath = path
+                    respond(output, cancelStatus, cancelBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "DELETE" -> {
                     lastAuthDeletePath = bare
@@ -908,7 +930,12 @@ class MockCliServer : AutoCloseable {
         }
     }
 
-    private fun respond(writer: BufferedWriter, status: Int, body: String) {
+    private fun respond(
+        writer: BufferedWriter,
+        status: Int,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+    ) {
         val phrase = when (status) {
             200 -> "OK"
             401 -> "Unauthorized"
@@ -920,6 +947,7 @@ class MockCliServer : AutoCloseable {
         val bytes = body.toByteArray(Charsets.UTF_8)
         writer.write("HTTP/1.1 $status $phrase\r\n")
         writer.write("Content-Type: application/json\r\n")
+        headers.forEach { (name, value) -> writer.write("$name: $value\r\n") }
         writer.write("Content-Length: ${bytes.size}\r\n")
         writer.write("Connection: close\r\n")
         writer.write("\r\n")

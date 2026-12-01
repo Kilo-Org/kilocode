@@ -14,6 +14,7 @@ import ai.kilocode.rpc.dto.CompactionPatchDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.HostedIDs
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.RetentionPatchDto
 import ai.kilocode.rpc.dto.SessionActivityKindDto
 import ai.kilocode.rpc.dto.WatcherPatchDto
@@ -1061,6 +1062,68 @@ class KiloBackendAppServiceTest {
         assertEquals("TEST-1234", auth.code)
         assertEquals(900, auth.expiresIn)
         assertNotNull(mock.lastAuthorizeBody)
+    }
+
+    @Test
+    fun `managed callback long-polls past the legacy bound`() = runBlocking<Unit> {
+        mock.authorizeResponse =
+            """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
+        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":null}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val auth = svc.startLogin(null)
+        assertEquals("a1", auth.attemptID)
+        mock.callbackEntered = CountDownLatch(1)
+        mock.callbackRelease = CountDownLatch(1)
+        val call = async(Dispatchers.IO) { svc.completeLogin(null, auth.attemptID) }
+        assertTrue(mock.callbackEntered!!.await(10, java.util.concurrent.TimeUnit.SECONDS), "callback never armed")
+        // The legacy bound was 15s; hold the long poll past it, then let the user finish.
+        delay(16_000)
+        mock.callbackRelease!!.countDown()
+        val profile = call.await()
+        assertNotNull(profile, "a delayed approval must not be treated as a timeout")
+        assertEquals("alice@test.com", profile.profile.email)
+        assertEquals("""{"method":0,"attemptID":"a1"}""", mock.lastCallbackBody)
+    }
+
+    @Test
+    fun `managed authorize maps a bounded rate limit`() = runBlocking<Unit> {
+        mock.authorizeStatus = 429
+        mock.authorizeHeaders = mapOf("Retry-After" to "42")
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val failure = assertFailsWith<IllegalStateException> { svc.startLogin(null) }
+        assertEquals(42, ManagedAccountWire.rateLimitedSeconds(failure.message))
+        assertFalse(failure.message?.contains("attemptID") == true)
+    }
+
+    @Test
+    fun `managed callback maps a bounded rate limit`() = runBlocking<Unit> {
+        mock.authorizeResponse =
+            """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
+        mock.callbackStatus = 429
+        mock.callbackHeaders = mapOf("Retry-After" to "7")
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val auth = svc.startLogin(null)
+        val failure = assertFailsWith<IllegalStateException> { svc.completeLogin(null, auth.attemptID) }
+        assertEquals(7, ManagedAccountWire.rateLimitedSeconds(failure.message))
+    }
+
+    @Test
+    fun `cancel login sends the exact attempt to the managed CLI`() = runBlocking<Unit> {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        assertTrue(svc.cancelLogin("a1"))
+        assertContains(mock.lastCancelPath.orEmpty(), "attemptID=a1")
     }
 
     @Test

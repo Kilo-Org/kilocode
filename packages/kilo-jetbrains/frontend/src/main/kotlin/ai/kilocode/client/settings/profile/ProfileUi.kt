@@ -8,6 +8,7 @@ import ai.kilocode.client.util.UiTimerSource
 import ai.kilocode.client.util.UiTimers
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.KiloAppStateDto
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileStatusDto
@@ -23,6 +24,7 @@ import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
@@ -219,8 +221,13 @@ internal class ProfileUi(
      */
     @RequiresEdt
     fun dispose() {
+        val attemptID = when (val current = login) {
+            is LoginState.Pending -> current.auth.attemptID
+            else -> null
+        }
         attempt++
         out.dispose()
+        attemptID?.let(app::cancelLoginAsync)
     }
 
     private fun checkEdt() {
@@ -235,15 +242,24 @@ internal class ProfileUi(
         telemetry("Account Connect Clicked", mapOf("surface" to "settings"))
         sync()
         cs.launch {
+            var attemptID: String? = null
             try {
                 val next = app.startLogin()
-                withContext(edt) {
-                    if (id != attempt) return@withContext
+                attemptID = next.attemptID
+                val current = withContext(edt) {
+                    if (id != attempt) return@withContext false
                     login = LoginState.Pending(next, timers.now())
                     sync()
                     browse(next.verificationUrl)
+                    true
                 }
-                val result = app.completeLogin()
+                if (!current) {
+                    // The authorize finished after cancel/supersede: the returned attempt is not
+                    // ours to show or complete, so end exactly that attempt.
+                    next.attemptID?.let { runCatching { app.cancelLogin(it) } }
+                    return@launch
+                }
+                val result = app.completeLogin(attemptID = next.attemptID)
                 val error = result.error
                 if (error == null) {
                     telemetry("Account Connect Success", mapOf("surface" to "settings", "hasOrganizations" to ((result.profile?.organizations?.isNotEmpty()) == true).toString()))
@@ -262,8 +278,12 @@ internal class ProfileUi(
                     }
                 }
             } catch (e: CancellationException) {
+                cancelAttempt(attemptID)
                 throw e
             } catch (e: Exception) {
+                // Any give-up after authorize ends the exact server attempt, never leaving it
+                // pending. The cleanup is bounded and cannot replace the original failure.
+                cancelAttempt(attemptID)
                 telemetry("Account Connect Failed", mapOf("stage" to "complete", "errorClass" to e::class.java.name))
                 withContext(edt) {
                     if (id != attempt) return@withContext
@@ -274,11 +294,22 @@ internal class ProfileUi(
         }
     }
 
+    /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
+    private suspend fun cancelAttempt(attemptID: String?) {
+        if (attemptID == null) return
+        withContext(NonCancellable) { runCatching { app.cancelLogin(attemptID) } }
+    }
+
     private fun cancel() {
+        val attemptID = when (val current = login) {
+            is LoginState.Pending -> current.auth.attemptID
+            else -> null
+        }
         attempt++
         login = LoginState.Idle
         telemetry("Account Connect Failed", mapOf("stage" to "cancel", "errorClass" to "cancelled"))
         sync()
+        attemptID?.let(app::cancelLoginAsync)
     }
 
     private fun logout() {
@@ -413,6 +444,9 @@ private val HTML_MARKERS = listOf("<!doctype html", "<html", "<head", "<body")
 private val HTTP_STATUS_RE = Regex("""(?:^|\s)([45]\d{2})(?:\s|$)""")
 
 internal fun compactLoginError(e: Exception): String {
+    ManagedAccountWire.rateLimitedSeconds(e.message)?.let {
+        return KiloBundle.message("profile.login.rateLimited", it)
+    }
     val msg = e.message?.trim() ?: return KiloBundle.message("profile.login.failed")
     val lower = msg.lowercase()
     if (HTML_MARKERS.any { lower.contains(it) }) {

@@ -559,10 +559,26 @@ class KiloAppService internal constructor(
      * The result carries the account, a definitive signed-out answer, or the reason the follow-up
      * profile read did not complete. A thrown failure is the account step itself failing.
      */
-    suspend fun completeLogin(directory: String? = null): ProfileSyncDto {
-        val result = call { completeLogin(directory) }
+    suspend fun completeLogin(directory: String? = null, attemptID: String? = null): ProfileSyncDto {
+        val result = call { completeLogin(directory, attemptID) }
         publish(result)
         return result
+    }
+
+    /**
+     * Cancel one pending managed sign-in attempt. Legacy attempts carry no attempt id and cancel
+     * nothing, so an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelLogin(attemptID: String?): Boolean = try {
+        call { cancelLogin(attemptID) }
+    } catch (e: Exception) {
+        LOG.warn("cancel login failed", e)
+        false
+    }
+
+    /** End a managed attempt even when the Settings panel that started it is being disposed. */
+    internal fun cancelLoginAsync(attemptID: String) {
+        cs.launch { cancelLogin(attemptID) }
     }
 
     /** Log out and clear the user profile. */

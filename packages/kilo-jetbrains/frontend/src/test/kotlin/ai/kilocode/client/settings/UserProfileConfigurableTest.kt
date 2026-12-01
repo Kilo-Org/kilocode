@@ -11,11 +11,13 @@ import ai.kilocode.client.testing.TestCoroutines
 import ai.kilocode.client.testing.pumpEdt
 import ai.kilocode.client.telemetry.KiloTelemetryService
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.LoadProgressDto
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileKiloPassDto
@@ -28,12 +30,20 @@ import com.intellij.testFramework.replaceService
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.components.JBLabel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
 import java.awt.image.BufferedImage
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.swing.AbstractButton
 import javax.swing.JComboBox
 import javax.swing.JComponent
@@ -574,6 +584,11 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
     fun `test login shows device auth card before completion`() {
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-login-1",
+        )
         rpc.completeGate = CompletableDeferred()
 
         edt {
@@ -604,9 +619,10 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
         assertEquals(listOf("https://auth.kilo.ai/device"), urls)
 
-        // Complete login
+        // Complete login with the exact managed attempt the panel displayed.
         edt { rpc.completeGate!!.complete(Unit) }
         flushUntil { text(panel).contains("Alice") }
+        assertEquals(listOf<String?>("attempt-login-1"), rpc.completeAttempts)
 
         edt {
             val t = text(panel)
@@ -618,6 +634,11 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
     fun `test cancel login invalidates stale completion`() {
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-profile-1",
+        )
         rpc.completeGate = CompletableDeferred()
 
         edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
@@ -626,6 +647,10 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         // Click Cancel
         edt { buttons(panel).first { it.text == "Cancel" }.doClick() }
         flush()
+
+        // The managed attempt the panel showed is cancelled exactly, by id.
+        flushUntil { rpc.cancelAttempts.isNotEmpty() }
+        assertEquals(listOf<String?>("attempt-profile-1"), rpc.cancelAttempts)
 
         edt {
             val t = text(panel)
@@ -656,6 +681,34 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             assertTrue(t, t.contains("Login failed"))
             assertTrue(buttons(panel).any { it.text == "Try Again" })
         }
+    }
+
+    fun `test rate limited login shows the bounded retry message`() {
+        rpc.startError = ManagedAccountWire.rateLimited(42)
+
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        flushUntil { text(panel).contains("Too many sign-in attempts") }
+
+        edt {
+            val t = text(panel)
+            assertTrue(t, t.contains("Too many sign-in attempts. Try again in 42 seconds."))
+            assertFalse(t, t.contains("kilo_rate_limited"))
+        }
+    }
+
+    fun `test login give-up cancels the exact managed attempt`() {
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-giveup-1",
+        )
+        rpc.completeError = IllegalStateException("boom")
+
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        flushUntil { rpc.cancelAttempts.isNotEmpty() }
+
+        assertEquals(listOf<String?>("attempt-giveup-1"), rpc.cancelAttempts)
+        edt { assertTrue(text(panel), text(panel).contains("boom")) }
     }
 
     fun `test failed profile read after sign-in keeps the account and shows the notice`() {
@@ -1387,6 +1440,59 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             // After dispose, stale login should not update UI to logged-in state.
             // The panel is disposed and attempt counter incremented, so completion is ignored.
             assertFalse("stale login must not show logged-in state after dispose", t.contains("Stale"))
+        }
+    }
+
+    fun `test closing Settings cancels a blocked managed login before late approval`() {
+        val attemptID = "attempt-disposed-settings"
+        rpc.fakeDeviceAuth = DeviceAuthDto(code = null, verificationUrl = "https://auth.kilo.ai/device", attemptID = attemptID)
+        val polling = CompletableDeferred<String?>()
+        val cancelled = CompletableDeferred<String?>()
+        val approval = CompletableDeferred<Unit>()
+        val settlement = CompletableDeferred<ProfileDto?>()
+        val app = KiloAppService(coroutines.scope, object : KiloAppRpcApi by rpc {
+            override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto =
+                // The monolithic backend's blocking HTTP call does not unwind on UI cancellation.
+                withContext(NonCancellable) {
+                    polling.complete(attemptID)
+                    approval.await()
+                    val profile = if (cancelled.isCompleted && cancelled.await() == attemptID) null
+                    else ProfileDto(email = "late@example.invalid", name = "Late approval")
+                    settlement.complete(profile)
+                    ProfileSyncDto(profile = profile)
+                }
+
+            override suspend fun cancelLogin(attemptID: String?): Boolean = cancelled.complete(attemptID)
+        })
+        val settings = CoroutineScope(SupervisorJob() + coroutines.dispatcher)
+        val panel = edt { ProfileUi(null, KiloAppStatusDto.READY, settings, app, browse = {}) }
+        try {
+            edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+            assertTrue(coroutines.pumpUntil { polling.isCompleted })
+            assertEquals(attemptID, runBlocking { polling.await() })
+
+            // Hold queued work until disposal has also cancelled the Settings scope.
+            val held = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            coroutines.scope.launch { held.countDown(); resume.await() }
+            try {
+                assertTrue(held.await(TEST_WAIT_MS, TimeUnit.MILLISECONDS))
+                edt { panel.dispose(); settings.cancel() }
+            } finally {
+                resume.countDown()
+            }
+            flush()
+            assertTrue("the exact cancellation must reach RPC before approval", cancelled.isCompleted)
+            assertEquals(attemptID, runBlocking { cancelled.await() })
+
+            approval.complete(Unit)
+            flush()
+            assertTrue("the pending callback received the late approval", settlement.isCompleted)
+            assertNull(runBlocking { settlement.await() })
+            assertNull(app.state.value.profile)
+        } finally {
+            approval.complete(Unit)
+            settings.cancel()
         }
     }
 

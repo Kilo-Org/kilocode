@@ -136,7 +136,13 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
      * Complete the device auth login flow. Blocks until the user completes authentication.
      * Returns the fresh profile, or the reason a follow-up profile read did not complete.
      */
-    suspend fun completeLogin(directory: String?): ProfileSyncDto
+    suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto
+
+    /**
+     * Cancel one pending managed sign-in attempt. Legacy attempts carry no attempt id and cancel
+     * nothing, so an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelLogin(attemptID: String?): Boolean
 
     /** Log out from Kilo Gateway. */
     suspend fun logout(): Boolean
