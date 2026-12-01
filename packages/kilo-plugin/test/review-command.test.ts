@@ -34,7 +34,7 @@ const it = testEffect(
 )
 
 describe("review command registration", () => {
-  it.effect("shows schema-driven help without a repository or model", () =>
+  it.effect("shows help without a repository or model", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
       const bus = yield* Bus.Service
@@ -53,7 +53,7 @@ describe("review command registration", () => {
       expect(notices).toHaveLength(1)
       expect(notices[0]).toContain("Usage: /review")
       expect(notices[0]).toContain("worktree")
-      expect(notices[0]).toContain("--effort 1-10")
+      expect(notices[0]).toContain("--effort <1-10>")
     }),
   )
 
@@ -77,15 +77,6 @@ describe("review command registration", () => {
           transform: command.transform,
           reload: command.reload,
         },
-        // Input the deterministic parser rejects goes to the model.
-        experimental: {
-          ...host({}).experimental,
-          generate: {
-            ...host({}).experimental.generate,
-            text: () => Effect.succeed({ text: '{"effort":"normal","guidance":"staged focus on auth"}' }),
-          },
-        },
-
         session: {
           prompt: (input) =>
             Effect.sync(() => {
@@ -153,6 +144,35 @@ describe("review command registration", () => {
         },
       ])
       expect(prompts[0].text).toContain("## User Guidance\n\n<user-guidance>\nfocus on auth $&amp; $$\n</user-guidance>")
+    }),
+  )
+
+  it.effect("fails without prompting when the effort is invalid", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () => Effect.die("unexpected vcs.get"),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
+        },
+        command: {
+          list: () => Effect.die("unused command.list"),
+          transform: command.transform,
+          reload: command.reload,
+        },
+        session: { prompt: () => Effect.die("unexpected session.prompt") },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_invalid_effort")
+      for (const text of ["--effort", "--effort 11", "--effort 1234567", "staged --effort 0"]) {
+        const error = yield* command
+          .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
+          .pipe(Effect.flip)
+        expect(String(error)).toContain("`--effort` takes a number from 1 to 10.")
+      }
     }),
   )
 

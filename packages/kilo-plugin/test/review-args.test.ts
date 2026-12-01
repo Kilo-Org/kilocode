@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
-import { parseArgs, resolveArgs } from "../src/review/args"
+import { parseArgs } from "../src/review/args"
 
 const refs = new Set(["main", "origin/dev", "release/next", "develop"])
 
@@ -148,9 +147,14 @@ describe("parseArgs", () => {
       "branch vs --output=x",
       "branch compare to --output=x",
     ]) {
-      expect(parseArgs(text, refs)).toEqual({ reason: "A base ref cannot start with `-`.", repair: false })
+      expect(parseArgs(text, refs)).toEqual({ reason: "A base ref cannot start with `-`." })
     }
-    expect(parseArgs("against --upload-pack", new Set(["--upload-pack"]))).toHaveProperty("reason")
+    // Not after `branch`, an option-like word is never a base: it stays guidance and never reaches Git.
+    expect(parseArgs("against --upload-pack", new Set(["--upload-pack"]))).toEqual({
+      target: undefined,
+      effort: "normal",
+      guidance: "against --upload-pack",
+    })
   })
 
   test("a commit hash is a commit target and the rest is guidance", () => {
@@ -190,92 +194,27 @@ describe("parseArgs", () => {
     expect(parseArgs(`deep "the auth path"`)).toEqual({ target: undefined, effort: "deep", guidance: "the auth path" })
   })
 
-  test("rejects text it cannot read", () => {
-    for (const text of ["quick deep", "--effort", "--effort 0", "--effort 11", "--frobnicate"])
-      expect(parseArgs(text)).toHaveProperty("reason", expect.any(String))
-  })
-})
-
-const runtime = (reply: Effect.Effect<string, unknown>) => {
-  const prompts: string[] = []
-  const generate = (prompt: string) => Effect.suspend(() => (prompts.push(prompt), reply))
-  return { generate, prompts }
-}
-const reason = (text: string) => (parseArgs(text) as { reason: string }).reason
-
-describe("resolveArgs", () => {
-  test("parsable text never calls the model", async () => {
-    const fake = runtime(Effect.die("unused"))
-    expect(await Effect.runPromise(resolveArgs(fake.generate, "deep branch origin/dev", refs))).toEqual({
-      target: { kind: "branch", base: "origin/dev" },
-      effort: "deep",
-      guidance: "",
-    })
-    expect(fake.prompts).toHaveLength(0)
+  test("text it cannot read becomes guidance", () => {
+    expect(parseArgs("quick deep")).toEqual({ target: undefined, effort: "quick", guidance: "deep" })
+    expect(parseArgs("--frobnicate staged")).toEqual({ target: { kind: "staged" }, effort: "normal", guidance: "--frobnicate" })
   })
 
-  test("a missing explicitly named base is retained without model repair", async () => {
-    const fake = runtime(Effect.die("unused"))
-    for (const text of ["branch against nonexistent focus on tests", "branch focus on tests base=nonexistent"]) {
-      expect(await Effect.runPromise(resolveArgs(fake.generate, text, refs))).toEqual({
-        target: { kind: "branch", base: "nonexistent" },
-        effort: "normal",
-        guidance: "focus on tests",
-      })
-    }
-    expect(fake.prompts).toHaveLength(0)
-  })
-
-  test("option-like explicit bases fail without model repair", async () => {
-    const fake = runtime(Effect.succeed(`{"target":{"kind":"branch"},"effort":"normal","guidance":""}`))
-    for (const text of ["base=--output=x", "branch against --output=x"]) {
-      const error = await Effect.runPromise(Effect.flip(resolveArgs(fake.generate, text, refs)))
-      expect(error.message).toBe("A base ref cannot start with `-`.")
-    }
-    expect(fake.prompts).toHaveLength(0)
-  })
-
-  test("invalid text is repaired from a JSON reply", async () => {
-    const fake = runtime(Effect.succeed(`{"target":{"kind":"branch"},"effort":"quick","guidance":"auth"}`))
-    expect(await Effect.runPromise(resolveArgs(fake.generate, "quick deep branch auth"))).toEqual({
-      target: { kind: "branch" },
-      effort: "quick",
-      guidance: "auth",
-    })
-    expect(fake.prompts).toHaveLength(1)
-    expect(fake.prompts[0]).toContain("quick deep branch auth")
-  })
-
-  test("the repair prompt shows the schema with its field descriptions", async () => {
-    const fake = runtime(Effect.succeed(`{"effort":"normal","guidance":""}`))
-    await Effect.runPromise(resolveArgs(fake.generate, "--frobnicate"))
-    expect(fake.prompts[0]).toContain('"worktree"')
-    expect(fake.prompts[0]).toContain("recorded parent branch")
-  })
-
-  test("a fenced JSON reply is decoded", async () => {
-    const fake = runtime(Effect.succeed('```json\n{"effort":"normal","guidance":"staged changes"}\n```'))
-    expect(await Effect.runPromise(resolveArgs(fake.generate, "--frobnicate"))).toEqual({
-      effort: "normal",
-      guidance: "staged changes",
-    })
-  })
-
-  test("a reply that fails the schema fails with the parser's reason", async () => {
-    for (const reply of [
-      `{"effort":"max","guidance":""}`,
-      `{"target":{"kind":"commit","ref":"zz"},"effort":"normal","guidance":""}`,
-      "not json",
+  test("invalid effort values fail instead of becoming targets or using the default effort", () => {
+    for (const text of [
+      "--effort",
+      "--effort 0",
+      "--effort 11",
+      "--effort 1.5",
+      "--effort 1234567",
+      "--effort abc1234",
+      "--effort main",
+      "--effort staged",
+      "--effort base=main",
+      "--effort deep",
+      "staged --effort 11",
+      "--effort 1234567 staged",
     ]) {
-      const error = await Effect.runPromise(Effect.flip(resolveArgs(runtime(Effect.succeed(reply)).generate, "--frobnicate")))
-      expect(error).toBeInstanceOf(Error)
-      expect(error.message).toBe(reason("--frobnicate"))
+      expect(parseArgs(text, refs)).toEqual({ reason: "`--effort` takes a number from 1 to 10." })
     }
-  })
-
-  test("a model failure fails with the parser's reason", async () => {
-    const error = await Effect.runPromise(Effect.flip(resolveArgs(runtime(Effect.fail("offline")).generate, "quick deep")))
-    expect(error).toBeInstanceOf(Error)
-    expect(error.message).toBe(reason("quick deep"))
   })
 })

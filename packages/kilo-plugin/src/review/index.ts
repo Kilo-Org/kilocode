@@ -5,7 +5,7 @@ import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { Effect } from "effect"
-import { help, resolveArgs } from "./args"
+import { help, parseArgs } from "./args"
 import { initEnv } from "./env"
 import { initScope } from "./scope"
 import { generatePrompt } from "./prompt"
@@ -34,11 +34,8 @@ export const Plugin = define({
               Effect.map((result) => new Set(result.data)),
               Effect.orElseSucceed(() => new Set<string>()),
             )
-            const args = yield* resolveArgs(
-              (prompt) => ctx.experimental.generate.text({ prompt }).pipe(Effect.map((result) => result.text)),
-              input.prompt.text,
-              refs,
-            )
+            const args = parseArgs(input.prompt.text, refs)
+            if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
             const scope = yield* initScope(args, env)
             const text = generatePrompt(args, scope)
 

@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 
 /** The review target a user can name. Absent means the harness infers it from the repository. */
 export const Target = Schema.Union([
@@ -43,64 +43,39 @@ export const Args = Schema.Struct({
 })
 export type Args = typeof Args.Type
 
-/**
- * Reads the arguments deterministically, and asks the model to repair ambiguous input. An option-like base is rejected
- * without repair. The model's answer is decoded against `Args`; `refs` are the repository's branch names, so a token can
- * be recognized as a base ref.
- */
-export const resolveArgs = Effect.fn("KiloReview.resolveArgs")(function* (
-  generate: (prompt: string) => Effect.Effect<string, unknown>,
-  text: string,
-  refs: ReadonlySet<string> = new Set(),
-) {
-  const parsed = parseArgs(text, refs)
-  if (!("reason" in parsed)) return parsed
-  // Repair must not discard a rejected explicit base and silently infer a different one.
-  if (parsed.repair === false) return yield* Effect.fail(new Error(parsed.reason))
-  const reply = yield* generate(repairPrompt(text, parsed.reason)).pipe(
-    Effect.mapError(() => new Error(parsed.reason)),
-  )
-  return yield* decodeReply(reply).pipe(Effect.mapError(() => new Error(parsed.reason)))
-})
-
-const decodeReply = (reply: string) =>
-  Schema.decodeUnknownEffect(Schema.fromJsonString(Args))(
-    reply
-      .trim()
-      .replace(/^```(?:json)?\s*/, "")
-      .replace(/\s*```$/, ""),
-  )
-
-// Derived from `Args`, field descriptions included, so the model is shown the same shape its reply is decoded against.
-// The JSON Schema omits the commit hash pattern, which decoding still enforces; the `ref` description states it.
-const SHAPE = JSON.stringify(Schema.toJsonSchemaDocument(Args).schema)
-
+// User-facing; the schema descriptions above document the parsed shape.
 export function help() {
-  const shape = JSON.parse(SHAPE) as {
-    properties: { target: { anyOf: { description?: string }[] }; effort: { description: string }; guidance: { description: string } }
-  }
-  return [
-    "Usage: /review [target] [effort] [guidance]",
-    "",
-    shape.properties.target.anyOf[0].description,
-    "Target forms: uncommitted, staged, unpushed, worktree, branch [base], <commit hash>, <PR number>, #<PR number>, or a GitHub PR URL. A recognized branch name or base=<ref> also selects a branch review.",
-    shape.properties.effort.description,
-    "Effort aliases: --quick, -q, --deep, -d, --effort 1-10.",
-    shape.properties.guidance.description,
-    "Use --help to show this help.",
-  ].join("\n")
-}
+  return `Usage: /review [target] [effort] [guidance...]
 
-function repairPrompt(text: string, reason: string) {
-  return `Convert the text a user typed after the \`/review\` command into JSON arguments.
+Review code changes. With no target, picks one from the repository state.
 
-Return only one JSON object matching this JSON Schema, with no markdown fences or explanation:
-${SHAPE}
+Targets:
+  uncommitted          working tree changes, staged and unstaged
+  staged               staged changes only
+  unpushed             local commits not yet pushed upstream
+  branch [branch-or-hash]  all changes on this branch since its base
+  worktree             this Agent Manager worktree against its parent branch
+  <hash>               a single commit (7-40 hex characters)
+  <n> | #<n> | <url>   a GitHub pull request by number or URL
 
-The parser rejected the text because: ${reason}
+  A base can also be given as base=<ref>, against <branch-or-hash>,
+  vs <branch-or-hash>, or just a branch name. After branch, against
+  and vs accept any ref.
 
-User text:
-${text}`
+Effort:
+  -q, --quick          fast, lighter review
+  -d, --deep           thorough review
+  --effort <1-10>      1-3 quick, 4-7 normal, 8-10 deep (default: normal)
+
+Guidance:
+  Any other text is passed to the reviewer as focus instructions.
+
+Examples:
+  /review
+  /review staged --quick
+  /review branch main focus on error handling
+  /review #1234 --deep
+  /review --help`
 }
 
 /**
@@ -112,7 +87,7 @@ ${text}`
 export function parseArgs(
   text: string,
   refs: ReadonlySet<string> = new Set(),
-): Args | { readonly reason: string; readonly repair?: false } {
+): Args | { readonly reason: string } {
   const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
   const claims: Claim[] = []
   const efforts: { effort: Effort; tokens: readonly number[] }[] = []
@@ -123,7 +98,7 @@ export function parseArgs(
     if (read.kind === "claim") claims.push(read.claim)
     index = Math.max(index, ...(read.kind === "guidance" ? [] : read.tokens))
   }
-  if (efforts.length > 1) return { reason: "Give at most one effort flag." }
+  // The first effort flag wins; later ones stay guidance.
   const selected = selectTarget(claims, tokens)
   const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? [])])
   return {
@@ -158,7 +133,7 @@ function readToken(
   tokens: readonly string[],
   index: number,
   refs: ReadonlySet<string>,
-): Token | { readonly reason: string; readonly repair?: false } {
+): Token | { readonly reason: string } {
   const token = tokens[index]
   const word = token.toLowerCase()
   if (token === "--effort") return effort(tokens[index + 1], [index, index + 1])
@@ -178,7 +153,6 @@ function readToken(
   const base = readBase(tokens, index, refs, false)
   if (base && "reason" in base) return base
   if (base) return claim({ rank: 8, target: { kind: "branch", base: base.ref }, tokens: base.tokens })
-  if (token.startsWith("-")) return { reason: `Unknown option \`${token}\`.` }
   return { kind: "guidance" }
 }
 
@@ -197,7 +171,7 @@ function readBase(tokens: readonly string[], index: number, refs: ReadonlySet<st
   const eligible = (ref: string | undefined): ref is string => !!ref && !ref.startsWith("-")
   const resolves = (ref: string | undefined) => eligible(ref) && (refs.has(ref) || COMMIT.test(ref))
   const assigned = BASE_ASSIGNMENT.exec(token)?.[1]
-  const invalid = { reason: "A base ref cannot start with `-`.", repair: false as const }
+  const invalid = { reason: "A base ref cannot start with `-`." }
   if (assigned) return assigned.startsWith("-") ? invalid : { ref: assigned, tokens: [index] }
   const word = token.toLowerCase()
   const offset = BASE_WORDS.has(word) ? 1 : word === "compare" && tokens[index + 1]?.toLowerCase() === "to" ? 2 : 0

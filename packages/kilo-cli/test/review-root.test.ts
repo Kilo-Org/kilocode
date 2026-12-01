@@ -43,6 +43,8 @@ test("review from a nested linked worktree falls back to reading the checkout fr
     await fs.writeFile(path.join(main, "inside", "deeper", "keep.txt"), "nested\n")
     await fs.writeFile(path.join(main, "outside", "tracked.txt"), "base\n")
     await git(main, "init", "-b", "main")
+    // Windows runners set core.autocrlf, which would check the linked worktree out with CRLF and dirty it.
+    await git(main, "config", "core.autocrlf", "false")
     await git(main, "add", ".")
     await commit(main, "base")
     await git(main, "worktree", "add", "-b", "feature", worktree, "main")
