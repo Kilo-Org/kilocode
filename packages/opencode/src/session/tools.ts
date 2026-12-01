@@ -122,7 +122,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         permission,
         agents,
         sessions,
-        origins: permissionOrigins,
+        currentOrigins: config.get().pipe(Effect.map((cfg) => cfg.permission_origins)),
         agent: input.agent,
         session: input.session,
         authorized: (outcome) => {

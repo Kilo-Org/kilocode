@@ -3,6 +3,7 @@ import { Wildcard } from "@opencode-ai/core/util/wildcard"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Effect, Schema } from "effect"
 import type { PolicyState } from "./managed-context"
+import type { PermissionProvenance } from "./provenance"
 
 export type Check = {
   permission: string
@@ -55,7 +56,6 @@ const Reason = Schema.Literals([
   "unauthorized",
   "invalid",
   "update-required",
-  "client-denied",
   "denied",
   "changed",
   "interactive-required",
@@ -76,7 +76,6 @@ export function refusal(reason: typeof Reason.Type, permission?: string) {
     unauthorized: "Your account is not authorized to read this organization's permission policy.",
     invalid: "The organization permission policy response could not be validated.",
     "update-required": "Update Kilo to use this organization's permission policy.",
-    "client-denied": "This client or version is not permitted by your organization.",
     denied: `Your organization or managed device policy does not allow ${permission ?? "this operation"}.`,
     changed: "Organization permission policy changed before execution. Retry the operation for a new authorization.",
     "interactive-required": "Organization permission policy requires interactive approval for this operation.",
@@ -86,11 +85,13 @@ export function refusal(reason: typeof Reason.Type, permission?: string) {
 
 export function publicState(state: PolicyState): PermissionV1.ManagedState {
   if (state.status === "personal" || state.status === "unavailable") return state
+  const flags = state.policy.policy.client_configuration
   return {
     status: state.status,
     organization: state.organization,
     revision: state.policy.revision,
-    unrestricted: state.unrestricted,
+    unrestricted: state.unrestricted && !flags?.disable_auto_approve,
+    ...(flags ? { client_configuration: flags } : {}),
   }
 }
 
@@ -116,7 +117,7 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   const state = yield* policy
   if (state.status === "unavailable") return yield* refusal(state.reason)
   if (request.scope !== undefined && request.scope !== scope(state)) return yield* refusal("changed")
-  if (state.status !== "active") return { state, ask: false, enforced: false }
+  if (state.status !== "active") return { state, ask: false, enforced: false, manual: false }
   const action = decision(state.policy, request)
   if (action === "deny") return yield* refusal("denied", request.permission)
   const layers = yield* mdm()
@@ -134,8 +135,21 @@ export const authorize = Effect.fn("Permission.managed")(function* (
     state,
     ask: action === "ask" || decisions.includes("ask"),
     enforced: action !== undefined || decisions.some((value) => value !== undefined),
+    manual: state.policy.policy.client_configuration?.disable_auto_approve === true,
   }
 })
+
+export function independent(rules: PermissionV1.Ruleset) {
+  // Legacy global config stores remembered grants in the same shape as authored rules.
+  return rules.filter(
+    (rule: PermissionProvenance.SourcedRule) =>
+      rule.action !== "allow" || (rule.source !== "yolo" && rule.source !== "global"),
+  )
+}
+
+export function revision(state: PolicyState, manual: boolean) {
+  return manual && state.status === "active" ? state.policy.revision : undefined
+}
 
 export function stamp(state: PolicyState) {
   if (state.status === "active" || state.status === "disabled") return state.stamp

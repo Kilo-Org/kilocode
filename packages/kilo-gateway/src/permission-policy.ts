@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 
-// Cloud wire contract: 946127976b0146dd8e77b430884253d728541f80,
-// packages/web-shared/src/lib/organizations/group-policies/permission-policy/permission-policy.schema.ts.
+// Cloud b5f22944f226443780a767f9222efc38f8fe6124:
+// packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
+// apps/web/src/app/api/organizations/[id]/policy/permission/route.ts
 const AGE = 300
 const BYTES = 256 * 1024
 const LAYERS = 100 + 1 // Organization groups plus the default layer.
@@ -44,65 +45,13 @@ const permissions = z
   })
   .refine((data) => size(data) <= 32 * 1024)
 
-// FEATURE_VALUES in packages/web-shared/src/lib/feature-detection.ts at the same merge.
-const features = [
-  "vscode-extension",
-  "jetbrains-extension",
-  "jetbrains-plugin",
-  "autocomplete",
-  "parallel-agent",
-  "managed-indexing",
-  "cli",
-  "desktop",
-  "daemon",
-  "cloud-agent",
-  "cloud-agent-web",
-  "code-review",
-  "code-review-memory",
-  "agent-manager",
-  "security-agent",
-  "security-remediation",
-  "slack",
-  "discord",
-  "github",
-  "linear",
-  "bot",
-  "webhook",
-  "scheduled",
-  "kiloclaw",
-  "openclaw",
-  "direct-gateway",
-  "quick-chat",
-  "mobile-chat",
-  "embeddings",
-  "kiloclaw-embedding",
-  "openclaw-embedding",
-  "gastown",
-  "mobile-voice-input",
-  "tool-summary-translation",
-] as const
-const feature = z.enum(features)
-const version = z
-  .string()
-  .max(100)
-  .regex(
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
-  )
-  .refine((value) => value === value.trim())
-const access = z
-  .discriminatedUnion("mode", [
-    z.strictObject({
-      schema_version: z.literal(1),
-      mode: z.literal("allowlist"),
-      clients: z.array(z.strictObject({ feature, min_version: version.optional() })).max(features.length),
-    }),
-    z.strictObject({
-      schema_version: z.literal(1),
-      mode: z.literal("blocklist"),
-      clients: z.array(z.strictObject({ feature })).max(features.length),
-    }),
-  ])
-  .refine(({ clients }) => new Set(clients.map((client) => client.feature)).size === clients.length)
+const configuration = z.strictObject({
+  disable_auto_approve: z.literal(true).optional(),
+  disable_telemetry: z.literal(true).optional(),
+  hide_session_dollar_values: z.literal(true).optional(),
+  disable_client_byok: z.literal(true).optional(),
+})
+const os = z.enum(["linux", "macos", "windows", "other"])
 const organization = z.guid()
 const envelope = z.strictObject({
   schema_version: z.literal(1),
@@ -118,7 +67,7 @@ export const MemberPolicySchema = z
       managed: z.literal(true),
       policy: z.strictObject({
         agent_permissions: z.strictObject({ layers: z.array(permissions).min(1).max(LAYERS) }).optional(),
-        client_access: z.strictObject({ layers: z.array(access).min(1).max(LAYERS) }).optional(),
+        client_configuration: configuration.optional(),
       }),
     }),
   ])
@@ -195,58 +144,19 @@ export function unrestricted(policy: MemberPolicy): boolean {
   return !policy.managed || !policy.policy.agent_permissions?.layers.some((layer) => layer.unrestricted_mode === "deny")
 }
 
-function compare(a: string, b: string) {
-  if (a.length !== b.length) return a.length < b.length ? -1 : 1
-  return a === b ? 0 : a < b ? -1 : 1
-}
-
-function meets(actual: string | undefined, minimum: string) {
-  const parsed = version.safeParse(actual)
-  if (!parsed.success) return false
-  // Compare numeric identifiers as digit strings: the Cloud SemVer schema does not cap them at MAX_SAFE_INTEGER.
-  const split = (value: string) => {
-    const core = value.split("+", 1).at(0) ?? ""
-    const dash = core.indexOf("-")
-    return dash === -1
-      ? { numbers: core.split(".") }
-      : { numbers: core.slice(0, dash).split("."), pre: core.slice(dash + 1).split(".") }
-  }
-  const a = split(parsed.data)
-  const b = split(minimum)
-  for (const [index, part] of a.numbers.entries()) {
-    const order = compare(part, b.numbers.at(index) ?? "")
-    if (order) return order > 0
-  }
-  if (!a.pre || !b.pre) return !a.pre
-  for (const [index, part] of a.pre.entries()) {
-    const other = b.pre.at(index)
-    if (other === undefined) return true
-    if (part === other) continue
-    const numeric = /^\d+$/.test(part)
-    if (numeric !== /^\d+$/.test(other)) return !numeric
-    return numeric ? compare(part, other) > 0 : part > other
-  }
-  return a.pre.length === b.pre.length
-}
-
-export function admitted(policy: MemberPolicy, feature: string | undefined, version: string | undefined): boolean {
-  if (!policy.managed) return true
-  return (
-    policy.policy.client_access?.layers.every((layer) => {
-      if (layer.mode === "blocklist") return !layer.clients.some((client) => client.feature === feature)
-      const client = layer.clients.find((client) => client.feature === feature)
-      return !!client && (client.min_version === undefined || meets(version, client.min_version))
-    }) ?? true
-  )
-}
-
 // A single strong quoted HTTP entity-tag. Treat the opaque value as uninterpreted.
 const etag = z.string().regex(/^"[\x21\x23-\x7e\u0080-\u00ff]*"$/)
 const entry = z.strictObject({ policy: MemberPolicySchema, etag, validatedAt: z.int().nonnegative() })
 
 export type PolicyEntry = z.infer<typeof entry>
 /** The caller must prove that this exact bearer belongs to the selected account. */
-export type PolicyScope = { origin: string; organization: string; account: string; token: string }
+export type PolicyScope = {
+  origin: string
+  organization: string
+  account: string
+  token: string
+  os: z.infer<typeof os>
+}
 export type PolicyResult =
   | { status: "ok"; entry: PolicyEntry }
   | { status: "unavailable"; reason: "unsupported-version" | "authorization" | "invalid-response" | "transport" }
@@ -260,6 +170,10 @@ type Options = {
   maxAge?: number
   timeout?: number
 }
+
+type Current = () => Promise<boolean>
+type Flight = { checks: Set<Current>; result: Promise<PolicyResult> }
+const unchecked = () => Promise.resolve(true)
 
 const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["reason"]): PolicyResult => ({
   status: "unavailable",
@@ -305,9 +219,15 @@ export function createPolicyClient(opts: Options = {}) {
   const now = opts.now ?? Date.now
   const age = Math.max(0, opts.maxAge ?? AGE * 1000)
   const cells = new Map<string, PolicyEntry>()
-  const flights = new Map<string, Promise<PolicyResult>>()
+  const flights = new Map<string, Flight>()
 
-  async function load(key: string, org: string, url: URL, token: string): Promise<PolicyResult> {
+  async function load(
+    key: string,
+    org: string,
+    url: URL,
+    token: string,
+    checks: Flight["checks"],
+  ): Promise<PolicyResult> {
     const disk = async () => {
       const value = await opts.storage?.read(key).catch(() => undefined)
       const parsed = entry.safeParse(value)
@@ -362,6 +282,11 @@ export function createPolicyClient(opts: Options = {}) {
       if (policy === "unsupported-version") return unavailable(policy)
       if (!policy || tag === null) return unavailable("invalid-response")
       const fresh = { policy, etag: tag, validatedAt: now() }
+      // A refresh must still have a caller in the scope that requested it.
+      if (!checks.has(unchecked)) {
+        const valid = await Promise.all(Array.from(checks, (check) => check().catch(() => false)))
+        if (!valid.some(Boolean)) return unavailable("transport")
+      }
       cells.set(key, fresh)
       await opts.storage?.write(key, fresh).catch(() => undefined)
       return { status: "ok", entry: fresh }
@@ -371,7 +296,8 @@ export function createPolicyClient(opts: Options = {}) {
   }
 
   return {
-    async get(scope: PolicyScope): Promise<PolicyResult> {
+    /** `current` guards refresh commits; the caller must still recheck scope when using any result. */
+    async get(scope: PolicyScope, current: Current = unchecked): Promise<PolicyResult> {
       const origin = URL.parse(scope.origin)
       if (
         !origin ||
@@ -382,6 +308,7 @@ export function createPolicyClient(opts: Options = {}) {
         origin.search ||
         origin.hash ||
         !organization.safeParse(scope.organization).success ||
+        !os.safeParse(scope.os).success ||
         !scope.account ||
         !scope.token
       ) {
@@ -389,14 +316,19 @@ export function createPolicyClient(opts: Options = {}) {
       }
       const org = scope.organization.toLowerCase()
       const url = new URL(`/api/organizations/${org}/policy/permission`, origin)
+      url.searchParams.set("os", scope.os)
       const key = createHash("sha256")
-        .update(JSON.stringify([origin.origin, org, scope.account, scope.token]))
+        .update(JSON.stringify([origin.origin, org, scope.account, scope.token, scope.os]))
         .digest("hex")
       const pending = flights.get(key)
-      if (pending) return pending
-      const flight = load(key, org, url, scope.token).finally(() => flights.delete(key))
-      flights.set(key, flight)
-      return flight
+      if (pending) {
+        pending.checks.add(current)
+        return pending.result
+      }
+      const checks = new Set([current])
+      const result = load(key, org, url, scope.token, checks).finally(() => flights.delete(key))
+      flights.set(key, { checks, result })
+      return result
     },
   }
 }

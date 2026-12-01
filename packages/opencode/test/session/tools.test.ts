@@ -59,10 +59,10 @@ const fakePlugin = Plugin.Service.of({
 const fakePermission = Permission.Service.of({
   // kilocode_change - Kilo's Permission.ask returns an AskOutcome, not void
   ask: () => Effect.succeed({ manual: false }),
-  reply: () => Effect.void,
+  reply: () => Effect.succeed(true), // kilocode_change
   list: () => Effect.succeed([]),
   // kilocode_change start - Kilo-only Permission.Interface members, unused here
-  saveAlwaysRules: () => Effect.void,
+  saveAlwaysRules: () => Effect.succeed(true),
   allowEverything: () => Effect.succeed(true),
   canEnableUnrestricted: () => Effect.succeed(true),
   managedState: () => Effect.succeed({ status: "personal" }),

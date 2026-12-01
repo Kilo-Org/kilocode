@@ -5,36 +5,32 @@ import { ProfileIdentity } from "@/kilocode/cloud/profile-identity"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
 import { capture } from "@/kilocode/instance"
 import { token } from "@/kilocode/provider/catalog"
-import {
-  DEFAULT_KILO_AI_GATEWAY_URL,
-  ENV_FEATURE,
-  ENV_VERSION,
-  HEADER_ORGANIZATIONID,
-  getKiloUrlFromToken,
-} from "@kilocode/kilo-gateway"
-import { admitted, createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
+import { DEFAULT_KILO_AI_GATEWAY_URL, HEADER_ORGANIZATIONID, getKiloUrlFromToken } from "@kilocode/kilo-gateway"
+import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
-import { InstallationVersion } from "@opencode-ai/core/installation/version"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { Effect, Redacted } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import z from "zod"
 
-type Reason = "unavailable" | "unauthorized" | "invalid" | "update-required" | "client-denied"
+type Reason = "unavailable" | "unauthorized" | "invalid" | "update-required"
 type Unavailable = { status: "unavailable"; organization: string; reason: Reason }
 type Personal = { status: "personal" }
+type Snapshot = {
+  organization: string
+  scope: string
+  stamp: string
+  unrestricted: boolean
+  expiresAt: number
+  matchesBearer: (value: string) => boolean
+}
 export type PolicyState =
   | Personal
   | Unavailable
-  | {
-      status: "disabled" | "active"
-      organization: string
-      policy: MemberPolicy
-      scope: string
-      stamp: string
-      unrestricted: boolean
-    }
+  | (Snapshot & { status: "disabled"; policy: Extract<MemberPolicy, { managed: false }> })
+  | (Snapshot & { status: "active"; policy: Extract<MemberPolicy, { managed: true }> })
 
 type Selection =
   | Personal
@@ -49,6 +45,15 @@ type Selection =
     }
 
 const uuid = z.guid()
+const normalize = (value: unknown) => uuid.safeParse(value).data?.toLowerCase()
+const os =
+  process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : process.platform === "linux"
+        ? "linux"
+        : "other"
 const gateway = new URL(DEFAULT_KILO_AI_GATEWAY_URL).origin
 const root = path.join(Global.Path.data, "managed-permissions-v1")
 const hash = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex")
@@ -79,7 +84,7 @@ async function write(key: string, value: unknown) {
   }
 }
 
-const client = createPolicyClient({ storage: { read: (key) => read(key, 300 * 1024), write } })
+const client = createPolicyClient({ now: () => Date.now(), storage: { read: (key) => read(key, 300 * 1024), write } })
 
 const proofs = new Map<string, ReturnType<typeof prove>>()
 function prove(origin: string, org: string, bearer: string, key: string) {
@@ -127,11 +132,14 @@ function header(headers: unknown) {
 const select = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
+  override?: string,
 ): Effect.fn.Return<Selection> {
+  // UTS currently supports personal accounts only and must not use legacy credentials.
+  if (usesManagedKiloAccount()) return override ? unavailable(override, "unauthorized") : { status: "personal" }
   const provider = (yield* config.get()).provider?.kilo
   const saved = yield* auth.get("kilo").pipe(Effect.result)
   const env = process.env.KILO_ORG_ID || undefined
-  if (saved._tag === "Failure") return unavailable(uuid.safeParse(env).data ?? "unknown", "unavailable")
+  if (saved._tag === "Failure") return unavailable(override ?? normalize(env) ?? "unknown", "unavailable")
   const info = saved.success
   const opts = provider?.options
   const value: unknown = token(opts, info)
@@ -143,23 +151,27 @@ const select = Effect.fnUntraced(function* (
   const url = base
     ? URL.parse(base.replace(/\$\{([^}]+)\}/g, (value, name: string) => process.env[name] ?? value))
     : undefined
-  const option: unknown = opts?.kilocodeOrganizationId
-  const hints = [
-    env,
-    info?.type === "oauth" ? info.accountId : undefined,
-    option,
-    scoped(embedded),
-    scoped(previous),
-    scoped(url),
-  ].filter((value) => value !== undefined)
+  const bindings = [opts?.kilocodeOrganizationId || undefined, scoped(embedded), scoped(previous), scoped(url)].filter(
+    (value) => value !== undefined,
+  )
+  const hints = [env, info?.type === "oauth" ? info.accountId || undefined : undefined, ...bindings].filter(
+    (value) => value !== undefined,
+  )
   const headers = [
     ...header(opts?.headers),
     ...Object.values(provider?.models ?? {}).flatMap((model) => header(model?.headers)),
   ]
-  if (!hints.length && !headers.length) return { status: "personal" }
-  const org = hints.flatMap((value) => uuid.safeParse(value).data?.toLowerCase() ?? []).at(0)
-  if (!org || [...hints, ...headers].some((value) => uuid.safeParse(value).data?.toLowerCase() !== org)) {
-    return unavailable(org ?? "unknown", "invalid")
+  const current = hints.map(normalize).find((value) => value !== undefined)
+  if (hints.length || headers.length) {
+    if (!current || [...hints, ...headers].some((value) => normalize(value) !== current)) {
+      return unavailable(override ?? current ?? "unknown", "invalid")
+    }
+  }
+  const org = override ?? current
+  if (!org) return { status: "personal" }
+  // A session org may differ from the global selection, not from transport bindings.
+  if (override && [...bindings, ...headers].some((value) => normalize(value) !== override)) {
+    return unavailable(override, "invalid")
   }
 
   const origin = yield* Effect.try({ try: () => resolveKiloApiOrigin(), catch: () => undefined }).pipe(Effect.result)
@@ -178,40 +190,59 @@ const select = Effect.fnUntraced(function* (
   if (typeof bearer !== "string" || !bearer.trim() || bearer === "anonymous") return unavailable(org, "unauthorized")
   if (/\s|\p{Cc}/u.test(bearer)) return unavailable(org, "invalid")
 
-  // Inference gives an environment bearer precedence. If it overrides a stored
-  // org selection, the new bearer must still belong to that selected account.
+  // An environment bearer that overrides a stored org selection, or is used
+  // to view an explicit session org, must belong to the same stored account.
   const incumbent =
-    stored !== bearer && ((info?.type === "oauth" && info.accountId) || scoped(previous)) ? stored : undefined
+    stored !== bearer && (override || (info?.type === "oauth" && info.accountId) || scoped(previous))
+      ? stored
+      : undefined
   return {
     status: "selected",
     organization: org,
     bearer,
     incumbent,
     origin: origin.success,
-    key: hash(origin.success, org, bearer, incumbent),
+    key: hash(origin.success, org, bearer, incumbent, os),
   }
 })
 
-type Observation = { key: string; epoch: string; representation?: string; stamp?: string }
+export const sessionOrganization = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface) {
+  const selection = yield* select(auth, config)
+  if (selection.status === "personal") return null
+  return selection.status === "selected" ? selection.organization : undefined
+})
+
+type Observation = {
+  key: string
+  epoch: string
+  representation?: string
+  stamp?: string
+  matchesBearer?: (value: string) => boolean
+}
 const observations = new WeakMap<Config.Interface, Map<string, Observation>>()
 
 export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   auth: Auth.Interface,
   config: Config.Interface,
+  organization?: string,
 ): Effect.fn.Return<PolicyState> {
+  const override = normalize(organization)
+  if (organization !== undefined && !override) return unavailable("unknown", "invalid")
   const dir = ((yield* InstanceRef) ?? capture())?.directory ?? ""
+  // An explicit historical session read must not churn current execution stamps.
+  const lane = JSON.stringify([dir, override])
   const existing = observations.get(config)
   const states = existing ?? new Map<string, Observation>()
   if (!existing) observations.set(config, states)
   const observe = (selection: Selection) => {
     const key = selection.status === "selected" ? selection.key : hash(selection)
-    const prior = states.get(dir)
+    const prior = states.get(lane)
     if (prior?.key === key) return prior
     const next: Observation = { key, epoch: randomUUID() }
-    states.set(dir, next)
+    states.set(lane, next)
     return next
   }
-  const selection = yield* select(auth, config)
+  const selection = yield* select(auth, config, override)
   const state = observe(selection)
   if (selection.status !== "selected") return selection
   const { organization: org, origin, bearer, incumbent } = selection
@@ -219,6 +250,11 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     delete state.stamp
     return unavailable(org, reason)
   }
+  const current = Effect.gen(function* () {
+    if (states.get(lane) !== state) return false
+    const selection = yield* select(auth, config, override)
+    return states.get(lane) === state && observe(selection) === state
+  })
   const use = yield* Effect.promise(() => account(origin, org, bearer))
   if (!("account" in use)) return invalidate(use.reason)
   if (incumbent) {
@@ -226,10 +262,14 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     if (!("account" in saved)) return invalidate(saved.reason)
     if (saved.account !== use.account) return invalidate("unauthorized")
   }
+  if (!(yield* current)) return invalidate("unavailable")
+  const ctx = yield* Effect.context()
   const result = yield* Effect.promise(() =>
-    client.get({ origin, organization: org, account: use.account, token: bearer }),
+    client.get({ origin, organization: org, account: use.account, token: bearer, os }, () =>
+      Effect.runPromiseWith(ctx)(current),
+    ),
   )
-  if (observe(yield* select(auth, config)) !== state) return invalidate("unavailable")
+  if (!(yield* current)) return invalidate("unavailable")
   if (result.status === "unavailable") {
     const reason = result.reason
     return invalidate(
@@ -242,24 +282,27 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
             : "unavailable",
     )
   }
-  const { policy, etag } = result.entry
-  const feature = process.env[ENV_FEATURE]
-  const version = process.env[ENV_VERSION] ?? InstallationVersion
-  if (!admitted(policy, feature, version)) return invalidate("client-denied")
+  const { policy, etag, validatedAt } = result.entry
+  const expiresAt = validatedAt + policy.max_age_seconds * 1000
+  const now = Date.now()
+  if (now < validatedAt || now >= expiresAt) return invalidate("unavailable")
   const scope = hash(state.epoch, state.key, use.account)
-  const representation = hash(scope, etag, policy, feature, version)
+  const representation = hash(scope, etag, policy)
   // Revalidation of the same representation preserves pending requests; an
   // observed outage, scope switch, or superseded representation does not.
   if (!state.stamp || state.representation !== representation) {
     state.representation = representation
     state.stamp = hash(representation, randomUUID())
   }
-  return {
-    status: policy.managed ? "active" : "disabled",
+  const fingerprint = hash(bearer)
+  state.matchesBearer ??= (value) => hash(value) === fingerprint
+  const snapshot = {
     organization: org,
-    policy,
     scope,
     stamp: state.stamp,
     unrestricted: unrestricted(policy),
+    expiresAt,
+    matchesBearer: state.matchesBearer,
   }
+  return policy.managed ? { ...snapshot, status: "active", policy } : { ...snapshot, status: "disabled", policy }
 })

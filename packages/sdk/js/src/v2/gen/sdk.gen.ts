@@ -403,6 +403,8 @@ import type {
   SessionAbortResponses,
   SessionChildrenErrors,
   SessionChildrenResponses,
+  SessionCloudVisibilityErrors,
+  SessionCloudVisibilityResponses,
   SessionCommandErrors,
   SessionCommandResponses,
   SessionCreateErrors,
@@ -512,6 +514,8 @@ import type {
   SessionUpdateResponses,
   SessionViewedErrors,
   SessionViewedResponses,
+  SessionVisibilityErrors,
+  SessionVisibilityResponses,
   SubtaskPartInput,
   SuggestionAcceptErrors,
   SuggestionAcceptResponses,
@@ -5466,6 +5470,70 @@ export class Session2 extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get session dollar visibility
+   */
+  public visibility<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionVisibilityResponses, SessionVisibilityErrors, ThrowOnError>({
+      url: "/session/{sessionID}/visibility",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Cloud session dollar visibility
+   */
+  public cloudVisibility<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionCloudVisibilityResponses,
+      SessionCloudVisibilityErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-visibility/cloud/{sessionID}",
+      ...options,
+      ...params,
     })
   }
 }

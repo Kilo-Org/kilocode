@@ -46,7 +46,12 @@ export const PermissionApi = HttpApi.make("permission")
           params: { requestID: PermissionV1.ID },
           query: WorkspaceRoutingQuery,
           payload: ReplyPayload,
-          success: described(Schema.Boolean, "Permission processed successfully"),
+          // kilocode_change start
+          success: described(
+            Schema.Boolean,
+            "True if the request is settled; false if the reply was refused and it remains pending",
+          ),
+          // kilocode_change end
           error: [HttpApiError.BadRequest, PermissionNotFoundError],
         }).annotateMerge(
           OpenApi.annotations({
@@ -70,7 +75,7 @@ export const PermissionApi = HttpApi.make("permission")
           params: { requestID: PermissionV1.ID },
           query: WorkspaceRoutingQuery,
           payload: SaveAlwaysRulesBody,
-          success: described(Schema.Boolean, "Always-rules saved"),
+          success: described(Schema.Boolean, "True if processed; false if permanent approval is not permitted"),
           error: [PermissionNotFoundError],
         }).annotateMerge(
           OpenApi.annotations({

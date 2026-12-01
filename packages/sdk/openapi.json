@@ -48,6 +48,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
           }
         },
         "description": "Set authentication credentials",
@@ -106,6 +116,16 @@
                       "$ref": "#/components/schemas/InvalidRequestError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloManagedAccountError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloManagedAccountError"
                 }
               }
             }
@@ -5557,12 +5577,12 @@
         ],
         "responses": {
           "200": {
-            "description": "Permission processed successfully",
+            "description": "True if the request is settled; false if the reply was refused and it remains pending",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "boolean",
-                  "description": "Permission processed successfully"
+                  "description": "True if the request is settled; false if the reply was refused and it remains pending"
                 }
               }
             }
@@ -5715,12 +5735,12 @@
         ],
         "responses": {
           "200": {
-            "description": "Always-rules saved",
+            "description": "True if processed; false if permanent approval is not permitted",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "boolean",
-                  "description": "Always-rules saved"
+                  "description": "True if processed; false if permanent approval is not permitted"
                 }
               }
             }
@@ -6087,6 +6107,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Managed Kilo device authorization is rate limited. The Retry-After header gives the wait in seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAuthorizeRateLimited"
+                }
+              }
+            }
           }
         },
         "description": "Start the OAuth authorization flow for a provider.",
@@ -6106,6 +6136,10 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "flow": {
+                    "type": "string",
+                    "enum": ["device", "loopback"]
                   }
                 },
                 "required": ["method"],
@@ -6196,6 +6230,9 @@
                   },
                   "code": {
                     "type": "string"
+                  },
+                  "attemptID": {
+                    "type": "string"
                   }
                 },
                 "required": ["method"],
@@ -6208,6 +6245,89 @@
           {
             "lang": "js",
             "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.provider.oauth.callback({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/provider/kilo/oauth": {
+      "delete": {
+        "tags": ["provider"],
+        "operationId": "provider.oauth.cancelKilo",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "attemptID",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending managed enrollment canceled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean",
+                  "description": "Pending managed enrollment canceled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloManagedAccountError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloManagedAccountError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Cancel managed enrollment without signing out an active Kilo account.",
+        "summary": "Cancel pending Kilo OAuth authorization",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.provider.oauth.cancelKilo({\n  ...\n})"
           }
         ]
       }
@@ -13426,6 +13546,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve the embedding models available through the active Kilo account.",
@@ -13729,6 +13859,26 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloManagedAccountError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloManagedAccountError"
+                }
+              }
+            }
           }
         },
         "description": "Fetch user profile and organizations from Kilo Gateway",
@@ -13780,6 +13930,80 @@
                     },
                     "organizationId": {
                       "type": "string"
+                    },
+                    "uts": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["pending"]
+                            }
+                          },
+                          "required": ["state"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["signed_in"]
+                            },
+                            "displayName": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["state", "displayName"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["signed_out"]
+                            }
+                          },
+                          "required": ["state"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["failed"]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "already_signed_in",
+                                "account_busy",
+                                "cancelled",
+                                "denied",
+                                "expired",
+                                "inactive",
+                                "invalid_request",
+                                "revocation_pending",
+                                "store_unavailable",
+                                "unavailable",
+                                "sign_in_in_progress",
+                                "not_available_in_this_mode",
+                                "rate_limited"
+                              ]
+                            },
+                            "retryAfterSeconds": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 600
+                            }
+                          },
+                          "required": ["state", "reason"],
+                          "additionalProperties": false
+                        }
+                      ]
                     }
                   },
                   "required": ["authenticated"],
@@ -13968,6 +14192,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
           }
         },
         "description": "Fetch custom modes defined for the current organization",
@@ -14061,6 +14295,16 @@
                       "$ref": "#/components/schemas/InvalidRequestError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
                 }
               }
             }
@@ -14162,6 +14406,16 @@
                       "$ref": "#/components/schemas/InvalidRequestError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
                 }
               }
             }
@@ -14281,6 +14535,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
           }
         },
         "description": "List image-capable models from the Kilo Gateway OpenRouter passthrough",
@@ -14353,6 +14617,16 @@
                       "$ref": "#/components/schemas/InvalidRequestError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
                 }
               }
             }
@@ -14456,6 +14730,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
           }
         },
         "description": "Fetch notifications from Kilo Gateway for CLI display",
@@ -14515,6 +14799,16 @@
                       "$ref": "#/components/schemas/InvalidRequestError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
                 }
               }
             }
@@ -14673,6 +14967,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
           }
         },
         "description": "Fetch cloud CLI sessions from Kilo API",
@@ -14825,6 +15129,16 @@
               }
             }
           },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not found",
             "content": {
@@ -14915,6 +15229,16 @@
                       "$ref": "#/components/schemas/InvalidRequestError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
                 }
               }
             }
@@ -16249,6 +16573,16 @@
               }
             }
           },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
+          },
           "503": {
             "description": "ServiceUnavailable",
             "content": {
@@ -16309,6 +16643,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "KiloAccountUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountUnavailable"
                 }
               }
             }
@@ -23211,6 +23555,140 @@
           {
             "lang": "js",
             "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.kilocode.sessionImport.part({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/visibility": {
+      "get": {
+        "tags": ["session-visibility"],
+        "operationId": "session.visibility",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses.*"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presentation-only dollar visibility for the local session tree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDollarVisibility"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get session dollar visibility",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.session.visibility({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/kilocode/session-visibility/cloud/{sessionID}": {
+      "get": {
+        "tags": ["session-visibility"],
+        "operationId": "session.cloudVisibility",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses.*"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presentation-only dollar visibility for authenticated Cloud history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDollarVisibility"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Cloud session dollar visibility",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.session.cloudVisibility({\n  ...\n})"
           }
         ]
       }
@@ -32137,6 +32615,48 @@
           }
         },
         "required": ["_tag", "message"],
+        "additionalProperties": false
+      },
+      "KiloAccountUnavailable": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": ["not_available_in_this_mode"]
+          }
+        },
+        "required": ["error"],
+        "additionalProperties": false
+      },
+      "KiloManagedAccountError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "already_signed_in",
+              "account_busy",
+              "cancelled",
+              "denied",
+              "expired",
+              "inactive",
+              "invalid_request",
+              "revocation_pending",
+              "store_unavailable",
+              "unavailable",
+              "sign_in_in_progress",
+              "not_available_in_this_mode",
+              "rate_limited",
+              "pending"
+            ]
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600
+          }
+        },
+        "required": ["error"],
         "additionalProperties": false
       },
       "MoveSessionError": {
@@ -41540,6 +42060,28 @@
               },
               "unrestricted": {
                 "type": "boolean"
+              },
+              "client_configuration": {
+                "type": "object",
+                "properties": {
+                  "disable_auto_approve": {
+                    "type": "boolean",
+                    "enum": [true]
+                  },
+                  "disable_telemetry": {
+                    "type": "boolean",
+                    "enum": [true]
+                  },
+                  "hide_session_dollar_values": {
+                    "type": "boolean",
+                    "enum": [true]
+                  },
+                  "disable_client_byok": {
+                    "type": "boolean",
+                    "enum": [true]
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": ["status", "organization", "revision", "unrestricted"],
@@ -41557,7 +42099,7 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["unavailable", "unauthorized", "invalid", "update-required", "client-denied"]
+                "enum": ["unavailable", "unauthorized", "invalid", "update-required"]
               }
             },
             "required": ["status", "organization", "reason"],
@@ -41705,6 +42247,9 @@
           },
           "instructions": {
             "type": "string"
+          },
+          "attemptID": {
+            "type": "string"
           }
         },
         "required": ["url", "method", "instructions"],
@@ -41737,8 +42282,53 @@
               },
               "kind": {
                 "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "already_signed_in",
+                  "account_busy",
+                  "cancelled",
+                  "denied",
+                  "expired",
+                  "inactive",
+                  "invalid_request",
+                  "revocation_pending",
+                  "store_unavailable",
+                  "unavailable",
+                  "sign_in_in_progress",
+                  "not_available_in_this_mode",
+                  "rate_limited"
+                ]
               }
             },
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "KiloAuthorizeRateLimited": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["BadRequest"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": ["rate_limited"]
+              },
+              "retryAfterSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600
+              }
+            },
+            "required": ["reason", "retryAfterSeconds"],
             "additionalProperties": false
           }
         },
@@ -48711,6 +49301,47 @@
         },
         "required": ["ok", "id"],
         "additionalProperties": false
+      },
+      "SessionDollarVisibility": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["visible"]
+              },
+              "expiresAt": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["restricted"]
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["unavailable"]
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          }
+        ]
       },
       "MemoryApiClientError": {
         "type": "object",
@@ -68663,6 +69294,9 @@
     {
       "name": "session-import",
       "description": "Kilo legacy session import routes."
+    },
+    {
+      "name": "session-visibility"
     },
     {
       "name": "suggestion",

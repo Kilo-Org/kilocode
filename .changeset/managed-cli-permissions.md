@@ -2,4 +2,4 @@
 "@kilocode/cli": minor
 ---
 
-Enforce organization permission policies in the CLI. Managed approval prompts require a person to approve each request once, even when auto-approval is enabled.
+Enforce organization policies in the CLI, including one-time interactive approvals, restrictions on local inference credentials, and session dollar visibility without hiding token counts. Use the eligible organization model catalog when in an organization context.

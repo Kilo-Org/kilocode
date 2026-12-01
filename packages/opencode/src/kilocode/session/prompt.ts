@@ -367,6 +367,7 @@ export namespace KiloSessionPrompt {
     agents: Pick<Agent.Interface, "get">
     sessions: Pick<Session.Interface, "get">
     origins?: PermissionProvenance.Origins
+    currentOrigins?: Effect.Effect<PermissionProvenance.Origins>
     agent: Agent.Info
     session: Session.Info
     request: Omit<Permission.AskInput, "ruleset" | "hardRuleset" | "reload">
@@ -377,22 +378,24 @@ export namespace KiloSessionPrompt {
       .get(input.session.id)
       .pipe(Effect.catchCause(() => Effect.succeed(input.session)))
 
+    const origins = input.currentOrigins ? yield* input.currentOrigins : input.origins
     const { ruleset, hardRuleset } = buildAskRuleset({
       agent,
       session,
-      origins: input.origins,
+      origins,
     })
     const reload = () =>
       Effect.gen(function* () {
         const agent = (yield* input.agents.get(input.agent.name)) ?? input.agent
         const session = yield* input.sessions.get(input.session.id).pipe(Effect.mapError(() => refusal("changed")))
-        return buildAskRuleset({ agent, session, origins: input.origins })
+        const origins = input.currentOrigins ? yield* input.currentOrigins : input.origins
+        return buildAskRuleset({ agent, session, origins })
       })
     const outcome = yield* input.permission.ask({ ...input.request, agent: agent.name, ruleset, hardRuleset, reload })
     input.authorized?.(outcome)
 
     if (outcome.manual) return { source: "manual" } satisfies PermissionProvenance.Approval
-    return PermissionProvenance.classify({ rule: outcome.rule, agent: agent.name, origins: input.origins })
+    return PermissionProvenance.classify({ rule: outcome.rule, agent: agent.name, origins })
   })
 
   /** Mutable per-turn cache for deterministic environment detail blocks. */

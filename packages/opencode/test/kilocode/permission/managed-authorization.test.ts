@@ -8,6 +8,7 @@ import { pollWithTimeout, testEffect } from "../../lib/effect"
 const it = testEffect(AppNodeBuilder.build(Permission.node))
 const org = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
 const other = "41661e40-d1db-4e50-823a-29bacdf2e3dc"
+const restricted = "247fd622-2ea9-4457-a27d-42688aff0222"
 
 it.instance(
   "preserves local denials and protects managed approvals from auto replies, drains, persistence, and context changes",
@@ -34,6 +35,19 @@ it.instance(
                     policy: {},
                   },
                   { headers: { ETag: '"disabled-organization"' } },
+                )
+              }
+              if (path === `/api/organizations/${restricted}/policy/permission`) {
+                return Response.json(
+                  {
+                    schema_version: 1,
+                    organization_id: restricted,
+                    managed: true,
+                    revision: 1,
+                    max_age_seconds: 300,
+                    policy: { client_configuration: { disable_auto_approve: true, disable_telemetry: true } },
+                  },
+                  { headers: { ETag: '"no-automation"' } },
                 )
               }
               if (path !== `/api/organizations/${org}/policy/permission`) return new Response(null, { status: 404 })
@@ -125,9 +139,9 @@ it.instance(
       const first = yield* pending(true)
       expect(first.managed).toEqual({ revision: 8 })
       expect(first.always).toEqual([])
-      yield* svc.reply({ requestID: first.id, reply: "once" })
-      yield* svc.reply({ requestID: first.id, reply: "always", interactive: true })
-      yield* svc.saveAlwaysRules({ requestID: first.id, approvedAlways: ["*"] })
+      expect(yield* svc.reply({ requestID: first.id, reply: "once" })).toBe(false)
+      expect(yield* svc.reply({ requestID: first.id, reply: "always", interactive: true })).toBe(false)
+      expect(yield* svc.saveAlwaysRules({ requestID: first.id, approvedAlways: ["*"] })).toBe(false)
       expect((yield* svc.pending(first.id))?.id).toBe(first.id)
 
       const local = yield* svc
@@ -167,5 +181,28 @@ it.instance(
       yield* svc.reply({ requestID: third.id, reply: "once", interactive: true })
       expect(yield* Fiber.join(again).pipe(Effect.flip)).toMatchObject({ reason: "changed" })
       expect(yield* svc.canEnableUnrestricted()).toBe(true)
+
+      yield* Effect.sync(() => {
+        process.env.KILO_ORG_ID = restricted
+      })
+      expect(yield* svc.managedState()).toMatchObject({
+        unrestricted: false,
+        client_configuration: { disable_auto_approve: true, disable_telemetry: true },
+      })
+      const allowed = yield* svc.ask({
+        ...request,
+        permission: "read",
+        ruleset: [{ permission: "read", pattern: "*", action: "allow" }],
+      })
+      expect(allowed.manual).toBe(false)
+      const remembered = yield* svc
+        .ask({ ...request, permission: "webfetch", ruleset: [], patterns: ["other.example.test/start"] })
+        .pipe(Effect.forkScoped)
+      const prompt = yield* pending(true)
+      expect(prompt.managed).toEqual({ revision: 1 })
+      expect(yield* svc.reply({ requestID: prompt.id, reply: "once" })).toBe(false)
+      expect((yield* svc.pending(prompt.id))?.managed).toEqual({ revision: 1 })
+      expect(yield* svc.reply({ requestID: prompt.id, reply: "once", interactive: true })).toBe(true)
+      expect((yield* Fiber.join(remembered)).manual).toBe(true)
     }),
 )

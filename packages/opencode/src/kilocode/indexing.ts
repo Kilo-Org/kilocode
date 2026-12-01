@@ -7,7 +7,7 @@ import { toIndexingConfigInput, type IndexingConfig } from "@kilocode/kilo-index
 import { hasIndexingPlugin } from "@kilocode/kilo-indexing/detect"
 import { IndexingStatus, disabledIndexingStatus } from "@kilocode/kilo-indexing/status"
 import { Telemetry } from "@kilocode/kilo-telemetry"
-import { fetchKiloEmbeddingModelCatalog } from "@kilocode/kilo-gateway"
+import { fetchKiloEmbeddingModelCatalog, resolveKiloGatewayBaseUrl } from "@kilocode/kilo-gateway"
 import { allowed, message } from "@opencode-ai/core/kilocode/fff"
 import { Instance } from "@/kilocode/instance"
 import { Bus } from "@/bus"
@@ -28,6 +28,7 @@ import { LanceDBRuntime } from "./lancedb"
 import { indexingWithKiloDefault, resolveKiloIndexingAuth, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
 
 const log = Log.create({ service: "kilocode-indexing" })
 const auth = makeRuntime(Auth.Service, Auth.defaultLayer)
@@ -100,10 +101,30 @@ function enrichKilo(input: ReturnType<typeof toIndexingConfigInput>, auth: KiloI
   }
 }
 
-async function model(input: ReturnType<typeof toIndexingConfigInput>, auth: KiloIndexingAuth) {
+function embedding(input: ReturnType<typeof toIndexingConfigInput>) {
+  if (input.embedderProvider === "kilo") {
+    const url = resolveKiloGatewayBaseUrl({ baseURL: input.kiloBaseUrl, token: input.kiloApiKey })
+    return ManagedInference.kilo(input.kiloApiKey, input.kiloOrganizationId, URL.parse(url))
+  }
+  if (input.embedderProvider === "ollama")
+    return {
+      local: ManagedInference.endpointCredential(input.ollamaBaseUrl ? URL.parse(input.ollamaBaseUrl) : undefined),
+    }
+  if (input.embedderProvider === "openai-compatible")
+    return {
+      local:
+        !!input.openAiCompatibleApiKey?.trim() ||
+        ManagedInference.endpointCredential(
+          input.openAiCompatibleBaseUrl ? URL.parse(input.openAiCompatibleBaseUrl) : undefined,
+        ),
+    }
+  return { local: true }
+}
+
+async function model(input: ReturnType<typeof toIndexingConfigInput>) {
   if (input.embedderProvider !== "kilo" || !input.enabled) return input
 
-  const catalog = await fetchKiloEmbeddingModelCatalog({ baseURL: auth.baseUrl, token: auth.apiKey })
+  const catalog = await fetchKiloEmbeddingModelCatalog({ baseURL: input.kiloBaseUrl, token: input.kiloApiKey })
 
   if (input.modelId) {
     const id = catalog.aliases[input.modelId] ?? input.modelId
@@ -301,19 +322,28 @@ export namespace KiloIndexing {
     const globalConfig = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
     const global = globalConfig.indexing
     const merged = indexingWithKiloDefault({ ...global, ...cfg.indexing }, auth) ?? {}
-    const indexingConfig = input({ ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled }, global)
+    const indexingConfig = input(
+      { ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled },
+      global,
+    )
     if (usesManagedKiloAccount() && indexingConfig.embedderProvider === "kilo") {
       return track(hit, await inert(() => disabledIndexingStatus("not_available_in_this_mode")))
     }
     let cfgInput: Awaited<ReturnType<typeof model>>
-    try {
-      cfgInput = await model(
-        enrichKilo(
-          indexingConfig,
-          auth,
-        ),
-        auth,
+    const resolved = enrichKilo(indexingConfig, auth)
+    const credential = embedding(resolved)
+    const authorize = Instance.bind(async () => {
+      await AppRuntime.runPromise(
+        Effect.gen(function* () {
+          const auth = yield* Auth.Service
+          const config = yield* Config.Service
+          yield* ManagedInference.check(auth, config)({ credential })
+        }),
       )
+    })
+    try {
+      if (resolved.enabled && resolved.embedderProvider === "kilo") await authorize()
+      cfgInput = await model(resolved)
     } catch (err) {
       log.warn("indexing model resolution failed", { err })
       return track(hit, await inert(() => failed(err)))
@@ -440,7 +470,7 @@ export namespace KiloIndexing {
     const err = await LanceDBRuntime.ensure(cfgInput.vectorStoreProvider)
       .then(async () => {
         if (hit.disposed) return
-        const engine = IndexingWorker.create(dir, root, { status, telemetry, warning, log: output, failure })
+        const engine = IndexingWorker.create(dir, root, { status, telemetry, warning, log: output, failure, authorize })
         base.engine = engine
         box.status = await engine.init(cfgInput, baseline)
         base.initialized = true

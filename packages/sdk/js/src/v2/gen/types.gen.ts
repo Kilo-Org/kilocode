@@ -3315,11 +3315,17 @@ export type PermissionManagedState =
       organization: string
       revision: number
       unrestricted: boolean
+      client_configuration?: {
+        disable_auto_approve?: true
+        disable_telemetry?: true
+        hide_session_dollar_values?: true
+        disable_client_byok?: true
+      }
     }
   | {
       status: "unavailable"
       organization: string
-      reason: "unavailable" | "unauthorized" | "invalid" | "update-required" | "client-denied"
+      reason: "unavailable" | "unauthorized" | "invalid" | "update-required"
     }
 
 export type ProviderFailure = {
@@ -5581,6 +5587,18 @@ export type KilocodeSessionImportResult = {
   id: string
   skipped?: boolean
 }
+
+export type SessionDollarVisibility =
+  | {
+      status: "visible"
+      expiresAt?: number
+    }
+  | {
+      status: "restricted"
+    }
+  | {
+      status: "unavailable"
+    }
 
 export type MemoryApiClientError = {
   name: "MemoryApiClientError"
@@ -14166,7 +14184,7 @@ export type PermissionReplyError = PermissionReplyErrors[keyof PermissionReplyEr
 
 export type PermissionReplyResponses = {
   /**
-   * Permission processed successfully
+   * True if the request is settled; false if the reply was refused and it remains pending
    */
   200: boolean
 }
@@ -14232,7 +14250,7 @@ export type PermissionSaveAlwaysRulesError = PermissionSaveAlwaysRulesErrors[key
 
 export type PermissionSaveAlwaysRulesResponses = {
   /**
-   * Always-rules saved
+   * True if processed; false if permanent approval is not permitted
    */
   200: boolean
 }
@@ -21231,6 +21249,70 @@ export type KilocodeSessionImportPartResponses = {
 
 export type KilocodeSessionImportPartResponse =
   KilocodeSessionImportPartResponses[keyof KilocodeSessionImportPartResponses]
+
+export type SessionVisibilityData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/visibility"
+}
+
+export type SessionVisibilityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionVisibilityError = SessionVisibilityErrors[keyof SessionVisibilityErrors]
+
+export type SessionVisibilityResponses = {
+  /**
+   * Presentation-only dollar visibility for the local session tree
+   */
+  200: SessionDollarVisibility
+}
+
+export type SessionVisibilityResponse = SessionVisibilityResponses[keyof SessionVisibilityResponses]
+
+export type SessionCloudVisibilityData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/kilocode/session-visibility/cloud/{sessionID}"
+}
+
+export type SessionCloudVisibilityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type SessionCloudVisibilityError = SessionCloudVisibilityErrors[keyof SessionCloudVisibilityErrors]
+
+export type SessionCloudVisibilityResponses = {
+  /**
+   * Presentation-only dollar visibility for authenticated Cloud history
+   */
+  200: SessionDollarVisibility
+}
+
+export type SessionCloudVisibilityResponse = SessionCloudVisibilityResponses[keyof SessionCloudVisibilityResponses]
 
 export type SuggestionListData = {
   body?: never

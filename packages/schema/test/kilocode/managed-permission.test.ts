@@ -28,7 +28,16 @@ test("managed policy state exposes diagnostics without credentials or policy rul
     const state = { status, organization: "test", revision: 7, unrestricted: false }
     expect(decode({ ...state, rules: [], token: "test-secret" })).toEqual(state)
   }
-  for (const reason of ["unavailable", "unauthorized", "invalid", "update-required", "client-denied"] as const) {
+  const state = { status: "active", organization: "test", revision: 7, unrestricted: false } as const
+  const flags = {
+    disable_auto_approve: true,
+    disable_telemetry: true,
+    hide_session_dollar_values: true,
+    disable_client_byok: true,
+  } as const
+  expect(decode({ ...state, client_configuration: flags })).toEqual({ ...state, client_configuration: flags })
+  expect(() => decode({ ...state, client_configuration: { disable_client_byok: false } })).toThrow()
+  for (const reason of ["unavailable", "unauthorized", "invalid", "update-required"] as const) {
     const state = { status: "unavailable", organization: "test", reason } as const
     expect(decode(state)).toEqual(state)
   }

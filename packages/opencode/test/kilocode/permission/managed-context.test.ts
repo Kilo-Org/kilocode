@@ -1,11 +1,12 @@
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
-import { resolve } from "@/kilocode/permission/managed-context"
+import { resolve, sessionOrganization } from "@/kilocode/permission/managed-context"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
-import { expect } from "bun:test"
+import { expect, spyOn } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import fs from "node:fs/promises"
 import path from "node:path"
+import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { TestConfig } from "../../fixture/config"
 import { TestInstance } from "../../fixture/fixture"
 import { testEffect } from "../../lib/effect"
@@ -42,14 +43,14 @@ const env = (values: Record<string, string | undefined>) =>
       }),
   )
 
-const serve = (handler: (pathname: string, bearer: string | null) => Response | Promise<Response>) =>
+const serve = (handler: (pathname: string, bearer: string | null, request: Request) => Response | Promise<Response>) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
         fetch(request) {
-          return handler(new URL(request.url).pathname, request.headers.get("authorization"))
+          return handler(new URL(request.url).pathname, request.headers.get("authorization"), request)
         },
       }),
     ),
@@ -57,20 +58,28 @@ const serve = (handler: (pathname: string, bearer: string | null) => Response | 
   )
 
 const profile = (id = "oauth/member") => Response.json({ user: { id } })
-const response = (value: object = policy) => Response.json(value, { headers: { etag: '"opaque"' } })
+const response = (value: object = policy, etag = '"opaque"') => Response.json(value, { headers: { etag } })
 
 it.live("keeps the selected organization on a third-party model and invalidates scope after an account switch", () =>
   Effect.gen(function* () {
     const hits: Array<[string, string | null]> = []
-    const server = yield* serve((url, bearer) => {
+    const server = yield* serve((url, bearer, request) => {
       hits.push([url, bearer])
-      return url === "/api/profile" ? profile() : response()
+      if (url === "/api/profile") return profile()
+      const backend = new Map([
+        ["darwin", "macos"],
+        ["win32", "windows"],
+        ["linux", "linux"],
+      ])
+      expect(new URL(request.url).search).toBe(`?os=${backend.get(process.platform) ?? "other"}`)
+      return response()
     })
     yield* env({
       KILO_API_URL: server.url.origin,
       KILO_ORG_ID: org.toUpperCase(),
       KILO_API_KEY: "first",
       KILO_AUTH_CONTENT: "{}",
+      KILO_EXECUTION_OS: "forged-client-os",
     })
     const auth = yield* Auth.Service
     let model = "kilo/first-model"
@@ -78,6 +87,9 @@ it.live("keeps the selected organization on a third-party model and invalidates 
     const first = yield* resolve(auth, cfg)
     if (first.status !== "active") throw new Error(JSON.stringify(first))
     expect(first.organization).toBe(org)
+    expect(first.matchesBearer("first")).toBe(true)
+    expect(first.matchesBearer("second")).toBe(false)
+    expect(yield* sessionOrganization(auth, cfg)).toBe(org)
     model = "another/third-party"
     expect(yield* resolve(auth, cfg)).toEqual(first)
     expect(hits).toEqual([
@@ -181,7 +193,9 @@ it.live("reports unavailable reason codes without treating a rejected policy as 
           return response({ ...policy, organization_id: other })
         case "Bearer update-required":
           return response({ ...policy, schema_version: 2 })
-        case "Bearer client-denied":
+        case "Bearer neutral":
+          return response()
+        case "Bearer legacy-client-access":
           return response({
             ...policy,
             policy: {
@@ -204,30 +218,30 @@ it.live("reports unavailable reason codes without treating a rejected policy as 
     })
     const auth = yield* Auth.Service
     const cfg = TestConfig.make()
-    for (const reason of ["unavailable", "unauthorized", "invalid", "update-required", "client-denied"] as const) {
+    for (const reason of ["unavailable", "unauthorized", "invalid", "update-required"] as const) {
       process.env.KILO_API_KEY = reason
       expect(yield* resolve(auth, cfg)).toEqual({ status: "unavailable", organization: org, reason })
     }
-    process.env.KILOCODE_VERSION = "2.0.0"
+    process.env.KILO_API_KEY = "legacy-client-access"
+    expect(yield* resolve(auth, cfg)).toEqual({ status: "unavailable", organization: org, reason: "invalid" })
+    process.env.KILO_API_KEY = "neutral"
     const first = yield* resolve(auth, cfg)
     if (first.status !== "active") throw new Error(JSON.stringify(first))
-    process.env.KILOCODE_VERSION = "1.0.0"
-    expect(yield* resolve(auth, cfg)).toMatchObject({ status: "unavailable", reason: "client-denied" })
     process.env.KILOCODE_VERSION = "2.0.0"
-    const next = yield* resolve(auth, cfg)
-    if (next.status !== "active") throw new Error(JSON.stringify(next))
-    expect(next.scope).toBe(first.scope)
-    expect(next.stamp).not.toBe(first.stamp)
+    process.env.KILOCODE_FEATURE = "another-client"
+    expect(yield* resolve(auth, cfg)).toEqual(first)
   }),
 )
 
-it.live("rejects a late policy result after a selection switch", () =>
+it.live("rejects a late policy result after a selection switch without caching it for re-selection", () =>
   Effect.gen(function* () {
     const ready = Promise.withResolvers<void>()
     const gate = Promise.withResolvers<void>()
-    const server = yield* serve(async (url) => {
+    const tags: Array<string | null> = []
+    const server = yield* serve(async (url, _bearer, request) => {
       if (url === "/api/profile") return profile()
       if (url === route(org)) {
+        tags.push(request.headers.get("if-none-match"))
         ready.resolve()
         await gate.promise
         return response()
@@ -244,6 +258,195 @@ it.live("rejects a late policy result after a selection switch", () =>
     expect(yield* resolve(auth, cfg)).toMatchObject({ status: "active", organization: other })
     gate.resolve()
     expect(yield* Fiber.join(pending)).toEqual({ status: "unavailable", organization: org, reason: "unavailable" })
+    process.env.KILO_ORG_ID = org
+    expect(yield* resolve(auth, cfg)).toMatchObject({ status: "active", organization: org })
+    expect(tags).toEqual([null, null])
+  }),
+)
+
+it.live("authorizes an explicit session org with the same account without changing the current org", () =>
+  Effect.gen(function* () {
+    const hits: Array<[string, string | null]> = []
+    const denied = "4e204f6c-622e-4dc8-b2f0-aa55f6c71f52"
+    const server = yield* serve((url, bearer) => {
+      hits.push([url, bearer])
+      if (url === "/api/profile") return profile(bearer === "Bearer wrong-account" ? "oauth/other" : "oauth/same")
+      if (url === route(other)) return response({ ...policy, organization_id: other })
+      if (url === route(denied)) return new Response(null, { status: 403 })
+      return response()
+    })
+    yield* env({
+      KILO_API_URL: server.url.origin,
+      KILO_ORG_ID: org,
+      KILO_API_KEY: "override",
+      KILO_AUTH_CONTENT: JSON.stringify({
+        kilo: { type: "oauth", access: "stored", refresh: "unused", expires: 0, accountId: org },
+      }),
+    })
+    const auth = yield* Auth.Service
+    const cfg = TestConfig.make()
+    const current = yield* resolve(auth, cfg)
+    const session = yield* resolve(auth, cfg, other.toUpperCase())
+    expect(current).toMatchObject({ status: "active", organization: org })
+    expect(session).toMatchObject({ status: "active", organization: other })
+    if (session.status !== "active") throw new Error(JSON.stringify(session))
+    expect(session.matchesBearer("override")).toBe(true)
+    expect(session.matchesBearer("stored")).toBe(false)
+    expect(yield* resolve(auth, cfg, denied)).toEqual({
+      status: "unavailable",
+      organization: denied,
+      reason: "unauthorized",
+    })
+    expect(yield* resolve(auth, cfg)).toEqual(current)
+    expect(hits.filter(([url]) => url === route(other))).toEqual([[route(other), "Bearer override"]])
+
+    const bound = TestConfig.make({
+      get: () => Effect.succeed({ provider: { kilo: { options: { kilocodeOrganizationId: org } } } }),
+    })
+    expect(yield* resolve(auth, bound, other)).toEqual({
+      status: "unavailable",
+      organization: other,
+      reason: "invalid",
+    })
+    process.env.KILO_ORG_ID = other
+    expect(yield* resolve(auth, cfg, other)).toEqual({ status: "unavailable", organization: other, reason: "invalid" })
+    expect(yield* sessionOrganization(auth, cfg)).toBeUndefined()
+
+    delete process.env.KILO_ORG_ID
+    process.env.KILO_AUTH_CONTENT = JSON.stringify({ kilo: { type: "api", key: "stored" } })
+    expect(yield* sessionOrganization(auth, cfg)).toBeNull()
+    expect(yield* resolve(auth, cfg, other)).toMatchObject({ status: "active", organization: other })
+    expect(yield* resolve(auth, cfg)).toEqual({ status: "personal" })
+    process.env.KILO_API_KEY = "wrong-account"
+    expect(yield* resolve(auth, cfg, other)).toEqual({
+      status: "unavailable",
+      organization: other,
+      reason: "unauthorized",
+    })
+    expect(hits.filter(([url]) => url === route(other))).toHaveLength(1)
+  }),
+)
+
+it.live("does not use legacy account configuration or credentials in UTS personal mode", () =>
+  Effect.gen(function* () {
+    const server = yield* serve(() => {
+      throw new Error("UTS personal mode must not call legacy policy transport")
+    })
+    yield* env({
+      KILO_API_URL: server.url.origin,
+      KILO_ORG_ID: org,
+      KILO_API_KEY: "legacy",
+      KILO_CLI_TOKEN_ISSUER: "uts",
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+    })
+    const auth = yield* Auth.Service
+    const cfg = TestConfig.make()
+    expect(yield* sessionOrganization(auth, cfg)).toBeNull()
+    expect(yield* resolve(auth, cfg)).toEqual({ status: "personal" })
+    expect(yield* resolve(auth, cfg, org)).toEqual({ status: "unavailable", organization: org, reason: "unauthorized" })
+  }),
+)
+
+it.live("revalidates the pinned BYOK clear with opaque ETags and fails closed after revocation", () =>
+  Effect.gen(function* () {
+    let clock = 1_800_000_000_000
+    yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(Date, "now").mockImplementation(() => clock)),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    )
+    const auth = yield* Auth.Service
+    const cfg = TestConfig.make()
+    const { before, after } = fixtures.byok_clear
+    const org = before.body.organization_id
+    for (const auto of [false, true]) {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const flags = auto ? { disable_auto_approve: true } : {}
+          let snapshot: typeof before | typeof after = before
+          let revoked = false
+          const seen: Array<[string | null, number]> = []
+          const server = yield* serve((url, bearer, request) => {
+            expect(bearer).toBe("Bearer pinned-member")
+            if (url === "/api/profile") return profile()
+            expect(url).toBe(route(org))
+            const tag = request.headers.get("if-none-match")
+            const status = revoked ? 403 : tag === snapshot.etag ? 304 : 200
+            seen.push([tag, status])
+            if (status === 403) return new Response(null, { status })
+            if (status === 304) return new Response(null, { status, headers: { etag: snapshot.etag } })
+            return response(
+              {
+                ...snapshot.body,
+                policy: {
+                  ...snapshot.body.policy,
+                  client_configuration: { ...snapshot.body.policy.client_configuration, ...flags },
+                },
+              },
+              snapshot.etag,
+            )
+          })
+          yield* env({
+            KILO_API_URL: server.url.origin,
+            KILO_ORG_ID: org,
+            KILO_API_KEY: "pinned-member",
+            KILO_AUTH_CONTENT: "{}",
+          })
+          const initial = yield* resolve(auth, cfg)
+          if (initial.status !== "active") throw new Error(JSON.stringify(initial))
+          expect(initial.policy.policy).toMatchObject({
+            client_configuration: { ...before.body.policy.client_configuration, ...flags },
+          })
+          expect(initial.expiresAt).toBe(clock + 300_000)
+
+          // Nested Apply is still staged; only the matching 304 renews the old snapshot.
+          clock = initial.expiresAt - 1
+          expect(yield* resolve(auth, cfg)).toEqual(initial)
+          clock++
+          const staged = yield* resolve(auth, cfg)
+          expect(staged).toEqual({ ...initial, expiresAt: clock + 300_000 })
+
+          snapshot = after
+          clock += 300_000
+          const cleared = yield* resolve(auth, cfg)
+          if (cleared.status !== "active") throw new Error(JSON.stringify(cleared))
+          const actual: unknown = cleared.policy
+          expect(actual).toStrictEqual({
+            ...after.body,
+            policy: {
+              ...after.body.policy,
+              client_configuration: { ...after.body.policy.client_configuration, ...flags },
+            },
+          })
+          expect(cleared.scope).toBe(initial.scope)
+          expect(cleared.stamp).not.toBe(initial.stamp)
+          clock = cleared.expiresAt
+          expect(yield* resolve(auth, cfg)).toEqual({ ...cleared, expiresAt: clock + 300_000 })
+          expect(seen).toEqual([
+            [null, 200],
+            [before.etag, 304],
+            [before.etag, 200],
+            [after.etag, 304],
+          ])
+
+          revoked = true
+          clock += 300_000
+          expect(yield* resolve(auth, cfg)).toEqual({
+            status: "unavailable",
+            organization: org,
+            reason: "unauthorized",
+          })
+          expect(yield* resolve(auth, cfg)).toEqual({
+            status: "unavailable",
+            organization: org,
+            reason: "unauthorized",
+          })
+          expect(seen.slice(-2)).toEqual([
+            [after.etag, 403],
+            [after.etag, 403],
+          ])
+        }),
+      )
+    }
   }),
 )
 

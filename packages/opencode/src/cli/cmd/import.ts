@@ -3,6 +3,8 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Session } from "@/session/session"
 import { CliError, effectCmd } from "../effect-cmd"
 import { Database } from "@opencode-ai/core/database/database"
+import { Storage } from "@/storage/storage" // kilocode_change
+import * as Visibility from "@/kilocode/session/visibility" // kilocode_change
 import { SessionTable, MessageTable, PartTable } from "@opencode-ai/core/session/sql"
 import { InstanceRef } from "@/effect/instance-ref"
 import { EOL } from "os"
@@ -212,6 +214,7 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, ctx: Ins
     path: path.relative(path.resolve(ctx.worktree), ctx.directory).replaceAll("\\", "/"),
   }) as Session.Info
   const row = Session.toRow(info)
+  yield* Visibility.forget(yield* Storage.Service, info.id) // kilocode_change - raw archives have no trusted ownership
   yield* db
     .insert(SessionTable)
     .values(row)

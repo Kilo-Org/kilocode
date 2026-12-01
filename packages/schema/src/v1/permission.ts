@@ -55,11 +55,19 @@ export const ManagedState = Schema.Union([
     organization: Schema.String,
     revision: NonNegativeInt,
     unrestricted: Schema.Boolean,
+    client_configuration: optional(
+      Schema.Struct({
+        disable_auto_approve: optional(Schema.Literal(true)),
+        disable_telemetry: optional(Schema.Literal(true)),
+        hide_session_dollar_values: optional(Schema.Literal(true)),
+        disable_client_byok: optional(Schema.Literal(true)),
+      }),
+    ),
   }),
   Schema.Struct({
     status: Schema.Literal("unavailable"),
     organization: Schema.String,
-    reason: Schema.Literals(["unavailable", "unauthorized", "invalid", "update-required", "client-denied"]),
+    reason: Schema.Literals(["unavailable", "unauthorized", "invalid", "update-required"]),
   }),
 ]).annotate({ identifier: "PermissionManagedState" })
 export type ManagedState = typeof ManagedState.Type

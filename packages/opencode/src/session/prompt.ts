@@ -470,6 +470,7 @@ export const layer = Layer.effect(
           sessions,
           agent: taskAgent,
           session,
+          currentOrigins: config.get().pipe(Effect.map((cfg) => cfg.permission_origins)),
           request: { ...req, sessionID, managedOnly: managedOnly ?? req.managedOnly, scope },
           authorized: (outcome) => {
             if (outcome.recheck) grants.push(outcome.recheck)

@@ -102,13 +102,15 @@ export class Handler {
   }
 
   private async reply(requestID: string, reply: Reply, directory: string, interactive = false) {
-    // kilocode_change - interactive param
-    await this.input.sdk.permission.reply({
+    // kilocode_change start - a refused reply keeps the request actionable
+    const result = await this.input.sdk.permission.reply({
       requestID,
       reply,
       directory,
-      interactive, // kilocode_change
+      interactive,
     })
+    if (result.data === false) throw new Error("Permission reply was refused; the request is still pending.")
+    // kilocode_change end
   }
 }
 
