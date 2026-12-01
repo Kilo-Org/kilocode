@@ -1,6 +1,6 @@
 // Windows custody is scoped to the Windows user, not the application. Other processes running as
 // that user can read or change the generic refresh credentials and use the non-exportable CNG key
-// to sign. The named mutex coordinates cooperating Kilo writers; it does not enforce access control.
+// to sign. The named mutex coordinates cooperating Kilo mutations; it does not enforce access control.
 
 import { createHash } from "node:crypto"
 import { win32 } from "node:path"
@@ -59,8 +59,8 @@ const WAIT_OBJECT_0 = 0
 const WAIT_ABANDONED = 0x80
 const WAIT_TIMEOUT = 0x102
 const WAIT_FAILED = 0xffffffff
-const REFRESH_MUTEX_TIMEOUT_MS = 5_000
-const REFRESH_MUTEX_DOMAIN = "ai.kilo.cli.uts.windows.refresh-mutex"
+const MUTEX_TIMEOUT_MS = 5_000
+const MUTEX_DOMAIN = "ai.kilo.cli.uts.windows.custody-mutex"
 
 // CREDENTIALW (wincred.h), 64-bit Windows layout. Unused fields and padding stay zero.
 const RECORD = { size: 80, type: 4, target: 8, length: 32, blob: 40, persist: 48 }
@@ -233,19 +233,19 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
     return ptr
   }
 
-  function withRefreshMutex(name: string, run: () => undefined) {
-    // Local-machine credentials cross logon sessions. Match the case-insensitive ASCII target names.
-    const digest = createHash("sha256").update(`${REFRESH_MUTEX_DOMAIN}\0`).update(name.toLowerCase()).digest("hex")
-    const id = mutex.CreateMutexExW(null, wide(`Global\\${REFRESH_MUTEX_DOMAIN}.${digest}`), 0, SYNCHRONIZE)
+  function mutate(name: string, run: () => void) {
+    // User-persisted objects cross logon sessions. Match case-insensitive ASCII names.
+    const digest = createHash("sha256").update(`${MUTEX_DOMAIN}\0`).update(name.toLowerCase()).digest("hex")
+    const id = mutex.CreateMutexExW(null, wide(`Global\\${MUTEX_DOMAIN}.${digest}`), 0, SYNCHRONIZE)
     if (id === 0n) throw failure("CreateMutexExW", api.error())
     try {
-      const status = mutex.WaitForSingleObject(id, REFRESH_MUTEX_TIMEOUT_MS)
+      const status = mutex.WaitForSingleObject(id, MUTEX_TIMEOUT_MS)
       if (status === WAIT_FAILED) throw failure("WaitForSingleObject", api.error())
       if (status === WAIT_TIMEOUT) {
-        throw new Error("Windows Credential Manager timed out waiting for the refresh credential mutex")
+        throw new Error("Windows native custody timed out waiting for the mutation mutex")
       }
       if (status !== WAIT_OBJECT_0 && status !== WAIT_ABANDONED) throw failure("WaitForSingleObject", status)
-      // An abandoned mutex grants ownership too. Writes recheck Credential Manager before the upsert.
+      // An abandoned mutex grants ownership too. Creation always rechecks persisted state.
       // Keep the critical section synchronous: mutex ownership belongs to the calling thread.
       try {
         run()
@@ -259,26 +259,32 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
 
   return {
     generate(name) {
-      provider((id) => {
-        const out = new BigUint64Array(1)
-        check("NCryptCreatePersistedKey", cng.NCryptCreatePersistedKey(id, out, ALGORITHM, wide(name), 0, 0))
-        const key = handle(out)
-        let finalized = false
-        try {
-          const flags = new Uint32Array(1)
-          check("NCryptSetProperty", cng.NCryptSetProperty(key, EXPORT_POLICY, flags, flags.byteLength, PERSIST + SILENT))
-          flags[0] = SIGNING
-          check("NCryptSetProperty", cng.NCryptSetProperty(key, KEY_USAGE, flags, flags.byteLength, PERSIST + SILENT))
-          check("NCryptFinalizeKey", cng.NCryptFinalizeKey(key, SILENT))
-          finalized = true
-          verify(key)
-        } catch (err) {
-          // Never delete on a failed finalize: a colliding persisted name was not ours to delete.
-          if (finalized) remove(key)
-          else free(key)
-          throw err
-        }
-        free(key)
+      mutate(name, () => {
+        provider((id) => {
+          const existing = open(id, name, true)
+          if (existing !== 0n) {
+            free(existing)
+            throw new Error("Windows CNG device key already exists")
+          }
+          const out = new BigUint64Array(1)
+          check("NCryptCreatePersistedKey", cng.NCryptCreatePersistedKey(id, out, ALGORITHM, wide(name), 0, 0))
+          const key = handle(out)
+          let finalized = false
+          try {
+            const flags = new Uint32Array(1)
+            check("NCryptSetProperty", cng.NCryptSetProperty(key, EXPORT_POLICY, flags, flags.byteLength, PERSIST + SILENT))
+            flags[0] = SIGNING
+            check("NCryptSetProperty", cng.NCryptSetProperty(key, KEY_USAGE, flags, flags.byteLength, PERSIST + SILENT))
+            check("NCryptFinalizeKey", cng.NCryptFinalizeKey(key, SILENT))
+            finalized = true
+            verify(key)
+          } catch (err) {
+            if (finalized) remove(key)
+            else free(key)
+            throw err
+          }
+          free(key)
+        })
       })
     },
     publicJwk(name) {
@@ -306,9 +312,11 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
       })
     },
     deleteKey(name) {
-      provider((id) => {
-        const key = open(id, name, true)
-        if (key !== 0n) remove(key)
+      mutate(name, () => {
+        provider((id) => {
+          const key = open(id, name, true)
+          if (key !== 0n) remove(key)
+        })
       })
     },
     readRefresh(name) {
@@ -345,7 +353,7 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
       if (size === 0 || size > BLOB_LIMIT || !token.isWellFormed()) {
         throw new Error("Windows Credential Manager requires 1–2560 bytes of UTF-8 refresh data")
       }
-      withRefreshMutex(name, () => {
+      mutate(name, () => {
         const existing = credential(name)
         if (existing !== 0n) {
           cred.CredFree(existing)
@@ -370,7 +378,7 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
       })
     },
     deleteRefresh(name) {
-      withRefreshMutex(name, () => {
+      mutate(name, () => {
         if (cred.CredDeleteW(wide(name), GENERIC, 0) !== 0) return
         const status = api.error()
         if (status !== NOT_FOUND) throw failure("CredDeleteW", status)
