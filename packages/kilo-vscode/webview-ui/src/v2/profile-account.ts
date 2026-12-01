@@ -61,14 +61,10 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
     // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
     if (nonterminal(auth.value)) return { kind: "unavailable" }
     if (!auth.value.authenticated) return { kind: "signedOut" }
-    const [profile, balance, kiloPass] = await Promise.all([
-      rpc.profile().then(
-        (value) => ({ ok: true as const, value }),
-        (error: unknown) => ({ ok: false as const, error }),
-      ),
-      rpc.balance().catch(() => null),
-      rpc.kiloPass().catch(() => null),
-    ])
+    const profile = await rpc.profile().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
     if (profile.ok) {
       // The profile is a snapshot already in transit: the server fence cannot invalidate it, so the CLI's
       // current account decides. A failed recheck proves nothing and must not approve the snapshot from the
@@ -81,7 +77,20 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
       if (nonterminal(latest.value)) return { kind: "unavailable" }
       if (!latest.value.authenticated) return { kind: "signedOut" }
       if (accountKey(latest.value) !== accountKey(auth.value)) continue
-      return { kind: "ok", data: { profile: profile.value, balance, kiloPass } }
+      // The key can collide (two accounts sharing a display name, or one org and method), so it cannot
+      // approve the snapshot alone: a second profile read, produced after the recheck, must agree on the
+      // account's own email identity, and that confirmed snapshot is the one published.
+      const [confirm, confirmBalance, confirmPass] = await Promise.all([
+        rpc.profile().then(
+          (value) => ({ ok: true as const, value }),
+          (error: unknown) => ({ ok: false as const, error }),
+        ),
+        rpc.balance().catch(() => null),
+        rpc.kiloPass().catch(() => null),
+      ])
+      if (!confirm.ok) return isUnauthorized(confirm.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+      if (confirm.value.email !== profile.value.email) continue
+      return { kind: "ok", data: { profile: confirm.value, balance: confirmBalance, kiloPass: confirmPass } }
     }
     if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
     if (auth.value.method !== "oauth") return { kind: "signedOut" }

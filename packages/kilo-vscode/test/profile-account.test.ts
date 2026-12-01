@@ -170,6 +170,26 @@ describe("readProfile", () => {
     ).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 4.25 }, kiloPass: null } })
   })
 
+  test("re-reads when the replacement account shares the display name but not the email", async () => {
+    const other: KiloGatewayRpc.Profile = { ...profile, email: "b@example.test" } // same name "Test User"
+    let profileCalls = 0
+    expect(
+      await readProfile(
+        mockRpc({
+          // Both accounts frame as uts:Test User, so only the confirmation read's email can tell them apart:
+          // held response A, then confirmation and every later read produce B.
+          authStatus: async () => ({
+            authenticated: true,
+            organizationID: null,
+            server: "https://api.kilo.ai",
+            uts: { state: "signed_in" as const, displayName: "Test User" },
+          }),
+          profile: async () => (profileCalls++ === 0 ? profile : other),
+        }),
+      ),
+    ).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 4.25 }, kiloPass: null } })
+  })
+
   test("returns expired when a stored OAuth login is rejected with unauthorized", async () => {
     expect(
       await readProfile(
