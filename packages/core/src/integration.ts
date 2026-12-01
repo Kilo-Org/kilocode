@@ -591,6 +591,14 @@ const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const value = settlement.value
         if (attempt.managed) {
+          // kilocode_change(managed-account): a confirmation without the explicit selection cannot be held
+          if (value.type === "confirm") {
+            const failure = new ManagedFailure({
+              cause: new Error("A held reconnect requires an explicit reconnect selection"),
+            })
+            yield* record(attempts, attemptID, attempt, Exit.fail(failure))
+            return yield* Effect.fail(new AuthorizationError({ cause: failure }))
+          }
           // A plugin that still returns token material completes with its own label; nothing is persisted.
           const completion: ManagedCompletion = isManagedCompletion(value)
             ? value
