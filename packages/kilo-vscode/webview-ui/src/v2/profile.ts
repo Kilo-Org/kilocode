@@ -127,7 +127,11 @@ export function createProfile(v2: V2 = useV2()) {
     pending: boolean
     /** The last cancel still on the wire; a retry queues behind it so it cannot race `sign_in_in_progress`. */
     settling?: Promise<void>
-  } = { usage: 0, profile: 0, held: false, flow: 0, pending: false }
+    /** The connect request still in flight; a retry queues behind it before it enrolls its own attempt. */
+    connecting?: Promise<void>
+    /** The store's root is gone: a late read must not write into a disposed surface. */
+    disposed: boolean
+  } = { usage: 0, profile: 0, held: false, flow: 0, pending: false, disposed: false }
 
   // Only the contract's `unauthorized` error means signed out; other failures are real errors.
   const authStatus = () =>
@@ -138,6 +142,9 @@ export function createProfile(v2: V2 = useV2()) {
 
   /** `guard`, when given, is re-checked before the read writes, so a superseded flow cannot publish into a newer one. */
   const refresh = async (guard?: () => boolean) => {
+    // A superseded caller must not even claim a generation: bumping one here would discard the newer read
+    // that already owns the account, leaving it on the success state with nothing to show.
+    if (guard && !guard()) return false
     // As usage: only the latest read writes, so an answer for an earlier account cannot replace a newer one.
     const read = ++state.profile
     const next = await readProfile({
@@ -261,15 +268,24 @@ export function createProfile(v2: V2 = useV2()) {
     const attempt = stop()
     // A connect that has not returned owns no stored attempt yet; the new flow supersedes it so its
     // resolution cancels the exact returned ID instead of publishing a challenge.
-    ++state.flow
+    const flow = ++state.flow
     if (state.pending || attempt !== undefined) {
       state.pending = false
       setAuth({ status: "cancelled" })
     }
     if (!attempt) return
-    void settle(attempt)
+    void settle(attempt).then(() => {
+      // A grant that committed before this surface saw its poll is still signed in, and a managed settlement
+      // emits no `provider.updated`: read the account once the cancel ends so the card shows it instead of
+      // staying on "Login cancelled". A newer flow owns the card from here on.
+      if (state.disposed || flow !== state.flow) return
+      return refresh(() => flow === state.flow)
+    })
   }
-  onCleanup(cancel)
+  onCleanup(() => {
+    state.disposed = true
+    cancel()
+  })
 
   /** One sign-in or reconnect enrollment. Cancel or a newer flow supersedes every late answer. */
   const begin = (request: { mode: "login" | "reconnect" }) => {
@@ -283,6 +299,10 @@ export function createProfile(v2: V2 = useV2()) {
     void (async () => {
       await v2.data.location.integration.sync()
       if (flow !== state.flow) return
+      // An enrollment still on the wire owns the next attempt and the cancel that may end it, so a retry
+      // queues behind both instead of racing `sign_in_in_progress` with an attempt it has not named yet.
+      await state.connecting
+      if (flow !== state.flow) return
       // A cancel still on the wire refuses a new enrollment as `sign_in_in_progress`; a retry queues behind it.
       await state.settling
       if (flow !== state.flow) return
@@ -291,11 +311,12 @@ export function createProfile(v2: V2 = useV2()) {
         ?.find((item) => item.id === KILO)
         ?.methods.find((item) => item.type === "oauth")
       if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
-      const result = await v2.api.integration.oauth.connect({
-        integrationID: KILO,
-        location,
-        methodID: method.id,
-      })
+      const connect = v2.api.integration.oauth.connect({ integrationID: KILO, location, methodID: method.id })
+      state.connecting = connect.then(
+        () => undefined,
+        () => undefined,
+      )
+      const result = await connect
       // Cancel or disposal that landed while connect was in flight owns this exact attempt: end it and
       // publish nothing, so a late approval cannot reach the UI.
       if (flow !== state.flow) {

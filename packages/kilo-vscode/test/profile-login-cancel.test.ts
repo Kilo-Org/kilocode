@@ -17,6 +17,7 @@ interface Scope {
   account: { signedIn: boolean }
   connects: string[]
   cancels: Array<{ attemptID: string; resolve: () => void }>
+  deferConnect(): () => void
   failConnect(error: unknown): void
 }
 
@@ -24,6 +25,7 @@ function scope(): Scope {
   const account = { signedIn: false }
   const connects: string[] = []
   const cancels: Array<{ attemptID: string; resolve: () => void }> = []
+  const gates: Array<Promise<void>> = []
   let connectError: unknown
   const gateway = {
     authStatus: async () => ({
@@ -52,6 +54,8 @@ function scope(): Scope {
       integration: {
         oauth: {
           connect: async () => {
+            const gate = gates.shift()
+            if (gate) await gate
             if (connectError !== undefined) throw connectError
             const attemptID = `attempt-${connects.length + 1}`
             connects.push(attemptID)
@@ -91,6 +95,11 @@ function scope(): Scope {
     account,
     connects,
     cancels,
+    deferConnect: () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      gates.push(promise)
+      return resolve
+    },
     failConnect: (error: unknown) => {
       connectError = error
     },
@@ -147,6 +156,48 @@ describe("profile sign-in cancellation", () => {
       return { shown: profile.data() !== null && profile.data() !== undefined, auth: profile.auth().status }
     })
     expect(result).toEqual({ shown: true, auth: "idle" })
+  })
+
+  it("reads the account once a cancel settles so a committed grant replaces the cancelled card", async () => {
+    const result = await run(async (profile, site) => {
+      await profile.login()
+      await flush()
+      expect(profile.auth().status).toBe("pending")
+
+      // The server committed the grant before this surface saw its poll complete. A managed settlement emits no
+      // `provider.updated`, so the cancel itself must read the account once it is settled.
+      site.account.signedIn = true
+      profile.cancel()
+      expect(profile.auth().status).toBe("cancelled")
+      site.cancels[0].resolve()
+      await flush()
+      return { shown: profile.data() !== null && profile.data() !== undefined, auth: profile.auth().status }
+    })
+    expect(result).toEqual({ shown: true, auth: "idle" })
+  })
+
+  it("queues a retry behind a connect that has not named its attempt yet", async () => {
+    const result = await run(async (profile, site) => {
+      const open = site.deferConnect()
+      await profile.login()
+      await flush()
+      expect(site.connects).toHaveLength(1)
+
+      // Try Again before the first connect named an attempt: it must not enroll a second one behind it.
+      await profile.login()
+      await flush()
+      expect(site.connects).toHaveLength(1)
+
+      open()
+      await flush()
+      // The superseded connect ends its attempt first; the retry waits for that cancel too.
+      expect(site.connects).toHaveLength(1)
+      expect(site.cancels).toHaveLength(1)
+      site.cancels[0].resolve()
+      await flush()
+      return { connects: site.connects.length, auth: profile.auth().status }
+    })
+    expect(result).toEqual({ connects: 2, auth: "pending" })
   })
 
   it("queues a retry behind the cancel request still on the wire", async () => {
