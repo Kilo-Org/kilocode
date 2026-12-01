@@ -17410,6 +17410,7 @@ export type KiloProfileResponses = {
       nextBillingAt?: string | null
     } | null
     currentOrgId: string | null
+    accountVersion?: string | null
   }
 }
 
@@ -17449,15 +17450,18 @@ export type KiloAuthStatusResponses = {
       | {
           state: "signed_in"
           displayName: string
+          version?: string
         }
       | {
           state: "signed_out"
+          version?: null
         }
       | {
           state: "failed"
           reason:
             | "already_signed_in"
             | "account_busy"
+            | "account_mismatch"
             | "cancelled"
             | "denied"
             | "expired"
@@ -17470,7 +17474,9 @@ export type KiloAuthStatusResponses = {
             | "not_available_in_this_mode"
             | "rate_limited"
           retryAfterSeconds?: number
+          version?: null
         }
+    legacyAccount?: boolean
   }
 }
 

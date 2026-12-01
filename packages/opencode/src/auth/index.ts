@@ -45,6 +45,7 @@ export class AuthError extends Schema.TaggedErrorClass<AuthError>()("AuthError",
 
 export interface Interface {
   readonly get: (providerID: string) => Effect.Effect<Info | undefined, AuthError>
+  readonly present: (providerID: string) => Effect.Effect<boolean, AuthError> // kilocode_change - presence only
   readonly all: () => Effect.Effect<Record<string, Info>, AuthError>
   readonly set: (key: string, info: Info) => Effect.Effect<void, AuthError>
   readonly remove: (key: string) => Effect.Effect<void, AuthError>
@@ -85,6 +86,21 @@ const layer = Layer.effect(
     })
     // kilocode_change end
 
+    // kilocode_change start - report an entry's presence without decoding it, for managed reconnect eligibility
+    const present = Effect.fn("Auth.present")(function* (providerID: string) {
+      const norm = providerID.replace(/\/+$/, "")
+      const content = process.env.KILO_AUTH_CONTENT
+      if (content) {
+        try {
+          const parsed = JSON.parse(content)
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return Object.hasOwn(parsed, norm)
+        } catch {}
+      }
+      const data = yield* readFile
+      if (!data || typeof data !== "object" || Array.isArray(data)) return false
+      return Object.hasOwn(data, norm)
+    })
+    // kilocode_change end
     const get = Effect.fn("Auth.get")(function* (providerID: string) {
       if (usesManagedKiloAccount() && isKiloAuthKey(providerID)) return undefined // kilocode_change
       return (yield* all())[providerID]
@@ -119,7 +135,7 @@ const layer = Layer.effect(
       // kilocode_change end
     })
 
-    return Service.of({ get, all, set, remove })
+    return Service.of({ get, present, all, set, remove }) // kilocode_change - present
   }),
 )
 

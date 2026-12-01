@@ -28,7 +28,19 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     } = spec
 
     delete paths["/provider/kilo/oauth"]
+    // The reconnect confirm route and its projection are managed-only; the legacy callback still answers a boolean.
+    delete paths["/provider/kilo/oauth/confirm"]
+    const callbackResponse = field(
+      paths["/provider/{providerID}/oauth/callback"],
+      "post",
+      "responses",
+      "200",
+      "content",
+      media,
+    )
+    if (record(callbackResponse)) callbackResponse.schema = { type: "boolean" }
     const status = field(paths["/kilo/auth-status"], "get", "responses", "200", "content", media, "schema")
+    const profile = field(paths["/kilo/profile"], "get", "responses", "200", "content", media, "schema")
     const authorization = paths["/provider/{providerID}/oauth/authorize"]
     const authorize = field(authorization, "post", "requestBody", "content", media, "schema")
     const responses = field(authorization, "post", "responses")
@@ -43,7 +55,10 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
       "schema",
     )
     removeProperty(status, "uts")
+    removeProperty(status, "legacyAccount")
+    removeProperty(profile, "accountVersion")
     removeProperty(authorize, "flow")
+    removeProperty(authorize, "reconnect")
     removeProperty(callback, "attemptID")
     removeProperty(schemas.ProviderAuthAuthorization, "attemptID")
 

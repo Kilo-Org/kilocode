@@ -18,6 +18,7 @@ import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" //
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
 import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
+import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
@@ -179,7 +180,13 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        return yield* managedAccountOperation((account) => account.start(payload.flow ?? "device")).pipe(
+        if (payload.reconnect === true && !(yield* access.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        const start = payload.reconnect === true
+          ? managedAccountOperation((account) => account.reconnect(payload.flow ?? "device"))
+          : managedAccountOperation((account) => account.start(payload.flow ?? "device"))
+        return yield* start.pipe(
           Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
           Effect.catch((error) => {
             const seconds = error.retryAfterSeconds
@@ -225,13 +232,14 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
         const { attemptID } = ctx.payload
-        yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
+        const completed = yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
           Effect.mapError((error) => new ProviderAuthApiError({
             name: "ProviderAuthOauthCallbackFailed",
             data: { reason: error.error === "pending" ? "unavailable" : error.error },
           })),
         )
-        return true
+        // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
+        return completed ?? true
       }
       // kilocode_change end
       yield* mapProviderAuthError(
@@ -253,10 +261,21 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       query: { attemptID?: string }
     }) {
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const { attemptID } = ctx.query
       if (!attemptID) return yield* new ManagedAccountApiError({ error: "invalid_request" })
       yield* managedAccountOperation((account) => account.cancelEnrollment(attemptID))
       return true
+    })
+    // kilocode_change end
+
+    // kilocode_change start
+    const confirmKiloOAuth = Effect.fn("ProviderHttpApi.confirmKiloOAuth")(function* (ctx: {
+      payload: { attemptID: string }
+    }) {
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
+      return yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
     })
     // kilocode_change end
 
@@ -266,5 +285,6 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       .handleRaw("authorize", authorizeRaw)
       .handle("callback", callback)
       .handle("cancelKiloOAuth", cancelKiloOAuth) // kilocode_change
+      .handle("confirmKiloOAuth", confirmKiloOAuth) // kilocode_change
   }),
 )
