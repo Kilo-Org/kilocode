@@ -134,6 +134,72 @@ describe("managed sign-in cancellation races", () => {
     expect(stopped(site.posted, "deviceAuthComplete")).toBe(false)
   })
 
+  test("a late commit leaves the retry's device card terminal even when its answer is superseded", async () => {
+    const posted: unknown[] = []
+    const callback = deferred<unknown>()
+    const reads: Array<Deferred<unknown>> = []
+    let generation = 0
+    let committed = false
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => {
+            if (committed) throw new Error("A Kilo grant already exists; run account logout before signing in again")
+            return { data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "late" } }
+          },
+          callback: (payload: { attemptID?: string }) =>
+            payload.attemptID === "late" ? callback.promise : Promise.resolve({ data: true }),
+        },
+      },
+      kilo: {
+        profile: () => {
+          const read = deferred<unknown>()
+          reads.push(read)
+          return read.promise
+        },
+      },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => generation,
+      claimAccount: () => ++generation,
+      accountCurrent: (value: number) => value === generation,
+    } as unknown as AuthContext
+    const account = { profile: { email: "committed@example.test" } }
+    let attempt = 1
+    const late = handleLogin(ctx, attempt, () => attempt)
+    await Promise.resolve()
+    await Promise.resolve()
+    attempt++ // the Cancel lands while the server has committed, before its callback answer arrives
+    committed = true
+    const retry = handleLogin(ctx, ++attempt, () => attempt)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(reads).toHaveLength(1) // the retry's already-signed-in recovery read
+
+    callback.resolve({ data: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    reads[1].resolve({ data: account }) // the late commit publishes the account
+    await late
+    reads[0].resolve({ data: account }) // the retry's answer is superseded, but its card must still settle
+    await retry
+
+    expect(stopped(posted, "deviceAuthComplete")).toBe(true)
+  })
+
   test("a cancel during disposal after the commit still shows the signed-in account", async () => {
     const authorize = deferred<unknown>()
     const dispose = deferred<unknown>()
