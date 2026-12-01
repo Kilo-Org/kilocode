@@ -1,0 +1,310 @@
+// The managed (UTS) account mode of the Kilo Gateway: the sign-in grant lives in the server's OS credential store
+// (Linux Secret Service), owned by the CLI account layer, so this plugin neither reads nor writes Gateway credentials.
+// The CLI host injects that owner as `ManagedAccount`; the plugin never imports the CLI. `serve` in opt-in mode
+// registers this plugin instead of the legacy Gateway plugin, which keeps the legacy credential/network startup out.
+import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+import { define } from "@opencode/plugin/effect/plugin"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Integration } from "@opencode/schema/integration"
+import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
+import { Context, Effect, Scope } from "effect"
+
+const id = IntegrationID.make("kilo")
+// The existing Gateway device method keeps its stable ID; the browser (loopback PKCE) sign-in is an explicit partner
+// method, so a client that knows only the device method keeps working.
+const deviceMethodID = IntegrationMethodID.make("device")
+const loopbackMethodID = IntegrationMethodID.make("loopback")
+// The legacy `server` field is a Gateway API base, which this mode has none of. Keep the field for clients that read it.
+const MANAGED_SERVER = "uts"
+
+export interface ManagedAuthorization {
+  readonly url: string
+  readonly instructions: string
+  readonly expiresAt?: number
+  readonly complete: () => Promise<{ displayName: string }>
+  readonly cancel: () => void
+}
+
+export type ManagedAccountStatus =
+  | { readonly state: "signed_out" }
+  | { readonly state: "pending" }
+  | { readonly state: "signed_in"; readonly displayName: string }
+  | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
+
+export interface ManagedProfile {
+  readonly email: string
+  readonly name: string | null
+}
+
+export interface ManagedBalance {
+  readonly balance: number | null
+  readonly isDepleted: boolean
+}
+
+/** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
+export interface ManagedAccountController {
+  authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
+  status(signal: AbortSignal): Promise<ManagedAccountStatus>
+  profile(signal: AbortSignal): Promise<ManagedProfile>
+  balance(signal: AbortSignal): Promise<ManagedBalance>
+  logout(signal: AbortSignal): Promise<void>
+}
+
+export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccountController>()(
+  "@kilocode/kilo-plugin/ManagedAccount",
+) {}
+
+// The controller's closed failure set. The wire and the logs only ever carry one of these codes and one of the fixed
+// messages below; an unknown error never leaks its message.
+type FailureCode =
+  | "already_signed_in"
+  | "account_busy"
+  | "sign_in_in_progress"
+  | "cancelled"
+  | "rate_limited"
+  | "denied"
+  | "expired"
+  | "inactive"
+  | "invalid_request"
+  | "revocation_pending"
+  | "store_unavailable"
+  | "not_available_in_this_mode"
+  | "unavailable"
+
+const FAILURE_CODES: Record<FailureCode, true> = {
+  already_signed_in: true,
+  account_busy: true,
+  sign_in_in_progress: true,
+  cancelled: true,
+  rate_limited: true,
+  denied: true,
+  expired: true,
+  inactive: true,
+  invalid_request: true,
+  revocation_pending: true,
+  store_unavailable: true,
+  not_available_in_this_mode: true,
+  unavailable: true,
+}
+
+const FAILURE_MESSAGE: Record<FailureCode, string> = {
+  already_signed_in: "A Kilo personal account is already signed in.",
+  account_busy: "Another Kilo account operation is in progress.",
+  sign_in_in_progress: "A Kilo sign-in is already in progress.",
+  rate_limited: "Kilo rate limited this account request; retry later.",
+  cancelled: "The Kilo account operation was cancelled.",
+  denied: "The Kilo sign-in was denied.",
+  expired: "The Kilo sign-in expired.",
+  inactive: "Not signed in to the Kilo personal account.",
+  invalid_request: "The Kilo account request was rejected.",
+  revocation_pending: "Kilo sign-out is pending; retry the sign-out.",
+  store_unavailable: "The Kilo account store is unavailable.",
+  not_available_in_this_mode: "Not available in the managed account mode.",
+  unavailable: "The Kilo account operation failed.",
+}
+
+function failureCode(error: unknown): FailureCode {
+  if (typeof error === "object" && error !== null && "reason" in error) {
+    const reason = error.reason
+    if (typeof reason === "string" && reason in FAILURE_CODES) return reason as FailureCode
+  }
+  return error instanceof Error && error.name === "AbortError" ? "cancelled" : "unavailable"
+}
+
+const MAX_RETRY_AFTER_SECONDS = 600
+
+// The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
+// reports. Other failures never carry a retry hint.
+function boundedRetryAfter(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.max(1, Math.ceil(value)))
+    : undefined
+}
+
+function failureRetryAfter(error: unknown): number | undefined {
+  return typeof error === "object" && error !== null && "retryAfterSeconds" in error
+    ? boundedRetryAfter(error.retryAfterSeconds)
+    : undefined
+}
+
+// The generic integration edge preserves this tagged failure: a rate limit stays a rate limit (with its bounded retry)
+// instead of becoming the generic "managed authorization failed". The cause stays in-process.
+function authorizationFailure(error: unknown) {
+  const code = failureCode(error)
+  const retry = code === "rate_limited" ? boundedRetryAfter(failureRetryAfter(error)) : undefined
+  return new Integration.ManagedFailure({
+    cause: error,
+    ...(code === "rate_limited"
+      ? { reason: "rate_limited" as const, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
+      : {}),
+  })
+}
+
+function failedStatus(reason: string, retryAfterSeconds?: number) {
+  const retry = boundedRetryAfter(retryAfterSeconds)
+  return { state: "failed" as const, reason, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
+}
+
+function authStatus(status: ManagedAccountStatus): KiloGatewayRpc.AuthStatus {
+  return {
+    // Legacy readers that ignore `uts` see a usable account while signed in and none otherwise.
+    authenticated: status.state === "signed_in",
+    organizationID: null,
+    server: MANAGED_SERVER,
+    uts: status.state === "failed" ? failedStatus(status.reason, status.retryAfterSeconds) : status,
+  }
+}
+
+export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
+  id: "kilocode.gateway.managed",
+  effect: Effect.fn(function* (ctx) {
+    const account = yield* ManagedAccount
+
+    const readStatus = Effect.tryPromise({
+      try: (signal) => account.status(signal),
+      catch: (error) => error,
+    }).pipe(
+      // A store or keyring failure must not hide the account mode: report its closed failure code in `uts` instead of
+      // failing `authStatus`, and never echo the underlying message.
+      Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
+    )
+
+    const begin = (flow: "device" | "loopback") =>
+      Effect.gen(function* () {
+        const abort = new AbortController()
+        yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+        const attempt = yield* Effect.tryPromise({
+          try: () => account.authorize(flow, abort.signal),
+          catch: (error) => authorizationFailure(error),
+        })
+        // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
+        // away without completing (a canceled attempt, a disposed Location, a refused completion).
+        let closed = false
+        const close = () => {
+          if (closed) return
+          closed = true
+          attempt.cancel()
+          abort.abort()
+        }
+        yield* Effect.addFinalizer(() => Effect.sync(close))
+        return {
+          mode: "auto" as const,
+          url: attempt.url,
+          instructions: attempt.instructions,
+          ...(attempt.expiresAt === undefined ? {} : { expiresAt: attempt.expiresAt }),
+          callback: Effect.tryPromise({
+            try: () => attempt.complete(),
+            catch: (error) => authorizationFailure(error),
+          }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
+        }
+      })
+
+    const registration = (methodID: IntegrationMethodID, label: string, flow: "device" | "loopback") =>
+      ({
+        integrationID: id,
+        method: { id: methodID, type: "oauth", label },
+        // A credentialless method: core persists nothing and the gateway RPCs are the only account surface.
+        managed: true,
+        authorize: () => begin(flow),
+      }) satisfies IntegrationOAuthMethodRegistration
+
+    yield* ctx.integration.transform((editor) => {
+      editor.method.update(registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"))
+      editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
+    })
+
+    // A signed-out controller answers `inactive`; a destination that refuses UTS is a typed unavailable; every other
+    // closed failure (store, issuer, revocation) is a real failure with a constant message.
+    const readFailure = (error: unknown) => {
+      const code = failureCode(error)
+      return code === "not_available_in_this_mode"
+        ? ("not_available_in_this_mode" as const)
+        : code === "inactive"
+          ? ("unauthorized" as const)
+          : ("failed" as const)
+    }
+
+    yield* ctx.rpc
+      .register(KiloGatewayRpc.Definition, {
+        authStatus: () => readStatus.pipe(Effect.map(authStatus)),
+        "auth.logout": (_input, context) =>
+          Effect.tryPromise({
+            try: (signal) => account.logout(signal),
+            catch: (error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)]),
+          }).pipe(Effect.as({})),
+        profile: (_input, context) =>
+          Effect.gen(function* () {
+            const profile = yield* Effect.tryPromise({
+              try: (signal) => account.profile(signal),
+              catch: (error) => error,
+            }).pipe(
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
+            )
+            return {
+              email: profile.email,
+              ...(profile.name ? { name: profile.name } : {}),
+              organizations: [],
+              hasPersonalAccount: true,
+              organizationID: null,
+            }
+          }),
+        balance: (_input, context) =>
+          Effect.gen(function* () {
+            const balance = yield* Effect.tryPromise({
+              try: (signal) => account.balance(signal),
+              catch: (error) => error,
+            }).pipe(
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
+            )
+            return { balance: balance.balance, isDepleted: balance.isDepleted }
+          }),
+        kiloPass: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        byok: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        codingPlans: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        codingPlanUsage: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "organization.set": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        modes: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        notifications: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        models: (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "catalog.status": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "models.images": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "models.transcriptions": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "audio.transcriptions": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "models.embeddings": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "autocomplete.fimTarget": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "autocomplete.fim": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "session.metadata": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.list": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.add": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.remove": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.evalPlan": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.evalCase": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.evalConfig": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        "routers.evalResult": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+      })
+      .pipe(Effect.orDie)
+  }),
+})

@@ -127,3 +127,24 @@ export const CommandAttemptStatus = Schema.Union([
   .pipe(Schema.toTaggedUnion("status"))
   .annotate({ identifier: "Integration.CommandAttemptStatus" })
 export type CommandAttemptStatus = typeof CommandAttemptStatus.Type
+
+// kilocode_change start - managed-account: closed, structurally safe managed authorization failure
+export const ManagedFailureReason = Schema.Literals(["rate_limited"])
+export type ManagedFailureReason = typeof ManagedFailureReason.Type
+
+/**
+ * A managed integration's typed authorization failure. The reason and retry hint are closed and bounded, and the
+ * raw cause stays in-process: `message` never echoes provider text.
+ */
+export class ManagedFailure extends Schema.TaggedError<ManagedFailure>()("Integration.ManagedFailure", {
+  cause: Schema.Defect(),
+  reason: Schema.optionalKey(ManagedFailureReason),
+  retryAfterSeconds: Schema.optionalKey(Schema.Int),
+}) {
+  override get message() {
+    return this.reason === "rate_limited"
+      ? "Kilo rate limited this account request; retry later."
+      : "Managed integration authorization failed"
+  }
+}
+// kilocode_change end

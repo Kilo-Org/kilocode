@@ -1,12 +1,48 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 171,
-    "markedLines": 3178,
+    "files": 180,
+    "markedLines": 3561,
     "unmarkedLines": 560,
     "deletedFiles": 0
   },
   "files": {
+    "packages/schema/src/integration.ts": {
+      "rung": 4,
+      "seam": "The generic integration schema gains the closed managed authorization failure type: `reason` is limited to `rate_limited` and `retryAfterSeconds` is an optional integer the server clamps to 1..600; the raw cause stays in-process. A plugin and core must agree on this structure to cross the authorize edge without provider text. The class is not reachable from any API endpoint, so the compiled OpenAPI document is unchanged; a plugin/host seam cannot add a public schema type."
+    },
+    "packages/server/src/handlers/integration.ts": {
+      "rung": 4,
+      "seam": "The connect handlers answer a typed managed `rate_limited` failure with a raw 429 `{ error: \"rate_limited\", retryAfterSeconds }` and a `Retry-After` header, while any other authorization failure keeps the unchanged 400 `InvalidRequestError` and no endpoint contract or OpenAPI schema changes. The mapping lives at the server edge because a plugin cannot emit HTTP responses and no host hook wraps integration authorization errors; arbitrary error text never selects the 429."
+    },
+    "packages/server/src/handlers/credential.ts": {
+      "rung": 4,
+      "seam": "The raw credential routes (`GET/POST/PATCH/DELETE /api/credential`) read and write the global credential store directly, including secret values. A managed integration's stored legacy rows would hand back authority its plugin owns, so the handler waits for global Location plugin activation before checking `Integration.managed`, hides those rows from the list, refuses create with the already-declared `InvalidRequestError`, and answers update/activate/remove with a raw 403 `{ error: \"not_available_in_this_mode\" }` so their declared schemas stay unchanged. No seam: these routes are the only generic credential surface and no plugin/host hook filters them; behavior for every non-managed integration is unchanged, and the managed account state stays in Kilo-owned modules."
+    },
+    "packages/core/src/integration.ts": {
+      "rung": 4,
+      "seam": "Credentialless integration completion for a plugin-owned account: an OAuth method can set a boolean `managed` marker, successful attempts settle without writing a Credential, and saved credentials and env of that integration stay hidden from selection and refused by resolve. The signed-in account is exposed only by the plugin's own RPC, never through the shared integration connection schema. The settlement, connection projection and resolution live in the core integration service, so a generic seam would be this dispatch itself; the policy and the account state stay in Kilo-owned modules (kilo-plugin/kilo-cli). No upstream behavior changes for integrations without the marker."
+    },
+    "packages/core/src/plugin/host.ts": {
+      "rung": 4,
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins."
+    },
+    "packages/core/test/plugin/host.ts": {
+      "rung": 4,
+      "seam": "The shared test host mirrors the production registration mapping, so it must forward `managed` and map a managed completion the same way; without it, Kilo plugin tests through this fixture would silently drop the marker. Test-only fixture; no upstream product behavior and no upstream test files change."
+    },
+    "packages/plugin/src/effect/integration.ts": {
+      "rung": 4,
+      "seam": "The public plugin registration surface gains the opt-in `managed` marker and the `IntegrationOAuthResult` union, so a plugin can complete an authorization without returning token material. Rung 3 cannot add a public plugin type from core, and rung 1/2 have no registration extension point for new OAuth result kinds. Types only; every existing registration stays valid."
+    },
+    "packages/plugin/src/promise/integration.ts": {
+      "rung": 4,
+      "seam": "The promise registration facade mirrors the effect one: `managed` marker and `IntegrationOAuthResult`. Same reason as `packages/plugin/src/effect/integration.ts`."
+    },
+    "packages/plugin/src/promise/adapter.ts": {
+      "rung": 4,
+      "seam": "The promise→effect registration adapter must convert the promise-shaped `managed` marker to Effects instead of spreading it through. Adapter seam; no upstream default changes."
+    },
     "packages/cli/src/run/run.ts": {
       "rung": 4,
       "seam": "The shared one-shot run handler owns target preparation, including resumed-session model selection. Neither a plugin nor the Kilo host can wait there before admission. The Kilo-only call checks the resolved location's catalog without changing upstream run behavior."

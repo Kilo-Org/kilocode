@@ -53,7 +53,7 @@ export type IntegrationOAuthAuthorization = {
 } & (
   | {
       readonly mode: "auto"
-      readonly callback: Promise<Credential.OAuth>
+      readonly callback: Promise<IntegrationOAuthResult> // kilocode_change(managed-account) - managed completion
       /**
        * Accepts the redirect URL a user pasted when the browser could not reach this machine, and settles `callback`
        * with it. Check the URL's `state` as the browser path does; a rejection rejects only this paste.
@@ -62,9 +62,21 @@ export type IntegrationOAuthAuthorization = {
     }
   | {
       readonly mode: "code"
-      readonly callback: (code: string) => Promise<Credential.OAuth>
+      readonly callback: (code: string) => Promise<IntegrationOAuthResult> // kilocode_change(managed-account) - managed completion
     }
 )
+
+// kilocode_change start - managed-account: the plugin-facing completion union
+/**
+ * What a managed authorization yields instead of token material: a safe display name for the plugin-owned
+ * connection, or a failure that core reports without exposing its raw cause.
+ */
+export type IntegrationManagedCompletion =
+  | { readonly type: "active"; readonly displayName: string }
+  | { readonly type: "failed"; readonly failure: { readonly message: string } }
+
+export type IntegrationOAuthResult = Credential.OAuth | IntegrationManagedCompletion
+// kilocode_change end
 
 export type IntegrationOAuthMethodRegistration = {
   readonly integrationID: string
@@ -72,6 +84,10 @@ export type IntegrationOAuthMethodRegistration = {
   readonly authorize: (answer: Form.Answer) => Promise<IntegrationOAuthAuthorization>
   readonly refresh?: (credential: Credential.OAuth) => Promise<Credential.OAuth>
   readonly label?: (credential: Credential.OAuth) => string | undefined
+  // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
+  /** Opts the method into credentialless completion; the plugin exposes its account through its own RPC. */
+  readonly managed?: true
+  // kilocode_change end
 }
 
 export type IntegrationMethodRegistration =
