@@ -179,7 +179,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        return yield* managedAccountOperation((account) => account.start(payload.flow ?? "device")).pipe(
+        const start = payload.reconnect === true
+          ? managedAccountOperation((account) => account.reconnect(payload.flow ?? "device"))
+          : managedAccountOperation((account) => account.start(payload.flow ?? "device"))
+        return yield* start.pipe(
           Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
           Effect.catch((error) => {
             const seconds = error.retryAfterSeconds

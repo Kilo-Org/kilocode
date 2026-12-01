@@ -33,7 +33,7 @@ export async function enroll<T>(
   display: Display,
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
-  beforePublish: (grant: Grant) => Promise<T>,
+  beforePublish: (grant: Grant) => Promise<{ result: T; subject: string }>,
   browserFallback: boolean,
 ) {
   const record = await store.read(signal)
@@ -54,8 +54,10 @@ export async function enroll<T>(
     await store.write({ phase: "verifying", grant })
     durable = true
     signal.throwIfAborted()
-    const result = await beforePublish(grant)
+    const { result, subject } = await beforePublish(grant)
     signal.throwIfAborted()
+    // Only a callback that verified the issuer profile names the subject that may be published.
+    store.verify(subject)
     await store.write({ phase: "active", grant }, signal)
     signal.throwIfAborted()
     return result

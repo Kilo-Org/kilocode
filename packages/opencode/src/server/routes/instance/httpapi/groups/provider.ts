@@ -14,6 +14,7 @@ import { AccountFailureReason, ManagedAccountApiError, ReconnectCompletion, Retr
 export const OAuthAuthorizeInput = Schema.Struct({
   ...ProviderAuth.AuthorizeInput.fields,
   flow: Schema.optional(Schema.Literals(["device", "loopback"])),
+  reconnect: Schema.optional(Schema.Boolean), // kilocode_change - explicit managed reconnect selector
 })
 export const OAuthCallbackInput = Schema.Struct({
   ...ProviderAuth.CallbackInput.fields,

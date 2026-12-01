@@ -20,7 +20,11 @@ type AccountRead =
   | { state: SignedIn; profile: PersonalProfile; balance?: number }
 
 type FlowState =
-  | { phase: "idle"; settled?: { attemptID: string; result: Completion; version?: string | null }; failure?: Failed }
+  | {
+      phase: "idle"
+      settled?: { attemptID: string; result: Completion; version?: string | null; projection?: ReconnectCompletion }
+      failure?: Failed
+    }
   | {
       phase: "enrolling"
       attemptID: string
@@ -61,7 +65,12 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
  * the verified account so the user can choose it. `confirm` then publishes exactly that attempt; cancelling or a
  * stale confirmation never replaces the current state.
  */
-type Waiting = { report: PromiseWithResolvers<ReconnectCompletion>; confirmed: PromiseWithResolvers<void>; held: boolean }
+type Waiting = {
+  report: PromiseWithResolvers<ReconnectCompletion>
+  confirmed: PromiseWithResolvers<void>
+  held: boolean
+  projection?: ReconnectCompletion
+}
 
 export function managedAccount(
   run: LocalAccount = localAccount,
@@ -139,13 +148,14 @@ export function managedAccount(
               if (reconnect) {
                 const displayName = validated.profile.name ?? validated.profile.email
                 const account = { email: validated.profile.email, name: validated.profile.name }
+                reconnect.projection = { displayName, account, confirmationRequired: false }
                 if (prior !== null) {
                   // The profile exchange proved this subject is the grant's; it must also be the one published here.
                   if (grant.sub !== prior) throw fail("account_mismatch")
-                  reconnect.report.resolve({ displayName, account, confirmationRequired: false })
+                  reconnect.report.resolve(reconnect.projection)
                 } else {
                   reconnect.held = true
-                  reconnect.report.resolve({ displayName, account, confirmationRequired: true })
+                  reconnect.report.resolve({ ...reconnect.projection, confirmationRequired: true })
                   try {
                     await waitForAccount(reconnect.confirmed.promise, AbortSignal.any([signal, deadline]))
                   } catch (error) {
@@ -156,7 +166,7 @@ export function managedAccount(
                   signal.throwIfAborted()
                 }
               }
-              return { grant, validated }
+              return { result: { grant, validated }, subject: grant.sub }
             },
             false,
           )
@@ -168,7 +178,17 @@ export function managedAccount(
           const projection = { state: { state: "signed_in", displayName: profile.name ?? profile.email }, profile } as const
           const version = store.version()
           cached = { lease: { version, grant, oauth }, projection, expiresAt }
-          state = { phase: "idle", settled: { attemptID, result: projection.state, version } }
+          state = {
+            phase: "idle",
+            settled: {
+              attemptID,
+              result: projection.state,
+              version,
+              ...(reconnect?.projection
+                ? { projection: { ...reconnect.projection, confirmationRequired: false } }
+                : {}),
+            },
+          }
           return projection.state
         })
       } catch (error) {
@@ -295,6 +315,8 @@ export function managedAccount(
       result = await owner.completion
     } else if (owner.phase === "idle" && owner.settled?.attemptID === attemptID) {
       result = owner.settled.result
+      // A retried callback reports the terminal outcome of this attempt, never a stale confirmation request.
+      if (owner.settled.projection) projection = owner.settled.projection
     }
     if (state !== owner && !(state.phase === "idle" && state.settled?.attemptID === attemptID)) throw fail("cancelled")
     if (result?.state !== "signed_in") {

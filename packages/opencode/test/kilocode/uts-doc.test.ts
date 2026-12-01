@@ -44,6 +44,8 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   expect(old.paths[authorize]).toHaveProperty([...payload, "method", "type"], "number")
   expect(old.paths[authorize]).not.toHaveProperty([...payload, "flow"])
   expect(uts.paths[authorize]).toHaveProperty([...payload, "flow", "enum"], ["device", "loopback"])
+  expect(uts.paths[authorize]).toHaveProperty([...payload, "reconnect", "type"], "boolean")
+  expect(old.paths[authorize]).not.toHaveProperty([...payload, "reconnect"])
   expect(old.paths[authorize]?.post?.responses[429]).toBeUndefined()
   expect(old.components.schemas.KiloAuthorizeRateLimited).toBeUndefined()
   expect(uts.paths[authorize]?.post?.responses[429]?.content?.[media]?.schema.$ref).toBe(

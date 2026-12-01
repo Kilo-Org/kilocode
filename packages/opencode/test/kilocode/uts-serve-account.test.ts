@@ -26,10 +26,14 @@ function fixture() {
     record: undefined as AccountRecord | undefined,
     version: null as string | null,
     subject: null as string | null,
+    pending: null as string | null,
   }
   const store: AccountStore = {
     version: () => storeState.version,
     verifiedSubject: () => storeState.subject,
+    verify(subject) {
+      storeState.pending = subject
+    },
     async read() { counts.read++; return storeState.record },
     async write(value, signal) {
       signal?.throwIfAborted()
@@ -37,8 +41,11 @@ function fixture() {
       events.push(value.phase)
       storeState.record = value
       storeState.version = randomUUID()
-      // Mirror the real store: only publishing an active grant proves a subject, and clearing the record keeps it.
-      if (value.phase === "active") storeState.subject = value.grant.sub
+      // Mirror the real store: the explicit verified publish names the subject; clearing the record keeps it.
+      if (value.phase === "active") {
+        storeState.subject = storeState.pending
+        storeState.pending = null
+      }
     },
     fenceRevocation() {
       if (faults.fence) throw new AccountError("private metadata diagnostic", "store_unavailable")
@@ -519,6 +526,20 @@ test("confirming an already published reconnect is refused", async () => {
   await expect(account.confirm(started.attemptID)).rejects.toMatchObject({ reason: "account_busy" })
 })
 
+test("a callback retry after confirmation returns the published projection", async () => {
+  const { account, issued } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  await account.confirm(started.attemptID)
+  const retried = await account.complete(started.attemptID)
+  expect(retried).toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+})
+
 test("cancelling a held reconnect revokes the fresh grant and leaves the current state intact", async () => {
   const { account, events, issued, store } = fixture()
   const started = await account.reconnect("device")
@@ -550,7 +571,9 @@ test("publishes the verified subject with the active grant and keeps it across s
       async (store) => {
         expect(store.verifiedSubject()).toBeNull()
         await store.write({ phase: "verifying", grant })
+        await expect(store.write({ phase: "active", grant })).rejects.toMatchObject({ reason: "store_unavailable" })
         expect(store.verifiedSubject()).toBeNull()
+        store.verify(grant.sub)
         await store.write({ phase: "active", grant })
         expect(store.verifiedSubject()).toBe(grant.sub)
       },
@@ -599,6 +622,7 @@ test("adds the verified subject to an older account metadata file", async () => 
       "development",
       async (store) => {
         expect(store.verifiedSubject()).toBeNull()
+        store.verify(grant.sub)
         await store.write({ phase: "active", grant })
         expect(store.verifiedSubject()).toBe(grant.sub)
       },

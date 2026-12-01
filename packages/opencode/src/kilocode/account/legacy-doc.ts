@@ -55,6 +55,7 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     )
     removeProperty(status, "uts")
     removeProperty(authorize, "flow")
+    removeProperty(authorize, "reconnect")
     removeProperty(callback, "attemptID")
     removeProperty(schemas.ProviderAuthAuthorization, "attemptID")
 

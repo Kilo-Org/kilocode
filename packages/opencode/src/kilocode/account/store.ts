@@ -35,6 +35,8 @@ export type AccountStore = {
    * serve.ts, so a reconnect can only compare against an identity the issuer already confirmed.
    */
   verifiedSubject: () => string | null
+  /** Records the issuer-verified subject for the next active publish; an active write without one is refused. */
+  verify: (subject: string) => void
   read: (signal?: AbortSignal) => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
   fenceRevocation: () => void
@@ -111,6 +113,7 @@ export async function withAccountStore<T>(
 
 function credentialStore(metadata: Database, env: Environment, native: typeof keyring): AccountStore {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
+  let verified: string | undefined
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
   const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
@@ -141,6 +144,9 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
   return {
     version: () => accountVersion(pointer.get()),
     verifiedSubject: () => Metadata.parse(pointer.get()).verified_sub,
+    verify(subject: string) {
+      verified = subject
+    },
     fenceRevocation() {
       if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes) {
         throw new AccountError("Kilo account credential is missing", "store_unavailable")
@@ -165,7 +171,12 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 0)", [handle])
       await native(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
-      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined)
+      const subject = record.phase === "active" ? verified : undefined
+      if (record.phase === "active" && subject === undefined) {
+        throw new AccountError("Kilo account publish requires a verified subject", "store_unavailable")
+      }
+      verified = undefined
+      const previous = publish(handle, subject)
       // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
       if (record.phase === "active") return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
