@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { AccountError, RateLimitError, client, environment, type Display, type Environment, type Grant } from "./uts"
@@ -20,9 +20,9 @@ export type ManagedFailure =
   | "unavailable"
 
 export type ManagedStatus =
-  | { state: "signed_out" }
+  | { state: "signed_out"; version?: null }
   | { state: "pending" }
-  | { state: "signed_in"; displayName: string }
+  | { state: "signed_in"; displayName: string; version: string }
   | { state: "failed"; reason: ManagedFailure; retryAfterSeconds?: number }
 
 export type ManagedAuthorization = {
@@ -39,8 +39,8 @@ export type ManagedBalance = { balance: number; isDepleted: boolean }
 export type ManagedAccount = {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   status(signal: AbortSignal): Promise<ManagedStatus>
-  profile(signal: AbortSignal): Promise<ManagedProfile>
-  balance(signal: AbortSignal): Promise<ManagedBalance>
+  profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
+  balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -147,7 +147,7 @@ type Attempt =
   | { kind: "sign_in"; revision: number; controller: AbortController }
   | { kind: "sign_out"; promise: Promise<void> }
 
-type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string }
+type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string; accountVersion: string }
 type CachedAccount = ActiveAccount & { session?: ProfileSession }
 
 export function createManagedAccount(local: LocalAccount = localAccount()): ManagedAccount {
@@ -273,7 +273,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
             // The publish is durable before its old-item cleanup finishes, so re-check cancellation
             // after the write: a cancel that won during cleanup must still transition to revoking.
             signal.throwIfAborted()
-            cached = { oauth, grant: acquired, handle, session }
+            cached = { ...activeAccount(oauth, acquired, handle), session }
             return { displayName: session.profile.name ?? session.profile.email }
           } catch (error) {
             if (grant) {
@@ -372,11 +372,22 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       : { state: "failed", reason: failure.reason, retryAfterSeconds: failure.retryAfterSeconds }
   }
 
-  function idleStatus(): ManagedStatus {
+  function activeAccount(oauth: AccountClient, grant: Grant, handle: string): ActiveAccount {
+    // Hash only the random record pointer, never the grant. The result is for equality, not lookup or ordering.
+    const accountVersion = createHash("sha256").update("kilo:v2:managed-account:").update(handle).digest("base64url")
+    return { oauth, grant, handle, accountVersion }
+  }
+
+  function signedIn(session: ProfileSession, version: string): ManagedStatus {
+    return { state: "signed_in", displayName: session.profile.name ?? session.profile.email, version }
+  }
+
+  function idleStatus(empty = false): ManagedStatus {
     const idle = current()
     if (idle.kind === "sign_in") return { state: "pending" }
     if (idle.kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
-    return idle.failure ? failureStatus(idle.failure) : { state: "signed_out" }
+    if (idle.failure) return failureStatus(idle.failure)
+    return empty ? { state: "signed_out", version: null } : { state: "signed_out" }
   }
 
   async function coldStatus(signal: AbortSignal, owner: Attempt, version: number): Promise<ManagedStatus | undefined> {
@@ -384,17 +395,26 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       const { oauth, record, meta } = await snapshot(signal)
       if (!ownsRead(owner, version)) return undefined
       if (meta.revoking) return { state: "failed", reason: "revocation_pending" }
-      if (!record || record.phase === "enrolling" || meta.handle === null) return idleStatus()
+      // Only the fresh metadata read in status() can certify absence; a missing keyring record cannot.
+      if (meta.handle === null) return undefined
+      if (!record || record.phase === "enrolling") return idleStatus()
       if (record.phase === "verifying" || record.phase === "revoking")
         return { state: "failed", reason: "revocation_pending" }
       const { grant } = record
       const { handle } = meta
       const check = () => durableFence(handle, owner, version)
-      const session = await oauth.profileSession(grant, signal, check)
+      const session = await oauth.profileSession(grant, signal, check).catch(async (error: unknown) => {
+        if (!ownsRead(owner, version)) return undefined
+        // The issuer can reject the old grant after another process has already published its replacement.
+        const live = await local.handle()
+        if (live.revoking || live.handle !== handle) return undefined
+        throw error
+      })
+      if (!session) return undefined
       await check()
       if (!ownsRead(owner, version)) return undefined
-      cached = { oauth, grant, handle, session }
-      return { state: "signed_in", displayName: session.profile.name ?? session.profile.email }
+      cached = { ...activeAccount(oauth, grant, handle), session }
+      return signedIn(session, cached.accountVersion)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
       return { state: "failed", ...detail(normalize(error, signal)) }
@@ -417,11 +437,11 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
         return { state: "failed", ...detail(normalize(error, signal)) }
       }
       if (!ownsRead(owner, version) || observed !== cached) continue
-      const warm = cachedFor(live)?.session
+      const warm = cachedFor(live)
       if (live.revoking) return { state: "failed", reason: "revocation_pending" }
-      if (live.handle === null) return idleStatus()
-      if (warm && Date.now() < warm.expiresAt - 1_000)
-        return { state: "signed_in", displayName: warm.profile.name ?? warm.profile.email }
+      if (live.handle === null) return idleStatus(true)
+      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
+        return signedIn(warm.session, warm.accountVersion)
       const cold = await coldStatus(signal, owner, version)
       if (cold && ownsRead(owner, version)) return cold
     }
@@ -444,33 +464,35 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
-    return { oauth: read.oauth, grant: read.record.grant, handle: read.meta.handle }
+    return activeAccount(read.oauth, read.record.grant, read.meta.handle)
   }
 
-  async function profile(signal: AbortSignal): Promise<ManagedProfile> {
+  async function profile(signal: AbortSignal) {
     try {
       const owner = activeOwner(signal)
       const version = generation
       const live = await local.handle()
       assertOwner(owner, version)
-      const warm = cachedFor(live)?.session
+      const warm = cachedFor(live)
       if (live.revoking) throw new ManagedAccountError("revocation_pending")
       if (live.handle === null) throw new ManagedAccountError("inactive")
-      if (warm && Date.now() < warm.expiresAt - 1_000) return warm.profile
-      const { oauth, grant, handle } = await active(signal, owner, version)
+      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
+        return { ...warm.session.profile, accountVersion: warm.accountVersion }
+      const account = await active(signal, owner, version)
+      const { oauth, grant, handle } = account
       assertOwner(owner, version)
       const check = () => durableFence(handle, owner, version)
       const session = await oauth.profileSession(grant, signal, check)
       await check()
       assertOwner(owner, version)
-      cached = { oauth, grant, handle, session }
-      return session.profile
+      cached = { ...account, session }
+      return { ...session.profile, accountVersion: account.accountVersion }
     } catch (error) {
       throw normalize(error, signal)
     }
   }
 
-  async function balance(signal: AbortSignal): Promise<ManagedBalance> {
+  async function balance(signal: AbortSignal) {
     try {
       const owner = activeOwner(signal)
       const version = generation
@@ -487,7 +509,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       await check()
       assertOwner(owner, version)
       if (cached?.handle !== handle) cached = account
-      return value
+      return { ...value, accountVersion: account.accountVersion }
     } catch (error) {
       throw normalize(error, signal)
     }

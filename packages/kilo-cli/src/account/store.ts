@@ -39,7 +39,10 @@ type Keyring = {
 type KeyringFactory = (env: Environment, handle: string) => Keyring
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
-  const stat = await lstat(dir).catch(() => undefined)
+  const stat = await lstat(dir).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+    throw error
+  })
   if (!stat) return { handle: null, revoking: false }
   if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
     throw new AccountError("Kilo account directory is not private")
@@ -62,15 +65,9 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
   }
   using metadata = new Database(file, { readonly: true })
   metadata.run("PRAGMA busy_timeout = 1000")
-  try {
-    const row = metadata.query("SELECT * FROM account WHERE id = 1").get()
-    if (!row) return { handle: null, revoking: false }
-    const parsed = Metadata.parse(row)
-    return { handle: parsed.handle, revoking: parsed.revoking === 1 }
-  } catch (error) {
-    if (error instanceof Error && /no such table/i.test(error.message)) return { handle: null, revoking: false }
-    throw error
-  }
+  const row = metadata.query("SELECT * FROM account WHERE id = 1").get()
+  const parsed = Metadata.parse(row)
+  return { handle: parsed.handle, revoking: parsed.revoking === 1 }
 }
 
 export async function withAccountStore<T>(

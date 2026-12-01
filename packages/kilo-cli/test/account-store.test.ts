@@ -42,6 +42,20 @@ function memoryKeyring() {
   }
 }
 
+test("an unreadable account metadata layout is not a known empty pointer", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-metadata-"))
+  try {
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false })
+    const path = join(dir, "development.keyring.sqlite")
+    using malformed = new Database(path)
+    await chmod(path, 0o600)
+    malformed.run("CREATE TABLE unrelated (id INTEGER)")
+    await expect(accountMetadata(dir, "development")).rejects.toThrow(/no such table: account/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("keeps the live pointer until keyring deletion is confirmed and resumes the same clear", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
   const keys = memoryKeyring()

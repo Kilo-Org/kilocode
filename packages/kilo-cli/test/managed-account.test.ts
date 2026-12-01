@@ -15,6 +15,7 @@ import { AccountError, RateLimitError, type Environment, type Grant } from "../s
 import { accountMetadata, withAccountStore } from "../src/account/store"
 
 const signal = new AbortController().signal
+const signedInFixture = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
 
 function deferred<T = void>() {
   return Promise.withResolvers<T>()
@@ -167,9 +168,10 @@ function fakeClient(log: string[] = []) {
     if (profileWait) await profileWait.promise
     await beforeSend?.()
     counts.profileSent++
+    const error = client.profileError
     profileResultEntered?.resolve()
     if (profileResultWait) await profileResultWait.promise
-    if (client.profileError) throw client.profileError
+    if (error) throw error
     if (client.receiverClosed) throw new AccountError("Kilo personal receiver does not accept UTS")
     return { profile: client.profile, expiresAt: Date.now() + client.profileTtl }
   }
@@ -304,14 +306,21 @@ test("device authorization persists the acquired grant before the profile wait, 
   expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
   expect(store.record?.phase).toBe("active")
-  expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
-  expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
-  expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
+  const status = await account.status(signal)
+  expect(status).toEqual(signedInFixture)
+  if (status.state !== "signed_in") throw new Error("Expected a signed-in grant")
+  expect(status.version).not.toBe((await store.metadata()).handle)
+  expect(await account.profile(signal)).toEqual({
+    email: "fixture@example.invalid",
+    name: "Fixture",
+    accountVersion: status.version,
+  })
+  expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false, accountVersion: status.version })
 
   await account.logout(signal)
   expect(store.record).toBeUndefined()
   expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
-  expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
 })
 
 test("loopback authorization exposes only the public listener URL and publishes after completion", async () => {
@@ -388,7 +397,7 @@ test("issuer-first double failure fences canonical metadata and retries the same
   expect(retry.revoked).toEqual([fake.grants[0]!.refresh])
   expect(store.record).toBeUndefined()
   expect(store.revoking).toBe(false)
-  expect(await restarted.status(signal)).toEqual({ state: "signed_out" })
+  expect(await restarted.status(signal)).toEqual({ state: "signed_out", version: null })
 })
 
 test("issuer revoke failure followed by a durable native revoking write stays fail-closed", async () => {
@@ -464,8 +473,7 @@ test("status is served from the validated profile cache and logout forgets the s
   store.metadataCalls = 0
   fake.counts.profileSession = 0
   fake.counts.status = 0
-  for (let i = 0; i < 3; i++)
-    expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+  for (let i = 0; i < 3; i++) expect(await account.status(signal)).toEqual(signedInFixture)
   expect(store.reads).toBe(0)
   expect(store.metadataCalls).toBe(3)
   expect(fake.counts.profileSession).toBe(0)
@@ -475,7 +483,7 @@ test("status is served from the validated profile cache and logout forgets the s
   expect(fake.counts.forget).toBe(1)
   store.reads = 0
   fake.counts.profileSession = 0
-  expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   expect(store.reads).toBe(0)
   expect(fake.counts.profileSession).toBe(0)
 })
@@ -505,7 +513,7 @@ test.each([
   const authorization = await account.authorize("device", signal)
   fake.gates[0]!.resolve()
   await authorization.complete()
-  expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+  expect(await account.status(signal)).toEqual(signedInFixture)
 
   hold = true
   const reading = account.status(signal)
@@ -517,7 +525,7 @@ test.each([
   } finally {
     release.resolve()
   }
-  expect(await reading).toEqual({ state: "signed_out" })
+  expect(await reading).toEqual({ state: "signed_out", version: null })
   expect(store.reads).toBe(0)
   expect(fake.counts.profileSession).toBe(0)
 })
@@ -531,7 +539,7 @@ test("refreshes status after the minted token expires", async () => {
   store.reads = 0
   fake.counts.profileSession = 0
 
-  expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+  expect(await account.status(signal)).toEqual(signedInFixture)
   expect(store.reads).toBe(1)
   expect(fake.counts.profileSession).toBe(1)
 })
@@ -669,8 +677,10 @@ test("does not present signed-in state for an inactive or missing grant", async 
   store.seed({ phase: "active", grant: grantFor() })
   fake.client.profileError = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
   expect(await account.status(signal)).toEqual({ state: "failed", reason: "inactive" })
-  await store.clear()
+  store.record = undefined
   expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  await store.clear()
+  expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
 })
 
 function memoryKeyring(log: string[] = []) {
@@ -712,12 +722,12 @@ test("another process clearing the live metadata pointer invalidates the cached 
   const authorization = await account.authorize("device", signal)
   fake.gates[0]!.resolve()
   await authorization.complete()
-  expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+  expect(await account.status(signal)).toEqual(signedInFixture)
 
   await store.clear()
   store.reads = 0
   fake.counts.profileSession = 0
-  expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   expect(store.reads).toBe(0)
   expect(fake.counts.profileSession).toBe(0)
 })
@@ -743,8 +753,7 @@ test("the metadata-only fence catches a cross-process logout without keyring or 
     keys.counters.reads = 0
     handles = 0
     fake.counts.profileSession = 0
-    for (let i = 0; i < 3; i++)
-      expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+    for (let i = 0; i < 3; i++) expect(await account.status(signal)).toEqual(signedInFixture)
     expect(keys.counters.reads).toBe(0)
     expect(handles).toBe(3)
     expect(fake.counts.profileSession).toBe(0)
@@ -752,7 +761,7 @@ test("the metadata-only fence catches a cross-process logout without keyring or 
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
     keys.counters.reads = 0
     fake.counts.profileSession = 0
-    expect(await account.status(signal)).toEqual({ state: "signed_out" })
+    expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
     expect(keys.counters.reads).toBe(0)
     expect(fake.counts.profileSession).toBe(0)
   } finally {
@@ -774,7 +783,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     const authorization = await account.authorize("device", signal)
     fake.gates[0]!.resolve()
     await authorization.complete()
-    expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+    expect(await account.status(signal)).toEqual(signedInFixture)
 
     // Another CLI fences revocation through the shared canonical account.revoking column while
     // the active record remains readable.
@@ -797,7 +806,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false })
     expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
     expect(keys.items.size).toBe(0)
-    expect(await account.status(signal)).toEqual({ state: "signed_out" })
+    expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -828,7 +837,7 @@ test("an old logout cannot clear a newer grant from another controller", async (
     const next = await b.authorize("device", signal)
     second.gates[1]!.resolve()
     await next.complete()
-    expect(await b.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+    expect(await b.status(signal)).toEqual(signedInFixture)
     expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: false })
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -915,7 +924,7 @@ test("a held profile result is rejected after another controller logs out", asyn
   }
 })
 
-test("a held balance result is rejected after another controller logs out", async () => {
+test("a held balance result cannot be labeled with a replacement grant for the same account", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-managed-balance-result-"))
   const keys = memoryKeyring()
   const first = fakeClient()
@@ -926,19 +935,44 @@ test("a held balance result is rejected after another controller logs out", asyn
     const signed = await a.authorize("device", signal)
     first.gates[0]!.resolve()
     await signed.complete()
+    const before = await a.profile(signal)
     const entered = first.holdBalanceResult()
     first.counts.balanceSent = 0
     const reading = a.balance(signal).catch((failure: unknown) => failure)
     await entered
     await b.logout(signal)
+    const next = await b.authorize("device", signal)
+    second.gates[0]!.resolve()
+    await next.complete()
     first.releaseBalanceResult()
     const error = await reading
     expect(error).toBeInstanceOf(ManagedAccountError)
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.balanceSent).toBe(1)
+    const after = await a.profile(signal)
+    expect(after.email).toBe(before.email)
+    expect(after.accountVersion).not.toBe(before.accountVersion)
+    expect(await b.status(signal)).toEqual({ ...signedInFixture, version: after.accountVersion })
+    expect(await a.balance(signal)).toEqual({ balance: 12.5, isDepleted: false, accountVersion: after.accountVersion })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test("a delayed inactive status cannot certify absence after a durable replacement", async () => {
+  const { fake, store, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  fake.client.profileError = new ManagedAccountError("inactive")
+  const entered = fake.holdProfileResult()
+  const reading = account.status(signal)
+  await entered
+  store.seed({ phase: "active", grant: grantFor() })
+  fake.client.profileError = undefined
+  const replacement = createManagedAccount(localTo(store, fakeClient().oauth))
+  const { accountVersion } = await replacement.profile(signal)
+  fake.releaseProfileResult()
+  expect(await reading).toEqual({ ...signedInFixture, version: accountVersion })
+  expect(await account.status(signal)).toEqual({ ...signedInFixture, version: accountVersion })
 })
 
 test("ordinary logout fences durable metadata before the issuer when the native write fails", async () => {
@@ -963,7 +997,7 @@ test("ordinary logout fences durable metadata before the issuer when the native 
     keys.state.failWrite = false
     first.releaseRevoke()
     await signingOut
-    expect(await b.status(signal)).toEqual({ state: "signed_out" })
+    expect(await b.status(signal)).toEqual({ state: "signed_out", version: null })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -980,28 +1014,31 @@ test("reads fresh balance values without reopening the native grant on a warm pa
     await signed.complete()
 
     keys.counters.reads = 0
-    expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
-    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+    const status = await account.status(signal)
+    expect(status).toEqual(signedInFixture)
+    if (status.state !== "signed_in") throw new Error("Expected a signed-in grant")
+    const accountVersion = status.version
+    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture", accountVersion })
     expect(keys.counters.reads).toBe(0)
 
-    expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
+    expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false, accountVersion })
     fake.client.balance = { balance: 0, isDepleted: true }
-    expect(await account.balance(signal)).toEqual({ balance: 0, isDepleted: true })
+    expect(await account.balance(signal)).toEqual({ balance: 0, isDepleted: true, accountVersion })
     expect(fake.counts.balanceSent).toBe(2)
     expect(keys.counters.reads).toBe(0)
 
     const reopened = fakeClient()
     const restarted = createManagedAccount(locked(dir, keys, reopened.oauth))
-    expect(await restarted.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
+    expect(await restarted.balance(signal)).toEqual({ balance: 12.5, isDepleted: false, accountVersion })
     expect(keys.counters.reads).toBe(1)
     reopened.client.balance = { balance: 2.75, isDepleted: false }
-    expect(await restarted.balance(signal)).toEqual({ balance: 2.75, isDepleted: false })
+    expect(await restarted.balance(signal)).toEqual({ balance: 2.75, isDepleted: false, accountVersion })
     expect(reopened.counts.balanceSent).toBe(2)
-    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture", accountVersion })
     expect(keys.counters.reads).toBe(1)
 
     await account.logout(signal)
-    expect(await account.status(signal)).toEqual({ state: "signed_out" })
+    expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
     await expect(account.profile(signal)).rejects.toMatchObject({ reason: "inactive" })
     await expect(restarted.balance(signal)).rejects.toMatchObject({ reason: "inactive" })
     expect(reopened.counts.balanceSent).toBe(2)
@@ -1075,10 +1112,14 @@ realStore("persists and clears the managed grant through the Linux Secret Servic
   const authorization = await account.authorize("device", signal)
   fake.gates[0]!.resolve()
   await authorization.complete()
-  expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
-  expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+  expect(await account.status(signal)).toEqual(signedInFixture)
+  expect(await account.profile(signal)).toEqual({
+    email: "fixture@example.invalid",
+    name: "Fixture",
+    accountVersion: expect.any(String),
+  })
 
   await account.logout(signal)
   const reopened = createManagedAccount(local)
-  expect(await reopened.status(signal)).toEqual({ state: "signed_out" })
+  expect(await reopened.status(signal)).toEqual({ state: "signed_out", version: null })
 })
