@@ -47,6 +47,6 @@
     "test/fixtures/settings-search-focus.tsx",
     "test/fixtures/signed-out-render.tsx",
     "test/fixtures/terminal-tab-selection.tsx",
-    "test/profile-login-cancel.test.ts"
+    "test/profile-login-cancel.test.ts","test/profile-reconnect.test.ts"
   ]
 }
