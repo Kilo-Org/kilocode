@@ -87,6 +87,10 @@ class KiloConnectionService(
         private const val SSE_CONNECT_TIMEOUT_MS = 5_000L
     }
 
+    // Test seams: expose reconnect scheduling and health-poll completion.
+    @Volatile internal var onScheduleReconnect: ((String) -> Unit)? = null
+    @Volatile internal var onHealthPollFinished: (() -> Unit)? = null
+
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
@@ -324,6 +328,7 @@ class KiloConnectionService(
     private fun scheduleReconnect() {
         if (disposed) return
         if (reconnectJob?.isActive == true) return
+        onScheduleReconnect?.invoke("reconnect")
         reconnectJob = cs.launch {
             delay(RECONNECT_DELAY_MS)
             if (!isActive) return@launch
@@ -363,13 +368,17 @@ class KiloConnectionService(
     private fun healthLoop() = cs.launch(Dispatchers.IO) {
         while (isActive) {
             delay(healthPollIntervalMs)
-            if (_state.value !is ConnectionState.Connected) continue
-            val ok = checkHealth()
-            ensureActive()
-            if (!ok && _state.value is ConnectionState.Connected) {
-                log.warn("Health check failed — forcing SSE reconnect")
-                source.getAndSet(null)?.cancel()
-                scheduleReconnect()
+            try {
+                if (_state.value !is ConnectionState.Connected) continue
+                val ok = checkHealth()
+                ensureActive()
+                if (!ok && _state.value is ConnectionState.Connected) {
+                    log.warn("Health check failed — forcing SSE reconnect")
+                    source.getAndSet(null)?.cancel()
+                    scheduleReconnect()
+                }
+            } finally {
+                onHealthPollFinished?.invoke()
             }
         }
     }

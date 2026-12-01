@@ -845,32 +845,38 @@ class KiloHostedServiceTest {
             }
         }
         val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog(), repo = { "repo" })
-        // Pause the queued request before it commits. The in-flight run then finishes
-        // and reaches its drain; without the shared lock the drain sees no queue and
-        // this request is lost.
         val queueEntered = CompletableDeferred<Unit>()
         val queueRelease = CompletableDeferred<Unit>()
+        val drainEntered = CompletableDeferred<Unit>()
+        // Pause the queued request before it commits, and observe the in-flight run
+        // reaching its drain while that queue is still uncommitted.
         service.beforeQueueCommit = {
             queueEntered.complete(Unit)
             runBlocking { queueRelease.await() }
         }
+        service.beforeDrain = { drainEntered.complete(Unit) }
 
         service.refresh("/repo")
-        withTimeout(WAIT) { started.await() }
-        val second = thread { service.refresh("/repo") }
-        withTimeout(WAIT) { queueEntered.await() }
-        gate.complete(Unit)
-        withTimeout(WAIT) {
-            service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_old" }
-        }
-        queueRelease.complete(Unit)
-        second.join(WAIT)
+        val second = thread(isDaemon = true) { service.refresh("/repo") }
+        try {
+            withTimeout(WAIT) { started.await() }
+            withTimeout(WAIT) { queueEntered.await() }
+            gate.complete(Unit)
+            withTimeout(WAIT) { drainEntered.await() }
+            queueRelease.complete(Unit)
+            second.join(WAIT)
+            assertFalse(second.isAlive)
 
-        val state = withTimeout(WAIT) {
-            service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_fresh" }
+            val state = withTimeout(WAIT) {
+                service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_fresh" }
+            }
+            assertEquals(2, calls.get())
+            assertEquals("wrk_fresh", state.items.single().ref.workspaceID)
+        } finally {
+            gate.complete(Unit)
+            queueRelease.complete(Unit)
+            second.join(WAIT)
         }
-        assertEquals(2, calls.get())
-        assertEquals("wrk_fresh", state.items.single().ref.workspaceID)
     }
 
     @Test
@@ -882,40 +888,44 @@ class KiloHostedServiceTest {
         )
         val app = KiloAppService(cs, null)
         app._state.value = ready
-        val calls = java.util.concurrent.atomic.AtomicInteger()
         val rpc = object : KiloHostedRpcApi by FakeRpc() {
             override suspend fun workspaces(
                 repositoryUrl: String?,
                 cursor: String?,
                 organizationID: String?,
-            ): HostedWorkspaceListDto {
-                calls.incrementAndGet()
-                return HostedWorkspaceListDto(listOf(workspace("restored")))
-            }
+            ): HostedWorkspaceListDto = HostedWorkspaceListDto(listOf(workspace("restored")))
         }
         val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog(), repo = { "repo" })
         val admitted = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        val invalidated = CompletableDeferred<Unit>()
         service.beforeAdmissionPublish = {
             admitted.complete(Unit)
             runBlocking { release.await() }
         }
+        service.afterInvalidation = { invalidated.complete(Unit) }
 
-        val refresh = thread { service.refresh("/repo") }
-        withTimeout(WAIT) { admitted.await() }
-        app._state.value = signedOut
-        release.complete(Unit)
-        refresh.join(WAIT)
-        withTimeout(WAIT) { service.state.first { it.signedOut } }
-        app._state.value = ready
+        val refresh = thread(isDaemon = true) { service.refresh("/repo") }
+        try {
+            withTimeout(WAIT) { admitted.await() }
+            app._state.value = signedOut
+            release.complete(Unit)
+            withTimeout(WAIT) { invalidated.await() }
+            refresh.join(WAIT)
+            assertFalse(refresh.isAlive)
+            app._state.value = ready
 
-        val state = withTimeout(WAIT) {
-            service.state.first {
-                !it.signedOut && !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_restored"
+            val state = withTimeout(WAIT) {
+                service.state.first {
+                    !it.signedOut && !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_restored"
+                }
             }
+            assertFalse(state.signedOut)
+            assertEquals("wrk_restored", state.items.single().ref.workspaceID)
+        } finally {
+            release.complete(Unit)
+            refresh.join(WAIT)
         }
-        assertFalse(state.signedOut)
-        assertEquals("wrk_restored", state.items.single().ref.workspaceID)
     }
 
     @Test

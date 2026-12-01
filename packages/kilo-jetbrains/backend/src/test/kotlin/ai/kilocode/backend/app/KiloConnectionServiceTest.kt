@@ -341,7 +341,10 @@ class KiloConnectionServiceTest {
     @Test
     fun `restart does not schedule a reconnect from a cancelled health poll`() = runBlocking {
         val reconnects = AtomicInteger(0)
+        val polls = AtomicInteger(0)
         val svc = KiloConnectionService(scope, fake, { reconnects.incrementAndGet() }, log, 30_000L, healthPollIntervalMs = 50)
+        svc.onScheduleReconnect = { reconnects.incrementAndGet() }
+        svc.onHealthPollFinished = { polls.incrementAndGet() }
         svc.connect()
         mock.awaitSseConnection()
         withTimeout(5_000) {
@@ -354,6 +357,7 @@ class KiloConnectionServiceTest {
         val before = mock.requestCount("/global/health")
         assertTrue(mock.awaitRequestCount("/global/health", before + 1, 5_000))
         val connections = mock.sseConnectionCount
+        val pollsBefore = polls.get()
 
         svc.restart()
         gate.countDown()
@@ -362,12 +366,9 @@ class KiloConnectionServiceTest {
         withTimeout(10_000) {
             svc.state.first { it is ConnectionState.Connected }
         }
-        // Let the restarted connection run a health poll, then give the cancelled poll's
-        // reconnect delay time to fire before asserting it did not.
-        val restarted = mock.requestCount("/global/health")
-        assertTrue(mock.awaitRequestCount("/global/health", restarted + 1, 5_000))
-        withTimeoutOrNull(1_000) {
-            while (reconnects.get() == 0) kotlinx.coroutines.delay(10)
+        // Wait for the retired poll to finish; any scheduling decision it made is recorded first.
+        withTimeout(10_000) {
+            while (polls.get() <= pollsBefore) kotlinx.coroutines.delay(5)
         }
         assertEquals(0, reconnects.get())
         assertIs<ConnectionState.Connected>(svc.state.value)

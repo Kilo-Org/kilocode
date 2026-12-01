@@ -11,6 +11,7 @@ import okhttp3.mockwebserver.MockWebServer
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -174,6 +175,7 @@ class KiloBackendHttpClientsTest {
     fun `shutdown closes a response body stalled after its headers`() = runBlocking {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val headers = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
         val held = AtomicReference<java.net.Socket?>()
         thread(isDaemon = true) {
             runCatching {
@@ -189,7 +191,7 @@ class KiloBackendHttpClientsTest {
                     flush()
                 }
                 headers.complete(Unit)
-                Thread.sleep(60_000)
+                release.await(60, TimeUnit.SECONDS)
             }
         }
         val client = KiloBackendHttpClients.appLoad("test", 30_000)
@@ -213,11 +215,51 @@ class KiloBackendHttpClientsTest {
             val error = withTimeout(5_000) { finished.await() }
             assertNotNull(error, "a stalled response body must fail when the client shuts down")
         } finally {
+            release.countDown()
             KiloBackendHttpClients.shutdown(client)
             held.get()?.close()
             server.close()
         }
         Unit
+    }
+
+    @Test
+    fun `shutdown refuses a call that registers after the drain`() = runBlocking {
+        val client = KiloBackendHttpClients.health("test")
+        val entered = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        KiloBackendHttpClients.beforeRegister = {
+            entered.complete(Unit)
+            runBlocking { proceed.await() }
+        }
+        val finished = CompletableDeferred<Throwable?>()
+        try {
+            thread(isDaemon = true) {
+                val request = Request.Builder().url("http://127.0.0.1:1/never").build()
+                finished.complete(runCatching { client.newCall(request).execute().close() }.exceptionOrNull())
+            }
+            withTimeout(5_000) { entered.await() }
+            KiloBackendHttpClients.shutdown(client)
+            proceed.complete(Unit)
+            val error = withTimeout(5_000) { finished.await() }
+            assertNotNull(error)
+            assertEquals("shut down", error.message)
+        } finally {
+            KiloBackendHttpClients.beforeRegister = null
+            proceed.complete(Unit)
+            KiloBackendHttpClients.shutdown(client)
+        }
+        Unit
+    }
+
+    @Test
+    fun `execute after disposal is refused`() {
+        val client = KiloBackendHttpClients.health("test")
+        KiloBackendHttpClients.shutdown(client)
+        val request = Request.Builder().url("http://127.0.0.1:1/never").build()
+        val error = runCatching { client.newCall(request).execute().close() }.exceptionOrNull()
+        assertNotNull(error)
+        assertEquals("shut down", error.message)
     }
 
     @Test

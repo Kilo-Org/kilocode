@@ -14,6 +14,7 @@ import okhttp3.ResponseBody
 import okio.BufferedSource
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -40,6 +41,9 @@ object KiloBackendHttpClients {
 
     private val registries = ConcurrentHashMap<OkHttpClient, CallRegistry>()
 
+    // Test seam: holds a call before admission so a shutdown can interleave.
+    @Volatile internal var beforeRegister: (() -> Unit)? = null
+
     /**
      * Tracks calls until their response body closes. [Dispatcher.cancelAll] forgets a
      * synchronous call as soon as [Call.execute] returns, and [ConnectionPool.evictAll]
@@ -47,24 +51,29 @@ object KiloBackendHttpClients {
      * would otherwise outlive shutdown until its own timeout.
      */
     private class CallRegistry : Interceptor {
-        private val calls = ConcurrentLinkedQueue<Call>()
-        private val bodies = ConcurrentLinkedQueue<ResponseBody>()
+        private val lock = Any()
+        private var closed = false
+        private val calls = mutableListOf<Call>()
+        private val bodies = mutableListOf<ResponseBody>()
 
         override fun intercept(chain: Interceptor.Chain): Response {
+            KiloBackendHttpClients.beforeRegister?.invoke()
             val call = chain.call()
-            calls.add(call)
+            synchronized(lock) {
+                if (closed) throw IOException("shut down")
+                calls += call
+            }
             val response = try {
                 chain.proceed(chain.request())
             } catch (error: Throwable) {
-                calls.remove(call)
+                untrack(call, null)
                 throw error
             }
             val body = response.body ?: run {
-                calls.remove(call)
+                untrack(call, null)
                 return response
             }
-            bodies.add(body)
-            return response.newBuilder().body(object : ResponseBody() {
+            val tracked = object : ResponseBody() {
                 override fun contentType() = body.contentType()
                 override fun contentLength() = body.contentLength()
                 override fun source(): BufferedSource = body.source()
@@ -72,23 +81,34 @@ object KiloBackendHttpClients {
                     try {
                         body.close()
                     } finally {
-                        calls.remove(call)
-                        bodies.remove(body)
+                        untrack(call, body)
                     }
                 }
-            }).build()
+            }
+            synchronized(lock) {
+                // Shutdown may have taken ownership while the headers were in flight.
+                if (closed) {
+                    runCatching { tracked.close() }
+                    throw IOException("shut down")
+                }
+                bodies += body
+            }
+            return response.newBuilder().body(tracked).build()
         }
 
-        fun cancelAll() {
-            // Iterate by polling: a set snapshot can race the body-close removal.
-            while (true) {
-                val call = calls.poll() ?: break
-                runCatching { call.cancel() }
-            }
-            while (true) {
-                val body = bodies.poll() ?: break
-                runCatching { body.close() }
-            }
+        private fun untrack(call: Call, body: ResponseBody?) = synchronized(lock) {
+            calls.remove(call)
+            if (body != null) bodies.remove(body)
+        }
+
+        /** Atomically refuses new calls and hands their ownership to the caller. */
+        fun closeAdmission(): Pair<List<Call>, List<ResponseBody>> = synchronized(lock) {
+            closed = true
+            val ownedCalls = calls.toList()
+            val ownedBodies = bodies.toList()
+            calls.clear()
+            bodies.clear()
+            ownedCalls to ownedBodies
         }
     }
 
@@ -175,12 +195,15 @@ object KiloBackendHttpClients {
             .proxyAuthenticator(proxyAuth(proxy.authenticator))
     }
 
-    /** Cancel tracked in-flight calls and bodies, then shut down dispatcher and pool. */
+    /** Refuse new calls, cancel tracked calls and bodies, then shut down dispatcher and pool. */
     fun shutdown(client: OkHttpClient) {
-        // Disposing the connection must not wait for a blocking generated-client
-        // call that cancellation cannot interrupt; cancelAll closes its socket.
-        // The registry also closes response bodies whose headers already arrived.
-        registries.remove(client)?.cancelAll()
+        // Admission is closed atomically with taking ownership: a call registered
+        // after the drain, or execute() after disposal, is refused instead of
+        // escaping with a body that shutdown can no longer close.
+        registries.remove(client)?.closeAdmission()?.let { (calls, bodies) ->
+            calls.forEach { runCatching { it.cancel() } }
+            bodies.forEach { runCatching { it.close() } }
+        }
         client.dispatcher.cancelAll()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
