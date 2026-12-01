@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { parseArgs, resolveArgs, type Runtime } from "../src/review/args"
+import { parseArgs, resolveArgs } from "../src/review/args"
 
 const refs = new Set(["main", "origin/dev", "release/next", "develop"])
 
@@ -198,15 +198,15 @@ describe("parseArgs", () => {
 
 const runtime = (reply: Effect.Effect<string, unknown>) => {
   const prompts: string[] = []
-  const value: Runtime = { text: (prompt) => Effect.suspend(() => (prompts.push(prompt), reply)) }
-  return { value, prompts }
+  const generate = (prompt: string) => Effect.suspend(() => (prompts.push(prompt), reply))
+  return { generate, prompts }
 }
 const reason = (text: string) => (parseArgs(text) as { reason: string }).reason
 
 describe("resolveArgs", () => {
   test("parsable text never calls the model", async () => {
     const fake = runtime(Effect.die("unused"))
-    expect(await Effect.runPromise(resolveArgs(fake.value, "deep branch origin/dev", refs))).toEqual({
+    expect(await Effect.runPromise(resolveArgs(fake.generate, "deep branch origin/dev", refs))).toEqual({
       target: { kind: "branch", base: "origin/dev" },
       effort: "deep",
       guidance: "",
@@ -217,7 +217,7 @@ describe("resolveArgs", () => {
   test("a missing explicitly named base is retained without model repair", async () => {
     const fake = runtime(Effect.die("unused"))
     for (const text of ["branch against nonexistent focus on tests", "branch focus on tests base=nonexistent"]) {
-      expect(await Effect.runPromise(resolveArgs(fake.value, text, refs))).toEqual({
+      expect(await Effect.runPromise(resolveArgs(fake.generate, text, refs))).toEqual({
         target: { kind: "branch", base: "nonexistent" },
         effort: "normal",
         guidance: "focus on tests",
@@ -229,7 +229,7 @@ describe("resolveArgs", () => {
   test("option-like explicit bases fail without model repair", async () => {
     const fake = runtime(Effect.succeed(`{"target":{"kind":"branch"},"effort":"normal","guidance":""}`))
     for (const text of ["base=--output=x", "branch against --output=x"]) {
-      const error = await Effect.runPromise(Effect.flip(resolveArgs(fake.value, text, refs)))
+      const error = await Effect.runPromise(Effect.flip(resolveArgs(fake.generate, text, refs)))
       expect(error.message).toBe("A base ref cannot start with `-`.")
     }
     expect(fake.prompts).toHaveLength(0)
@@ -237,7 +237,7 @@ describe("resolveArgs", () => {
 
   test("invalid text is repaired from a JSON reply", async () => {
     const fake = runtime(Effect.succeed(`{"target":{"kind":"branch"},"effort":"quick","guidance":"auth"}`))
-    expect(await Effect.runPromise(resolveArgs(fake.value, "quick deep branch auth"))).toEqual({
+    expect(await Effect.runPromise(resolveArgs(fake.generate, "quick deep branch auth"))).toEqual({
       target: { kind: "branch" },
       effort: "quick",
       guidance: "auth",
@@ -248,14 +248,14 @@ describe("resolveArgs", () => {
 
   test("the repair prompt shows the schema with its field descriptions", async () => {
     const fake = runtime(Effect.succeed(`{"effort":"normal","guidance":""}`))
-    await Effect.runPromise(resolveArgs(fake.value, "--frobnicate"))
+    await Effect.runPromise(resolveArgs(fake.generate, "--frobnicate"))
     expect(fake.prompts[0]).toContain('"worktree"')
     expect(fake.prompts[0]).toContain("recorded parent branch")
   })
 
   test("a fenced JSON reply is decoded", async () => {
     const fake = runtime(Effect.succeed('```json\n{"effort":"normal","guidance":"staged changes"}\n```'))
-    expect(await Effect.runPromise(resolveArgs(fake.value, "--frobnicate"))).toEqual({
+    expect(await Effect.runPromise(resolveArgs(fake.generate, "--frobnicate"))).toEqual({
       effort: "normal",
       guidance: "staged changes",
     })
@@ -267,14 +267,14 @@ describe("resolveArgs", () => {
       `{"target":{"kind":"commit","ref":"zz"},"effort":"normal","guidance":""}`,
       "not json",
     ]) {
-      const error = await Effect.runPromise(Effect.flip(resolveArgs(runtime(Effect.succeed(reply)).value, "--frobnicate")))
+      const error = await Effect.runPromise(Effect.flip(resolveArgs(runtime(Effect.succeed(reply)).generate, "--frobnicate")))
       expect(error).toBeInstanceOf(Error)
       expect(error.message).toBe(reason("--frobnicate"))
     }
   })
 
   test("a model failure fails with the parser's reason", async () => {
-    const error = await Effect.runPromise(Effect.flip(resolveArgs(runtime(Effect.fail("offline")).value, "quick deep")))
+    const error = await Effect.runPromise(Effect.flip(resolveArgs(runtime(Effect.fail("offline")).generate, "quick deep")))
     expect(error).toBeInstanceOf(Error)
     expect(error.message).toBe(reason("quick deep"))
   })

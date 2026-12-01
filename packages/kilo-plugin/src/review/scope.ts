@@ -1,12 +1,35 @@
 import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Vcs } from "@opencode/schema/vcs"
-import type { Target } from "./args"
-import type { Repository } from "./repository"
+import path from "node:path"
+import { Effect } from "effect"
+import type { Args, Target } from "./args"
+import type { Env, VcsHandle } from "./env"
+import { loadLocal, loadPullRequest } from "./snapshot"
+import { readWorktreeBase } from "./worktree"
 
 export type Size = {
   readonly lines: number
   readonly files: number
   readonly tier: "small" | "medium" | "large"
+}
+
+/** The PR as the harness sees it, with the local anchors computed from the repository. */
+export type PullRequest = {
+  readonly number: number
+  readonly base: string
+  readonly url: string
+  readonly head: string
+  readonly localHead?: string
+  readonly localBase?: string
+  readonly baseRef?: string
+}
+
+/** Repository context rendered into the prompt. Carried by `Scope` so the prompt takes no other argument. */
+export type ScopeContext = {
+  readonly upstream?: string | null
+  readonly ahead?: number
+  readonly behind?: number
+  readonly pullRequest?: PullRequest
 }
 
 /** The ref a branch or worktree review compares against, and where it came from. */
@@ -30,7 +53,7 @@ type Changes = {
 type Diverged = { readonly branch: string; readonly base: Base } & Changes
 
 /** One code review that can run: what to review and how big it is. */
-export type Scope =
+type ScopeBody =
   /** Staged, unstaged and untracked changes. */
   | ({ readonly target: "uncommitted" } & Changes)
   /** Every change on the branch since it left `base`, committed or not. */
@@ -47,6 +70,9 @@ export type Scope =
   | { readonly target: "pull-request"; readonly ref: string }
   | { readonly target: "pull-request-local"; readonly ref: string; readonly head: string; readonly localBase: string }
 
+/** A resolved review plus the repository context the prompt renders. */
+export type Scope = ScopeBody & { readonly context?: ScopeContext }
+
 type ScopeInput = {
   readonly info: Vcs.Info
   readonly status: readonly Vcs.FileStatus[]
@@ -59,7 +85,8 @@ type ScopeInput = {
   /** The session's subdirectory, relative to the worktree root, when `ctx.vcs` sees only that part of the checkout. */
   readonly visible?: string
   readonly target?: Target
-  readonly repository?: Repository
+  /** The repository context gathered for this review; its `pullRequest` drives PR inference. */
+  readonly context?: ScopeContext
 }
 
 /**
@@ -120,7 +147,7 @@ function infer(input: ScopeInput) {
 }
 
 function inferredPullRequest(input: ScopeInput) {
-  const pr = input.repository?.pullRequest
+  const pr = input.context?.pullRequest
   if (!pr) return undefined
   if (pr.localHead === pr.head && pr.baseRef && pr.localBase === pr.head && input.base?.source === "pull-request" && input.branchDiff) {
     return diverged("branch", input)
@@ -171,3 +198,121 @@ function size(files: readonly Vcs.FileStatus[]): Size {
   const tier = lines < 100 && files.length <= 3 ? "small" : lines > 300 || files.length > 10 ? "large" : "medium"
   return { lines, files: files.length, tier }
 }
+
+const PR_REQUIRED = "GitHub CLI (`gh`) with an authenticated account is required to review a pull request."
+
+/** From a clean, full view with no requested target, the open PR is worth looking up. */
+function shouldInfer(target: Target | undefined, visible: string | undefined, changes: number, info: Vcs.Info) {
+  return !target && visible === undefined && changes === 0 && !!info.branch.current
+}
+
+/** The session's subdirectory relative to the worktree root, when `ctx.vcs` sees only that part of the checkout. */
+function visiblePath(location: Env["location"]) {
+  const relative = path.relative(location.project.directory, location.directory)
+  return relative === "" ? undefined : relative
+}
+
+const diff = (vcs: VcsHandle, input: Parameters<VcsHandle["diff"]>[0]) =>
+  vcs.diff(input).pipe(
+    Effect.map((result) => result.data),
+    Effect.orElseSucceed(() => undefined),
+  )
+
+// The user's base, the worktree's recorded parent, the inferred PR base, or the repository's inferred base.
+const reviewBase = (
+  env: Env,
+  target: Target | undefined,
+  context: ScopeContext,
+  visible: string | undefined,
+): Effect.Effect<Base | { readonly reason: string } | null> =>
+  Effect.gen(function* () {
+    if (target?.kind === "branch" && target.base) return { ref: target.base, source: "argument" } satisfies Base
+    if (target?.kind === "worktree") {
+      const recorded = yield* readWorktreeBase(env.directory)
+      if ("reason" in recorded) return recorded
+      return { ref: recorded.ref, source: "worktree" } satisfies Base
+    }
+    const pr = context.pullRequest
+    if (!target && visible === undefined && pr?.baseRef && pr.localBase === pr.head) {
+      return { ref: pr.baseRef, source: "pull-request" } satisfies Base
+    }
+    const inferred = yield* env.vcs.base().pipe(
+      Effect.map((result) => result.data),
+      Effect.orElseSucceed(() => null),
+    )
+    return inferred ? ({ ref: inferred.ref, source: inferred.source } satisfies Base) : null
+  })
+
+/** Why a resolved scope cannot run, or undefined when it is a review. */
+function rejection(resolved: ReturnType<typeof resolveScope>): string | undefined {
+  switch (resolved.target) {
+    case "no-repository":
+      return "No repository to review."
+    case "empty":
+      return "No changes to review."
+    case "unavailable":
+      return resolved.reason
+    default:
+      return undefined
+  }
+}
+
+const needsBase = (target: Target | undefined, changes: number, info: Vcs.Info) =>
+  target?.kind === "branch" || target?.kind === "worktree" || (!target && changes === 0 && !!info.branch.current)
+
+// Reads only what the target needs; this conditional order is the contract (see review-diff-selection.test.ts).
+const gather = Effect.fn("KiloReview.gather")(function* (args: Args, env: Env, info: Vcs.Info) {
+  const status = !args.target || args.target.kind === "uncommitted" ? (yield* env.vcs.status()).data : []
+  const visible = visiblePath(env.location)
+  const local = yield* loadLocal(env.directory)
+  const pullRequest =
+    env.remote !== undefined && shouldInfer(args.target, visible, status.length, info)
+      ? yield* loadPullRequest(env.remote, env.directory)
+      : undefined
+  const context: ScopeContext = { ...local, ...(pullRequest ? { pullRequest } : {}) }
+  return { status, visible, context }
+})
+
+type Gathered = {
+  readonly status: ReadonlyArray<Vcs.FileStatus>
+  readonly visible: string | undefined
+  readonly context: ScopeContext
+}
+
+const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (args: Args, env: Env, info: Vcs.Info, gathered: Gathered) {
+  const branch = needsBase(args.target, gathered.status.length, info)
+  const base = branch ? yield* reviewBase(env, args.target, gathered.context, gathered.visible) : null
+  if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))
+  // `branch` mode diffs the merge base against the working tree, so a branch review includes work in progress.
+  const branchDiff =
+    branch && base && info.branch.current ? yield* diff(env.vcs, { mode: "branch", base: base.ref }) : undefined
+  const working =
+    gathered.status.length > 0 && !gathered.visible ? yield* diff(env.vcs, { mode: "working" }) : undefined
+  return { base, branchDiff, working }
+})
+
+/** The resolved review for this invocation: gathers what the target needs, then resolves it or fails. */
+export const initScope = Effect.fn("KiloReview.initScope")(function* (args: Args, env: Env) {
+  const info = (yield* env.vcs.get()).data
+  if (!info.provider) return yield* Effect.fail(new Error("No repository to review."))
+
+  const gathered = yield* gather(args, env, info)
+  const { base, branchDiff, working } = yield* loadDiffs(args, env, info, gathered)
+
+  if (args.target?.kind === "pull-request" && env.remote === undefined)
+    return yield* Effect.fail(new Error(PR_REQUIRED))
+
+  const resolved = resolveScope({
+    info,
+    status: gathered.status,
+    base,
+    branchDiff,
+    working,
+    visible: gathered.visible,
+    target: args.target,
+    context: gathered.context,
+  })
+  const reason = rejection(resolved)
+  if (reason !== undefined) return yield* Effect.fail(new Error(reason))
+  return { ...resolved, context: gathered.context } as Scope
+})

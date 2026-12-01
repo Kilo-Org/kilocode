@@ -43,9 +43,6 @@ export const Args = Schema.Struct({
 })
 export type Args = typeof Args.Type
 
-/** The model request, so tests can repair arguments without a provider. */
-export type Runtime = { readonly text: (prompt: string) => Effect.Effect<string, unknown> }
-
 type ParseFailure = { readonly reason: string; readonly repair?: false }
 
 /**
@@ -54,7 +51,7 @@ type ParseFailure = { readonly reason: string; readonly repair?: false }
  * be recognized as a base ref.
  */
 export const resolveArgs = Effect.fn("KiloReview.resolveArgs")(function* (
-  runtime: Runtime,
+  generate: (prompt: string) => Effect.Effect<string, unknown>,
   text: string,
   refs: ReadonlySet<string> = new Set(),
 ) {
@@ -62,7 +59,7 @@ export const resolveArgs = Effect.fn("KiloReview.resolveArgs")(function* (
   if (!("reason" in parsed)) return parsed
   // Repair must not discard a rejected explicit base and silently infer a different one.
   if (parsed.repair === false) return yield* Effect.fail(new Error(parsed.reason))
-  const reply = yield* runtime.text(repairPrompt(text, parsed.reason)).pipe(
+  const reply = yield* generate(repairPrompt(text, parsed.reason)).pipe(
     Effect.mapError(() => new Error(parsed.reason)),
   )
   return yield* decodeReply(reply).pipe(Effect.mapError(() => new Error(parsed.reason)))

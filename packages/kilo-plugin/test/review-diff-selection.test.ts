@@ -1,4 +1,5 @@
 import path from "node:path"
+import { execFileSync } from "node:child_process"
 import { chmodSync } from "node:fs"
 import { describe, expect } from "bun:test"
 import { DateTime, Effect, Layer } from "effect"
@@ -39,6 +40,11 @@ describe("review diff selection", () => {
             const gh = path.join(tmp.path, "gh")
             await Bun.write(gh, "#!/bin/sh\nexit 0\n")
             chmodSync(gh, 0o755)
+            execFileSync("git", ["init"], { cwd: tmp.path, stdio: "pipe" })
+            execFileSync("git", ["remote", "add", "origin", "https://github.com/basicx/example.git"], {
+              cwd: tmp.path,
+              stdio: "pipe",
+            })
             process.env.PATH = `${tmp.path}:${originalPath}`
           }),
           () => Effect.sync(() => { process.env.PATH = originalPath }),

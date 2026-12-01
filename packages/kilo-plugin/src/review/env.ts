@@ -1,0 +1,55 @@
+import type { Bus } from "@opencode/core/bus"
+import type { Context } from "@opencode/plugin/effect/plugin"
+import { TuiEvent } from "@opencode/schema/tui-event"
+import { Effect } from "effect"
+import { run } from "./exec"
+import { auth, github, githubRemote, type Github } from "./github"
+
+/** The slice of `ctx.vcs` review needs: a structural pick, not a new abstraction. */
+export type VcsHandle = Pick<Context["vcs"], "get" | "status" | "base" | "diff" | "branch">
+
+/** Capabilities probed once at registration. `remote` is absent when no usable GitHub remote exists. */
+export type Env = {
+  readonly location: Context["location"]
+  readonly directory: string
+  readonly vcs: VcsHandle
+  readonly remote?: Github
+}
+
+const NOTICE = "GitHub CLI has no authenticated accounts. Run gh auth login to enable GitHub review context."
+
+export const initEnv = Effect.fn("KiloReview.initEnv")(function* (ctx: Context, bus: Bus.Interface) {
+  const directory = ctx.location.project.directory
+  const path = process.env.PATH
+  const urls = yield* remotes(directory, path)
+  const remote = yield* remoteFrom(directory, path, urls, bus)
+  return { location: ctx.location, directory, vcs: ctx.vcs, remote } satisfies Env
+})
+
+const remotes = (directory: string, path: string | undefined) =>
+  Effect.promise(async () => {
+    const output = await run({ directory, path, command: "git", args: ["remote", "-v"] })
+    if (!output) return []
+    return output.split("\n").flatMap((line) => {
+      const url = line.trim().split(/\s+/)[1]
+      return url ? [url] : []
+    })
+  })
+
+function remoteFrom(
+  directory: string,
+  path: string | undefined,
+  urls: ReadonlyArray<string>,
+  bus: Bus.Interface,
+): Effect.Effect<Github | undefined> {
+  return Effect.gen(function* () {
+    if (!githubRemote(urls)) return
+    const state = yield* auth(directory, path)
+    if (state === "missing") return
+    if (state === "unauthenticated") {
+      yield* bus.publish(TuiEvent.ToastShow, { message: NOTICE, variant: "warning", duration: 10_000 })
+      return
+    }
+    return github(directory, path)
+  })
+}

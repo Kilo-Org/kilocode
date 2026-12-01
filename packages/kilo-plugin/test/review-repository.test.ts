@@ -4,24 +4,28 @@ import { mkdtemp, mkdir, rm, writeFile, chmod, symlink } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
-import { ghStatus, repository } from "../src/review/repository"
+import { auth, github } from "../src/review/github"
 import { generatePrompt } from "../src/review/prompt"
+import { loadLocal, loadPullRequest } from "../src/review/snapshot"
+import type { Args } from "../src/review/args"
 
-test("gh preflight checks active accounts independently of the repository remote", async () => {
+const args: Args = { effort: "normal", guidance: "" }
+
+test("gh auth preflight classifies missing and usable independently of the repository remote", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "review-gh-"))
   try {
-    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("missing")
+    expect(await Effect.runPromise(auth(dir, dir))).toBe("missing")
     const gh = path.join(dir, "gh")
     await writeFile(gh, `#!/bin/sh
 [ "$GH_PROMPT_DISABLED" = 1 ] && [ "$*" = "auth status --active --json hosts" ] || exit 1
 printf '%s\\n' '{"hosts":{"github.com":[{"state":"error"}],"github.enterprise.test":[{"state":"success"}]}}'
 `)
     await chmod(gh, 0o755)
-    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("authenticated")
+    expect(await Effect.runPromise(auth(dir, dir))).toBe("ok")
     await writeFile(gh, `#!/bin/sh\nprintf '%s\\n' '{"hosts":{"github.com":[{"state":"timeout"}]}}'\n`)
-    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("unverified")
+    expect(await Effect.runPromise(auth(dir, dir))).toBe("ok")
     await writeFile(gh, "#!/bin/sh\nprintf secret >&2\nexit 1\n")
-    expect(await Effect.runPromise(ghStatus(dir, dir))).toBe("unverified")
+    expect(await Effect.runPromise(auth(dir, dir))).toBe("ok")
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -39,9 +43,9 @@ test("repository validates PR object IDs and reports Git and gh failures without
     const env = `${bin}:${process.env.PATH}`
     git("init", "-b", "main")
     commit("base")
-    expect((await Effect.runPromise(repository(repo, bin))).upstream).toBeUndefined()
+    expect((await Effect.runPromise(loadLocal(repo, bin))).upstream).toBeUndefined()
     await symlink(Bun.which("git")!, path.join(bin, "git"))
-    expect((await Effect.runPromise(repository(repo, bin))).upstream).toBeNull()
+    expect((await Effect.runPromise(loadLocal(repo, bin))).upstream).toBeNull()
     git("checkout", "-b", "release/2")
     commit("release")
     const base = git("rev-parse", "HEAD")
@@ -59,42 +63,47 @@ test("repository validates PR object IDs and reports Git and gh failures without
       await chmod(path.join(bin, "gh"), 0o755)
     }
     await gh(response)
-    const state = await Effect.runPromise(repository(repo, env))
-    expect(state).toEqual({
-      upstream: "fork/feature",
-      ahead: 1,
-      behind: 0,
-      pullRequest: { number: 42, base: "release/2", url: response.url, head, localHead, localBase: head, baseRef: base },
+    const pullRequest = await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))
+    expect(pullRequest).toEqual({
+      number: 42,
+      base: "release/2",
+      url: response.url,
+      head,
+      localHead,
+      localBase: head,
+      baseRef: base,
     })
-    const prompt = generatePrompt({ target: "staged" }, { effort: "normal", guidance: "" }, state)
+    const local = await Effect.runPromise(loadLocal(repo, env))
+    expect(local).toEqual({ upstream: "fork/feature", ahead: 1, behind: 0 })
+    const prompt = generatePrompt(args, { target: "staged", context: { ...local, pullRequest } })
     expect(prompt).toContain("target: staged")
     expect(prompt).toContain("ahead 1, behind 0")
     expect(prompt).toContain("base release/2")
 
     await gh({ ...response, baseRefOid: "f".repeat(40) })
-    const missingBase = await Effect.runPromise(repository(repo, env))
-    expect(missingBase.pullRequest?.baseRef).toBeUndefined()
-    expect(missingBase.pullRequest?.localBase).toBe(head)
+    const missingBase = await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))
+    expect(missingBase?.baseRef).toBeUndefined()
+    expect(missingBase?.localBase).toBe(head)
     await gh({ ...response, headRefOid: "e".repeat(40) })
-    expect((await Effect.runPromise(repository(repo, env))).pullRequest?.localBase).toBeUndefined()
+    expect((await Effect.runPromise(loadPullRequest(github(repo, env), repo, env)))?.localBase).toBeUndefined()
     await gh({ ...response, state: "CLOSED" })
-    expect((await Effect.runPromise(repository(repo, env))).pullRequest).toBeUndefined()
+    expect(await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))).toBeUndefined()
     await gh({ ...response, url: "https://github.com/base/project/pull/99" })
-    expect((await Effect.runPromise(repository(repo, env))).pullRequest).toBeUndefined()
+    expect(await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))).toBeUndefined()
     await writeFile(path.join(bin, "gh"), "#!/bin/sh\nexit 1\n")
-    expect((await Effect.runPromise(repository(repo, env))).pullRequest).toBeUndefined()
+    expect(await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))).toBeUndefined()
     await writeFile(path.join(bin, "gh"), "#!/bin/sh\nprintf invalid\n")
-    expect((await Effect.runPromise(repository(repo, env))).pullRequest).toBeUndefined()
-    expect((await Effect.runPromise(repository(dir, env))).upstream).toBeUndefined()
+    expect(await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))).toBeUndefined()
+    expect((await Effect.runPromise(loadLocal(dir, env))).upstream).toBeUndefined()
     await writeFile(path.join(bin, "gh"), "#!/bin/sh\nexec sleep 10\n")
-    expect((await Effect.runPromise(repository(repo, env))).pullRequest).toBeUndefined()
+    expect(await Effect.runPromise(loadPullRequest(github(repo, env), repo, env))).toBeUndefined()
 
     await rm(path.join(bin, "git"))
     await writeFile(path.join(bin, "git"), `#!/bin/sh\nif [ "$1" = "for-each-ref" ]; then exit 1; fi\nexec '${Bun.which("git")}' "$@"\n`)
     await chmod(path.join(bin, "git"), 0o755)
-    const failed = await Effect.runPromise(repository(repo, env))
+    const failed = await Effect.runPromise(loadLocal(repo, env))
     expect(failed.upstream).toBeUndefined()
-    expect(generatePrompt({ target: "staged" }, { effort: "normal", guidance: "" }, failed)).toContain("Upstream: unknown")
+    expect(generatePrompt(args, { target: "staged", context: failed })).toContain("Upstream: unknown")
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

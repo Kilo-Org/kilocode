@@ -1,7 +1,6 @@
 import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Args } from "./args"
-import type { Scope } from "./scope"
-import type { Repository } from "./repository"
+import type { Scope, ScopeContext } from "./scope"
 
 type Track = "security" | "performance" | "business logic" | "deploy safety" | "duplication" | "dead code"
 
@@ -18,12 +17,12 @@ const TRACKS: readonly Track[] = [
  * The `/review` prompt for one resolved review. Everything the harness already knows (the target, refs, files,
  * size, effort and report header) is stated as fact, so the model spends its turn reviewing, not rediscovering.
  */
-export function generatePrompt(scope: Scope, args: Args, repository?: Repository) {
+export function generatePrompt(args: Args, scope: Scope) {
   return [
     role(),
     guidance({ guidance: args.guidance }),
     target({ scope }),
-    ...(repository ? [repositoryContext(repository)] : []),
+    ...(scope.context ? [repositoryContext(scope.context)] : []),
     gather({ scope }),
     focus(),
     workflow({ scope, effort: args.effort }),
@@ -62,11 +61,11 @@ ${scopeLines(input.scope).join("\n")}
 ONLY review changes in this target. Do NOT review or flag issues in code that is not part of the changes.`
 }
 
-function repositoryContext(repository: Repository) {
-  const upstream = repository.upstream === null ? "none" : repository.upstream ? escape(repository.upstream) : "unknown"
-  const counts = repository.ahead === undefined ? "" : ` (ahead ${repository.ahead}, behind ${repository.behind})`
-  const pr = repository.pullRequest
-    ? `Open pull request: #${repository.pullRequest.number}, base ${escape(repository.pullRequest.base)}`
+function repositoryContext(context: ScopeContext) {
+  const upstream = context.upstream === null ? "none" : context.upstream ? escape(context.upstream) : "unknown"
+  const counts = context.ahead === undefined ? "" : ` (ahead ${context.ahead}, behind ${context.behind})`
+  const pr = context.pullRequest
+    ? `Open pull request: #${context.pullRequest.number}, base ${escape(context.pullRequest.base)}`
     : "Open pull request: unknown"
   return `## Repository Context
 

@@ -126,19 +126,28 @@ describe("review command registration", () => {
       expect(prompts).toEqual([
         {
           sessionID,
-          text: generatePrompt({ target: "staged" }, { effort: "normal", guidance: "focus on auth $& $$" }, {}),
+          text: generatePrompt(
+            { effort: "normal", guidance: "focus on auth $& $$" },
+            { target: "staged", context: { upstream: undefined } },
+          ),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review staged focus on auth $& $$" } } },
         },
         {
           sessionID,
-          text: generatePrompt({ target: "commit", ref: "HEAD" }, { effort: "normal", guidance: "" }, {}),
+          text: generatePrompt(
+            { effort: "normal", guidance: "" },
+            { target: "commit", ref: "HEAD", context: { upstream: undefined } },
+          ),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review" } } },
         },
         {
           sessionID,
-          text: generatePrompt({ target: "commit", ref: "HEAD" }, { effort: "quick", guidance: "" }, {}),
+          text: generatePrompt(
+            { effort: "quick", guidance: "" },
+            { target: "commit", ref: "HEAD", context: { upstream: undefined } },
+          ),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review quick" } } },
         },
@@ -275,7 +284,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const bus = yield* Bus.Service
       const notices: string[] = []
       const unsubscribe = yield* bus.listen((event) => Effect.sync(() => {
-        if (event.type === "session.synthetic") notices.push((event.data as { text: string }).text)
+        if (event.type === "tui.toast.show") notices.push((event.data as { message: string }).message)
       }))
       yield* Effect.addFinalizer(() => unsubscribe)
       const projectDirectory = AbsolutePath.make(repo)
@@ -398,13 +407,13 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(prompts).toHaveLength(count + 1)
       expect(notices.at(-1)).toContain("has no authenticated accounts")
       const failure = yield* run("42").pipe(Effect.flip)
-      expect(String(failure)).toContain("authentication is required")
+      expect(String(failure)).toContain("is required to review a pull request")
       expect(prompts).toHaveLength(count + 1)
       rmSync(path.join(bin, "gh"))
       process.env.PATH = bin
       yield* KiloReview.Plugin.effect(context)
       const missing = yield* run("42").pipe(Effect.flip)
-      expect(String(missing)).toContain("GitHub CLI (gh) is required")
+      expect(String(missing)).toContain("is required to review a pull request")
       expect(prompts).toHaveLength(count + 1)
     }),
     30_000,
