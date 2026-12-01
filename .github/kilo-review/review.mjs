@@ -109,20 +109,42 @@ function targets(diff) {
   return files
 }
 
+function invalid(reason) {
+  return new Error(`Kilo CLI did not return a valid review: ${reason}`)
+}
+
+function decode(text, reason) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    // JSON parse errors can quote untrusted input. Report only a fixed reason.
+    throw invalid(reason)
+  }
+}
+
 function parse(log) {
-  const invalid = new Error("Kilo CLI did not return a valid review")
-  const events = log
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
+  const output = log.trim()
+  if (!output) throw invalid("empty CLI output")
+  const events = output.split("\n").map((line) => decode(line, "invalid CLI JSONL"))
+  if (
+    events.some(
+      (event) => typeof event?.type !== "string" || (event.type === "text" && typeof event.part?.text !== "string"),
+    )
+  ) {
+    throw invalid("invalid CLI event")
+  }
+  if (events.some((event) => event.type === "error")) throw invalid("CLI error event")
   const finish = events.findLast((event) => event.type === "step_finish")
-  if (finish?.part?.reason !== "stop" || events.some((event) => event.type === "error")) throw invalid
+  if (!finish) throw invalid("missing CLI finish event")
+  if (finish.part?.reason !== "stop") throw invalid("unexpected CLI finish reason")
   const text = events
     .filter((event) => event.type === "text")
     .map((event) => event.part.text)
     .join("")
     .trim()
-  const { findings } = JSON.parse(text.replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/i, "$1"))
+  if (!text) throw invalid("empty review text")
+  const review = decode(text.replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/i, "$1"), "invalid review JSON")
+  const findings = review?.findings
   if (
     !Array.isArray(findings) ||
     findings.length > 6 ||
@@ -141,7 +163,7 @@ function parse(log) {
         item.message.length > 450,
     )
   ) {
-    throw invalid
+    throw invalid("invalid findings schema")
   }
   return findings
 }
@@ -156,14 +178,7 @@ function plain(text) {
 }
 
 export async function publish(api, pr, sha, diff, log, model = config.model) {
-  const findings = (() => {
-    try {
-      return parse(log)
-    } catch {
-      // JSON parse errors can include excerpts of untrusted model output.
-      throw new Error("Kilo CLI did not return a valid review")
-    }
-  })()
+  const findings = parse(log)
   const files = targets(diff)
   const anchored = findings.filter((item) => files.get(item.path)?.has(item.line))
   const comments = anchored.map((item) => ({
