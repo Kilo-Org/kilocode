@@ -174,6 +174,20 @@ export function createProfile(v2: V2 = useV2()) {
       .status({ integrationID: KILO, attemptID: attempt, location })
       .then((result) => {
         if (state.attempt !== attempt) return
+        if (result.data.status === "confirm") {
+          // The server verified this profile and holds the grant until the user approves it.
+          const confirmation = result.data.confirmation
+          setAuth({
+            status: "pending",
+            kind: "reconnect",
+            confirmRequired: {
+              ...(confirmation.email === undefined ? {} : { email: confirmation.email }),
+              ...(confirmation.name === undefined ? {} : { name: confirmation.name }),
+              ...(confirmation.displayName === undefined ? {} : { displayName: confirmation.displayName }),
+            },
+          })
+          return
+        }
         if (result.data.status === "pending") {
           const projection = reconnectProjection(result.data)
           if (projection?.confirmationRequired) {
@@ -364,14 +378,22 @@ export function createProfile(v2: V2 = useV2()) {
       const attempt = stop()
       const held = auth().confirmRequired
       if (!attempt || !held) return
-      // The v2 confirm seam is the attempt's own `confirm()` on the serve side; no RPC route exists yet
-      // (ReconnectV2, #16741). Until that route/schema lands, approval cannot be sent and nothing is published.
-      void attempt
-      setAuth({
-        status: "error",
-        kind: "reconnect",
-        error: "Approving a reconnect needs a newer Kilo server. Cancel and sign in again, or update Kilo.",
-      })
+      const flow = state.flow
+      setAuth({ status: "pending", kind: "reconnect", confirmRequired: held })
+      void v2.api.integration.oauth
+        .confirm({ integrationID: KILO, attemptID: attempt, accept: true, location })
+        .then(() => {
+          if (flow !== state.flow) return
+          state.attempt = undefined
+          loadUsage(true)
+          return refresh()
+        })
+        .catch((error: unknown) => {
+          // 404/400 mean this attempt can no longer settle; nothing was published.
+          if (flow !== state.flow) return
+          state.attempt = undefined
+          setAuth({ status: "error", kind: "reconnect", error: text(error) })
+        })
     },
     cancel,
     logout() {

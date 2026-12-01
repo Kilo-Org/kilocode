@@ -69,6 +69,11 @@ function scope(): Scope {
             }
           },
           status: async () => ({ data: status.value }),
+          confirm: async ({ attemptID, accept }: { attemptID: string; accept: true }) => {
+            confirms.push(attemptID)
+            if (accept !== true) throw new Error("accept must be true")
+            return { data: { displayName: "Igor", confirmationRequired: false as const } }
+          },
           confirm: async ({ attemptID }: { attemptID: string }) => {
             confirms.push(attemptID)
             return { data: { confirmationRequired: false } }
@@ -130,10 +135,9 @@ describe("Reconnect Kilo on the v2 profile store", () => {
   it("holds an unknown prior account and publishes nothing while the confirm route is pending", async () => {
     const result = await run(async (profile, site) => {
       site.status.value = {
-        status: "pending",
-        confirmationRequired: true,
-        displayName: "Igor",
-        account: { email: "igor@example.test", name: "Igor" },
+        status: "confirm",
+        confirmation: { displayName: "Igor", email: "igor@example.test", name: "Igor" },
+        time: { created: Date.now(), expires: Date.now() + 600_000 },
       }
       profile.reconnect()
       await flush()
@@ -144,11 +148,10 @@ describe("Reconnect Kilo on the v2 profile store", () => {
       site.account.signedIn = true
       profile.confirm()
       await flush()
-      return { confirms: site.confirms, shown: profile.data() !== null, error: profile.auth().error }
+      return { confirms: site.confirms, shown: profile.data() !== null }
     })
-    expect(result.confirms).toEqual([])
-    expect(result.shown).toBe(false)
-    expect(result.error).toContain("newer Kilo server")
+    expect(result.confirms).toEqual(["attempt-1"])
+    expect(result.shown).toBe(true)
   })
 
   it("keeps a known mismatch failed and publishes no account", async () => {
@@ -170,9 +173,9 @@ describe("Reconnect Kilo on the v2 profile store", () => {
   it("cancel revokes the held attempt and a later confirm publishes nothing", async () => {
     const result = await run(async (profile, site) => {
       site.status.value = {
-        status: "pending",
-        confirmationRequired: true,
-        account: { email: "igor@example.test" },
+        status: "confirm",
+        confirmation: { displayName: "Igor", email: "igor@example.test" },
+        time: { created: Date.now(), expires: Date.now() + 600_000 },
       }
       profile.reconnect()
       await flush()
