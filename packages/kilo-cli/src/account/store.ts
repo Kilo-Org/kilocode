@@ -15,9 +15,15 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
-const Metadata = z.object({ handle: Handle.nullable(), revoking: z.literal([0, 1]).default(0) })
+const Metadata = z.object({
+  handle: Handle.nullable(),
+  revoking: z.literal([0, 1]).default(0),
+  verified_sub: z.string().min(1).nullable().default(null),
+})
 const Retired = z.array(z.object({ handle: Handle }))
-export type AccountMetadata = { handle: string | null; revoking: boolean }
+// `accountId` is the subject of the last grant this store published as active. The publisher is the verified
+// profile exchange in managed.ts, so a reconnect can only compare against an identity the issuer already confirmed.
+export type AccountMetadata = { handle: string | null; revoking: boolean; accountId: string | null }
 
 async function protect(file: string) {
   const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
@@ -40,7 +46,7 @@ type KeyringFactory = (env: Environment, handle: string) => Keyring
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch(() => undefined)
-  if (!stat) return { handle: null, revoking: false }
+  if (!stat) return { handle: null, revoking: false, accountId: null }
   if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
     throw new AccountError("Kilo account directory is not private")
   }
@@ -49,7 +55,7 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
   try {
     descriptor = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false }
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false, accountId: null }
     throw error
   }
   try {
@@ -64,11 +70,11 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
   metadata.run("PRAGMA busy_timeout = 1000")
   try {
     const row = metadata.query("SELECT * FROM account WHERE id = 1").get()
-    if (!row) return { handle: null, revoking: false }
+    if (!row) return { handle: null, revoking: false, accountId: null }
     const parsed = Metadata.parse(row)
-    return { handle: parsed.handle, revoking: parsed.revoking === 1 }
+    return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
   } catch (error) {
-    if (error instanceof Error && /no such table/i.test(error.message)) return { handle: null, revoking: false }
+    if (error instanceof Error && /no such table/i.test(error.message)) return { handle: null, revoking: false, accountId: null }
     throw error
   }
 }
@@ -102,12 +108,15 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
     }
     return await fn(credentialStore(metadata, env, keys))
   } finally {
@@ -117,10 +126,13 @@ export async function withAccountStore<T>(
 
 function credentialStore(metadata: Database, env: Environment, keys: KeyringFactory) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
-  const publish = metadata.transaction((next: string | null) => {
+  // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
+  // the id of one account beside the handle of another.
+  const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
     const { handle: previous } = Metadata.parse(pointer.get())
     if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
     metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
+    if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
   })
@@ -144,7 +156,7 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
   return {
     async metadata(): Promise<AccountMetadata> {
       const parsed = Metadata.parse(pointer.get())
-      return { handle: parsed.handle, revoking: parsed.revoking === 1 }
+      return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
     },
     async fenceRevocation() {
       if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes)
@@ -167,7 +179,7 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
       metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 0)", [handle])
       await keys(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
-      const previous = publish(handle)
+      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined)
       // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
       if (record.phase === "active") return handle
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.

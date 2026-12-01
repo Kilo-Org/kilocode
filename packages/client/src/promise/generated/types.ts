@@ -237,11 +237,9 @@ export type ConnectionStatus = { status: "needs_auth"; message: string; url?: st
 
 export type IntegrationAttemptID = string
 
-export type IntegrationAttemptStatus =
-  | { status: "pending"; time: { created: number; expires: number } }
-  | { status: "complete"; time: { created: number; expires: number } }
-  | { status: "failed"; message: string; time: { created: number; expires: number } }
-  | { status: "expired"; time: { created: number; expires: number } }
+export type IntegrationManagedConfirmation = { displayName: string; email: string; name?: string }
+
+export type IntegrationConfirmation = { displayName: string; confirmationRequired: false }
 
 export type IntegrationCommandAttemptStatus =
   | {
@@ -810,6 +808,13 @@ export type IntegrationAttempt = {
 }
 
 export type IntegrationCommandAttempt = { attemptID: IntegrationAttemptID; time: { created: number; expires: number } }
+
+export type IntegrationAttemptStatus =
+  | { status: "pending"; time: { created: number; expires: number } }
+  | { status: "confirm"; confirmation: IntegrationManagedConfirmation; time: { created: number; expires: number } }
+  | { status: "complete"; time: { created: number; expires: number } }
+  | { status: "failed"; message: string; time: { created: number; expires: number } }
+  | { status: "expired"; time: { created: number; expires: number } }
 
 export type McpServer = {
   name: string
@@ -4200,6 +4205,15 @@ export type IntegrationOauthCompleteInput = {
 }
 
 export type IntegrationOauthCompleteOutput = void
+
+export type IntegrationOauthConfirmInput = {
+  readonly integrationID: string
+  readonly attemptID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly accept: true
+}
+
+export type IntegrationOauthConfirmOutput = IntegrationConfirmation
 
 export type IntegrationOauthCancelInput = {
   readonly integrationID: string

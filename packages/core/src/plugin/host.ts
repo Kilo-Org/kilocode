@@ -373,6 +373,11 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             attemptID: Integration.AttemptID.make(input.attemptID),
             code: input.code,
           }),
+        confirm: (input) =>
+          integration.oauth.confirm({
+            integrationID: Integration.ID.make(input.integrationID),
+            attemptID: Integration.AttemptID.make(input.attemptID),
+          }),
         cancel: (input) =>
           integration.oauth.cancel({
             integrationID: Integration.ID.make(input.integrationID),
@@ -764,6 +769,14 @@ function credential(value: Credential.OAuth) {
 
 // kilocode_change start - managed-account: map a plugin completion to the core type
 function managedCompletion(value: IntegrationManagedCompletion): Integration.ManagedCompletion {
+  if (value.type === "confirm")
+    return {
+      type: "confirm",
+      displayName: value.displayName,
+      email: value.email,
+      ...(value.name === undefined ? {} : { name: value.name }),
+      confirm: () => value.confirm().pipe(Effect.map(managedCompletion)),
+    }
   return value.type === "active"
     ? value
     : { type: "failed", failure: new Integration.ManagedFailure({ cause: new Error(value.failure.message) }) }

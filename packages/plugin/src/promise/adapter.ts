@@ -408,6 +408,10 @@ export function fromPromise(plugin: Plugin) {
                 IntegrationEndpoints["integration.oauth.complete"],
                 host.integration.oauth.complete,
               ),
+              confirm: adaptApiMethod(
+                IntegrationEndpoints["integration.oauth.confirm"],
+                host.integration.oauth.confirm,
+              ),
               cancel: adaptApiMethod(IntegrationEndpoints["integration.oauth.cancel"], host.integration.oauth.cancel),
             },
             command: {

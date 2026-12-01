@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 180,
-    "markedLines": 3561,
+    "files": 181,
+    "markedLines": 3564,
     "unmarkedLines": 560,
     "deletedFiles": 0
   },
@@ -633,6 +633,10 @@
     "packages/server/test/fetch.test.ts": {
       "rung": 4,
       "seam": "Test timing only, Kilo CI stability: the OpenAI OAuth tests wait up to 15 s instead of 2 s for the `chatgpt-browser` method to appear in `/api/integration` (the pending-requests test gets the same 15 s for its identical wait on the build agent's permission policy), and the file uses `setDefaultTimeout(30_000)` (the 'both ports busy' test goes from 10 s to 30 s) so bun's deadline stays above that wait plus the fixed 2 s or 3.6 s port retries in `listen`. The wait covers plugin activation of a cold Location: about 0.3 s on macOS and more than 2 s on the Windows `packages` leg, where the Kilo host suite runs beside three package suites on four vCPUs. The 10 ms retry cadence is unchanged, so a passing run returns as soon as the method appears. No assertion and no product code changes; the production `/cancel` probe keeps its 2 s abort. Rung 4: the deadlines are literals inside the upstream test file, and no seam reaches them from Kilo code."
+    },
+    "packages/server/test/session-instances.test.ts": {
+      "rung": 4,
+      "seam": "Kilo CI stability: the two same-directory Sessions start their plugin activations from independent permission/form HTTP reads, so completion order follows scheduling. The boot assertion compares sorted Session IDs, which keeps exact multiplicity and wrong-selector detection while accepting either completion order. The seam is inside an upstream test file; no production code or assertion semantics change."
     },
     "packages/server/test/vcs.test.ts": {
       "rung": 4,

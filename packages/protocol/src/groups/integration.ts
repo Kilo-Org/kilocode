@@ -160,6 +160,30 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
       ),
   )
   .add(
+    // kilocode_change start - managed-account: confirm the held managed attempt of this exact location
+    HttpApiEndpoint.post(
+      "integration.oauth.confirm",
+      "/api/integration/:integrationID/connect/oauth/:attemptID/confirm",
+      {
+        params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
+        query: LocationQuery,
+        payload: Schema.Struct({ accept: Schema.Literal(true) }),
+        success: Integration.Confirmation,
+        error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError],
+      },
+    )
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "integration.oauth.confirm",
+          summary: "Confirm a held managed connection",
+          description:
+            "Publish the profile-verified grant of a held managed Kilo attempt. Only that attempt can be confirmed; a stale, cancelled, or mismatched attempt publishes nothing.",
+        }),
+      ),
+    // kilocode_change end
+  )
+  .add(
     HttpApiEndpoint.delete("integration.oauth.cancel", "/api/integration/:integrationID/connect/oauth/:attemptID", {
       params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
       query: LocationQuery,

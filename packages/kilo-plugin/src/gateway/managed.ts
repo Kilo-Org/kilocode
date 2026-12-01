@@ -21,7 +21,12 @@ export interface ManagedAuthorization {
   readonly url: string
   readonly instructions: string
   readonly expiresAt?: number
-  readonly complete: () => Promise<{ displayName: string }>
+  readonly complete: () => Promise<{
+    readonly displayName: string
+    readonly confirmationRequired?: true
+    readonly account?: { readonly email: string; readonly name: string | null }
+  }>
+  readonly confirm?: () => Promise<{ displayName: string }>
   readonly cancel: () => void
 }
 
@@ -59,6 +64,7 @@ export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccou
 type FailureCode =
   | "already_signed_in"
   | "account_busy"
+  | "account_mismatch"
   | "sign_in_in_progress"
   | "cancelled"
   | "rate_limited"
@@ -74,6 +80,7 @@ type FailureCode =
 const FAILURE_CODES: Record<FailureCode, true> = {
   already_signed_in: true,
   account_busy: true,
+  account_mismatch: true,
   sign_in_in_progress: true,
   cancelled: true,
   rate_limited: true,
@@ -90,6 +97,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
 const FAILURE_MESSAGE: Record<FailureCode, string> = {
   already_signed_in: "A Kilo personal account is already signed in.",
   account_busy: "Another Kilo account operation is in progress.",
+  account_mismatch: "That Kilo account is not the account this profile expects.",
   sign_in_in_progress: "A Kilo sign-in is already in progress.",
   rate_limited: "Kilo rate limited this account request; retry later.",
   cancelled: "The Kilo account operation was cancelled.",
@@ -195,7 +203,23 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           callback: Effect.tryPromise({
             try: () => attempt.complete(),
             catch: (error) => authorizationFailure(error),
-          }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
+          }).pipe(
+            Effect.map((result) =>
+              result.confirmationRequired === true && result.account !== undefined
+                ? {
+                    type: "confirm" as const,
+                    displayName: result.displayName,
+                    email: result.account.email,
+                    ...(result.account.name === null ? {} : { name: result.account.name }),
+                    confirm: () =>
+                      Effect.tryPromise({
+                        try: () => attempt.confirm!(),
+                        catch: (error) => authorizationFailure(error),
+                      }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
+                  }
+                : { type: "active" as const, displayName: result.displayName },
+            ),
+          ),
         }
       })
 

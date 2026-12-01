@@ -140,6 +140,8 @@ import type {
   IntegrationOauthStatusOutput,
   IntegrationOauthCompleteInput,
   IntegrationOauthCompleteOutput,
+  IntegrationOauthConfirmInput,
+  IntegrationOauthConfirmOutput,
   IntegrationOauthCancelInput,
   IntegrationOauthCancelOutput,
   IntegrationCommandConnectInput,
@@ -1955,6 +1957,19 @@ export function make(options: ClientOptions) {
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,
+            },
+            requestOptions,
+          ),
+        confirm: (input: IntegrationOauthConfirmInput, requestOptions?: RequestOptions) =>
+          request<IntegrationOauthConfirmOutput>(
+            {
+              method: "POST",
+              path: `/api/integration/${encodeURIComponent(input.integrationID)}/connect/oauth/${encodeURIComponent(input.attemptID)}/confirm`,
+              query: { location: input["location"] },
+              body: { accept: input["accept"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
             },
             requestOptions,
           ),

@@ -134,7 +134,43 @@ test("fences revocation through the canonical account.revoking column", async ()
     )
     expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: true })
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("records the verified subject only when an active grant is published and keeps it across clear", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const keys = memoryKeyring()
+  const grant = grantFor()
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "enrolling", key: "fixture-device-key" })
+        expect((await store.metadata()).accountId).toBeNull()
+        await store.write({ phase: "verifying", grant })
+        expect((await store.metadata()).accountId).toBeNull()
+        await store.write({ phase: "active", grant })
+        expect(await store.metadata()).toEqual({
+          handle: expect.any(String),
+          revoking: false,
+          accountId: grant.sub,
+        })
+      },
+      keys.factory,
+    )
+    expect(await accountMetadata(dir, "development")).toEqual({
+      handle: expect.any(String),
+      revoking: false,
+      accountId: grant.sub,
+    })
+
+    await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub })
+    expect(keys.items.size).toBe(0)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -155,20 +191,21 @@ test("migrates a legacy account table to the canonical revoking column", async (
     )
     legacy.close()
     await chmod(file, 0o600)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle, revoking: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle, revoking: false, accountId: null })
 
     await withAccountStore(
       dir,
       "development",
       async (store) => {
         await store.fenceRevocation()
-        expect(await store.metadata()).toEqual({ handle, revoking: true })
+        expect(await store.metadata()).toEqual({ handle, revoking: true, accountId: null })
       },
       keys.factory,
     )
 
     using check = new Database(file, { readonly: true })
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()).toBeTruthy()
+    expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()).toBeTruthy()
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

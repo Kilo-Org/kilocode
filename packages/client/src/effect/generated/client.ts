@@ -146,6 +146,8 @@ import type {
   IntegrationOauthStatusOutput,
   IntegrationOauthCompleteInput,
   IntegrationOauthCompleteOutput,
+  IntegrationOauthConfirmInput,
+  IntegrationOauthConfirmOutput,
   IntegrationOauthCancelInput,
   IntegrationOauthCancelOutput,
   IntegrationCommandConnectInput,
@@ -1103,6 +1105,16 @@ const EndpointIntegrationOauthComplete =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointIntegrationOauthConfirm =
+  (raw: RawClient["server.integration"]) => (input: IntegrationOauthConfirmInput) =>
+    preserveEffect<IntegrationOauthConfirmOutput>()(
+      raw["integration.oauth.confirm"]({
+        params: { integrationID: input["integrationID"], attemptID: input["attemptID"] },
+        query: { location: input["location"] },
+        payload: { accept: input["accept"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointIntegrationOauthCancel = (raw: RawClient["server.integration"]) => (input: IntegrationOauthCancelInput) =>
   preserveEffect<IntegrationOauthCancelOutput>()(
     raw["integration.oauth.cancel"]({
@@ -1147,6 +1159,7 @@ const adaptGroupIntegration = (raw: RawClient["server.integration"]) => ({
     connect: EndpointIntegrationOauthConnect(raw),
     status: EndpointIntegrationOauthStatus(raw),
     complete: EndpointIntegrationOauthComplete(raw),
+    confirm: EndpointIntegrationOauthConfirm(raw),
     cancel: EndpointIntegrationOauthCancel(raw),
   },
   command: {
