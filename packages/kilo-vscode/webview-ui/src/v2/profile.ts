@@ -6,7 +6,7 @@
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
 import { createSignal, onCleanup } from "solid-js"
-import { useV2 } from "./client"
+import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileStatus } from "./profile-account"
 
@@ -59,8 +59,7 @@ function retrySeconds(value: unknown): number | undefined {
   return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : undefined
 }
 
-export function createProfile() {
-  const v2 = useV2()
+export function createProfile(v2: V2 = useV2()) {
   const location = { directory: v2.directory }
   const rpc = v2.api.rpc(KiloGatewayRpc.Definition)
   const usageRpc = v2.api.rpc(ProviderUsage.Definition)
@@ -82,6 +81,8 @@ export function createProfile() {
     flow: number
     /** A login request is in flight, including the window before connect names its attempt. */
     pending: boolean
+    /** The last cancel still on the wire; a retry queues behind it so it cannot race `sign_in_in_progress`. */
+    settling?: Promise<void>
   } = { usage: 0, profile: 0, held: false, flow: 0, pending: false }
 
   // Only the contract's `unauthorized` error means signed out; other failures are real errors.
@@ -91,7 +92,8 @@ export function createProfile() {
       throw error
     })
 
-  const refresh = async () => {
+  /** `guard`, when given, is re-checked before the read writes, so a superseded flow cannot publish into a newer one. */
+  const refresh = async (guard?: () => boolean) => {
     // As usage: only the latest read writes, so an answer for an earlier account cannot replace a newer one.
     const read = ++state.profile
     const next = await readProfile({
@@ -100,22 +102,25 @@ export function createProfile() {
       balance: () => rpc.balance({}, { location }),
       kiloPass: () => rpc.kiloPass({}, { location }),
     })
-    if (read !== state.profile) return
+    if (read !== state.profile || (guard && !guard())) return false
     if (next.kind === "ok") {
       setData(next.data)
       setProfileStatus(undefined)
-      // A completed sign-in shows its success state until the account loads (see the `provider.updated` handler).
-      if (auth().status === "success") setAuth({ status: "idle" })
-      return
+      // The account is what the server has, so a committed sign-in shows even when this surface cancelled: its
+      // poll lost the race. A live device code is never cleared.
+      const current = auth().status
+      if (current === "success" || current === "cancelled" || current === "error") setAuth({ status: "idle" })
+      return true
     }
     if (next.kind === "unavailable") {
       // Keep any previously loaded account visible with a stale notice; only clear the initial loading state.
       if (data() === undefined) setData(null)
       setProfileStatus("unavailable")
-      return
+      return false
     }
     setData(null)
     setProfileStatus(next.kind === "expired" ? "expired" : undefined)
+    return false
   }
 
   // The OAuth attempt completes when the credential is saved, but the Gateway loads the new account after that, and
@@ -184,6 +189,15 @@ export function createProfile() {
       .finally(() => generation === state.usage && setUsageLoading(false))
   }
 
+  /** End one attempt and remember that request, so a retry waits for it instead of racing `sign_in_in_progress`. */
+  const settle = (attempt: string) => {
+    const request = v2.api.integration.oauth
+      .cancel({ integrationID: KILO, attemptID: attempt, location })
+      .catch(() => undefined)
+    state.settling = request
+    return request
+  }
+
   const cancel = () => {
     const attempt = stop()
     // A connect that has not returned owns no stored attempt yet; the new flow supersedes it so its
@@ -194,7 +208,7 @@ export function createProfile() {
       setAuth({ status: "cancelled" })
     }
     if (!attempt) return
-    void v2.api.integration.oauth.cancel({ integrationID: KILO, attemptID: attempt, location }).catch(() => undefined)
+    void settle(attempt)
   }
   onCleanup(cancel)
 
@@ -219,6 +233,9 @@ export function createProfile() {
       void (async () => {
         await v2.data.location.integration.sync()
         if (flow !== state.flow) return
+        // A cancel still on the wire refuses a new enrollment as `sign_in_in_progress`; a retry queues behind it.
+        await state.settling
+        if (flow !== state.flow) return
         const method = v2.data.location.integration
           .list()
           ?.find((item) => item.id === KILO)
@@ -228,9 +245,7 @@ export function createProfile() {
         // Cancel or disposal that landed while connect was in flight owns this exact attempt: end it and
         // publish nothing, so a late approval cannot reach the UI.
         if (flow !== state.flow) {
-          void v2.api.integration.oauth
-            .cancel({ integrationID: KILO, attemptID: result.data.attemptID, location })
-            .catch(() => undefined)
+          void settle(result.data.attemptID)
           return
         }
         state.pending = false
@@ -242,15 +257,26 @@ export function createProfile() {
           expiresIn: Math.max(0, Math.round((result.data.time.expires - Date.now()) / 1000)),
         })
         poll(result.data.attemptID)
-      })().catch((error: unknown) => {
+      })().catch(async (error: unknown) => {
+        const seconds = throttleCause(error)
+        if (seconds !== undefined) {
+          if (flow !== state.flow) return
+          state.pending = false
+          setAuth({ status: "error", error: "", rateLimitedSeconds: seconds })
+          return
+        }
+        // A committed sign-in refuses a new enrollment as "already signed in": show the account that is there
+        // instead of an error the user can only repeat. `pending` stays set, so a Cancel during this read still
+        // owns the card and leaves the cancelled state.
+        const signedIn = await refresh(() => flow === state.flow).catch(() => false)
         if (flow !== state.flow) return
         state.pending = false
-        const seconds = throttleCause(error)
-        setAuth(
-          seconds === undefined
-            ? { status: "error", error: text(error) }
-            : { status: "error", error: "", rateLimitedSeconds: seconds },
-        )
+        if (signedIn) {
+          // The committed account owns the card now, even though its enrollment request reported a failure.
+          setAuth({ status: "idle" })
+          return
+        }
+        setAuth({ status: "error", error: text(error) })
       })
     },
     cancel,
