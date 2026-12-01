@@ -304,6 +304,8 @@ export const layer = (options?: Options) =>
       })
 
       const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>, names: readonly string[] = layout.names) { // kilocode_change(config) seam
+        // kilocode_change(config) seam - watch absent host filenames too, so their first creation reloads config.
+        for (const name of names) if (!ConfigDiscovery.names.includes(name)) references.add(path.join(directory, name)) // kilocode_change(config) seam
         return [
           ...(yield* Effect.forEach(names, (file) => // kilocode_change(config) seam
             loadFile(path.join(directory, file), references),

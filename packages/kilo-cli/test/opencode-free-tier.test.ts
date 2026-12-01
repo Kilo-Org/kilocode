@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { KiloHost } from "../src/host"
+import { loadPlugins } from "./lib/plugins"
 
 type CatalogModel = { id: string; providerID: string; cost: { input: number }[] }
 
@@ -101,7 +102,8 @@ async function catalog(input: { env?: Record<string, string | undefined>; config
               )
               return (await response.json()).data
             })
-          // The model routes wait for plugin activation; the Gateway catalog request finishes later.
+          // A cold model list can precede the post-phase policy and the asynchronous Gateway catalog.
+          yield* loadPlugins(context, directory)
           yield* eventually(get("/api/model") as Effect.Effect<CatalogModel[]>, (list) =>
             input.modelsStatus
               ? backend.requests.some((request) => request.path.endsWith("/models"))
