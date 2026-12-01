@@ -359,12 +359,31 @@ export function client(
   }
 
   type Mint = { refresh: string; sub: string; sid: string; access: string; expiresAt: number }
+  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object> }
   const minted = new Map<string, Mint>()
-  const minting = new Map<string, Promise<Mint>>()
+  const minting = new Map<string, Flight>()
   let epoch = 0
 
   function key(grant: Grant, path: "" | "/balance") {
     return path + "|" + grant.sub + "|" + grant.sid + "|" + grant.refresh
+  }
+
+  function awaitAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(new DOMException("aborted", "AbortError"))
+    const pending = Promise.withResolvers<T>()
+    const abort = () => pending.reject(new DOMException("aborted", "AbortError"))
+    signal.addEventListener("abort", abort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", abort)
+        pending.resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener("abort", abort)
+        pending.reject(error)
+      },
+    )
+    return pending.promise
   }
 
   async function mint(grant: Grant, signal: AbortSignal): Promise<Mint> {
@@ -395,30 +414,48 @@ export function client(
     const id = key(grant, path)
     const cached = minted.get(id)
     if (cached && Date.now() < cached.expiresAt - 1_000) return cached
-    const flight = minting.get(id)
-    if (flight) return flight
-    const start = epoch
-    const promise = mint(grant, signal).then((value) => {
-      if (start === epoch) minted.set(id, value)
-      return value
-    })
-    minting.set(id, promise)
-    void promise.then(
-      () => {
-        if (minting.get(id) === promise) minting.delete(id)
-      },
-      () => {
-        if (minting.get(id) === promise) minting.delete(id)
-      },
-    )
-    return promise
+    let flight = minting.get(id)
+    if (!flight) {
+      const start = epoch
+      const controller = new AbortController()
+      const promise = mint(grant, controller.signal).then((value) => {
+        if (start === epoch) minted.set(id, value)
+        return value
+      })
+      flight = { promise, controller, waiters: new Set() }
+      minting.set(id, flight)
+      void promise.then(
+        () => {
+          if (minting.get(id) === flight) minting.delete(id)
+        },
+        () => {
+          if (minting.get(id) === flight) minting.delete(id)
+        },
+      )
+    }
+    const token = {}
+    flight.waiters.add(token)
+    try {
+      return await awaitAbort(flight.promise, signal)
+    } finally {
+      flight.waiters.delete(token)
+      if (flight.waiters.size === 0) {
+        if (minting.get(id) === flight) minting.delete(id)
+        flight.controller.abort()
+      }
+    }
   }
 
-  async function receive(grant: Grant, path: "" | "/balance", signal: AbortSignal, beforeSend?: () => void) {
+  async function receive(
+    grant: Grant,
+    path: "" | "/balance",
+    signal: AbortSignal,
+    beforeSend?: () => void | Promise<void>,
+  ) {
     const token = await accessToken(grant, path, signal)
     if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
       throw new AccountError("Unexpected Kilo grant binding")
-    beforeSend?.()
+    await beforeSend?.()
     const response = await request(where.profile + path, {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
@@ -432,7 +469,7 @@ export function client(
     return { body: await json(response), expiresAt: token.expiresAt }
   }
 
-  async function profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void) {
+  async function profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
     const { body, expiresAt } = await receive(grant, "", signal, beforeSend)
     const { id, email, name } = checked(Profile, body).user
     if (id !== grant.sub) throw new AccountError("Unexpected Kilo profile identity")
@@ -443,17 +480,23 @@ export function client(
     return (await profileSession(grant, signal)).profile
   }
 
-  async function balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void) {
-    return checked(Balance, (await receive(grant, "/balance", signal, beforeSend)).body)
+  async function balanceSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
+    const { body, expiresAt } = await receive(grant, "/balance", signal, beforeSend)
+    return { balance: checked(Balance, body), expiresAt }
+  }
+
+  async function balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
+    return (await balanceSession(grant, signal, beforeSend)).balance
   }
 
   function forget() {
     epoch++
     minted.clear()
+    for (const flight of minting.values()) flight.controller.abort()
     minting.clear()
   }
 
-  return { acquire, status, revoke, profile, profileSession, balance, forget }
+  return { acquire, status, revoke, profile, profileSession, balance, balanceSession, forget }
 }
 
 export type Display = (

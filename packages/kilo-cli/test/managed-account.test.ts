@@ -133,6 +133,12 @@ function fakeClient(log: string[] = []) {
   let profileEntered: PromiseWithResolvers<void> | undefined
   let balanceWait: PromiseWithResolvers<void> | undefined
   let balanceEntered: PromiseWithResolvers<void> | undefined
+  let revokeWait: PromiseWithResolvers<void> | undefined
+  let revokeEntered: PromiseWithResolvers<void> | undefined
+  let profileResultWait: PromiseWithResolvers<void> | undefined
+  let profileResultEntered: PromiseWithResolvers<void> | undefined
+  let balanceResultWait: PromiseWithResolvers<void> | undefined
+  let balanceResultEntered: PromiseWithResolvers<void> | undefined
   const client = {
     active: true,
     profile: { email: "fixture@example.invalid", name: "Fixture" as string | null },
@@ -144,12 +150,24 @@ function fakeClient(log: string[] = []) {
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
   }
-  async function profileSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void) {
+  async function balanceSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
+    counts.balance++
+    balanceEntered?.resolve()
+    if (balanceWait) await balanceWait.promise
+    await beforeSend?.()
+    counts.balanceSent++
+    balanceResultEntered?.resolve()
+    if (balanceResultWait) await balanceResultWait.promise
+    return { balance: client.balance, expiresAt: Date.now() + client.profileTtl }
+  }
+  async function profileSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
     counts.profileSession++
     profileEntered?.resolve()
     if (profileWait) await profileWait.promise
-    beforeSend?.()
+    await beforeSend?.()
     counts.profileSent++
+    profileResultEntered?.resolve()
+    if (profileResultWait) await profileResultWait.promise
     if (client.profileError) throw client.profileError
     if (client.receiverClosed) throw new AccountError("Kilo personal receiver does not accept UTS")
     return { profile: client.profile, expiresAt: Date.now() + client.profileTtl }
@@ -181,16 +199,14 @@ function fakeClient(log: string[] = []) {
       counts.profile++
       return (await profileSession(grant, signal)).profile
     },
-    async balance(_grant, _signal, beforeSend?: () => void) {
-      counts.balance++
-      balanceEntered?.resolve()
-      if (balanceWait) await balanceWait.promise
-      beforeSend?.()
-      counts.balanceSent++
-      return client.balance
+    balanceSession,
+    async balance(grant, signal, beforeSend?: () => void | Promise<void>) {
+      return (await balanceSession(grant, signal, beforeSend)).balance
     },
     async revoke(refresh) {
       revoked.push(refresh)
+      revokeEntered?.resolve()
+      if (revokeWait) await revokeWait.promise
       if (client.revokeError) {
         log.push("issuer-revoke-failed")
         throw client.revokeError
@@ -212,6 +228,30 @@ function fakeClient(log: string[] = []) {
       profileEntered = deferred()
       return profileEntered.promise
     },
+    holdRevoke() {
+      revokeWait = deferred()
+      revokeEntered = deferred()
+      return revokeEntered.promise
+    },
+    releaseRevoke() {
+      revokeWait?.resolve()
+    },
+    holdProfileResult() {
+      profileResultWait = deferred()
+      profileResultEntered = deferred()
+      return profileResultEntered.promise
+    },
+    releaseProfileResult() {
+      profileResultWait?.resolve()
+    },
+    holdBalanceResult() {
+      balanceResultWait = deferred()
+      balanceResultEntered = deferred()
+      return balanceResultEntered.promise
+    },
+    releaseBalanceResult() {
+      balanceResultWait?.resolve()
+    },
     releaseProfile() {
       profileWait?.resolve()
     },
@@ -230,6 +270,14 @@ function localTo(store: AccountStore, oauth: AccountClient): LocalAccount {
   return {
     run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) => work(store, oauth),
     handle: () => store.metadata(),
+  }
+}
+
+function locked(dir: string, keys: ReturnType<typeof memoryKeyring>, oauth: AccountClient): LocalAccount {
+  return {
+    run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) =>
+      withAccountStore(dir, "development", (store) => work(store, oauth), keys.factory),
+    handle: () => accountMetadata(dir, "development"),
   }
 }
 
@@ -430,7 +478,7 @@ test("status is served from the validated profile cache and logout forgets the s
   store.reads = 0
   fake.counts.profileSession = 0
   expect(await account.status(signal)).toEqual({ state: "signed_out" })
-  expect(store.reads).toBe(1)
+  expect(store.reads).toBe(0)
   expect(fake.counts.profileSession).toBe(0)
 })
 
@@ -450,6 +498,7 @@ test("refreshes status after the minted token expires", async () => {
 
 test("rejects a stale profile after the mint wait and before the receiver call", async () => {
   const { fake, account } = setup()
+  fake.client.profileTtl = 0
   const authorization = await account.authorize("device", signal)
   fake.gates[0]!.resolve()
   await authorization.complete()
@@ -628,7 +677,7 @@ test("another process clearing the live metadata pointer invalidates the cached 
   store.reads = 0
   fake.counts.profileSession = 0
   expect(await account.status(signal)).toEqual({ state: "signed_out" })
-  expect(store.reads).toBe(1)
+  expect(store.reads).toBe(0)
   expect(fake.counts.profileSession).toBe(0)
 })
 
@@ -708,6 +757,204 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
     expect(keys.items.size).toBe(0)
     expect(await account.status(signal)).toEqual({ state: "signed_out" })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("an old logout cannot clear a newer grant from another controller", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-logout-lock-"))
+  const keys = memoryKeyring()
+  const first = fakeClient()
+  const second = fakeClient()
+  const a = createManagedAccount(locked(dir, keys, first.oauth))
+  const b = createManagedAccount(locked(dir, keys, second.oauth))
+  try {
+    const signed = await b.authorize("device", signal)
+    second.gates[0]!.resolve()
+    await signed.complete()
+
+    const entered = first.holdRevoke()
+    const signingOut = a.logout(signal).catch((failure: unknown) => failure)
+    await entered
+    const blocked = await b.authorize("device", signal).catch((failure: unknown) => failure)
+    expect(blocked).toBeInstanceOf(ManagedAccountError)
+    expect((blocked as ManagedAccountError).reason).toBe("account_busy")
+    expect(second.counts.acquire).toBe(1)
+
+    first.releaseRevoke()
+    await signingOut
+    const next = await b.authorize("device", signal)
+    second.gates[1]!.resolve()
+    await next.complete()
+    expect(await b.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+    expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: false })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a held profile is rejected after another controller logs out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-profile-"))
+  const keys = memoryKeyring()
+  const first = fakeClient()
+  const second = fakeClient()
+  first.client.profileTtl = 0
+  const a = createManagedAccount(locked(dir, keys, first.oauth))
+  const b = createManagedAccount(locked(dir, keys, second.oauth))
+  try {
+    const signed = await a.authorize("device", signal)
+    first.gates[0]!.resolve()
+    await signed.complete()
+    const entered = first.holdProfile()
+    first.counts.profileSent = 0
+    const reading = a.profile(signal).catch((failure: unknown) => failure)
+    await entered
+    await b.logout(signal)
+    first.releaseProfile()
+    const error = await reading
+    expect(error).toBeInstanceOf(ManagedAccountError)
+    expect((error as ManagedAccountError).reason).toBe("account_busy")
+    expect(first.counts.profileSent).toBe(0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a held balance is rejected after another controller logs out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-balance-"))
+  const keys = memoryKeyring()
+  const first = fakeClient()
+  const second = fakeClient()
+  const a = createManagedAccount(locked(dir, keys, first.oauth))
+  const b = createManagedAccount(locked(dir, keys, second.oauth))
+  try {
+    const signed = await a.authorize("device", signal)
+    first.gates[0]!.resolve()
+    await signed.complete()
+    const entered = first.holdBalance()
+    first.counts.balanceSent = 0
+    const reading = a.balance(signal).catch((failure: unknown) => failure)
+    await entered
+    await b.logout(signal)
+    first.releaseBalance()
+    const error = await reading
+    expect(error).toBeInstanceOf(ManagedAccountError)
+    expect((error as ManagedAccountError).reason).toBe("account_busy")
+    expect(first.counts.balanceSent).toBe(0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a held profile result is rejected after another controller logs out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-profile-result-"))
+  const keys = memoryKeyring()
+  const first = fakeClient()
+  const second = fakeClient()
+  first.client.profileTtl = 0
+  const a = createManagedAccount(locked(dir, keys, first.oauth))
+  const b = createManagedAccount(locked(dir, keys, second.oauth))
+  try {
+    const signed = await a.authorize("device", signal)
+    first.gates[0]!.resolve()
+    await signed.complete()
+    const entered = first.holdProfileResult()
+    first.counts.profileSent = 0
+    const reading = a.profile(signal).catch((failure: unknown) => failure)
+    await entered
+    await b.logout(signal)
+    first.releaseProfileResult()
+    const error = await reading
+    expect(error).toBeInstanceOf(ManagedAccountError)
+    expect((error as ManagedAccountError).reason).toBe("account_busy")
+    expect(first.counts.profileSent).toBe(1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a held balance result is rejected after another controller logs out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-balance-result-"))
+  const keys = memoryKeyring()
+  const first = fakeClient()
+  const second = fakeClient()
+  const a = createManagedAccount(locked(dir, keys, first.oauth))
+  const b = createManagedAccount(locked(dir, keys, second.oauth))
+  try {
+    const signed = await a.authorize("device", signal)
+    first.gates[0]!.resolve()
+    await signed.complete()
+    const entered = first.holdBalanceResult()
+    first.counts.balanceSent = 0
+    const reading = a.balance(signal).catch((failure: unknown) => failure)
+    await entered
+    await b.logout(signal)
+    first.releaseBalanceResult()
+    const error = await reading
+    expect(error).toBeInstanceOf(ManagedAccountError)
+    expect((error as ManagedAccountError).reason).toBe("account_busy")
+    expect(first.counts.balanceSent).toBe(1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("ordinary logout fences durable metadata before the issuer when the native write fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-logout-fence-"))
+  const keys = memoryKeyring()
+  const first = fakeClient()
+  const second = fakeClient()
+  const a = createManagedAccount(locked(dir, keys, first.oauth))
+  const b = createManagedAccount(locked(dir, keys, second.oauth))
+  try {
+    const signed = await a.authorize("device", signal)
+    first.gates[0]!.resolve()
+    await signed.complete()
+
+    keys.state.failWrite = true
+    const entered = first.holdRevoke()
+    const signingOut = a.logout(signal).catch((failure: unknown) => failure)
+    await entered
+    expect(await b.status(signal)).toEqual({ state: "failed", reason: "revocation_pending" })
+    await expect(b.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
+
+    keys.state.failWrite = false
+    first.releaseRevoke()
+    await signingOut
+    expect(await b.status(signal)).toEqual({ state: "signed_out" })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("warm profile and balance skip the native credential store", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-warm-"))
+  const keys = memoryKeyring()
+  const fake = fakeClient()
+  const account = createManagedAccount(locked(dir, keys, fake.oauth))
+  try {
+    const signed = await account.authorize("device", signal)
+    fake.gates[0]!.resolve()
+    await signed.complete()
+
+    keys.counters.reads = 0
+    expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+    expect(keys.counters.reads).toBe(0)
+
+    keys.counters.reads = 0
+    expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
+    expect(keys.counters.reads).toBe(1)
+
+    keys.counters.reads = 0
+    expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
+    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+    expect(keys.counters.reads).toBe(0)
+
+    await account.logout(signal)
+    expect(await account.status(signal)).toEqual({ state: "signed_out" })
+    await expect(account.profile(signal)).rejects.toMatchObject({ reason: "inactive" })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

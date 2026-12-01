@@ -319,6 +319,68 @@ test("single-flights per grant and destination while a sibling destination mints
   expect(mints).toBe(2)
 })
 
+test("a waiter abort does not cancel a sibling shared mint", async () => {
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  let receivers = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        await gate.promise
+        return tokens()
+      }
+      receivers++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const first = new AbortController()
+  const aborted = oauth.profile(grant, first.signal).catch((failure: unknown) => failure)
+  const second = oauth.profile(grant, signal)
+  await Promise.resolve()
+  first.abort()
+  gate.resolve()
+  const error = await aborted
+  expect((error as Error).name).toBe("AbortError")
+  expect(await second).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(mints).toBe(1)
+  expect(receivers).toBe(1)
+})
+
+test("the last waiter abort aborts the shared internal mint", async () => {
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  let receivers = 0
+  let aborted = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        await gate.promise
+        if (request.signal.aborted) {
+          aborted = true
+          throw new DOMException("aborted", "AbortError")
+        }
+        return tokens()
+      }
+      receivers++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const only = new AbortController()
+  const call = oauth.profile(grant, only.signal).catch((failure: unknown) => failure)
+  await Promise.resolve()
+  only.abort()
+  gate.resolve()
+  const error = await call
+  expect((error as Error).name).toBe("AbortError")
+  expect(mints).toBe(1)
+  expect(aborted).toBe(true)
+  expect(receivers).toBe(0)
+})
+
 test("reuses the scoped mint until expiry and forget mints again", async () => {
   let mints = 0
   const receivers: string[] = []

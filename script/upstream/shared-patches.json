@@ -1,12 +1,20 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 176,
-    "markedLines": 3454,
-    "unmarkedLines": 560,
+    "files": 178,
+    "markedLines": 3559,
+    "unmarkedLines": 561,
     "deletedFiles": 0
   },
   "files": {
+    "packages/schema/src/integration.ts": {
+      "rung": 4,
+      "seam": "The generic integration schema gains the closed managed authorization failure type: `reason` is limited to `rate_limited` and `retryAfterSeconds` is an optional integer the server clamps to 1..600; the raw cause stays in-process. A plugin and core must agree on this structure to cross the authorize edge without provider text. The class is not reachable from any API endpoint, so the compiled OpenAPI document is unchanged; a plugin/host seam cannot add a public schema type."
+    },
+    "packages/server/src/handlers/integration.ts": {
+      "rung": 4,
+      "seam": "The connect handlers answer a typed managed `rate_limited` failure with a raw 429 `{ error: \"rate_limited\", retryAfterSeconds }` and a `Retry-After` header, while any other authorization failure keeps the unchanged 400 `InvalidRequestError` and no endpoint contract or OpenAPI schema changes. The mapping lives at the server edge because a plugin cannot emit HTTP responses and no host hook wraps integration authorization errors; arbitrary error text never selects the 429."
+    },
     "packages/server/src/handlers/credential.ts": {
       "rung": 4,
       "seam": "The raw credential routes (`GET/POST/PATCH/DELETE /api/credential`) read and write the global credential store directly, including secret values. A managed integration's stored legacy rows would hand back authority its plugin owns, so the handler asks the generic in-process `Integration.managed` marker, hides those rows from the list, refuses create with the already-declared `InvalidRequestError`, and answers update/activate/remove with a raw 403 `{ error: \"not_available_in_this_mode\" }` so their declared schemas stay unchanged. No seam: these routes are the only generic credential surface and no plugin/host hook filters them; behavior for every non-managed integration is unchanged, and the managed account state stays in Kilo-owned modules."

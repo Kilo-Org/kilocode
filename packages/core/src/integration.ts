@@ -164,14 +164,8 @@ export type ManagedCompletion =
   | { readonly type: "active"; readonly displayName: string }
   | { readonly type: "failed"; readonly failure: ManagedFailure }
 
-export class ManagedFailure extends Schema.TaggedError<ManagedFailure>()("Integration.ManagedFailure", {
-  cause: Schema.Defect(),
-}) {
-  override get message() {
-    // Never surface the provider's raw failure text on the wire; the cause stays in-process for logs.
-    return "Managed integration authorization failed"
-  }
-}
+export const ManagedFailure = Integration.ManagedFailure
+export type ManagedFailure = Integration.ManagedFailure
 // kilocode_change end
 
 export type Error = CodeRequiredError | AuthorizationError | AttemptNotFoundError
@@ -534,8 +528,13 @@ const layer = Layer.effect(
     const settle = Effect.fnUntraced(function* (attemptID: AttemptID, exit: Exit.Exit<OAuthResult, unknown>) {
       const pending = (yield* SynchronizedRef.get(attempts)).get(attemptID)
       const managed = pending?.status === "pending" && pending.managed
-      // A managed attempt reports a typed failure instead of the callback's raw cause.
-      const settlement = managed && Exit.isFailure(exit) ? Exit.fail(new ManagedFailure({ cause: exit.cause })) : exit
+      // A managed attempt keeps its typed failure; any other cause is wrapped without echoing provider text.
+      let settlement = exit
+      if (managed && Exit.isFailure(exit)) {
+        const failure = Cause.squash(exit.cause)
+        const cause = failure instanceof AuthorizationError ? failure.cause : failure
+        settlement = Exit.fail(cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }))
+      }
       const attempt = yield* claim(attempts, attemptID, settlement)
       if (!attempt || Exit.isFailure(settlement)) return
       yield* Effect.gen(function* () {
@@ -913,11 +912,17 @@ const layer = Layer.effect(
               : attempt.authorization.callback(input.code as string)
           const exit = yield* authorize(callback).pipe(Effect.exit)
           yield* settle(input.attemptID, exit)
-          // kilocode_change start - managed-account: managed failures are reported sanitized, never with the raw cause
+          // kilocode_change start - managed-account: a typed managed failure keeps its shape for the connect edge
           if (!Exit.isFailure(exit)) return
-          // A managed failure is reported sanitized; its raw cause stays in-process.
-          if (attempt.managed)
-            return yield* Effect.fail(new AuthorizationError({ cause: new ManagedFailure({ cause: exit.cause }) }))
+          if (attempt.managed) {
+            const error = Cause.squash(exit.cause)
+            const cause = error instanceof AuthorizationError ? error.cause : error
+            return yield* Effect.fail(
+              new AuthorizationError({
+                cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
+              }),
+            )
+          }
           // kilocode_change end
           return yield* exit // kilocode_change(managed-account) - non-managed attempts keep the raw exit
         }),

@@ -5,6 +5,7 @@
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
 import { Context, Effect, Scope } from "effect"
 
@@ -126,6 +127,19 @@ function failureRetryAfter(error: unknown): number | undefined {
     : undefined
 }
 
+// The generic integration edge preserves this tagged failure: a rate limit stays a rate limit (with its bounded retry)
+// instead of becoming the generic "managed authorization failed". The cause stays in-process.
+function authorizationFailure(error: unknown) {
+  const code = failureCode(error)
+  const retry = code === "rate_limited" ? boundedRetryAfter(failureRetryAfter(error)) : undefined
+  return new Integration.ManagedFailure({
+    cause: error,
+    ...(code === "rate_limited"
+      ? { reason: "rate_limited" as const, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
+      : {}),
+  })
+}
+
 function failedStatus(reason: string, retryAfterSeconds?: number) {
   const retry = boundedRetryAfter(retryAfterSeconds)
   return { state: "failed" as const, reason, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
@@ -161,7 +175,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
         const attempt = yield* Effect.tryPromise({
           try: () => account.authorize(flow, abort.signal),
-          catch: (error) => new Error(FAILURE_MESSAGE[failureCode(error)]),
+          catch: (error) => authorizationFailure(error),
         })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
         // away without completing (a canceled attempt, a disposed Location, a refused completion).
@@ -180,7 +194,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           ...(attempt.expiresAt === undefined ? {} : { expiresAt: attempt.expiresAt }),
           callback: Effect.tryPromise({
             try: () => attempt.complete(),
-            catch: (error) => new Error(FAILURE_MESSAGE[failureCode(error)]),
+            catch: (error) => authorizationFailure(error),
           }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
         }
       })
@@ -199,11 +213,15 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
     })
 
-    // A signed-out controller answers `inactive`; that is an ordinary unauthorized read while every other closed
-    // failure (store, issuer, revocation) is a real failure with a constant message.
+    // A signed-out controller answers `inactive`; a destination that refuses UTS is a typed unavailable; every other
+    // closed failure (store, issuer, revocation) is a real failure with a constant message.
     const readFailure = (error: unknown) => {
       const code = failureCode(error)
-      return code === "inactive" ? ("unauthorized" as const) : ("failed" as const)
+      return code === "not_available_in_this_mode"
+        ? ("not_available_in_this_mode" as const)
+        : code === "inactive"
+          ? ("unauthorized" as const)
+          : ("failed" as const)
     }
 
     yield* ctx.rpc
