@@ -740,7 +740,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
         edt {
             val t = text(panel)
-            assertTrue(t, t.contains("TEST-1234"))
+            assertTrue(t, t.contains("Sign in to Kilo Code"))
             assertTrue(t, buttons(panel).any { it.text == "Cancel" })
         }
         edt { rpc.completeGate!!.complete(Unit) }
