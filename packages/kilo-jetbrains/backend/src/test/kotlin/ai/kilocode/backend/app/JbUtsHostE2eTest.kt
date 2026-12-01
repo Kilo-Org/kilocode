@@ -64,19 +64,19 @@ class JbUtsHostE2eTest {
         assertEquals("pending", probe.status().state, "an unapproved device code must project pending")
 
         probe.approve(device.code!!)
-        val profile = svc.completeLogin(null, device.attemptID)
-        assertNotNull(profile, "completion must return the signed-in profile; logs=${log.messages.takeLast(30)}")
-        val email = profile.profile.email
-        val name = profile.profile.name
+        val completion = svc.completeLogin(null, device.attemptID)
+        val signedInProfile = completion.profile ?: error("completion must return the signed-in profile; logs=${log.messages.takeLast(30)}")
+        val email = signedInProfile.profile.email
+        val name = signedInProfile.profile.name
         note("completed login email=$email name=$name")
 
         val signedIn = probe.status()
         assertEquals("signed_in", signedIn.state, "completion must project signed_in")
-        assertEquals(name ?: email, signedIn.displayName, "the managed status display name must be the signed-in identity")
+        assertEquals(name ?: email, signedIn.displayName)
 
         val state = svc.appState.first { it is KiloAppState.Ready } as KiloAppState.Ready
-        assertEquals(email, state.data.profile?.profile?.email, "the plugin app state must project the signed-in account")
-        assertEquals(name, state.data.profile?.profile?.name, "the plugin app state must carry the display name")
+        assertEquals(email, state.data.profile?.profile?.email)
+        assertEquals(name, state.data.profile?.profile?.name)
         assertFalse(probe.wire.any { it.contains("kilo_rt_") }, "the host wire must never carry a refresh token")
         assertFalse(probe.wire.any { it.contains("eyJ") }, "the host wire must never carry an access token")
         assertFalse(probe.wire.any { it.contains("device_code") }, "the host wire must never carry the device secret")
@@ -106,7 +106,7 @@ class JbUtsHostE2eTest {
         val approved = probe.approveAllowingRefusal(first.code!!)
         note("approval of the cancelled challenge accepted=$approved")
         val failure = runCatching { svc.completeLogin(null, first.attemptID) }
-        note("stale completion -> ${failure.exceptionOrNull()?.let { "${it::class.java.simpleName}: ${it.message}" } ?: failure.getOrNull()?.profile?.email}")
+        note("stale completion -> ${failure.exceptionOrNull()?.let { "${it::class.java.simpleName}: ${it.message}" } ?: failure.getOrNull()?.profile?.profile?.email}")
         assertNull(failure.getOrNull(), "a cancelled attempt must not return a profile")
         assertNotNull(failure.exceptionOrNull(), "a cancelled attempt must fail typed, not be ignored")
         assertTrue(probe.status().ended(), "a late approval must not republish a session")

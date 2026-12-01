@@ -1084,7 +1084,7 @@ class KiloBackendAppServiceTest {
         mock.callbackRelease!!.countDown()
         val profile = call.await()
         assertNotNull(profile, "a delayed approval must not be treated as a timeout")
-        assertEquals("alice@test.com", profile.profile.email)
+        assertEquals("alice@test.com", profile.profile?.profile?.email)
         assertEquals("""{"method":0,"attemptID":"a1"}""", mock.lastCallbackBody)
     }
 
@@ -1236,7 +1236,7 @@ class KiloBackendAppServiceTest {
 
         val profile = svc.completeLogin(null)
         assertNotNull(profile)
-        assertEquals("alice@test.com", profile.profile.email)
+        assertEquals("alice@test.com", profile.profile?.profile?.email)
         assertNotNull(mock.lastCallbackBody)
     }
 
