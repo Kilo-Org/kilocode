@@ -11,7 +11,8 @@ import type { Args } from "../src/review/args"
 
 const args: Args = { effort: "normal", guidance: "" }
 
-test("gh auth preflight classifies missing and usable independently of the repository remote", async () => {
+// The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
+test.skipIf(process.platform === "win32")("gh auth preflight classifies missing and usable independently of the repository remote", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "review-gh-"))
   try {
     expect(await Effect.runPromise(auth(dir, dir))).toBe("missing")
@@ -31,7 +32,8 @@ printf '%s\\n' '{"hosts":{"github.com":[{"state":"error"}],"github.enterprise.te
   }
 })
 
-test("repository validates PR object IDs and reports Git and gh failures without inventing state", async () => {
+// The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
+test.skipIf(process.platform === "win32")("repository validates PR object IDs and reports Git and gh failures without inventing state", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "review-state-"))
   const bin = path.join(dir, "bin")
   const repo = path.join(dir, "repo")

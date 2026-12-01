@@ -218,7 +218,8 @@ function shouldInfer(target: Target | undefined, visible: string | undefined, ch
 /** The session's subdirectory relative to the worktree root, when `ctx.vcs` sees only that part of the checkout. */
 function visiblePath(location: Env["location"]) {
   const relative = path.relative(location.project.directory, location.directory)
-  return relative === "" ? undefined : relative
+  // Git pathspecs and the prompt use `/`; `path.relative` returns `\` on Windows.
+  return relative === "" ? undefined : relative.split(path.sep).join("/")
 }
 
 const diff = (vcs: VcsHandle, input: Parameters<VcsHandle["diff"]>[0]) =>

@@ -33,6 +33,8 @@ const it = testEffect(
   ]),
 )
 
+const unixLive = process.platform === "win32" ? it.live.skip : it.live
+
 describe("review command registration", () => {
   it.effect("shows help without a repository or model", () =>
     Effect.gen(function* () {
@@ -235,7 +237,8 @@ describe("review command registration", () => {
     }),
   )
 
-  it.live("resolves a PR base for published and local commits and preserves divergent histories", () =>
+  // The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
+  unixLive("resolves a PR base for published and local commits and preserves divergent histories", () =>
     Effect.gen(function* () {
       const originalPath = process.env.PATH
       const originalRepo = process.env.GH_REPO

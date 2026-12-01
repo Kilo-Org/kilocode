@@ -30,8 +30,11 @@ const it = testEffect(
   ]),
 )
 
+const unixEffect = process.platform === "win32" ? it.effect.skip : it.effect
+
 describe("review diff selection", () => {
-  it.effect("gathers only the selected target's diff", () =>
+  // The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
+  unixEffect("gathers only the selected target's diff", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
         const originalPath = process.env.PATH
