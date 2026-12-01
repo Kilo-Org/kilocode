@@ -211,7 +211,8 @@ const layer = Layer.effect(
       const base = yield* configured(input.sessionID, input.agent)
       if (PermissionPolicy.evaluateAll(base, input.action, input.resources) === "deny")
         return { effect: "deny" as const, policy: base }
-      const effective = PermissionPolicy.fallback(base, yield* savedPolicy())
+      const saved = yield* savedPolicy() // kilocode_change(permission) seam - hooks also inspect explicit saved approvals under a configured wildcard
+      const effective = PermissionPolicy.fallback(base, saved) // kilocode_change(permission) seam
       const effect = PermissionPolicy.evaluateAll(effective, input.action, input.resources)
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
@@ -221,7 +222,7 @@ const layer = Layer.effect(
         metadata: input.metadata,
         source: row(input.source),
         effect,
-        rules: PermissionPolicy.relevant(effective, input.action), // kilocode_change(permission) seam - the matching rules behind the effect
+        rules: [...PermissionPolicy.relevant(base, input.action), ...PermissionPolicy.relevant(saved, input.action)], // kilocode_change(permission) seam - preserve approval evidence without changing native evaluation
         unattended: yield* Unattended, // kilocode_change(permission) seam - the rules that settle an unanswered ask
       })
       const unattended = yield* Unattended
