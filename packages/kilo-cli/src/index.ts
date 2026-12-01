@@ -4,14 +4,16 @@ import "./env"
 import "./global-boot"
 import "./preload"
 import { ensurePluginRuntime } from "@opencode/plugin/runtime"
-import { Flock } from "@opencode/util/flock"
-import { openUrl } from "@opencode/util/open"
-import { runAccount } from "./account"
 
 export { ensurePluginRuntime }
 
-// Do not start the generic auth store, a daemon or stdio serve in the narrow UTS account mode.
+// Load the account implementation only in opt-in mode; static imports would evaluate it on legacy startup.
 if (process.env.KILO_CLI_TOKEN_ISSUER !== undefined && process.env.KILO_CLI_TOKEN_ISSUER !== "legacy") {
+  const [{ runAccount }, { Flock }, { openUrl }] = await Promise.all([
+    import("./account"),
+    import("@opencode/util/flock"),
+    import("@opencode/util/open"),
+  ])
   process.exit(await runAccount(process.argv.slice(2), Flock.withLock, openUrl))
 }
 
