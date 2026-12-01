@@ -88,18 +88,23 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
   }
 }
 
+/** The account a profile belongs to: its email and the organization its balance and Kilo Pass are scoped by. */
+function sameAccount(a: KiloGatewayRpc.Profile, b: KiloGatewayRpc.Profile) {
+  return a.email === b.email && a.organizationID === b.organizationID
+}
+
 /**
- * Confirm one profile snapshot against the account's own email identity. The framing key can collide (two
- * accounts sharing a display name, or one org and method), so it cannot approve the snapshot alone: a
- * second profile read, produced after the recheck, must agree on the email, and that confirmed snapshot is
- * the one published. The batch is not atomic either: its balance can be produced after a swap its profiles
- * predate, so a final profile read, produced after every part of the batch returned, must still name the
- * same account, or the whole batch is discarded (`undefined`: re-read for the replacing account).
+ * Confirm one profile snapshot against the account's own identity (email and organization). The framing key
+ * can collide (two accounts sharing a display name, or one org and method), so it cannot approve the snapshot
+ * alone: a second profile read, produced after the recheck, must agree on the identity, and that confirmed
+ * snapshot is the one published. The batch is not atomic either: its balance can be produced after a swap
+ * its profiles predate, so a final profile read, produced after every part of the batch returned, must still
+ * name the same account, or the whole batch is discarded (`undefined`: re-read for the replacing account).
  *
  * Residual until the M235 snapshot version reaches this wire: profile and balance are separate RPCs, so a
- * same-email replacement, or an A→B→A sequence inside one batch span, cannot be distinguished from an
- * unchanged account here. The later host repin matches explicit status/profile/balance versions instead
- * (absent = unknown, with this identity confirmation as the older-CLI fallback).
+ * same-email, same-organization grant replacement, or an A→B→A sequence inside one batch span, cannot be
+ * distinguished from an unchanged account here. The later host repin matches explicit status/profile/balance
+ * versions instead (absent = unknown, with this identity confirmation as the older-CLI fallback).
  */
 async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile): Promise<ProfileRead | undefined> {
   const [confirm, balance, kiloPass] = await Promise.all([
@@ -111,13 +116,13 @@ async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile
     rpc.kiloPass().catch(() => null),
   ])
   if (!confirm.ok) return isUnauthorized(confirm.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-  if (confirm.value.email !== snapshot.email) return undefined
+  if (!sameAccount(confirm.value, snapshot)) return undefined
   const guard = await rpc.profile().then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   )
   if (!guard.ok) return isUnauthorized(guard.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-  if (guard.value.email !== confirm.value.email) return undefined
+  if (!sameAccount(guard.value, confirm.value)) return undefined
   return { kind: "ok", data: { profile: confirm.value, balance, kiloPass } }
 }
 
