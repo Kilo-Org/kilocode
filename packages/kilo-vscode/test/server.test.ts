@@ -1,11 +1,21 @@
 import { describe, expect, test } from "bun:test"
+import type { ChildProcess } from "node:child_process"
 import { OpenCode } from "@opencode/client"
 import { KiloHandshakeRpc } from "@opencode/schema/kilocode/handshake"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { command, environment, indexingEnvironment, manager, serverPlans, settingsEnvironment, start, stop } from "../src/server"
+import {
+  command,
+  environment,
+  indexingEnvironment,
+  manager,
+  serverPlans,
+  settingsEnvironment,
+  start,
+  stop,
+} from "../src/server"
 
 const extension = path.resolve(import.meta.dir, "..")
 
@@ -97,7 +107,6 @@ test("environment drops inherited server passwords", () => {
   expect(env.OPENCODE_SERVER_PASSWORD).toBeUndefined()
   expect(env.KILO_SERVER_PASSWORD).toBeUndefined()
 })
-
 
 describe("indexingEnvironment", () => {
   test("disables indexing when no workspace folder is open", () => {
@@ -236,6 +245,48 @@ test("manager reports every started and stopped server", async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }, 10_000)
 
+test("start gives the child only the operator token issuer selector", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-env-selector-"))
+  const marker = path.join(root, "child-selector")
+  const script = `
+    const fs = require("node:fs")
+    const http = require("node:http")
+    ${CREDENTIAL}
+    fs.writeFileSync(${JSON.stringify(marker)}, String(process.env.KILO_CLI_TOKEN_ISSUER))
+    const server = http.createServer((request, response) => {
+      if (request.headers.authorization !== authorization) {
+        response.writeHead(401, { "content-type": "application/json" })
+        return response.end(JSON.stringify({ _tag: "UnauthorizedError" }))
+      }
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({ version: "test", pid: process.pid }))
+    })
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port }))
+    })
+    process.stdin.resume()
+    process.stdin.on("end", () => process.exit(0))
+  `
+  const exited = Promise.withResolvers<void>()
+  let child: ChildProcess | undefined
+  try {
+    const server = await start({
+      command: { cmd: process.execPath, args: ["-e", script], env: {} },
+      cwd: root,
+      env: { KILO_CLI_TOKEN_ISSUER: "uts" },
+    })
+    child = server.process
+    server.process.once("exit", () => exited.resolve())
+    expect(readFileSync(marker, "utf8")).toBe("uts")
+  } finally {
+    if (child && child.exitCode === null) {
+      stop(child)
+      await exited.promise
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+}, 15_000)
+
 /** A script that serves `content-type` and one JSON body on `/api/info`, for the identity check of `start`. */
 const identityScript = (contentType: string, body: string) => `
   const http = require("node:http")
@@ -253,7 +304,11 @@ const identityScript = (contentType: string, body: string) => `
 test("refuses a printed URL that does not answer as the server it started", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-identity-"))
   const started = start({
-    command: { cmd: process.execPath, args: ["-e", identityScript("text/html", "<html>not the server</html>")], env: {} },
+    command: {
+      cmd: process.execPath,
+      args: ["-e", identityScript("text/html", "<html>not the server</html>")],
+      env: {},
+    },
     cwd: root,
     env: process.env,
   })

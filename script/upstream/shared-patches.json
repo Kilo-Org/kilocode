@@ -1,12 +1,48 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 169,
-    "markedLines": 3170,
+    "files": 181,
+    "markedLines": 3564,
     "unmarkedLines": 560,
     "deletedFiles": 0
   },
   "files": {
+    "packages/schema/src/integration.ts": {
+      "rung": 4,
+      "seam": "The generic integration schema gains the closed managed authorization failure type: `reason` is limited to `rate_limited` and `retryAfterSeconds` is an optional integer the server clamps to 1..600; the raw cause stays in-process. A plugin and core must agree on this structure to cross the authorize edge without provider text. The class is not reachable from any API endpoint, so the compiled OpenAPI document is unchanged; a plugin/host seam cannot add a public schema type."
+    },
+    "packages/server/src/handlers/integration.ts": {
+      "rung": 4,
+      "seam": "The connect handlers answer a typed managed `rate_limited` failure with a raw 429 `{ error: \"rate_limited\", retryAfterSeconds }` and a `Retry-After` header, while any other authorization failure keeps the unchanged 400 `InvalidRequestError` and no endpoint contract or OpenAPI schema changes. The mapping lives at the server edge because a plugin cannot emit HTTP responses and no host hook wraps integration authorization errors; arbitrary error text never selects the 429."
+    },
+    "packages/server/src/handlers/credential.ts": {
+      "rung": 4,
+      "seam": "The raw credential routes (`GET/POST/PATCH/DELETE /api/credential`) read and write the global credential store directly, including secret values. A managed integration's stored legacy rows would hand back authority its plugin owns, so the handler waits for global Location plugin activation before checking `Integration.managed`, hides those rows from the list, refuses create with the already-declared `InvalidRequestError`, and answers update/activate/remove with a raw 403 `{ error: \"not_available_in_this_mode\" }` so their declared schemas stay unchanged. No seam: these routes are the only generic credential surface and no plugin/host hook filters them; behavior for every non-managed integration is unchanged, and the managed account state stays in Kilo-owned modules."
+    },
+    "packages/core/src/integration.ts": {
+      "rung": 4,
+      "seam": "Credentialless integration completion for a plugin-owned account: an OAuth method can set a boolean `managed` marker, successful attempts settle without writing a Credential, and saved credentials and env of that integration stay hidden from selection and refused by resolve. The signed-in account is exposed only by the plugin's own RPC, never through the shared integration connection schema. The settlement, connection projection and resolution live in the core integration service, so a generic seam would be this dispatch itself; the policy and the account state stay in Kilo-owned modules (kilo-plugin/kilo-cli). No upstream behavior changes for integrations without the marker."
+    },
+    "packages/core/src/plugin/host.ts": {
+      "rung": 4,
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins."
+    },
+    "packages/core/test/plugin/host.ts": {
+      "rung": 4,
+      "seam": "The shared test host mirrors the production registration mapping, so it must forward `managed` and map a managed completion the same way; without it, Kilo plugin tests through this fixture would silently drop the marker. Test-only fixture; no upstream product behavior and no upstream test files change."
+    },
+    "packages/plugin/src/effect/integration.ts": {
+      "rung": 4,
+      "seam": "The public plugin registration surface gains the opt-in `managed` marker and the `IntegrationOAuthResult` union, so a plugin can complete an authorization without returning token material. Rung 3 cannot add a public plugin type from core, and rung 1/2 have no registration extension point for new OAuth result kinds. Types only; every existing registration stays valid."
+    },
+    "packages/plugin/src/promise/integration.ts": {
+      "rung": 4,
+      "seam": "The promise registration facade mirrors the effect one: `managed` marker and `IntegrationOAuthResult`. Same reason as `packages/plugin/src/effect/integration.ts`."
+    },
+    "packages/plugin/src/promise/adapter.ts": {
+      "rung": 4,
+      "seam": "The promise→effect registration adapter must convert the promise-shaped `managed` marker to Effects instead of spreading it through. Adapter seam; no upstream default changes."
+    },
     "packages/cli/src/run/run.ts": {
       "rung": 4,
       "seam": "The shared one-shot run handler owns target preparation, including resumed-session model selection. Neither a plugin nor the Kilo host can wait there before admission. The Kilo-only call checks the resolved location's catalog without changing upstream run behavior."
@@ -427,6 +463,14 @@
       "rung": 4,
       "seam": "Statistics construct their grouping SQL locally with no model-identity hook or service override. One Kilo-owned SQL expression reads the durable actual route for Kilo steps and keeps the requested model fallback and all non-Kilo grouping unchanged."
     },
+    "packages/tui/src/component/dialog-workspaces.tsx": {
+      "rung": 3,
+      "seam": "Expose an optional typed destination in the workspace picker. A supplied destination replaces fuzzy search so confirming a path cannot pick a different worktree. Plugins and host composition cannot change the private recovery picker. Without the option, the upstream worktree picker is unchanged."
+    },
+    "packages/tui/src/routes/session/location-missing.tsx": {
+      "rung": 4,
+      "seam": "Opt the Kilo missing-location recovery action into explicit directory input. The recovery form has no plugin or host hook and owns the picker invocation; Kilo policy lives in src/kilocode/recovery-directory-input.ts and leaves the upstream path unchanged."
+    },
     "packages/tui/src/routes/session/index.tsx": {
       "rung": 4,
       "seam": "The production transcript has no plugin renderer slot for assistant footers, token usage rows, or intermediate step labels. Narrow call-outs render Kilo-owned actual-route components while preserving requested Auto identity and upstream rendering. The same closed tool renderers need three transcript behaviors that upstream does not expose: a dismissed question summary, a moved label for a renamed patch target, and a live child line for a subagent with its current tool, retry, tool count, and duration. The Kilo Swarm board_read and board_post tools render through a Kilo-owned BoardTool (packages/tui/src/kilocode/board-tool.tsx) from one import and one Match call-out. No tool renderer hook or generic knob reaches these rows. Browser tool rows (feature `browser`) mask typed text: the tool props, the Code Mode call rows, the subagent live child line and the expanded turn-token table (`turnTokenToolSummary`, exported for its test) pass the input through the Kilo-owned `browserDisplayInput`/`browserDisplayCalls`/`browserDisplayText` (packages/tui/src/kilocode/browser-display.ts), the live child line also leaves out the keys in `ROW_INPUT_OMIT` (Code Mode's `code`, whose program can type text inline), and the turn-token table shows no input at all for Code Mode's own tool (`ROW_PROGRAM_TOOL`, whose whole input is that program, streaming or not), because no renderer hook sees a row's input before it is drawn. Auto-accept mode (feature `sandbox`) replies `once` to every pending permission request in this route and hides the prompt; a request whose metadata sets `interactive: true` (a Kilo sandbox escalation, a sensitive browser step) must still be answered by a person, as `run --auto` already enforces. The auto-approve effect, the prompted list and the tool-row highlight call the Kilo-owned `requiresPerson` predicate (packages/tui/src/kilocode/permission-mode.ts) so the three cannot drift. The TUI plugin API has no hook into this route's permission replies or prompt selection (rung 1), the host cannot reach the TUI process (rung 2), and an inline generic check would repeat the same condition three times (rung 3). Only this route knows when it seeds a resumed --prompt; neither the host nor a plugin can defer that one-shot submission until the saved model appears. Two Match call-outs (assistant footer and idle execution error) plus one import (+3 marked lines) render Kilo-owned `KiloErrorBlock` (`packages/tui/src/kilocode/kilo-errors.tsx`) when the Kilo Gateway rejects a stored credential (`401 INVALID_TOKEN`) or returns a Kilo sign-in/sign-up code, showing `/connect` and `kilo auth login` hints instead of a generic error line; no TUI plugin hook reaches transcript error rendering and non-Kilo errors fall through unchanged."
@@ -589,6 +633,10 @@
     "packages/server/test/fetch.test.ts": {
       "rung": 4,
       "seam": "Test timing only, Kilo CI stability: the OpenAI OAuth tests wait up to 15 s instead of 2 s for the `chatgpt-browser` method to appear in `/api/integration` (the pending-requests test gets the same 15 s for its identical wait on the build agent's permission policy), and the file uses `setDefaultTimeout(30_000)` (the 'both ports busy' test goes from 10 s to 30 s) so bun's deadline stays above that wait plus the fixed 2 s or 3.6 s port retries in `listen`. The wait covers plugin activation of a cold Location: about 0.3 s on macOS and more than 2 s on the Windows `packages` leg, where the Kilo host suite runs beside three package suites on four vCPUs. The 10 ms retry cadence is unchanged, so a passing run returns as soon as the method appears. No assertion and no product code changes; the production `/cancel` probe keeps its 2 s abort. Rung 4: the deadlines are literals inside the upstream test file, and no seam reaches them from Kilo code."
+    },
+    "packages/server/test/session-instances.test.ts": {
+      "rung": 4,
+      "seam": "Kilo CI stability: the two same-directory Sessions start their plugin activations from independent permission/form HTTP reads, so completion order follows scheduling. The boot assertion compares sorted Session IDs, which keeps exact multiplicity and wrong-selector detection while accepting either completion order. The seam is inside an upstream test file; no production code or assertion semantics change."
     },
     "packages/server/test/vcs.test.ts": {
       "rung": 4,

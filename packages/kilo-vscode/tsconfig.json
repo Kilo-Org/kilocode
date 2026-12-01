@@ -38,6 +38,7 @@
     "test/fixtures/marketplace-install-modal.tsx",
     "test/fixtures/permission-dock-render.tsx",
     "test/fixtures/pr-panel-file-target.tsx",
+    "test/fixtures/profile-login-credentials.tsx",
     "test/fixtures/profile-status-render.tsx",
     "test/fixtures/prompt-rail-render.tsx",
     "test/fixtures/prompt-toolbar-flicker.tsx",

@@ -169,6 +169,38 @@ test(
 )
 
 test(
+  "restores saved auto-approve once the server plugin activates",
+  async () => {
+    const sessionID = "ses_autoapprove_cold_start"
+    const base = withSession(sessionID, { enabled: true })
+    const unavailable = Promise.withResolvers<void>()
+    let active = false
+    await using app = await createAppFixture({
+      width: 110,
+      height: 34,
+      args: { sessionID },
+      config: { animations: false, tabs: { mode: "off" } },
+      fetch: (url, request) => {
+        if (url.pathname === "/api/rpc/kilocode.auto-approve/get" && !active) {
+          unavailable.resolve()
+          return json({ _tag: "RpcError", type: "rpc.unavailable", message: "RPC is unavailable" }, { status: 400 })
+        }
+        return base(url, request)
+      },
+    })
+    await app.ready
+    await unavailable.promise
+    await until(app, "session", (frame) => frame.includes("Demo Model"))
+    expect(app.captureCharFrame()).not.toContain(" auto ")
+
+    active = true
+    app.events.emit({ id: "evt_autoapprove_activated", created: 1, type: "plugin.updated", data: {} })
+    await until(app, "restored auto marker", (frame) => frame.includes(" auto "))
+  },
+  30000,
+)
+
+test(
   "a global disable from another client returns this TUI to prompting",
   async () => {
     const sessionID = "ses_autoapprove_remote_off"
