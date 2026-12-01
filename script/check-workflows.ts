@@ -44,6 +44,7 @@ const active = new Set([
   "docs-sync.yml",
   "kilo-auto-close.yml",
   "kilo-code-review.yml",
+  "native-key-custody.yml",
   "nix-eval.yml",
   "nix-hashes.yml",
   "outdated-kilo-deps.yml",
