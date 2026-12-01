@@ -996,17 +996,19 @@ const layer = Layer.effect(
           const confirmation = attempt.confirmation
           const exit = yield* confirmation.confirm().pipe(Effect.exit)
           yield* settle(input.attemptID, exit)
-          if (Exit.isSuccess(exit) && exit.value.type === "active")
-            return { displayName: exit.value.displayName, confirmationRequired: false as const }
-          if (Exit.isSuccess(exit) && exit.value.type === "confirm")
-            return { displayName: confirmation.displayName, confirmationRequired: false as const }
-          const error = Cause.squash(exit.cause)
-          const cause = error instanceof AuthorizationError ? error.cause : error
-          return yield* Effect.fail(
-            new AuthorizationError({
-              cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
-            }),
-          )
+          if (Exit.isFailure(exit)) {
+            const error = Cause.squash(exit.cause)
+            const cause = error instanceof AuthorizationError ? error.cause : error
+            return yield* Effect.fail(
+              new AuthorizationError({
+                cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
+              }),
+            )
+          }
+          return {
+            displayName: exit.value.type === "active" ? exit.value.displayName : confirmation.displayName,
+            confirmationRequired: false as const,
+          }
         }),
         // kilocode_change end
         cancel: Effect.fn("Integration.oauth.cancel")((input) =>
