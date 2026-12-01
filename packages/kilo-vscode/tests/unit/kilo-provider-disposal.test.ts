@@ -242,6 +242,53 @@ describe("KiloProvider disposal reconciliation", () => {
     ])
   })
 
+  it("reports a terminal state when the committed profile read fails", async () => {
+    const account = { profile: { email: "committed@example.invalid" } }
+    let calls = 0
+    const fixture = createFixture({
+      profile: async () => {
+        calls++
+        // The disposal read publishes the account; the final read rejects with the same generation still current.
+        if (calls === 1) return { data: account }
+        throw new Error("profile unavailable")
+      },
+    })
+    await handleLogin(fixture.internal.authCtx, 1, () => 1)
+
+    // The card must leave the device code even though the last read failed.
+    expect(
+      fixture.messages.some((message) => message.type === "deviceAuthComplete" || message.type === "deviceAuthFailed"),
+    ).toBe(true)
+  })
+
+  it("drops a held profile that another surface's sign-in superseded", async () => {
+    const reads: ProfileRead[] = []
+    const sidebarAccount = { profile: { email: "sidebar@example.invalid" } }
+    const panelAccount = { profile: { email: "panel@example.invalid" } }
+    const sidebar = createFixture({
+      profile: () => {
+        const read = Promise.withResolvers<{ data: unknown }>()
+        reads.push(read)
+        return read.promise
+      },
+    })
+    const held = handleLogin(sidebar.internal.authCtx, 1, () => 1)
+    await until(() => reads.length === 1)
+
+    // Another VS Code surface signs in while this one still holds its own answer for the shared account.
+    const panel = createFixture({ profile: async () => ({ data: panelAccount }) })
+    await handleLogin(panel.internal.authCtx, 1, () => 1)
+
+    reads[0].resolve({ data: sidebarAccount })
+    await until(() => reads.length === 2)
+    reads[1].resolve({ data: sidebarAccount })
+    await held
+
+    expect(sidebar.broadcasts).toEqual([])
+    expect(sidebar.messages.some((message) => message.type === "profileData")).toBe(false)
+    expect(panel.broadcasts).toEqual([{ type: "profileData", data: panelAccount }])
+  })
+
   it("publishes the committed account instead of an already signed in error", async () => {
     const reads: ProfileRead[] = []
     let committed = false

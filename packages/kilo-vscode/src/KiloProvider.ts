@@ -14,6 +14,7 @@ import type {
   Config,
 } from "@kilocode/sdk/v2/client"
 import { MaxCostNudge, type MaxCostChoice } from "@opencode-ai/core/kilocode/cost/max-cost-nudge"
+import { accountCurrent, accountGeneration, claimAccount, supersedeAccount } from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
 import { previewSound, testOSNotification } from "./services/attention"
 import type { EditorContext, IndexingStatus } from "./services/cli-backend/types"
@@ -454,11 +455,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private connectionState: "connecting" | "connected" | "disconnected" | "error" = "connecting"
   private connectionGeneration = 0
   private loginAttempt = 0
-  /**
-   * The account generation: bumped by every committed sign-in and every sign-out, so a profile read that
-   * started under an older generation is dropped instead of replacing the account a newer one published.
-   */
-  private accountGeneration = 0
   /** The managed CLI enrollment attempt for the in-flight sign-in, if it named one. */
   private managedAttempt: string | undefined
   private isWebviewReady = false
@@ -1495,8 +1491,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         }
         case "logout":
-          // A sign-out supersedes every publication that started before it.
-          this.accountGeneration++
+          // A sign-out supersedes every publication that started before it, in every surface.
+          supersedeAccount()
           await handleLogout(this.authCtx)
           break
         case "setOrganization": {
@@ -5353,9 +5349,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       clearManagedAttempt: (attemptID) => {
         if (this.managedAttempt === attemptID) this.managedAttempt = undefined
       },
-      accountGeneration: () => this.accountGeneration,
-      claimAccount: () => ++this.accountGeneration,
-      accountCurrent: (generation) => generation === this.accountGeneration,
+      accountGeneration,
+      claimAccount,
+      accountCurrent,
     }
   }
 

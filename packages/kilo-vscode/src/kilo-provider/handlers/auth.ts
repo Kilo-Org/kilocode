@@ -54,6 +54,8 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
   console.log("[Kilo New] KiloProvider: 🔐 Starting login flow...")
   // The generation this sign-in starts from; a sign-out or a newer commit supersedes any publication it makes.
   const start = ctx.accountGeneration?.() ?? 0
+  // Set once the callback commits: the failure path then belongs to this commit's generation, not the older one.
+  let claimed: number | undefined
 
   try {
     const dir = ctx.getWorkspaceDirectory()
@@ -101,8 +103,9 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     // enrollment still in progress, and after the commit it does not sign out. Publishing is owed from here,
     // otherwise the panel stays signed out while Sign In fails as `already_signed_in`. The commit claims the
     // account so a sign-out or a newer commit supersedes this publication instead of being overwritten by it.
-    const claimed = ctx.claimAccount?.() ?? start
-    const current = () => ctx.accountCurrent?.(claimed) !== false
+    const generation = ctx.claimAccount?.() ?? start
+    claimed = generation
+    const current = () => ctx.accountCurrent?.(generation) !== false
     console.log("[Kilo New] KiloProvider: 🔐 Login successful")
 
     ctx.invalidateProviderUsage()
@@ -117,7 +120,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     // would clobber that attempt's device card.
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {
-    await failLogin(ctx, client, error, attempt, getAttempt, start)
+    await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start)
   }
 }
 
