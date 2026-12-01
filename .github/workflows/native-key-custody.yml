@@ -1,3 +1,4 @@
+# kilocode_change - new file
 name: native key custody
 
 on:
@@ -13,13 +14,13 @@ permissions:
 
 jobs:
   proof:
-    name: Native ES256 custody (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Native ES256 custody (${{ matrix.host }})
+    runs-on: ${{ matrix.host }}
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        os: [blacksmith-6vcpu-macos-15, blacksmith-4vcpu-windows-2025]
+        host: [blacksmith-6vcpu-macos-15, blacksmith-4vcpu-windows-2025]
     env:
       KILO_NATIVE_CUSTODY_PROOF: "1"
       KILO_CLI_UTS_ENVIRONMENT: development
