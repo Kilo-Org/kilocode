@@ -183,11 +183,12 @@ function record(blob: Uint8Array) {
 }
 
 describe("Windows custody bindings", () => {
-  test("uses a fully qualified System32 path without a fallback", () => {
-    expect(windowsSystem32("D:\\Windows")).toBe("D:\\Windows\\System32")
-    for (const root of [
-      undefined,
-      "",
+  test("uses only the fully qualified system directory reported by Windows", () => {
+    const returned = (dir: string) => windowsSystem32((out) => out.write(dir, "utf16le") / 2)
+    expect(returned("D:\\Windows\\System32")).toBe("D:\\Windows\\System32")
+    expect(() => windowsSystem32(() => 0)).toThrow("could not locate System32")
+    expect(() => windowsSystem32((_, capacity) => capacity)).toThrow("could not locate System32")
+    for (const dir of [
       "Windows",
       "C:Windows",
       "\\Windows",
@@ -195,7 +196,7 @@ describe("Windows custody bindings", () => {
       "C:\\X\\..\\Windows",
       "C:\\Windows:stream",
     ]) {
-      expect(() => windowsSystem32(root)).toThrow("absolute SystemRoot")
+      expect(() => returned(dir)).toThrow("absolute system directory")
     }
   })
 
@@ -346,19 +347,16 @@ test.if(process.platform === "win32" && process.env.KILO_NATIVE_CUSTODY_PROOF ==
   async () => {
     // bun:ffi is not supported on every target that runs these unit tests.
     const ffi = await import("bun:ffi")
-    const dir = windowsSystem32(process.env.SystemRoot)
-    const kernel = ffi.dlopen(win32.join(dir, "kernel32.dll"), {
+    const kernel = ffi.dlopen("kernel32.dll", {
       GetSystemDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
     })
-    try {
-      const path = Buffer.alloc(260 * 2)
-      const length = kernel.symbols.GetSystemDirectoryW(path, path.length / 2)
-      expect(length).toBeGreaterThan(0)
-      expect(length * 2).toBeLessThan(path.length)
-      expect(path.toString("utf16le", 0, length * 2).toLowerCase()).toBe(dir.toLowerCase())
-    } finally {
-      kernel.close()
-    }
+    const dir = (() => {
+      try {
+        return windowsSystem32(kernel.symbols.GetSystemDirectoryW)
+      } finally {
+        kernel.close()
+      }
+    })()
 
     const backend = windowsBackend()
     const dll = ffi.dlopen(win32.join(dir, "ncrypt.dll"), {
