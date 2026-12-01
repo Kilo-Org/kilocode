@@ -3,7 +3,7 @@ import fs from "fs/promises"
 import { realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Effect, Exit, Fiber, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect" // kilocode_change
 import { ChildProcess } from "effect/unstable/process"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppProcess } from "@opencode-ai/core/process"
@@ -36,7 +36,7 @@ const markerWriter = (gate?: MarkerGate) =>
     gate
       ? `const hold=()=>{fs.writeFileSync(${JSON.stringify(gate.opened)},'');while(!fs.existsSync(${JSON.stringify(gate.release)})){}}`
       : "",
-    `const publish=(file,value)=>{const temp=file+'.tmp';const fd=fs.openSync(temp,'w');${gate ? "hold();" : ""}fs.writeSync(fd,value);fs.closeSync(fd);fs.renameSync(temp,file)}`,
+    `const publish=(file,value)=>{const temp=file+'.tmp';const fd=fs.openSync(temp,'w');${gate ? "hold();" : ""}fs.writeFileSync(fd,value);fs.closeSync(fd);fs.renameSync(temp,file)}`,
   ]
     .filter(Boolean)
     .join(";")
@@ -242,15 +242,19 @@ describe("AppProcess", () => {
               release: path.join(directory, `${name}.release`),
             })
             const waitForOpened = (file: string) =>
-              Effect.promise(async () => {
+              Effect.gen(function* () {
                 while (true) {
-                  try {
-                    await fs.stat(file)
-                    return
-                  } catch (error) {
-                    if (!isMissingFile(error)) throw error
-                  }
-                  await new Promise<void>((resolve) => setTimeout(resolve, 5))
+                  const present = yield* Effect.promise(() =>
+                    fs.stat(file).then(
+                      () => true,
+                      (error: unknown) => {
+                        if (isMissingFile(error)) return false
+                        throw error
+                      },
+                    ),
+                  )
+                  if (present) return
+                  yield* Effect.sleep("5 millis")
                 }
               })
             return Effect.gen(function* () {
@@ -258,13 +262,26 @@ describe("AppProcess", () => {
               const observe = (script: string, paused: MarkerGate, target: string) =>
                 Effect.gen(function* () {
                   const fiber = yield* svc.run(cmd("-e", script)).pipe(Effect.forkChild)
-                  yield* waitForOpened(paused.opened)
+                  const first = yield* Effect.raceFirst(
+                    waitForOpened(paused.opened).pipe(Effect.as("opened" as const)),
+                    Fiber.await(fiber).pipe(Effect.as("exited" as const)),
+                  )
+                  if (first === "exited") {
+                    const exit = yield* Fiber.await(fiber)
+                    const exitCode = Exit.isSuccess(exit)
+                      ? exit.value.exitCode
+                      : Option.getOrElse(
+                          Option.flatMap(Cause.findErrorOption(exit.cause), (error) => Option.fromNullishOr(error.exitCode)),
+                          () => undefined,
+                        )
+                    return { status: "exited" as const, exitCode }
+                  }
                   const pending = yield* read(target)
                   yield* Effect.promise(() => fs.writeFile(paused.release, ""))
-                  const result = yield* Fiber.join(fiber)
-                  expect(result.exitCode).toBe(0)
+                  const exit = yield* Fiber.await(fiber)
+                  expect(Exit.isSuccess(exit)).toBe(true)
                   expect(yield* read(target)).toBe("settled")
-                  return pending
+                  return { status: "opened" as const, pending }
                 })
 
               const base = path.join(directory, "base")
@@ -274,12 +291,18 @@ describe("AppProcess", () => {
                 `const hold=()=>{fs.writeFileSync(${JSON.stringify(baseGate.opened)},'');while(!fs.existsSync(${JSON.stringify(baseGate.release)})){}}`,
                 `const fd=fs.openSync(${JSON.stringify(base)},'w');hold();fs.writeSync(fd,'settled');fs.closeSync(fd)`,
               ].join(";")
-              expect(yield* observe(baseScript, baseGate, base)).toBe("")
+              expect(yield* observe(baseScript, baseGate, base)).toEqual({ status: "opened", pending: "" })
 
               const fixed = path.join(directory, "fixed")
               const fixedGate = gate("fixed")
               const fixedScript = `${markerWriter(fixedGate)};publish(${JSON.stringify(fixed)},'settled')`
-              expect(yield* observe(fixedScript, fixedGate, fixed)).toBeUndefined()
+              expect(yield* observe(fixedScript, fixedGate, fixed)).toEqual({ status: "opened", pending: undefined })
+
+              const early = path.join(directory, "early")
+              expect(yield* observe("process.exit(2)", gate("early"), early)).toEqual({
+                status: "exited",
+                exitCode: 2,
+              })
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
