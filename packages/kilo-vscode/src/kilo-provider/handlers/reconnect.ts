@@ -116,20 +116,36 @@ function parsed(value: unknown): Record<string, unknown> | undefined {
   return record(value) ? value : undefined
 }
 
-/** A projection from the callback body, or `undefined` for the legacy boolean answer. */
-export function reconnectCompletion(value: unknown): ReconnectCompletion | undefined {
+/** What one callback body means: the legacy literal `true`, a projection, or something malformed. */
+export type CompletionRead =
+  | { kind: "legacy" }
+  | { kind: "projection"; completion: ReconnectCompletion }
+  | { kind: "unreadable" }
+
+/**
+ * Read a callback body without ever treating a non-literal value as the legacy
+ * `true`: only the JSON literal `true` selects the legacy path. A projection
+ * that claims `confirmationRequired` but omits the account it would show is
+ * refused rather than guessed at.
+ */
+export function readCompletion(value: unknown): CompletionRead {
+  if (value === true) return { kind: "legacy" }
   const body = parsed(value)
-  if (!body) return undefined
+  if (!body) return { kind: "unreadable" }
   const displayName = typeof body.displayName === "string" ? body.displayName : undefined
   const account = parsed(body.account)
   const email = account && typeof account.email === "string" ? account.email : undefined
   const name = account && typeof account.name === "string" ? account.name : undefined
   const confirmationRequired = body.confirmationRequired === true
-  if (displayName === undefined && email === undefined) return undefined
+  if (confirmationRequired && email === undefined && displayName === undefined) return { kind: "unreadable" }
+  if (email === undefined && displayName === undefined) return { kind: "unreadable" }
   return {
-    ...(displayName === undefined ? {} : { displayName }),
-    ...(email === undefined ? {} : { account: { email, ...(name === undefined ? {} : { name }) } }),
-    confirmationRequired,
+    kind: "projection",
+    completion: {
+      ...(displayName === undefined ? {} : { displayName }),
+      ...(email === undefined ? {} : { account: { email, ...(name === undefined ? {} : { name }) } }),
+      confirmationRequired,
+    },
   }
 }
 
@@ -195,9 +211,8 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
 
   const settle = async (mine: number) => {
     const current = () => mine === generation
-    let published = false
     try {
-      published = await host.commit()
+      await host.commit()
     } catch (error) {
       if (!current()) return
       attemptID = undefined
@@ -205,7 +220,9 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
       return
     }
     attemptID = undefined
-    if (!current() || !published) return
+    if (!current()) return
+    // The enrollment is over either way: terminate the local card. A superseded publication leaves the
+    // account to the surface that owns it now.
     host.post({ type: "deviceAuthComplete" })
   }
 
@@ -229,8 +246,17 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
         verificationUrl: challenge.verificationUrl,
         expiresIn: challenge.expiresIn,
       })
-      const completion = reconnectCompletion(await transport.complete(challenge.attemptID))
+      const read = readCompletion(await transport.complete(challenge.attemptID))
       if (!current()) return
+      if (read.kind === "unreadable") {
+        attemptID = undefined
+        host.post({
+          type: "deviceAuthFailed",
+          error: "The Kilo CLI returned an incomplete reconnect confirmation. Update Kilo and try again.",
+        })
+        return
+      }
+      const completion = read.kind === "projection" ? read.completion : undefined
       if (completion?.confirmationRequired) {
         // The CLI verified no prior identity and holds the fresh grant. The user
         // must approve the account it shows before anything is published.

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   createReconnect,
   failureReason,
-  reconnectCompletion,
+  readCompletion,
   reconnectRefusal,
   type ReconnectChallenge,
   type ReconnectFlow,
@@ -186,8 +186,9 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(site.committed).toHaveLength(0)
   })
 
-  test("a commit superseded by a sign-out publishes no complete signal", async () => {
+  test("a superseded publication still terminates the local card", async () => {
     const posted: unknown[] = []
+    let commits = 0
     const flow = createReconnect(
       {
         start: async () => ({ attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }),
@@ -195,11 +196,30 @@ describe("Reconnect Kilo keeps the same account", () => {
         confirm: async () => undefined,
         cancel: async () => undefined,
       },
-      { post: (message) => posted.push(message), commit: async () => false },
+      {
+        post: (message) => posted.push(message),
+        commit: async () => {
+          commits++
+          return false
+        },
+      },
     )
     await flow.start()
 
-    expect(types(posted)).toEqual(["deviceAuthStarted"])
+    expect(commits).toBe(1)
+    expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+  })
+
+  test("a malformed confirmation is refused, never read as the legacy answer", async () => {
+    const held = standin({ completion: { confirmationRequired: true, displayName: "Igor" } })
+    await held.flow.start()
+    expect(types(held.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(held.committed).toHaveLength(0)
+
+    const arbitrary = standin({ completion: { confirmationRequired: "yes", something: 1 } })
+    await arbitrary.flow.start()
+    expect(types(arbitrary.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(arbitrary.committed).toHaveLength(0)
   })
 
   test("a rate-limited start reports the bounded retry instead of raw text", async () => {
@@ -251,7 +271,9 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
 
 describe("the reconnect projection and failure reasons are read from the wire", () => {
   test("a projection exposes only the display name and account, never credential fields", () => {
-    const completion = reconnectCompletion({ ...PROJECTION, access_token: "secret-value" })
+    const read = readCompletion({ ...PROJECTION, access_token: "secret-value" })
+    expect(read.kind).toBe("projection")
+    const completion = read.kind === "projection" ? read.completion : undefined
     expect(completion).toEqual({
       displayName: "Igor",
       account: { email: "igor@example.test", name: "Igor" },
