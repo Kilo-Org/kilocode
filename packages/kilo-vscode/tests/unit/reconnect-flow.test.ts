@@ -227,7 +227,9 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
 
   test("a managed CLI whose legacy account is not yet migrated is allowed", () => {
     expect(reconnectRefusal({ authenticated: true, type: "oauth", uts: { state: "signed_out" } })).toBeUndefined()
-    expect(reconnectRefusal({ authenticated: false, uts: { state: "failed", reason: "sign_in_in_progress" } })).toBeUndefined()
+    expect(
+      reconnectRefusal({ authenticated: false, uts: { state: "failed", reason: "sign_in_in_progress" } }),
+    ).toBeUndefined()
   })
 })
 
