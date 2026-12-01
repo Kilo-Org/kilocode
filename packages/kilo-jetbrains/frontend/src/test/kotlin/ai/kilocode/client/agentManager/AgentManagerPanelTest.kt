@@ -669,6 +669,59 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertTrue(rpc.removes.isEmpty())
     }
 
+    fun `test dragging a section over the upper half of another section moves the whole group before it`() {
+        val current = main()
+        val a = worktree("aardvark")
+        val b = worktree("badger")
+        val c = worktree("caribou")
+        rpc.listed += listOf(current, a, b, c)
+        val props = PropertiesComponent.getInstance(project)
+        val (shipping, planning) = edt {
+            val state = AgentManagerLayout(props)
+            val shipping = state.create("Shipping")
+            val planning = state.create("Planning")
+            state.move(a.id, shipping.key)
+            state.move(b.id, shipping.key)
+            state.move(c.id, planning.key)
+            shipping to planning
+        }
+        val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        flush()
+        val view = tree(panel)
+        layout(view)
+
+        edt {
+            val entry = view.hierarchy.entries.getValue(planning.key)
+            val path = TreePath(entry.path)
+            val target = view.hierarchy.entries.getValue(shipping.key)
+            val child = view.hierarchy.entries.getValue(c.id)
+            view.collapsePath(path)
+            assertEquals(listOf(current.id, shipping.key, planning.key), roots(view))
+            assertEquals(planning.key, view.pickable(center(view.regions.cell(entry))))
+
+            // The first child's top edge is below the header but still in the section's upper half.
+            val bounds = view.regions.cell(view.hierarchy.entries.getValue(a.id))
+            val point = Point(bounds.x + bounds.width / 2, bounds.y)
+            repeat(2) { view.over(planning.key, point) }
+            assertEquals(listOf(current.id, planning.key, shipping.key), roots(view))
+            assertSame(entry, child.parent)
+            view.drop()
+
+            assertEquals(planning.key, view.selected()?.key)
+            assertFalse(view.isExpanded(path))
+            assertTrue(view.isExpanded(TreePath(target.path)))
+            assertEquals(listOf(current.id, a.id, b.id), leaves(view).map { it.key })
+            val restored = AgentManagerLayout(props)
+            assertEquals(listOf(planning, shipping), restored.sections())
+            assertEquals(planning.key, restored.parent(c.id))
+            assertEquals(shipping.key, restored.parent(a.id))
+            assertEquals(shipping.key, restored.parent(b.id))
+        }
+        assertTrue(rpc.reorders.isEmpty())
+    }
+
     fun `test worktrees drag into a section and back below the primary checkout using the shared tree`() {
         val current = main()
         val item = worktree("aardvark")
