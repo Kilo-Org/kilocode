@@ -1,6 +1,7 @@
 import { expect, spyOn } from "bun:test"
 import { KiloSessionSync } from "@kilocode/kilo-plugin"
 import { Context, Effect, Fiber, Layer, Schedule, Schema } from "effect"
+import { TestClock } from "effect/testing"
 import { and, eq, sql } from "drizzle-orm"
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
@@ -1803,10 +1804,10 @@ it.live(
     }),
 )
 
-it.live("the flush deadline aborts a hanging HTTP pass without changing its frozen packet", () =>
+it.effect("the flush deadline aborts a hanging HTTP pass without changing its frozen packet", () =>
   Effect.gen(function* () {
     const f = yield* fixture
-    const s = yield* boot(f, { flushTimeout: 200 })
+    const s = yield* boot(f)
     yield* signIn(s.credentials)
     yield* seed(s.db, f.directory)
     yield* enableAfterNativeWrite(s, { directory: f.directory, organizationID: null })
@@ -1815,12 +1816,13 @@ it.live("the flush deadline aborts a hanging HTTP pass without changing its froz
     const before = yield* Store.packet(s.db, id)
     expect(before).toBeDefined()
     f.backend.control.mode = "hang"
-    const start = Date.now()
-    expect(yield* s.sync.flush({ directory: f.directory }).pipe(Effect.result)).toMatchObject({
+    const flushing = yield* s.sync.flush({ directory: f.directory }).pipe(Effect.result, Effect.forkScoped)
+    yield* Effect.promise(() => f.backend.entered.promise)
+    yield* TestClock.adjust("30 seconds")
+    expect(yield* Fiber.join(flushing)).toMatchObject({
       _tag: "Failure",
       failure: { code: "flush_timeout" },
     })
-    expect(Date.now() - start).toBeLessThan(3000)
     expect(yield* Store.packet(s.db, id)).toEqual(before)
     f.backend.control.mode = "online"
     f.backend.gate.resolve()
