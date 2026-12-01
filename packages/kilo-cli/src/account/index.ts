@@ -5,6 +5,11 @@ import { isAbsolute, join } from "node:path"
 import { AccountError, client, environment } from "./uts"
 import { withAccountStore } from "./store"
 
+function accountDirectory() {
+  const xdg = process.env.XDG_DATA_HOME
+  return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
+}
+
 export async function runAccount(args: string[], binary: string): Promise<number> {
   if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
     console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
@@ -45,9 +50,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     const { signal } = cancel
     const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
     const oauth = client(env)
-    const xdg = process.env.XDG_DATA_HOME
-    const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
-    return await withAccountStore(dir, env, async (store) => {
+    return await withAccountStore(accountDirectory(), env, async (store) => {
       const record = await store.read(signal)
       if (action === "logout") {
         if (record && record.phase !== "enrolling") {
@@ -66,6 +69,23 @@ export async function runAccount(args: string[], binary: string): Promise<number
           throw new AccountError(
             "A Kilo grant already exists; run " + binary + " account logout before signing in again",
           )
+        return signIn()
+      }
+      const grant = record?.phase === "active" ? record.grant : undefined
+      if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
+      if (action === "status") {
+        if (!(await oauth.status(grant, signal)))
+          throw new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again")
+        console.log("Signed in to the Kilo personal account")
+        return 0
+      }
+      const payload = JSON.stringify(await oauth.profile(grant, signal))
+      const written = Promise.withResolvers<void>()
+      process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
+      await written.promise
+      return 0
+
+      async function signIn() {
         const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
@@ -116,19 +136,6 @@ export async function runAccount(args: string[], binary: string): Promise<number
         console.log("Signed in to the Kilo personal account")
         return 0
       }
-      const grant = record?.phase === "active" ? record.grant : undefined
-      if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
-      if (action === "status") {
-        if (!(await oauth.status(grant, signal)))
-          throw new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again")
-        console.log("Signed in to the Kilo personal account")
-        return 0
-      }
-      const payload = JSON.stringify(await oauth.profile(grant, signal))
-      const written = Promise.withResolvers<void>()
-      process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
-      await written.promise
-      return 0
     })
   } catch (error) {
     if (cancel.signal.aborted) console.error("Kilo account operation cancelled")

@@ -117,6 +117,17 @@ class OAuthError extends AccountError {
   }
 }
 
+function devicePollInterval(error: OAuthError, interval: number) {
+  const { status, code } = error
+  if (status === 400 && code === "access_denied") throw new AccountError("Kilo device sign-in was denied")
+  if (status === 400 && code === "expired_token") throw new AccountError("Kilo device code expired")
+  if ((status === 400 || status === 429) && code === "slow_down") return interval + 5000
+  if ((status === 400 && code === "authorization_pending") || (status === 503 && code === "temporarily_unavailable")) {
+    return interval
+  }
+  throw error
+}
+
 function checked<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
   const result = schema.safeParse(data)
   if (!result.success) throw new AccountError("Invalid response from Kilo")
@@ -257,6 +268,14 @@ export function client(
       // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
       return retryUnavailable(() => complete(params, exchangeSignal), deadline, exchangeSignal, wait)
     }
+    return acquireDevice(complete, display, signal)
+  }
+
+  async function acquireDevice(
+    complete: (params: URLSearchParams, signal: AbortSignal) => Promise<Grant>,
+    display: Display,
+    signal: AbortSignal,
+  ) {
     const started = Date.now()
     const challenge = checked(
       Device,
@@ -288,17 +307,7 @@ export function client(
         if (signal.aborted) throw error
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired")
         if (error instanceof OAuthError) {
-          if (error.status === 400 && error.code === "access_denied")
-            throw new AccountError("Kilo device sign-in was denied")
-          if (error.status === 400 && error.code === "expired_token") throw new AccountError("Kilo device code expired")
-          if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
-          else if (
-            !(
-              (error.status === 400 && error.code === "authorization_pending") ||
-              (error.status === 503 && error.code === "temporarily_unavailable")
-            )
-          )
-            throw error
+          interval = devicePollInterval(error, interval)
           delay = Math.max(interval, error.retryAfter)
           if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
         } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
