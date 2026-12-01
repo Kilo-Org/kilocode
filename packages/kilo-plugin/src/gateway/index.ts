@@ -948,6 +948,10 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               catalog.account?.server ?? server,
             ),
           ),
+        // The legacy Gateway signs out by removing the stored credential (the host or the client does that), so the
+        // account-owned logout method of the managed mode is not served here.
+        "auth.logout": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Not available in the legacy Gateway account mode")),
         profile: (_input, context) =>
           Effect.gen(function* () {
             const account = activeAccount()

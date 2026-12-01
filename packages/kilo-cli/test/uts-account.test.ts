@@ -241,11 +241,14 @@ test.each(["kilo_rt_short", refreshOf(randomUUID()), grant.refresh.slice(0, -1) 
 
 test("keeps profile refresh private to the pinned receiver and reports inactive status", async () => {
   const fresh = tokens()
+  const receivers = ["http://localhost:3000/api/profile", "http://localhost:3000/api/profile/balance"]
+  let mints = 0
   const oauth = client(
     "development",
     transport(async (request) => {
       if (request.url === issuer + "/introspect") return Response.json({ active: false })
       if (request.url === issuer + "/token") {
+        mints++
         const fields = new URLSearchParams(await request.text())
         expect(fields.get("grant_type")).toBe("refresh_token")
         expect(fields.get("scope")).toBe(scope)
@@ -253,15 +256,100 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
         proof(request)
         return fresh.clone()
       }
-      expect(request.url).toBe("http://localhost:3000/api/profile")
+      expect(request.url).toBe(receivers.shift()!)
+      expect(mints).toBe(1)
       expect(request.headers.get("DPoP")).toBeNull()
       expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
       expect(request.redirect).toBe("error")
-      return Response.json({ user: { email: "fixture@example.invalid", name: null } })
+      if (request.url.endsWith("/balance")) return Response.json({ balance: 12.5, isDepleted: false })
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
     }),
   )
   expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 12.5, isDepleted: false })
+  expect(receivers).toEqual([])
   expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("reuses the scoped mint until expiry and forget mints again", async () => {
+  let mints = 0
+  const receivers: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        return tokens()
+      }
+      receivers.push(request.url)
+      if (request.url.endsWith("/balance")) return Response.json({ balance: 4, isDepleted: false })
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 4, isDepleted: false })
+  expect(mints).toBe(1)
+  oauth.forget()
+  await oauth.profile(grant, signal)
+  expect(mints).toBe(2)
+  expect(receivers).toEqual([
+    "http://localhost:3000/api/profile",
+    "http://localhost:3000/api/profile/balance",
+    "http://localhost:3000/api/profile",
+  ])
+})
+
+test("does not send a receiver request when the caller rejects a stale mint", async () => {
+  let mints = 0
+  let receivers = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        return tokens()
+      }
+      receivers++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  await rejects(
+    oauth.profileSession(grant, signal, () => {
+      throw new Error("stale")
+    }),
+    /stale/,
+  )
+  expect(mints).toBe(1)
+  expect(receivers).toBe(0)
+})
+
+test("distinguishes a closed receiver from a transient receiver failure", async () => {
+  const statuses = [403, 503]
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/token") return tokens()
+      const status = statuses.shift()!
+      return new Response("refused", { status })
+    }),
+  )
+  await rejects(oauth.profile(grant, signal), /does not accept UTS/)
+  await rejects(oauth.profile(grant, signal), /profile request failed \(HTTP 503\)/)
+})
+
+test("refuses a profile identity that does not match the grant subject", async () => {
+  let receivers = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/token") return tokens()
+      receivers++
+      expect(request.url).toBe("http://localhost:3000/api/profile")
+      return Response.json({ user: { id: "foreign-subject", email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  await rejects(oauth.profile(grant, signal), /Unexpected Kilo profile identity/)
+  expect(receivers).toBe(1)
 })
 
 test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }])(

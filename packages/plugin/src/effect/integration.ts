@@ -54,7 +54,7 @@ export type IntegrationOAuthAuthorization = {
 } & (
   | {
       readonly mode: "auto"
-      readonly callback: Effect.Effect<Credential.OAuth, unknown>
+      readonly callback: Effect.Effect<IntegrationOAuthResult, unknown> // kilocode_change(managed-account) - managed completion
       /**
        * Accepts the redirect URL a user pasted when the browser could not reach this machine, and settles `callback`
        * with it. Check the URL's `state` as the browser path does; a failure rejects only this paste.
@@ -63,15 +63,32 @@ export type IntegrationOAuthAuthorization = {
     }
   | {
       readonly mode: "code"
-      readonly callback: (code: string) => Effect.Effect<Credential.OAuth, unknown>
+      readonly callback: (code: string) => Effect.Effect<IntegrationOAuthResult, unknown> // kilocode_change(managed-account) - managed completion
     }
 )
+
+// kilocode_change start - managed-account: the plugin-facing completion union
+/**
+ * What a managed authorization yields instead of token material: a safe display name for the plugin-owned
+ * connection, or a failure that core reports without exposing its raw cause.
+ */
+export type IntegrationManagedCompletion =
+  | { readonly type: "active"; readonly displayName: string }
+  | { readonly type: "failed"; readonly failure: { readonly message: string } }
+
+export type IntegrationOAuthResult = Credential.OAuth | IntegrationManagedCompletion
+// kilocode_change end
+
 export type IntegrationOAuthMethodRegistration = {
   readonly integrationID: string
   readonly method: IntegrationOAuthMethod
   readonly authorize: (answer: Form.Answer) => Effect.Effect<IntegrationOAuthAuthorization, unknown, Scope.Scope>
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
+  // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
+  /** Opts the method into credentialless completion; the plugin exposes its account through its own RPC. */
+  readonly managed?: true
+  // kilocode_change end
 }
 export type IntegrationMethodRegistration =
   | IntegrationOAuthMethodRegistration

@@ -77,7 +77,10 @@ const Device = z.object({
   expires_in: z.number().int().min(1).max(600),
   interval: z.number().int().min(1).max(600).default(5),
 })
-const Profile = z.object({ user: z.object({ email: z.string(), name: z.string().nullable() }) })
+const Profile = z.object({
+  user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }),
+})
+const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
   Identity.extend({
@@ -237,7 +240,7 @@ export function client(
     if (claims.iss !== where.issuer || claims.env !== env || claims.exp <= Date.now() / 1000) {
       throw new AccountError("Unexpected Kilo token binding")
     }
-    return { answer, sub: claims.sub, sid: claims.sid }
+    return { answer, sub: claims.sub, sid: claims.sid, expiresAt: claims.exp * 1000 }
   }
 
   async function acquire(
@@ -336,34 +339,73 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function profile(grant: Grant, signal: AbortSignal) {
-    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
-    const { answer, sub, sid } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
-      if (error instanceof OAuthError && error.code === "invalid_grant")
-        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
-      throw error
-    })
+  let minted: { refresh: string; sub: string; sid: string; access: string; expiresAt: number } | undefined
+
+  async function receive(grant: Grant, path: "" | "/balance", signal: AbortSignal, beforeSend?: () => void) {
+    let access: string
+    let expiresAt: number
     if (
-      answer.refresh_token !== undefined ||
-      answer.refresh_token_expires_in !== undefined ||
-      sub !== grant.sub ||
-      sid !== grant.sid
+      minted &&
+      minted.refresh === grant.refresh &&
+      minted.sub === grant.sub &&
+      minted.sid === grant.sid &&
+      Date.now() < minted.expiresAt - 1_000
     ) {
-      throw new AccountError("Unexpected Kilo grant binding")
+      access = minted.access
+      expiresAt = minted.expiresAt
+    } else {
+      const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
+      const token = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
+        if (error instanceof OAuthError && error.code === "invalid_grant")
+          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+        throw error
+      })
+      if (
+        token.answer.refresh_token !== undefined ||
+        token.answer.refresh_token_expires_in !== undefined ||
+        token.sub !== grant.sub ||
+        token.sid !== grant.sid
+      ) {
+        throw new AccountError("Unexpected Kilo grant binding")
+      }
+      access = token.answer.access_token
+      expiresAt = token.expiresAt
+      minted = { refresh: grant.refresh, sub: token.sub, sid: token.sid, access, expiresAt }
     }
-    const response = await request(where.profile, {
-      headers: { Authorization: "Bearer " + answer.access_token },
+    beforeSend?.()
+    const response = await request(where.profile + path, {
+      headers: { Authorization: "Bearer " + access },
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
-    if (!response.ok)
-      throw new AccountError(
-        "Kilo profile request failed (HTTP " + response.status + "); the Web receiver must accept UTS",
-      )
-    return checked(Profile, await json(response)).user
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403 || response.status === 404)
+        throw new AccountError("Kilo personal receiver does not accept UTS")
+      throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
+    }
+    return { body: await json(response), expiresAt }
   }
 
-  return { acquire, status, revoke, profile }
+  async function profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void) {
+    const { body, expiresAt } = await receive(grant, "", signal, beforeSend)
+    const { id, email, name } = checked(Profile, body).user
+    if (id !== grant.sub) throw new AccountError("Unexpected Kilo profile identity")
+    return { profile: { email, name }, expiresAt }
+  }
+
+  async function profile(grant: Grant, signal: AbortSignal) {
+    return (await profileSession(grant, signal)).profile
+  }
+
+  async function balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void) {
+    return checked(Balance, (await receive(grant, "/balance", signal, beforeSend)).body)
+  }
+
+  function forget() {
+    minted = undefined
+  }
+
+  return { acquire, status, revoke, profile, profileSession, balance, forget }
 }
 
 export type Display = (

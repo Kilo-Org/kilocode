@@ -36,6 +36,14 @@ import {
   retryTime,
 } from "./protocol"
 
+// `KILO_CLI_TOKEN_ISSUER=uts` is the managed account mode: the legacy Kilo credential and the sync transport are not
+// part of it. The node still exists, but no admission, credential read, database write or exchange may run, and every
+// RPC that could enter reports the existing typed refusal.
+const MANAGED = process.env.KILO_CLI_TOKEN_ISSUER === "uts"
+const MANAGED_MESSAGE = "Session sync is not available in the managed account mode"
+const MANAGED_CREDENTIAL_FAILURE = fail("credential_unavailable", MANAGED_MESSAGE)
+const MANAGED_SYNC_FAILURE = fail("sync_disabled", MANAGED_MESSAGE)
+
 const BlobRefs = Schema.fromJsonString(Schema.Array(Schema.Struct({ hash: Schema.String, bytes: Schema.Number })))
 const decodeBlobs = Schema.decodeUnknownSync(BlobRefs)
 const authenticationErrors = [
@@ -210,6 +218,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
   })
 
   const credential = Effect.fn("SessionSync.credential")(function* () {
+    if (MANAGED) return yield* Effect.fail(MANAGED_CREDENTIAL_FAILURE)
     const override = KiloAccount.envToken() ?? KiloAccount.authContent()
     if (override) return override.token
     if (override === null)
@@ -223,6 +232,8 @@ export const make = Effect.fn("SessionSync.make")(function* (
   // This gate is local-only, including during construction. A transient unreadable setting retains
   // the last capture state but never starts transport; an explicit off or sign-out pauses both.
   const admission = Effect.gen(function* () {
+    // Before the preference read, the credential read or any consent write: the managed mode has no sync account.
+    if (MANAGED) return
     const setting = yield* preference.enabled.pipe(Effect.result)
     if (setting._tag === "Failure") {
       backgroundError = setting.failure
@@ -876,6 +887,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     liveTicket,
     livePosition,
     organization: (input) => Effect.gen(function* () {
+      if (MANAGED) return
       activeOrganization = input.organizationID
       verified.clear()
       if (input.organizationID === undefined) return
@@ -886,6 +898,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     }),
     enable: (input) =>
       Effect.gen(function* () {
+        if (MANAGED) return yield* Effect.fail(MANAGED_SYNC_FAILURE)
         const intent = consentIntent
         return yield* lock.withPermit(
           Effect.gen(function* () {
@@ -947,6 +960,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       }),
     disable: (input) =>
       Effect.gen(function* () {
+        if (MANAGED) return yield* Effect.fail(MANAGED_SYNC_FAILURE)
         ++consentIntent
         const directory = yield* Store.canonical(input.directory).pipe(
           Effect.orElseSucceed(() => path.resolve(input.directory)),
@@ -961,10 +975,11 @@ export const make = Effect.fn("SessionSync.make")(function* (
           }),
         )
       }),
-    status,
+    status: (input) => (MANAGED ? Effect.fail(MANAGED_SYNC_FAILURE) : status(input)),
     flush: (input) =>
       lock.withPermit(
         Effect.gen(function* () {
+          if (MANAGED) return yield* Effect.fail(MANAGED_SYNC_FAILURE)
           const current = yield* status(input)
           if (!current.enabled) {
             if (current.error) return current
@@ -993,7 +1008,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       ),
   })
   yield* admission
-  if (options.background !== false) {
+  if (!MANAGED && options.background !== false) {
     const background = lock.withPermit(runPass()).pipe(Effect.catch(() => Effect.void))
     yield* background.pipe(Effect.repeat(Schedule.spaced(1000)), Effect.forkScoped)
     yield* Effect.addFinalizer(() => background.pipe(Effect.timeoutOption(1500), Effect.asVoid))
