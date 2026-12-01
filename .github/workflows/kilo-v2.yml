@@ -277,7 +277,8 @@ jobs:
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          opencode-app-id: ${{ secrets.KILO_MAINTAINER_APP_ID }}
+          # KILO_V2_APP_ID_SOURCE=secret selects the previous ID source without changing main.
+          opencode-app-id: ${{ vars.KILO_V2_APP_ID_SOURCE == 'secret' && secrets.KILO_MAINTAINER_APP_ID || vars.KILO_V2_APP_ID_SOURCE != 'secret' && vars.KILO_MAINTAINER_APP_ID }}
           opencode-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
