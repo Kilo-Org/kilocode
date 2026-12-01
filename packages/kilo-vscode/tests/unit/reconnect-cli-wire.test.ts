@@ -20,6 +20,7 @@ const PROJECTION = {
 function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: boolean } = {}) {
   const requests: Recorded[] = []
   const callbackSeen = Promise.withResolvers<void>()
+  const cancelSeen = Promise.withResolvers<void>()
   const releaseCallback = Promise.withResolvers<void>()
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -45,13 +46,16 @@ function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: b
         return Response.json(options.held ? { ...PROJECTION, confirmationRequired: true } : PROJECTION)
       }
       if (url.pathname === "/provider/kilo/oauth/confirm") return Response.json(PROJECTION)
-      if (url.pathname === "/provider/kilo/oauth" && request.method === "DELETE") return Response.json(true)
+      if (url.pathname === "/provider/kilo/oauth" && request.method === "DELETE") {
+        cancelSeen.resolve()
+        return Response.json(true)
+      }
       if (url.pathname === "/kilo/profile")
         return Response.json({ profile: { email: ACCOUNT, name: "Igor" }, balance: null, kiloPass: null })
       return new Response(null, { status: 404 })
     },
   })
-  return { server, requests, callbackSeen, releaseCallback }
+  return { server, requests, callbackSeen, cancelSeen, releaseCallback }
 }
 
 function flowFor(origin: string) {
@@ -139,6 +143,7 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
       await site.callbackSeen.promise
 
       flow.cancel()
+      await site.cancelSeen.promise
       site.releaseCallback.resolve()
       await running
 
