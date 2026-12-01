@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Clock, Deferred, Effect, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { Credential } from "@opencode/core/credential"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -106,8 +107,12 @@ describe("managed integration", () => {
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
       const credentials = yield* Credential.Service
-      const integrationID = Integration.ID.make("kilocode")
+      const integrationID = Integration.ID.make("kilo")
       const methodID = Integration.MethodID.make("device")
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let callbacks = 0
+      let publishes = 0
       yield* integrations.transform((editor) => {
         editor.update(integrationID, (integration) => (integration.name = "Kilo Code"))
         editor.method.update({
@@ -118,11 +123,20 @@ describe("managed integration", () => {
               mode: "auto" as const,
               url: "https://example.com/device",
               instructions: "Approve the device",
-              callback: Effect.succeed({
-                type: "confirm" as const,
-                displayName: "igor@example.com",
-                email: "igor@example.com",
-                confirm: () => Effect.succeed({ type: "active" as const, displayName: "igor@example.com" }),
+              callback: Effect.sync(() => {
+                callbacks++
+                return {
+                  type: "confirm" as const,
+                  displayName: "fixture@example.invalid",
+                  email: "fixture@example.invalid",
+                  confirm: () =>
+                    Effect.gen(function* () {
+                      publishes++
+                      yield* Deferred.succeed(entered, undefined)
+                      yield* Deferred.await(release)
+                      return { type: "active" as const, displayName: "fixture@example.invalid" }
+                    }),
+                }
               }),
             }),
           managed: true,
@@ -133,13 +147,25 @@ describe("managed integration", () => {
       yield* Effect.yieldNow
       expect(yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).toEqual({
         status: "confirm",
-        confirmation: { displayName: "igor@example.com", email: "igor@example.com" },
+        confirmation: { displayName: "fixture@example.invalid", email: "fixture@example.invalid" },
         time: attempt.time,
       })
       expect(yield* credentials.list(integrationID)).toEqual([])
 
-      expect(yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID })).toEqual({
-        displayName: "igor@example.com",
+      const input = { integrationID, attemptID: attempt.attemptID }
+      yield* integrations.oauth.complete(input)
+      expect(callbacks).toBe(1)
+
+      const posting = yield* integrations.oauth.confirm!(input).pipe(Effect.forkScoped)
+      yield* Deferred.await(entered)
+      yield* integrations.oauth.complete(input)
+      expect((yield* integrations.oauth.status(input)).status).toBe("pending")
+      expect(yield* integrations.oauth.confirm!(input).pipe(Effect.flip)).toBeInstanceOf(Integration.AuthorizationError)
+      expect(callbacks).toBe(1)
+      expect(publishes).toBe(1)
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(posting)).toEqual({
+        displayName: "fixture@example.invalid",
         confirmationRequired: false,
       })
       expect(yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).toEqual({
@@ -157,7 +183,7 @@ describe("managed integration", () => {
   it.effect("drops a held confirmation when the attempt is cancelled", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
-      const integrationID = Integration.ID.make("kilocode")
+      const integrationID = Integration.ID.make("kilo")
       const methodID = Integration.MethodID.make("device")
       yield* integrations.transform((editor) => {
         editor.update(integrationID, (integration) => (integration.name = "Kilo Code"))
@@ -186,6 +212,72 @@ describe("managed integration", () => {
       expect(
         yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
       ).toBeInstanceOf(Integration.AttemptNotFoundError)
+    }),
+  )
+
+  it.effect("rejects a held attempt at expiry before the periodic scrub runs", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const integrationID = Integration.ID.make("kilo")
+      const methodID = Integration.MethodID.make("device")
+      const expiresAt = (yield* Clock.currentTimeMillis) + 1_000
+      const closed = yield* Deferred.make<void>()
+      yield* integrations.transform((editor) =>
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Device sign in" },
+          managed: true,
+          authorize: () =>
+            Effect.gen(function* () {
+              yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined))
+              return {
+                mode: "auto" as const,
+                url: "http://127.0.0.1/device",
+                instructions: "Approve the device",
+                expiresAt,
+                callback: Effect.succeed({
+                  type: "confirm" as const,
+                  displayName: "Fixture",
+                  email: "fixture@example.invalid",
+                  confirm: () => Effect.die("an expired attempt tried to publish"),
+                }),
+              }
+            }),
+        }),
+      )
+      const { attemptID } = yield* integrations.oauth.connect({ integrationID, methodID, reconnect: true })
+      const input = { integrationID, attemptID }
+      yield* Effect.yieldNow
+      expect((yield* integrations.oauth.status(input)).status).toBe("confirm")
+      yield* TestClock.adjust("1 second")
+      expect(yield* integrations.oauth.confirm!(input).pipe(Effect.flip)).toBeInstanceOf(Integration.AttemptNotFoundError)
+      expect((yield* integrations.oauth.status(input)).status).toBe("expired")
+      yield* Deferred.await(closed)
+    }),
+  )
+
+  it.effect("refuses explicit reconnect before an ordinary or non-Kilo authorizer can run", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const methodID = Integration.MethodID.make("device")
+      const kilo = Integration.ID.make("kilo")
+      const foreign = Integration.ID.make("fixture-other")
+      yield* integrations.transform((editor) => {
+        for (const integrationID of [kilo, foreign]) {
+          editor.method.update({
+            integrationID,
+            method: { id: methodID, type: "oauth", label: "Device sign in" },
+            ...(integrationID === foreign ? { managed: true as const } : {}),
+            authorize: () => Effect.die("explicit reconnect reached an unsupported authorizer"),
+          })
+        }
+      })
+      for (const integrationID of [kilo, foreign]) {
+        const failed = yield* integrations.oauth.connect({ integrationID, methodID, reconnect: true }).pipe(Effect.flip)
+        expect(failed).toBeInstanceOf(Integration.AuthorizationError)
+        expect(yield* credentials.list(integrationID)).toEqual([])
+      }
     }),
   )
 

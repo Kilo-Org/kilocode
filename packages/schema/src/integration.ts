@@ -119,17 +119,23 @@ export const Confirmation = Schema.Struct({
 export type Confirmation = typeof Confirmation.Type
 // kilocode_change end
 
-export const AttemptStatus = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("pending"), time: AttemptTime }),
-  // kilocode_change start - managed-account: held managed attempt, non-active
-  Schema.Struct({ status: Schema.Literal("confirm"), confirmation: ManagedConfirmation, time: AttemptTime }),
-  // kilocode_change end
+// kilocode_change start - both runtime OpenAPI profiles derive from the same status schemas
+const pendingAttempt = Schema.Struct({ status: Schema.Literal("pending"), time: AttemptTime })
+const terminalAttempts = [
   Schema.Struct({ status: Schema.Literal("complete"), time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String, time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("expired"), time: AttemptTime }),
+] as const
+export const LegacyAttemptStatus = Schema.Union([pendingAttempt, ...terminalAttempts])
+  .pipe(Schema.toTaggedUnion("status"))
+export const AttemptStatus = Schema.Union([
+  pendingAttempt,
+  Schema.Struct({ status: Schema.Literal("confirm"), confirmation: ManagedConfirmation, time: AttemptTime }),
+  ...terminalAttempts,
 ])
   .pipe(Schema.toTaggedUnion("status"))
   .annotate({ identifier: "Integration.AttemptStatus" })
+// kilocode_change end
 export type AttemptStatus = typeof AttemptStatus.Type
 
 export interface CommandAttempt extends Schema.Schema.Type<typeof CommandAttempt> {}

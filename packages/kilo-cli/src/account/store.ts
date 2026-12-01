@@ -174,6 +174,7 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
       return record.data
     },
     async write(record: Record, signal?: AbortSignal) {
+      signal?.throwIfAborted()
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
       metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 0)", [handle])

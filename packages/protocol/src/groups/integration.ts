@@ -12,7 +12,92 @@ import {
 } from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
-export const IntegrationGroup = HttpApiGroup.make("server.integration")
+// kilocode_change start - build both profiles from the same endpoint definitions
+const oauthConnect = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  HttpApiEndpoint.post("integration.oauth.connect", "/api/integration/:integrationID/connect/oauth", {
+    params: { integrationID: Integration.ID },
+    query: LocationQuery,
+    payload: Schema.Struct({
+      methodID: Integration.MethodID,
+      answer: Schema.optional(Form.Answer),
+      label: Schema.optional(Schema.String),
+      ...fields,
+    }),
+    success: Location.response(Integration.Attempt),
+    error: InvalidRequestError,
+  })
+    .annotateMerge(locationQueryOpenApi)
+    .annotateMerge(
+      OpenApi.annotations({
+        identifier: "integration.oauth.connect",
+        summary: "Begin OAuth connection",
+        description: "Start an OAuth attempt and return the authorization details.",
+      }),
+    )
+
+const oauthStatus = <Status extends Schema.Top>(status: Status) =>
+  HttpApiEndpoint.get("integration.oauth.status", "/api/integration/:integrationID/connect/oauth/:attemptID", {
+    params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
+    query: LocationQuery,
+    success: Location.response(status),
+    error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError],
+  })
+    .annotateMerge(locationQueryOpenApi)
+    .annotateMerge(
+      OpenApi.annotations({
+        identifier: "integration.oauth.status",
+        summary: "Get OAuth attempt status",
+        description: "Poll the current status of an OAuth attempt.",
+      }),
+    )
+
+const cancelName = "integration.oauth.cancel"
+const cancelPath = "/api/integration/:integrationID/connect/oauth/:attemptID"
+const cancelOptions = {
+  params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
+  query: LocationQuery,
+  success: HttpApiSchema.NoContent,
+}
+const cancelOpenApi = OpenApi.annotations({
+  identifier: cancelName,
+  summary: "Cancel OAuth connection",
+  description: "Cancel an OAuth attempt and release its resources.",
+})
+const legacyCancel = HttpApiEndpoint.delete(cancelName, cancelPath, cancelOptions)
+  .annotateMerge(locationQueryOpenApi)
+  .annotateMerge(cancelOpenApi)
+const oauthCancel = HttpApiEndpoint.delete(cancelName, cancelPath, { ...cancelOptions, error: ForbiddenError })
+  .annotateMerge(locationQueryOpenApi)
+  .annotateMerge(cancelOpenApi)
+
+const oauthConfirm = HttpApiEndpoint.post(
+  "integration.oauth.confirm",
+  "/api/integration/:integrationID/connect/oauth/:attemptID/confirm",
+  {
+    params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
+    query: LocationQuery,
+    payload: Schema.Struct({ accept: Schema.Literal(true) }),
+    success: Integration.Confirmation,
+    error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError, ForbiddenError],
+  },
+)
+  .annotateMerge(locationQueryOpenApi)
+  .annotateMerge(
+    OpenApi.annotations({
+      identifier: "integration.oauth.confirm",
+      summary: "Confirm a held managed connection",
+      description:
+        "Publish the profile-verified grant of a held managed Kilo attempt. Only that attempt can be confirmed; a stale, cancelled, or mismatched attempt publishes nothing.",
+    }),
+  )
+
+const makeIntegrationGroup = <
+  Connect extends HttpApiEndpoint.Constraint,
+  Status extends HttpApiEndpoint.Constraint,
+  const Tail extends readonly [HttpApiEndpoint.Constraint, ...HttpApiEndpoint.Constraint[]],
+>(connect: Connect, status: Status, tail: Tail) =>
+  HttpApiGroup.make("server.integration")
+// kilocode_change end
   .add(
     HttpApiEndpoint.get("integration.list", "/api/integration", {
       query: LocationQuery,
@@ -101,45 +186,7 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         }),
       ),
   )
-  .add(
-    HttpApiEndpoint.post("integration.oauth.connect", "/api/integration/:integrationID/connect/oauth", {
-      params: { integrationID: Integration.ID },
-      query: LocationQuery,
-      payload: Schema.Struct({
-        methodID: Integration.MethodID,
-        answer: Schema.optional(Form.Answer),
-        label: Schema.optional(Schema.String),
-        // kilocode_change(managed-account) - explicit host selection: only this starts a held reconnect
-        reconnect: Schema.optionalKey(Schema.Literal(true)), // kilocode_change
-      }),
-      success: Location.response(Integration.Attempt),
-      error: InvalidRequestError,
-    })
-      .annotateMerge(locationQueryOpenApi)
-      .annotateMerge(
-        OpenApi.annotations({
-          identifier: "integration.oauth.connect",
-          summary: "Begin OAuth connection",
-          description: "Start an OAuth attempt and return the authorization details.",
-        }),
-      ),
-  )
-  .add(
-    HttpApiEndpoint.get("integration.oauth.status", "/api/integration/:integrationID/connect/oauth/:attemptID", {
-      params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
-      query: LocationQuery,
-      success: Location.response(Integration.AttemptStatus),
-      error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError],
-    })
-      .annotateMerge(locationQueryOpenApi)
-      .annotateMerge(
-        OpenApi.annotations({
-          identifier: "integration.oauth.status",
-          summary: "Get OAuth attempt status",
-          description: "Poll the current status of an OAuth attempt.",
-        }),
-      ),
-  )
+  .add(connect, status) // kilocode_change(managed-account) - documents the selected wire profile
   .add(
     HttpApiEndpoint.post(
       "integration.oauth.complete",
@@ -162,46 +209,7 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         }),
       ),
   )
-  // kilocode_change start - managed-account: confirm the held managed attempt of this exact location
-  .add(
-    HttpApiEndpoint.post(
-      "integration.oauth.confirm",
-      "/api/integration/:integrationID/connect/oauth/:attemptID/confirm",
-      {
-        params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
-        query: LocationQuery,
-        payload: Schema.Struct({ accept: Schema.Literal(true) }),
-        success: Integration.Confirmation,
-        error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError, ForbiddenError],
-      },
-    )
-      .annotateMerge(locationQueryOpenApi)
-      .annotateMerge(
-        OpenApi.annotations({
-          identifier: "integration.oauth.confirm",
-          summary: "Confirm a held managed connection",
-          description:
-            "Publish the profile-verified grant of a held managed Kilo attempt. Only that attempt can be confirmed; a stale, cancelled, or mismatched attempt publishes nothing.",
-        }),
-      ),
-  )
-  // kilocode_change end
-  .add(
-    HttpApiEndpoint.delete("integration.oauth.cancel", "/api/integration/:integrationID/connect/oauth/:attemptID", {
-      params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
-      query: LocationQuery,
-      success: HttpApiSchema.NoContent,
-      error: ForbiddenError, // kilocode_change - managed OAuth cancellation requires a local request
-    })
-      .annotateMerge(locationQueryOpenApi)
-      .annotateMerge(
-        OpenApi.annotations({
-          identifier: "integration.oauth.cancel",
-          summary: "Cancel OAuth connection",
-          description: "Cancel an OAuth attempt and release its resources.",
-        }),
-      ),
-  )
+  .add(...tail) // kilocode_change(managed-account) - legacy has no confirm route or forbidden cancel response
   .add(
     HttpApiEndpoint.post("integration.command.connect", "/api/integration/:integrationID/connect/command", {
       params: { integrationID: Integration.ID },
@@ -256,3 +264,16 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
   .annotateMerge(
     OpenApi.annotations({ title: "integration", description: "Integration discovery and authentication routes." }),
   )
+
+// kilocode_change start - generated SDKs retain the complete opt-in wire; runtime may document the legacy profile
+export const IntegrationGroup = makeIntegrationGroup(
+  oauthConnect({ reconnect: Schema.optionalKey(Schema.Literal(true)) }),
+  oauthStatus(Integration.AttemptStatus),
+  [oauthConfirm, oauthCancel],
+)
+export const LegacyIntegrationGroup = makeIntegrationGroup(
+  oauthConnect({}),
+  oauthStatus(Integration.LegacyAttemptStatus.annotate({ identifier: "Integration.AttemptStatus" })),
+  [legacyCancel],
+)
+// kilocode_change end

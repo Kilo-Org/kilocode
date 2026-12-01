@@ -680,7 +680,7 @@ test("does not present signed-in state for an inactive or missing grant", async 
   expect(await account.status(signal)).toEqual({ state: "signed_out" })
 })
 
-function memoryKeyring(log: string[] = []) {
+function memoryKeyring(log: string[] = [], beforeWrite?: (value: string) => Promise<void>) {
   const items = new Map<string, string>()
   const counters = { reads: 0, writes: 0, clears: 0 }
   const state = { failRead: false, failWrite: false }
@@ -703,6 +703,7 @@ function memoryKeyring(log: string[] = []) {
             log.push("native-write-failed")
             throw new AccountError("Kilo could not save the credential; unlock your keyring and retry")
           }
+          if (beforeWrite) await beforeWrite(value)
           items.set(name, value)
         },
         async clear() {
@@ -1171,21 +1172,42 @@ test("a cancelled attempt's confirmation cannot publish the next attempt's verif
   expect(store.record?.phase).toBe("active")
 })
 
-test("cancel that lands while a confirmation publishes revokes the new grant", async () => {
-  const { store, fake, account } = setup()
-  const entered = store.holdCleanup()
-  const authorization = await account.reconnect({ flow: "device" }, signal)
-  fake.gates[0]!.resolve()
-  expect((await authorization.complete()).confirmationRequired).toBe(true)
+test("cancel while the native active write is held cannot commit a first trusted subject", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-cancel-confirm-"))
+  const entered = deferred()
+  const release = deferred()
+  const keys = memoryKeyring([], async (value) => {
+    if (JSON.parse(value).phase !== "active") return
+    entered.resolve()
+    await release.promise
+  })
+  const fake = fakeClient()
+  const account = createManagedAccount(locked(dir, keys, fake.oauth))
+  try {
+    const authorization = await account.reconnect({ flow: "device" }, signal)
+    fake.gates[0]!.resolve()
+    expect((await authorization.complete()).confirmationRequired).toBe(true)
 
-  const confirming = authorization.confirm!().catch((failure: unknown) => failure)
-  await entered
-  authorization.cancel()
-  store.releaseCleanup()
-  expect(await confirming).toMatchObject({ reason: "cancelled" })
-  expect(store.record).toBeUndefined()
-  expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
-  expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
+    const confirming = authorization.confirm!().catch((failure: unknown) => failure)
+    await entered.promise
+    await expect(authorization.confirm!()).rejects.toMatchObject({ reason: "account_busy" })
+    expect((await accountMetadata(dir, "development")).accountId).toBeNull()
+    authorization.cancel()
+    release.resolve()
+    expect(await confirming).toMatchObject({ reason: "cancelled" })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    expect(fake.revoked.length).toBe(1)
+    expect(fake.revoked[0] === fake.grants[0]?.refresh).toBe(true)
+    expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
+
+    const next = await account.reconnect({ flow: "device" }, signal)
+    fake.gates[1]!.resolve()
+    expect((await next.complete()).confirmationRequired).toBe(true)
+    await account.logout(signal)
+  } finally {
+    release.resolve()
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test("a cancelled old attempt cannot clear a newer published account", async () => {
@@ -1242,7 +1264,7 @@ test("cancel during reconnect revokes the held grant and leaves the prior identi
   expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
 })
 
-test("a held confirmation cannot publish after another controller logs out", async () => {
+test("a held confirmation cannot change a newer durable account from another controller", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-confirm-"))
   const keys = memoryKeyring()
   const first = fakeClient()
@@ -1255,9 +1277,15 @@ test("a held confirmation cannot publish after another controller logs out", asy
     expect((await authorization.complete()).confirmationRequired).toBe(true)
 
     await b.logout(signal)
+    second.client.subject = "new-fixture-subject"
+    const newer = await b.authorize("device", signal)
+    second.gates[0]!.resolve()
+    await newer.complete()
+    const published = await accountMetadata(dir, "development")
+    expect(published.accountId).toBe("new-fixture-subject")
     await expect(authorization.confirm!()).rejects.toMatchObject({ reason: "account_busy" })
-    expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null })
-    expect(await a.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
+    expect(await accountMetadata(dir, "development")).toEqual(published)
+    expect(first.revoked.every((refresh) => refresh !== second.grants[0]?.refresh)).toBe(true)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -176,7 +176,7 @@ type Attempt =
       controller: AbortController
       grant: Grant
       displayName: string
-      account: ManagedAccountIdentity
+      publishing: boolean
     }
   | { kind: "sign_out"; promise: Promise<void> }
 
@@ -188,7 +188,6 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
   let revision = 0
   let generation = 0
   let cached: CachedAccount | undefined
-  let held: { revision: number; grant: Grant; publishing: boolean; cancelled: boolean } | undefined
   let retryAt = 0
   let tail = Promise.resolve()
 
@@ -410,16 +409,13 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     }
   }
 
-  // Revokes a grant this process holds. Under the store lock it mutates only the record that still is that exact
-  // grant (verifying, or the active publish it just made); anything else belongs to a newer state and the issuer
-  // call is the only cleanup left.
-  async function revokeHeld(grant: Grant, published = false) {
+  // Revoke this attempt's exact grant; under the store lock, never mutate a newer account or attempt.
+  async function revokeHeld(grant: Grant) {
     await queued(() =>
       local.run(async (store, oauth) => {
         const record = await store.read()
         const meta = await store.metadata()
-        const live = record?.phase === "verifying" || (published && record?.phase === "active")
-        if (meta.handle !== null && !meta.revoking && live && record?.grant.refresh === grant.refresh) {
+        if (meta.handle !== null && !meta.revoking && record?.phase === "verifying" && record.grant.refresh === grant.refresh) {
           await store.fenceRevocation().catch(() => undefined)
           try {
             await store.write({ phase: "revoking", refresh: grant.refresh })
@@ -440,47 +436,33 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     ).catch(() => undefined)
   }
 
-  async function confirmHeld(revisionToConfirm: number): Promise<{ displayName: string }> {
+  async function confirmHeld(revisionToConfirm: number, signal: AbortSignal): Promise<{ displayName: string }> {
     const awarded = attempt
-    const heldState = held
-    if (
-      awarded.kind !== "confirm" ||
-      awarded.revision !== revisionToConfirm ||
-      heldState === undefined ||
-      heldState.revision !== revisionToConfirm
-    )
+    if (awarded.kind !== "confirm" || awarded.revision !== revisionToConfirm || awarded.publishing)
       throw new ManagedAccountError("account_busy")
-    let heldOauth: AccountClient | undefined
-    heldState.publishing = true
+    awarded.publishing = true
     try {
-      const handle = await queued(() =>
+      await queued(() =>
         local.run(async (store, oauth) => {
-          if (attempt !== awarded) throw new ManagedAccountError("account_busy")
-          const record = await store.read()
+          signal.throwIfAborted()
+          const record = await store.read(signal)
           const meta = await store.metadata()
-          if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== heldState.grant.refresh)
+          if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
             throw new ManagedAccountError("account_busy")
-          heldOauth = oauth
-          return await store.write({ phase: "active", grant: heldState.grant })
+          // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
+          const handle = await store.write({ phase: "active", grant: awarded.grant }, signal)
+          if (attempt === awarded) {
+            cached = { oauth, grant: awarded.grant, handle }
+            attempt = { kind: "idle" }
+          }
         }),
       )
-      if (heldState.cancelled || attempt !== awarded) {
-        // A cancel won while the publish was in flight: the grant is durable, so revoke it as a publish race.
-        await revokeHeld(heldState.grant, true)
-        if (attempt === awarded) attempt = { kind: "idle", failure: { reason: "cancelled" } }
-        throw new ManagedAccountError("cancelled")
-      }
-      held = undefined
-      attempt = { kind: "idle" }
-      cached = { oauth: heldOauth!, grant: heldState.grant, handle }
       return { displayName: awarded.displayName }
     } catch (error) {
-      if (attempt === awarded) {
-        held = undefined
-        attempt = { kind: "idle", failure: { reason: "cancelled" } }
-        await revokeHeld(heldState.grant, heldState.publishing)
-      }
-      throw error instanceof ManagedAccountError ? error : new ManagedAccountError(classify(error))
+      const failed = normalize(error, signal)
+      await revokeHeld(awarded.grant)
+      if (attempt === awarded) attempt = { kind: "idle", failure: detail(failed) }
+      throw failed
     }
   }
 
@@ -499,21 +481,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     attempt = { kind: "sign_in", revision: rev, controller }
     const pending = Promise.withResolvers<{ url: string; instructions: string }>()
     const attemptSignal = AbortSignal.any([signal, controller.signal])
-    // A cancel of the held confirmation revokes that grant and leaves the current state untouched. A cancel that
-    // lands while the confirmation publishes is marked and the publish path revokes the grant it made durable.
+    // A publishing confirm observes this signal in the store. An unclaimed hold has no publisher to clean it up.
     attemptSignal.addEventListener(
       "abort",
       () => {
-        const value = held
-        if (!value || value.revision !== rev) return
-        if (value.publishing) {
-          value.cancelled = true
-          return
-        }
-        held = undefined
+        const value = attempt
+        if (value.kind !== "confirm" || value.revision !== rev || value.publishing) return
+        attempt = { kind: "idle", failure: { reason: "cancelled" } }
         void revokeHeld(value.grant)
-        if (attempt.kind === "confirm" && attempt.revision === value.revision)
-          attempt = { kind: "idle", failure: { reason: "cancelled" } }
       },
       { once: true },
     )
@@ -524,14 +499,13 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
           void revokeHeld(outcome.grant)
           throw new ManagedAccountError("cancelled")
         }
-        held = { revision: rev, grant: outcome.grant, publishing: false, cancelled: false }
         attempt = {
           kind: "confirm",
           revision: rev,
           controller,
           grant: outcome.grant,
           displayName: outcome.displayName,
-          account: outcome.account,
+          publishing: false,
         }
         return { displayName: outcome.displayName, account: outcome.account, confirmationRequired: true }
       })
@@ -553,9 +527,9 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return {
       ...value,
       complete: () => completion,
-      confirm: reconnect ? () => confirmHeld(rev) : undefined,
+      confirm: reconnect ? () => confirmHeld(rev, attemptSignal) : undefined,
       cancel: () => {
-        if ((attempt.kind === "sign_in" || attempt.kind === "confirm") && attempt.revision === rev)
+        if (attempt.kind === "sign_in" && attempt.revision === rev)
           attempt = { kind: "idle", failure: { reason: "cancelled" } }
         controller.abort()
       },

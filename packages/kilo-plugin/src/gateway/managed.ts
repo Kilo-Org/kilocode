@@ -2,13 +2,12 @@
 // (Linux Secret Service), owned by the CLI account layer, so this plugin neither reads nor writes Gateway credentials.
 // The CLI host injects that owner as `ManagedAccount`; the plugin never imports the CLI. `serve` in opt-in mode
 // registers this plugin instead of the legacy Gateway plugin, which keeps the legacy credential/network startup out.
-import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+import type { IntegrationManagedCompletion, IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
-import { Credential } from "@opencode/core/credential"
-import { Context, Effect, Option, Scope } from "effect"
+import { Context, Effect, Scope } from "effect"
 
 const id = IntegrationID.make("kilo")
 // The existing Gateway device method keeps its stable ID; the browser (loopback PKCE) sign-in is an explicit partner
@@ -49,6 +48,8 @@ export interface ManagedBalance {
 
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
 export interface ManagedAccountController {
+  /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
+  readonly legacyAccountPresent?: Effect.Effect<boolean>
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
   reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
@@ -171,13 +172,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
   id: "kilocode.gateway.managed",
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
-    // Kilo's own existing credential row, existence only. A host without the shared credential service keeps the
-    // fact unknown, which offers ordinary sign-in only (fail closed for reconnect).
-    const credentials = yield* Effect.serviceOption(Credential.Service)
-    const legacyPresent =
-      Option.isSome(credentials) && credentials.value.present
-        ? credentials.value.present(id).pipe(Effect.orElseSucceed(() => false))
-        : Effect.succeed(false)
+    const legacyPresent = account.legacyAccountPresent ?? Effect.succeed(false)
 
     const readStatus = Effect.tryPromise({
       try: (signal) => account.status(signal),
@@ -195,10 +190,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         // An explicit reconnect is refused before any challenge unless the legacy entry exists.
         if (reconnect) {
           const legacy = yield* legacyPresent
-          if (!legacy)
-            return yield* Effect.fail(
-              authorizationFailure({ reason: "invalid_request" }),
-            )
+          if (!legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
         }
         const attempt = yield* Effect.tryPromise({
           try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
@@ -223,21 +215,23 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             try: () => attempt.complete(),
             catch: (error) => authorizationFailure(error),
           }).pipe(
-            Effect.map((result) =>
-              result.confirmationRequired === true && result.account !== undefined
-                ? {
-                    type: "confirm" as const,
-                    displayName: result.displayName,
-                    email: result.account.email,
-                    ...(result.account.name === null ? {} : { name: result.account.name }),
-                    confirm: () =>
-                      Effect.tryPromise({
-                        try: () => attempt.confirm!(),
-                        catch: (error) => authorizationFailure(error),
-                      }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
-                  }
-                : { type: "active" as const, displayName: result.displayName },
-            ),
+            Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
+              if (result.confirmationRequired !== true)
+                return Effect.succeed({ type: "active" as const, displayName: result.displayName })
+              const { confirm } = attempt
+              if (!reconnect || !result.account || !confirm)
+                return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
+              return Effect.succeed({
+                type: "confirm" as const,
+                displayName: result.displayName,
+                email: result.account.email,
+                ...(result.account.name === null ? {} : { name: result.account.name }),
+                confirm: () =>
+                  Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
+                    Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
+                  ),
+              })
+            }),
           ),
         }
       })

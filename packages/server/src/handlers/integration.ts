@@ -290,28 +290,25 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
               integrationID: ctx.params.integrationID,
               message: `Integration not found: ${ctx.params.integrationID}`,
             })
-          return yield* service.oauth
-            .confirm!({
-              integrationID: ctx.params.integrationID,
-              attemptID: ctx.params.attemptID,
-            })
-            .pipe(
-              Effect.mapError((error) => {
-                if (error._tag === "Integration.AttemptNotFound")
-                  return new IntegrationAttemptNotFoundError({
-                    integrationID: error.integrationID,
-                    attemptID: error.attemptID,
-                    message: `OAuth attempt not found: ${error.attemptID}`,
-                  })
-                return new InvalidRequestError({
-                  message:
-                    error.cause instanceof Error && error.cause.message.trim()
-                      ? error.cause.message
-                      : "Authentication failed",
-                  kind: "integration_authorization",
+          const attempt = { integrationID: ctx.params.integrationID, attemptID: ctx.params.attemptID }
+          const confirmation = service.oauth.confirm?.(attempt) ?? Effect.fail(new Integration.AttemptNotFoundError(attempt))
+          return yield* confirmation.pipe(
+            Effect.mapError((error) => {
+              if (error._tag === "Integration.AttemptNotFound")
+                return new IntegrationAttemptNotFoundError({
+                  integrationID: error.integrationID,
+                  attemptID: error.attemptID,
+                  message: `OAuth attempt not found: ${error.attemptID}`,
                 })
-              }),
-            )
+              return new InvalidRequestError({
+                message:
+                  error.cause instanceof Error && error.cause.message.trim()
+                    ? error.cause.message
+                    : "Authentication failed",
+                kind: "integration_authorization",
+              })
+            }),
+          )
         }),
       )
       // kilocode_change end
@@ -320,7 +317,11 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         Effect.fn(function* (ctx) {
           const service = yield* Integration.Service
           // kilocode_change start - fence Kilo's local enrollment without changing other integrations' OAuth cancellation
-          if (ctx.params.integrationID === "kilo" && !isLocalAccountPeer(ctx.request))
+          if (
+            ctx.params.integrationID === "kilo" &&
+            !isLocalAccountPeer(ctx.request) &&
+            (yield* service.managed(ctx.params.integrationID))
+          )
             return yield* new ForbiddenError({ message: "Managed account changes require a local request" })
           // kilocode_change end
           yield* service.oauth.cancel({

@@ -384,8 +384,8 @@ export function integrationHost(integration: Integration.Interface): Plugin.Cont
                 editor.method.update({
                   integrationID: Integration.ID.make(input.integrationID),
                   method: { ...input.method, id: methodID },
-                  authorize: (answer) =>
-                    input.authorize(answer).pipe(
+                  authorize: (answer, selection) => // kilocode_change(managed-account)
+                    input.authorize(answer, selection).pipe( // kilocode_change(managed-account)
                       Effect.map((authorization) => {
                         if (authorization.mode === "auto") {
                           return {

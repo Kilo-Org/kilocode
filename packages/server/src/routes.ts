@@ -40,10 +40,10 @@ import { WellKnown } from "@opencode/core/wellknown"
 import { Workspace } from "@opencode/core/workspace"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { FileWatch } from "@opencode/core/filesystem/file-watch"
-import { HttpRouter } from "effect/http"
-import { HttpApiBuilder } from "effect/http-api"
+import { HttpRouter, HttpServerResponse } from "effect/http" // kilocode_change(managed-account)
+import { HttpApiBuilder, OpenApi } from "effect/http-api" // kilocode_change(managed-account)
 import { Context, Effect, Layer, Option } from "effect"
-import { Api } from "./api"
+import { Api, LegacyDocsApi } from "./api" // kilocode_change(managed-account)
 import { ServerAuth } from "./auth"
 import { CorsConfig } from "./cors"
 import { handlers } from "./handlers"
@@ -203,7 +203,16 @@ function makeRoutes<AuthError, AuthServices>(
         ),
         ServerInfo.layer(serviceURLs, Context.get(context, Global.Service).tmp, options.app),
       )
-      const api = HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(
+      // kilocode_change start - serve the host's selected docs profile without changing generated types or routing
+      const openapiPath = "/openapi.json"
+      const docs = options.managedReconnect
+        ? Layer.empty
+        : HttpRouter.use((router) =>
+            router.add("GET", openapiPath, Effect.succeed(HttpServerResponse.jsonUnsafe(OpenApi.fromApi(LegacyDocsApi)))),
+          )
+      const api = HttpApiBuilder.layer(Api, options.managedReconnect ? { openapiPath } : undefined).pipe(
+        Layer.merge(docs),
+        // kilocode_change end
         Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)))),
         Layer.provide(formLocationLayer),
         Layer.provide(sessionLocationLayer),

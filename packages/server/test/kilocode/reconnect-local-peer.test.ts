@@ -74,6 +74,7 @@ it.live("Kilo confirm and cancel admit only the local socket and its own origin"
             },
             command: { connect: unexpected, status: unexpected, cancel: unexpected },
             get: (id) => Effect.succeed({ id, name: "Fixture", methods: [], connections: [] }),
+            managed: (id) => Effect.succeed(id === "kilo"),
             oauth: {
               connect: unexpected,
               complete: unexpected,

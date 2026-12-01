@@ -358,6 +358,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
               methodID: Integration.MethodID.make(input.methodID),
               answer: input.answer,
               label: input.label,
+              reconnect: input.reconnect, // kilocode_change(managed-account) - preserve the explicit selector
             }),
           ),
         status: (input) =>
@@ -374,11 +375,13 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             code: input.code,
           }),
         // kilocode_change start - managed-account: forward the confirm call to core
-        confirm: (input) =>
-          integration.oauth.confirm!({
+        confirm: (input) => {
+          const attempt = {
             integrationID: Integration.ID.make(input.integrationID),
             attemptID: Integration.AttemptID.make(input.attemptID),
-          }),
+          }
+          return integration.oauth.confirm?.(attempt) ?? Effect.fail(new Integration.AttemptNotFoundError(attempt))
+        },
         // kilocode_change end
         cancel: (input) =>
           integration.oauth.cancel({
@@ -713,8 +716,8 @@ function methodImplementation(input: IntegrationMethodRegistration): Integration
     return {
       integrationID: Integration.ID.make(input.integrationID),
       method: { ...input.method, id: Integration.MethodID.make(input.method.id) },
-      authorize: (answer) =>
-        input.authorize(answer).pipe(
+      authorize: (answer, selection) => // kilocode_change(managed-account) - preserve the explicit selector
+        input.authorize(answer, selection).pipe( // kilocode_change(managed-account)
           Effect.map((authorization) => {
             if (authorization.mode === "auto") {
               return {

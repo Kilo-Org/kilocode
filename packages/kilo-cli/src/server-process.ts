@@ -32,6 +32,7 @@ export type Options = {
   readonly port?: number
   readonly cors?: readonly string[]
   readonly overrides?: LayerNode.Replacements // kilocode_change(host) seam - service replacements an embedding entry passes to the server
+  readonly managedReconnect?: boolean
 }
 
 // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
@@ -113,6 +114,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           hostname,
           port,
           cors: options.cors ?? config.cors,
+          managedReconnect: options.managedReconnect,
           password,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),

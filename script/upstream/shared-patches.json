@@ -1,19 +1,19 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 184,
-    "markedLines": 3861,
-    "unmarkedLines": 846,
+    "files": 187,
+    "markedLines": 3999,
+    "unmarkedLines": 845,
     "deletedFiles": 0
   },
   "files": {
     "packages/schema/src/integration.ts": {
       "rung": 4,
-      "seam": "The generic integration schema gains the closed managed authorization failure type: `reason` is limited to `rate_limited` and `retryAfterSeconds` is an optional integer the server clamps to 1..600; the raw cause stays in-process. A plugin and core must agree on this structure to cross the authorize edge without provider text. The class is not reachable from any API endpoint, so the compiled OpenAPI document is unchanged; a plugin/host seam cannot add a public schema type."
+      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema."
     },
     "packages/server/src/handlers/integration.ts": {
       "rung": 4,
-      "seam": "The connect handlers answer a typed managed `rate_limited` failure with a raw 429 `{ error: \"rate_limited\", retryAfterSeconds }` and a `Retry-After` header, while any other authorization failure keeps the unchanged 400 `InvalidRequestError` and no endpoint contract or OpenAPI schema changes. The mapping lives at the server edge because a plugin cannot emit HTTP responses and no host hook wraps integration authorization errors; arbitrary error text never selects the 429."
+      "seam": "The core-facing HTTP dispatch preserves the explicit reconnect selector and maps managed failures onto typed HTTP refusals or the bounded rate-limit response. A confirm or managed Kilo cancel requires the local peer. A plugin cannot change HTTP dispatch."
     },
     "packages/server/src/handlers/credential.ts": {
       "rung": 4,
@@ -760,7 +760,19 @@
     },
     "packages/protocol/src/groups/integration.ts": {
       "rung": 4,
-      "seam": "The shared HTTP API group adds the Kilo-owned `integration.oauth.confirm` endpoint and the optional `reconnect` connect-selection flag, and declares `ForbiddenError` on confirm and cancel for the local-peer fence. The route must live in the group so the generated client and the server share one contract; behavior for every integration without the managed marker is unchanged, and a plugin cannot add an HTTP endpoint."
+      "seam": "The generated HTTP group adds the held-confirmation route, explicit reconnect selector and local-peer error. A shared endpoint factory derives the released switch-off document without those additions. A plugin cannot add or substitute generated endpoint schemas."
+    },
+    "packages/server/src/api.ts": {
+      "rung": 4,
+      "seam": "The runtime legacy OpenAPI projection replaces only the integration group, retaining the same middleware annotations as the generated opt-in contract. The server owns the API composition, outside any plugin seam."
+    },
+    "packages/server/src/options.ts": {
+      "rung": 3,
+      "seam": "The server option carries the embedding host's managed reconnect selection to runtime OpenAPI generation; it is absent by default."
+    },
+    "packages/server/src/routes.ts": {
+      "rung": 4,
+      "seam": "The OpenAPI route serves the released contract by default and the generated opt-in contract when selected by the host. Plugin activation is location scoped and cannot choose this global document."
     }
   }
 }

@@ -556,16 +556,19 @@ const layer = Layer.effect(
     const isManagedCompletion = (value: OAuthResult): value is ManagedCompletion =>
       value.type === "active" || value.type === "failed" || value.type === "confirm"
 
-    const settle = Effect.fnUntraced(function* (attemptID: AttemptID, exit: Exit.Exit<OAuthResult, unknown>) {
+    const settle = Effect.fnUntraced(function* (
+      attemptID: AttemptID,
+      exit: Exit.Exit<OAuthResult, unknown>,
+      allowHold = true,
+    ) {
       const pending = (yield* SynchronizedRef.get(attempts)).get(attemptID)
       const managed = pending?.status === "pending" && pending.managed
-      // kilocode_change start - managed-account: hold a profile-verified grant until the user confirms this attempt
-      if (managed && pending.reconnect && Exit.isSuccess(exit)) {
+      if (allowHold && managed && pending.reconnect && Exit.isSuccess(exit)) {
         const value = exit.value
         if (value.type === "confirm") {
           yield* SynchronizedRef.update(attempts, (current) => {
             const match = current.get(attemptID)
-            if (!match || match.status !== "pending") return current
+            if (!match || match.status !== "pending" || !match.completing || match.confirmation) return current
             return new Map(current).set(attemptID, {
               ...match,
               completing: false,
@@ -581,8 +584,6 @@ const layer = Layer.effect(
           return
         }
       }
-      // kilocode_change end
-      // kilocode_change start - managed-account: typed settlement, held confirmation, credentialless completion
       // A managed attempt keeps its typed failure; any other cause is wrapped without echoing provider text.
       let settlement = exit
       if (managed && Exit.isFailure(exit)) {
@@ -721,6 +722,12 @@ const layer = Layer.effect(
       readonly reconnect?: boolean // kilocode_change(managed-account) - explicit held-reconnect selection
     }) {
       const method = state.get().integrations.get(input.integrationID)?.implementations.get(input.methodID)
+      // kilocode_change start - explicit reconnect must never fall through to ordinary OAuth
+      if (input.reconnect === true && (input.integrationID !== "kilo" || !method?.managed))
+        return yield* new AuthorizationError({
+          cause: new ManagedFailure({ cause: "Reconnect is unavailable for this method" }),
+        })
+      // kilocode_change end
       if (!method) {
         return yield* Effect.die(new Error(`OAuth method not found: ${input.integrationID}/${input.methodID}`))
       }
@@ -729,9 +736,7 @@ const layer = Layer.effect(
       if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
       const attemptScope = yield* Scope.fork(scope)
       // kilocode_change start - managed-account: pass the explicit reconnect selection to the method
-      const authorization = yield* authorize(
-        method.authorize(answer, { reconnect: input.reconnect === true }),
-      ).pipe(
+      const authorization = yield* authorize(method.authorize(answer, { reconnect: input.reconnect === true })).pipe(
         // kilocode_change end
         Scope.provide(attemptScope),
         Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void)),
@@ -964,6 +969,12 @@ const layer = Layer.effect(
           }
           // kilocode_change start - managed-account: a held managed attempt reports its recognition fields
           // A claimed confirmation is publishing: report pending so no chooser is resurrected during the write.
+          if (
+            attempt.status === "pending" &&
+            attempt.confirmation &&
+            attempt.time.expires <= (yield* Clock.currentTimeMillis)
+          )
+            return { status: "expired" as const, time: attempt.time }
           if (attempt.status === "pending" && attempt.confirmation && !attempt.completing) {
             const { displayName, email, name } = attempt.confirmation
             return {
@@ -979,12 +990,14 @@ const layer = Layer.effect(
           const attempt = yield* SynchronizedRef.modify(attempts, (current) => {
             const match = current.get(input.attemptID)
             if (!match || match.integrationID !== input.integrationID) return [undefined, current]
+            if (match.status === "pending" && match.confirmation) return [match, current] // kilocode_change(managed-account)
             if (match.status !== "pending" || match.completing) return [match, current]
             if (match.authorization.mode === "code" && input.code === undefined) return [match, current]
             return [match, new Map(current).set(input.attemptID, { ...match, completing: true })]
           })
           if (!attempt) return yield* new AttemptNotFoundError(input)
           if (attempt.status !== "pending") return
+          if (attempt.confirmation) return // kilocode_change(managed-account) - a complete retry must not restage a hold
           // The attempt still settles through its callback; clients keep polling status for the result.
           if (attempt.authorization.mode === "auto" && attempt.authorization.submit && input.code !== undefined)
             return yield* authorize(attempt.authorization.submit(input.code))
@@ -1012,38 +1025,61 @@ const layer = Layer.effect(
           }
           // kilocode_change end
           return yield* exit // kilocode_change(managed-account) - non-managed attempts keep the raw exit
-        }),
+        }), // kilocode_change(managed-account) - complete preserves an already-held attempt
         // kilocode_change start - managed-account: confirm publishes only a held managed attempt of this integration
-        confirm: Effect.fn("Integration.oauth.confirm")(function* (input) {
-          const attempt = yield* SynchronizedRef.modify(attempts, (current) => {
-            const match = current.get(input.attemptID)
-            if (!match || match.integrationID !== input.integrationID) return [undefined, current]
-            if (match.status !== "pending" || !match.confirmation || match.completing || match.persisting)
-              return [match, current]
-            return [match, new Map(current).set(input.attemptID, { ...match, completing: true })]
-          })
-          if (!attempt || attempt.status !== "pending") return yield* new AttemptNotFoundError(input)
-          if (!attempt.confirmation)
-            return yield* new AuthorizationError({
-              cause: new ManagedFailure({ cause: new Error("OAuth attempt is not a held managed attempt") }),
-            })
-          const confirmation = attempt.confirmation
-          const exit = yield* confirmation.confirm().pipe(Effect.exit)
-          yield* settle(input.attemptID, exit)
-          if (Exit.isFailure(exit)) {
-            const error = Cause.squash(exit.cause)
-            const cause = error instanceof AuthorizationError ? error.cause : error
-            return yield* Effect.fail(
-              new AuthorizationError({
-                cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
-              }),
-            )
-          }
-          return {
-            displayName: exit.value.type === "active" ? exit.value.displayName : confirmation.displayName,
-            confirmationRequired: false as const,
-          }
-        }),
+        confirm: (input) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis
+              type Claim =
+                | { kind: "missing" | "not_held" }
+                | { kind: "expired"; scope: Scope.Closeable }
+                | { kind: "claimed"; confirmation: NonNullable<PendingAttempt["confirmation"]> }
+              const claim = yield* SynchronizedRef.modify<Map<AttemptID, AttemptEntry>, Claim>(attempts, (current) => {
+                const match = current.get(input.attemptID)
+                if (!match || match.integrationID !== input.integrationID || match.status !== "pending")
+                  return [{ kind: "missing" }, current]
+                if (!match.confirmation || !match.managed || !match.reconnect || match.completing || match.persisting)
+                  return [{ kind: "not_held" }, current]
+                if (match.time.expires <= now)
+                  return [
+                    { kind: "expired", scope: match.scope },
+                    new Map(current).set(input.attemptID, {
+                      status: "expired",
+                      integrationID: match.integrationID,
+                      time: match.time,
+                      removeAt: now + terminalRetention,
+                    }),
+                  ]
+                return [
+                  { kind: "claimed", confirmation: match.confirmation },
+                  new Map(current).set(input.attemptID, { ...match, completing: true }),
+                ]
+              })
+              if (claim.kind === "expired") yield* close(claim.scope)
+              if (claim.kind === "not_held")
+                return yield* new AuthorizationError({
+                  cause: new ManagedFailure({ cause: "OAuth attempt is not a live held managed attempt" }),
+                })
+              if (claim.kind !== "claimed") return yield* new AttemptNotFoundError(input)
+              const { confirmation } = claim
+              const exit = yield* restore(Effect.suspend(confirmation.confirm)).pipe(Effect.exit)
+              yield* settle(input.attemptID, exit, false)
+              if (Exit.isFailure(exit)) {
+                const error = Cause.squash(exit.cause)
+                const cause = error instanceof AuthorizationError ? error.cause : error
+                return yield* Effect.fail(
+                  new AuthorizationError({
+                    cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
+                  }),
+                )
+              }
+              return {
+                displayName: exit.value.type === "active" ? exit.value.displayName : confirmation.displayName,
+                confirmationRequired: false as const,
+              }
+            }),
+          ).pipe(Effect.withSpan("Integration.oauth.confirm")),
         // kilocode_change end
         cancel: Effect.fn("Integration.oauth.cancel")((input) =>
           cancel(
