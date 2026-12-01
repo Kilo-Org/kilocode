@@ -1,4 +1,4 @@
-import path from "path"
+import path from "node:path"
 
 type Root = { directory: string; worktree: string; project: { id: string } }
 
