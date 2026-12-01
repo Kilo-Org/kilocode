@@ -1140,7 +1140,7 @@ class KiloBackendAppService private constructor(
      * call [confirmLogin] before anything becomes active. Legacy flows and known accounts publish
      * immediately.
      */
-    suspend fun completeLogin(directory: String?, attemptID: String? = null): LoginCompletion {
+    internal suspend fun completeLogin(directory: String?, attemptID: String? = null): LoginCompletion {
         if (attemptID != null) {
             // The managed callback is a long poll: it arms the attempt and returns only when the
             // user finishes. Use the unbounded API client, exactly like the legacy callback.

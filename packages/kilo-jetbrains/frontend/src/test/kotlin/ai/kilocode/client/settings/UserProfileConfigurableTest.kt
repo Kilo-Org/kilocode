@@ -775,8 +775,8 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
         flushUntil { rpc.confirmAttempts.isNotEmpty() }
 
-        assertEquals(listOf<String?>("Alice"), confirms, "the confirmation must name the verified account")
-        assertEquals(listOf<String?>("attempt-confirm-1"), rpc.confirmAttempts, "only the shown attempt may be confirmed")
+        assertEquals("the confirmation must name the verified account", listOf<String?>("Alice"), confirms)
+        assertEquals("only the shown attempt may be confirmed", listOf<String?>("attempt-confirm-1"), rpc.confirmAttempts)
         flushUntil { text(panel).contains("alice@test.com") }
     }
 
@@ -808,7 +808,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         flush()
 
         assertEquals(listOf<String?>("attempt-decline-1"), rpc.cancelAttempts)
-        assertTrue(rpc.confirmAttempts.isEmpty(), "a declined confirmation must never be sent")
+        assertTrue("a declined confirmation must never be sent", rpc.confirmAttempts.isEmpty())
         edt { assertTrue(text(panel).contains("Not logged in")) }
     }
 
