@@ -540,6 +540,42 @@ test("a callback retry after confirmation returns the published projection", asy
   })
 })
 
+test("a callback during the gated publish joins the terminal result", async () => {
+  const { account, issued, store } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const write = store.write
+  store.write = async (value, signal) => {
+    if (value.phase === "active") {
+      entered.resolve()
+      await release.promise
+    }
+    return write(value, signal)
+  }
+  const confirming = account.confirm(started.attemptID)
+  await entered.promise
+  const callback = account.complete(started.attemptID)
+  expect(await Promise.race([callback.then(() => "settled" as const), Promise.resolve("pending" as const)])).toBe(
+    "pending",
+  )
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  release.resolve()
+  await expect(confirming).resolves.toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+  await expect(callback).resolves.toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+  expect(await account.read()).toMatchObject({ state: signedIn })
+})
+
 test("cancelling a held reconnect revokes the fresh grant and leaves the current state intact", async () => {
   const { account, events, issued, store } = fixture()
   const started = await account.reconnect("device")

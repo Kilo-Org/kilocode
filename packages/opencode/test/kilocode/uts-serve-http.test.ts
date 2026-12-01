@@ -159,7 +159,7 @@ async function hostCompatibility() {
             })
       if (doc) expect(doc.status, mode.label).toBe(200)
       if (mode.managed) {
-        expect(statusBody).toEqual({ authenticated: false, uts: { state: "signed_out" } })
+        expect(statusBody).toEqual({ authenticated: false, uts: { state: "signed_out" }, legacyAccount: false })
         expect(callbackBody).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
         expect(await Bun.file(auth).exists()).toBe(false)
         expect(await Bun.file(utsStore).exists()).toBe(true)
@@ -228,6 +228,7 @@ linux(
         expect(await status.json(), prefix.join(" ")).toEqual({
           authenticated: false,
           uts: { state: "signed_out" },
+          legacyAccount: false,
         })
       } finally {
         child?.kill()
@@ -321,7 +322,7 @@ async function fenced() {
     const authenticated = (path: string, method = "GET", payload?: object) =>
       request(base, root, path, method, payload, basic(password))
     const status = await authenticated("/kilo/auth-status")
-    expect(await status.json()).toEqual({ authenticated: false, uts: { state: "signed_out" } })
+    expect(await status.json()).toEqual({ authenticated: false, uts: { state: "signed_out" }, legacyAccount: true })
     expect((await authenticated("/kilo/profile")).status).toBe(401)
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
     expect(invalid.status).toBe(400)
