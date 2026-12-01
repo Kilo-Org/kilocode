@@ -180,6 +180,23 @@ describe("profile sign-in cancellation", () => {
     expect(result).toEqual({ shown: true, auth: "idle" })
   })
 
+  it("keeps the retry's generation when a cancelled flow's reconciliation returns", async () => {
+    const result = await run(async (profile, site) => {
+      await profile.login()
+      await flush()
+      profile.cancel() // schedules the reconciliation; its cancel request is still on the wire
+      site.account.signedIn = true // the grant committed, so the stale read would find an account
+      await profile.login() // Try Again while the cancel is held: the retry queues behind it
+      await flush()
+
+      site.cancels[0].resolve()
+      await flush()
+      return { shown: profile.data() !== null && profile.data() !== undefined, auth: profile.auth().status }
+    })
+    // The retry enrolled its own attempt; the cancelled flow's answer must not clear it into a signed-in account.
+    expect(result).toEqual({ shown: false, auth: "pending" })
+  })
+
   it("keeps the earlier cancel's account read when Cancel is pressed twice", async () => {
     const result = await run(async (profile, site) => {
       await profile.login()
