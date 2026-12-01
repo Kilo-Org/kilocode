@@ -29,7 +29,6 @@ it.live(
       const location = Location.Ref.make({ directory: AbsolutePath.make(tmp.path) })
       const services = yield* Layer.build(Context.get(server.context, LocationServiceMap.Service).get(location))
       const integration = Context.get(services, Integration.Service)
-      const credentials = Context.get(services, Credential.Service)
 
       const integrationID = Integration.ID.make("synthetic")
       const methodID = Integration.MethodID.make("device")
@@ -85,18 +84,18 @@ it.live(
         if (status === "complete") complete = polled.text
         else yield* Effect.sleep("20 millis")
       }
-      expect(complete).toBeDefined()
-      expect(JSON.parse(complete!)).toMatchObject({ data: { status: "complete" } })
+      if (complete === undefined) throw new Error("the attempt did not complete")
+      expect(JSON.parse(complete)).toMatchObject({ data: { status: "complete" } })
 
-      // The callback really ran with the synthetic pair: the credential store now holds both values.
-      const stored = yield* credentials.list()
-      expect(stored).toHaveLength(1)
-      const value = yield* credentials.get(stored[0]!.id)
-      expect(value?.value).toEqual(
+      // The callback really ran with the synthetic pair: the stored connection resolves to both values.
+      const connection = (yield* integration.get(integrationID))?.connections.find((item) => item.type === "credential")
+      if (!connection) throw new Error("the OAuth callback stored no credential connection")
+      const value = yield* integration.connection.resolve(connection)
+      expect(value).toEqual(
         Credential.OAuth.make({ type: "oauth", methodID, access: ACCESS, refresh: REFRESH, expires: 0 }),
       )
 
-      for (const response of [connect.text, complete!]) {
+      for (const response of [connect.text, complete]) {
         expect(response.includes(ACCESS)).toBe(false)
         expect(response.includes(REFRESH)).toBe(false)
       }
