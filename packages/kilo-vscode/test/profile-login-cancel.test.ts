@@ -180,6 +180,22 @@ describe("profile sign-in cancellation", () => {
     expect(result).toEqual({ shown: true, auth: "idle" })
   })
 
+  it("keeps the earlier cancel's account read when Cancel is pressed twice", async () => {
+    const result = await run(async (profile, site) => {
+      await profile.login()
+      await flush()
+      site.account.signedIn = true
+
+      profile.cancel()
+      // Nothing is in flight any more: a second Cancel must not supersede the read the first one scheduled.
+      profile.cancel()
+      site.cancels[0].resolve()
+      await flush()
+      return { shown: profile.data() !== null && profile.data() !== undefined, auth: profile.auth().status }
+    })
+    expect(result).toEqual({ shown: true, auth: "idle" })
+  })
+
   it("queues a retry behind a connect that has not named its attempt yet", async () => {
     const result = await run(async (profile, site) => {
       const open = site.deferConnect()

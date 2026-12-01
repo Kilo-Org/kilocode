@@ -207,13 +207,14 @@ export function createProfile(v2: V2 = useV2()) {
 
   const cancel = () => {
     const attempt = stop()
+    // A Cancel with nothing in flight has nothing to supersede: bumping the flow would drop the reconciliation an
+    // earlier Cancel already scheduled for a grant the server committed.
+    if (!state.pending && attempt === undefined) return
     // A connect that has not returned owns no stored attempt yet; the new flow supersedes it so its
     // resolution cancels the exact returned ID instead of publishing a challenge.
     const flow = ++state.flow
-    if (state.pending || attempt !== undefined) {
-      state.pending = false
-      setAuth({ status: "cancelled" })
-    }
+    state.pending = false
+    setAuth({ status: "cancelled" })
     if (!attempt) return
     void settle(attempt).then(() => {
       // A grant that committed before this surface saw its poll is still signed in, and a managed settlement
