@@ -13,7 +13,7 @@ const sid = randomUUID()
 const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
 const grant = { sub: "fixture-subject", sid, refresh, key: "fixture-key" }
 const profile = { email: "fixture@example.invalid", name: "Fixture" }
-const signedIn = { state: "signed_in", displayName: "Fixture" } as const
+const signedIn = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
 
 function fixture(timeout?: number) {
   const issued = Promise.withResolvers<typeof grant>()
@@ -256,6 +256,27 @@ test("hot status skips keyring and issuer until expiry or another process change
   await create().logout()
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
   await expect(account.complete(challenge.attemptID)).rejects.toMatchObject({ reason: "cancelled" })
+})
+
+test("ties the public version to the active record, not the account identity or profile cache", async () => {
+  const { account, store, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const first = await account.read()
+  if (!("profile" in first)) throw new Error("Expected a signed-in account")
+  expect(first.state.version).toEqual(expect.any(String))
+  expect(first.state.version).not.toBe(store.version())
+  expect(await account.read(true)).toEqual({ ...first, balance: 17 })
+  clock.now = 100
+  expect(await account.read()).toEqual(first)
+
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const next = await account.read(true)
+  if (!("profile" in next)) throw new Error("Expected a signed-in account")
+  expect(next.profile).toEqual(first.profile)
+  expect(next.state.version).not.toBe(first.state.version)
+  expect((await account.read()).state).toEqual(next.state)
 })
 
 test("held balance cannot delay logout or return a stale profile after it", async () => {

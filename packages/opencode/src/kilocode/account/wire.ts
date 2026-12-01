@@ -23,9 +23,18 @@ export const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1,
 
 export const AccountState = Schema.Union([
   Schema.Struct({ state: Schema.Literal("pending") }),
-  Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("signed_out") }),
-  Schema.Struct({ state: Schema.Literal("failed"), reason: AccountFailureReason, retryAfterSeconds: Schema.optional(RetryAfterSeconds) }),
+  Schema.Struct({
+    state: Schema.Literal("signed_in"),
+    displayName: Schema.String,
+    version: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ state: Schema.Literal("signed_out"), version: Schema.optionalKey(Schema.Null) }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    reason: AccountFailureReason,
+    retryAfterSeconds: Schema.optional(RetryAfterSeconds),
+    version: Schema.optionalKey(Schema.Null),
+  }),
 ])
 export type AccountState = typeof AccountState.Type
 

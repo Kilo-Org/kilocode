@@ -40,6 +40,7 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     )
     if (record(callbackResponse)) callbackResponse.schema = { type: "boolean" }
     const status = field(paths["/kilo/auth-status"], "get", "responses", "200", "content", media, "schema")
+    const profile = field(paths["/kilo/profile"], "get", "responses", "200", "content", media, "schema")
     const authorization = paths["/provider/{providerID}/oauth/authorize"]
     const authorize = field(authorization, "post", "requestBody", "content", media, "schema")
     const responses = field(authorization, "post", "responses")
@@ -55,6 +56,7 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     )
     removeProperty(status, "uts")
     removeProperty(status, "legacyAccount")
+    removeProperty(profile, "accountVersion")
     removeProperty(authorize, "flow")
     removeProperty(authorize, "reconnect")
     removeProperty(callback, "attemptID")

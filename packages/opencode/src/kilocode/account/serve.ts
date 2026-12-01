@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount } from "./local"
 import type { AccountStore } from "./store"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
@@ -12,11 +12,12 @@ import { waitForAccount } from "./wait"
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
 type Failed = Extract<AccountState, { state: "failed" }>
-type SignedIn = Extract<AccountState, { state: "signed_in" }>
+type SignedInState = Extract<AccountState, { state: "signed_in" }>
+type SignedIn = SignedInState & { version: string }
 type Completion = SignedIn | Failed
 
 type AccountRead =
-  | { state: Exclude<AccountState, SignedIn> }
+  | { state: Exclude<AccountState, SignedInState> }
   | { state: SignedIn; profile: PersonalProfile; balance?: number }
 
 type FlowState =
@@ -63,6 +64,13 @@ function fail(reason: AccountFailureReason, retryAfterSeconds?: number) {
 
 function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Failed {
   return { state: "failed", reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
+}
+
+function project(profile: PersonalProfile, stamp: string | null): Snapshot["projection"] {
+  if (stamp === null) throw fail("store_unavailable")
+  // Keep the native record handle private; the public version is only for equality checks.
+  const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
+  return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
 }
 
 /**
@@ -189,8 +197,8 @@ export function managedAccount(
             await revokeAccount(store, oauth, AbortSignal.timeout(40_000))
             throw fail("cancelled")
           }
-          const projection = { state: { state: "signed_in", displayName: profile.name ?? profile.email }, profile } as const
           const version = store.version()
+          const projection = project(profile, version)
           cached = { lease: { version, grant, oauth }, projection, expiresAt }
           state = {
             phase: "idle",
@@ -259,7 +267,7 @@ export function managedAccount(
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth },
-      projection: { state: { state: "signed_in", displayName: profile.name ?? profile.email }, profile },
+      projection: project(profile, local.version),
       expiresAt,
     }
   }

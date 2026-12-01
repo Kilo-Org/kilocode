@@ -42,6 +42,7 @@ export const ProfileWithBalance = Schema.Struct({
   balance: Schema.NullOr(Balance),
   kiloPass: Schema.NullOr(KiloPassState),
   currentOrgId: Schema.NullOr(Schema.String),
+  accountVersion: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 export const AuthStatus = Schema.Struct({
