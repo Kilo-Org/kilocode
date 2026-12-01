@@ -332,7 +332,7 @@ ${surface(input.scope)} The policy may also be written for other surfaces, such 
 ${escape(input.policyText.trim())}
 </review-policy>
 
-Use the policy's severity definitions. If it gives none, assign severity by impact:
+Use the policy's severity definitions, mapped onto CRITICAL, WARNING, and SUGGESTION in the report. If it gives none, assign severity by impact:
 ${SEVERITY}`
 }
 

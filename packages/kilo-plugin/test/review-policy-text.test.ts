@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
@@ -11,6 +11,8 @@ import { readPolicyText } from "../src/review/policyText"
 const it = testEffect(AppNodeBuilder.build(FSUtil.node))
 // Windows has no POSIX file modes, and root reads a mode-000 file.
 const unreadable = process.platform === "win32" || process.getuid?.() === 0 ? it.live.skip : it.live
+// Creating a symlink on Windows needs a privilege the test runner may not have.
+const symlinks = process.platform === "win32" ? it.live.skip : it.live
 
 const tmp = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-"))),
@@ -65,6 +67,31 @@ describe("readPolicyText", () => {
       const fs = yield* FSUtil.Service
       const dir = yield* tmp
       mkdirSync(path.join(dir, "REVIEW.md"))
+      expect(yield* readPolicyText(fs, dir)).toBeUndefined()
+    }),
+  )
+
+  symlinks("follows a symlink that resolves inside the checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FSUtil.Service
+      const dir = yield* tmp
+      writeFileSync(path.join(dir, "notes.md"), "shared policy\n")
+      symlinkSync(path.join(dir, "notes.md"), path.join(dir, "REVIEW.md"))
+      expect(yield* readPolicyText(fs, dir)).toBe("shared policy\n")
+    }),
+  )
+
+  symlinks("is undefined when REVIEW.md is a symlink outside the checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FSUtil.Service
+      const root = yield* tmp
+      const dir = path.join(root, "checkout")
+      mkdirSync(dir)
+      writeFileSync(path.join(root, "outside.md"), "not the policy\n")
+      symlinkSync(path.join(root, "outside.md"), path.join(dir, "REVIEW.md"))
+      expect(yield* readPolicyText(fs, dir)).toBeUndefined()
+      rmSync(path.join(dir, "REVIEW.md"))
+      symlinkSync(path.join(root, "missing.md"), path.join(dir, "REVIEW.md"))
       expect(yield* readPolicyText(fs, dir)).toBeUndefined()
     }),
   )

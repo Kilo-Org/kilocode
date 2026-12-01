@@ -352,7 +352,9 @@ describe("generatePrompt review policy", () => {
 
   test("severity uses the policy's definitions and falls back to the built-in rubric", () => {
     const policy = section(custom(staged), "Review Policy")
-    expect(policy).toContain("Use the policy's severity definitions. If it gives none, assign severity by impact:")
+    expect(policy).toContain(
+      "Use the policy's severity definitions, mapped onto CRITICAL, WARNING, and SUGGESTION in the report. If it gives none, assign severity by impact:",
+    )
     for (const text of [policy, section(prompt(staged), "Review Policy")]) {
       expect(text).toContain("- CRITICAL: security vulnerabilities")
       expect(text).toContain("- WARNING: bugs, logic errors")

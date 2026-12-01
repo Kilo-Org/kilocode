@@ -54,6 +54,8 @@ Skip in sync PRs: style, OpenCode branding in upstream code (a rename script han
 
 Do not comment on what CI reports: workflow allowlist, `kilocode_change` markers, shared-patch counts and the migration progress map (`kilo-v2.yml`), lint and typecheck (`check.yml`), unit and e2e tests and generated SDK freshness (`check-test.yml`). If a CI job did not run, or passed with all steps skipped, say so in the summary.
 
+Additionally, do not run tests or other check / lint processes. Those are out-of-scope; the role of the code reviewer is to evaluate the nature and semantics of the changeset - not the parts that lend themselves to mechanical verification.
+
 ### Flag (high confidence only)
 
 - **Bugs:** security issues (injection, auth bypass, secrets in logs or errors, untrusted input at server routes, IPC or config loading), runtime errors (null access, missing `await`, unhandled Effect failures), logic errors, races in session and process lifecycle, resource leaks, breaking changes to public contracts (Protocol, HttpApi, Kilo plugin RPCs that VS Code or JetBrains call, exports of `packages/kilo-*` that a consumer still uses).
