@@ -40,11 +40,11 @@ import {
 
 const args = hideBin(process.argv)
 
-// kilocode_change start - keep UTS-only modules out of legacy startup
+// kilocode_change start - standalone account commands do not require the serve wire capability
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-const managedServe = issuer === "uts" && (args[0] === "serve" ||
-  (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
-if (issuer !== undefined && issuer !== "legacy" && !managedServe) {
+const serverOrInfo =
+  args[0] === "serve" || (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0]))
+if (issuer !== undefined && issuer !== "legacy" && (issuer !== "uts" || !serverOrInfo)) {
   const { runAccount } = await import("@/kilocode/account")
   process.exit(await runAccount(args, "kilo"))
 }

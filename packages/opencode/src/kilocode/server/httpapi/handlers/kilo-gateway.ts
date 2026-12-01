@@ -153,6 +153,9 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
 
     const fim = Effect.fn("KiloGatewayHttpApi.fim")(function* (ctx: { payload: typeof FimBody.Type }) {
       const target = resolveFimTarget(ctx.payload.provider, ctx.payload.model)
+      // kilocode_change - refuse only the Kilo target in managed mode; an
+      // explicit direct provider keeps its normal BYOK path.
+      if (target.provider === "kilo") yield* denyUnsupportedKiloOperation
       const info = target.provider === "kilo" ? yield* proxyAuth() : undefined
       const token = yield* Effect.gen(function* () {
         if (target.provider === "kilo") return info?.token

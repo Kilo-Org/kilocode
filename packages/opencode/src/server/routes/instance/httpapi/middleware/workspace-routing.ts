@@ -8,10 +8,10 @@ import * as Fence from "@/server/shared/fence"
 import { getWorkspaceRouteSessionID, isLocalWorkspaceRoute, workspaceProxyURL } from "@/server/shared/workspace-routing"
 import { forkTargetDirectory } from "@/kilocode/server/routes/fork-routing" // kilocode_change - fork honors explicit target directory
 import { HostedRouting, type Routed } from "@/kilocode/server/routes/hosted-routing" // kilocode_change - opaque hosted attachments
-import { isLocalAccountRoute } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
+import { isLocalAccountRoute, isManagedFimRoute, fimTargetStaysLocal } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
 import { NotFoundError } from "@/storage/storage"
 import { Flag } from "@opencode-ai/core/flag/flag"
-import { Context, Data, Effect, Layer, Option, Schema } from "effect"
+import { Context, Data, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http" // kilocode_change
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
 import * as Socket from "effect/unstable/socket/Socket"
@@ -34,7 +34,12 @@ type RemoteTarget = Extract<Target, { type: "remote" }>
 type RequestPlan = Data.TaggedEnum<{
   InvalidWorkspace: {}
   MissingWorkspace: { readonly workspaceID: WorkspaceV2.ID }
-  Local: { readonly directory: string; readonly workspaceID?: WorkspaceV2.ID }
+  Local: {
+    readonly directory: string
+    readonly workspaceID?: WorkspaceV2.ID
+    // kilocode_change - the FIM target inspection may buffer and replay the body
+    readonly request?: HttpServerRequest.HttpServerRequest
+  }
   Remote: {
     readonly request: HttpServerRequest.HttpServerRequest
     readonly workspace: Workspace.Info
@@ -166,6 +171,71 @@ function planWorkspaceRequest(
   })
 }
 
+// kilocode_change start - managed FIM routing inspects the payload target
+const FIM_INSPECT_LIMIT = 16 * 1024 * 1024
+
+type FimInspection = {
+  readonly forward: boolean
+  readonly request: HttpServerRequest.HttpServerRequest
+}
+
+function replayFimBody(
+  request: HttpServerRequest.HttpServerRequest,
+  bytes: Uint8Array,
+  text: string,
+  json: unknown,
+): HttpServerRequest.HttpServerRequest {
+  // Preserve every non-body field and shadow the body accessors so the local
+  // handler decodes the same body and the proxy forwards the original bytes.
+  const replay = Object.assign(Object.create(Object.getPrototypeOf(request)), request)
+  Object.defineProperties(replay, {
+    stream: { value: Stream.succeed(bytes), configurable: true },
+    text: { value: Effect.succeed(text), configurable: true },
+    json: { value: Effect.succeed(json), configurable: true },
+    arrayBuffer: { value: Effect.succeed(bytes.slice().buffer as ArrayBuffer), configurable: true },
+  })
+  return replay as HttpServerRequest.HttpServerRequest
+}
+
+function inspectFimRequest(request: HttpServerRequest.HttpServerRequest): Effect.Effect<FimInspection> {
+  return Effect.gen(function* () {
+    const chunks = yield* request.stream.pipe(
+      Stream.runCollect,
+      Effect.map(Option.some),
+      Effect.catch(() => Effect.succeed(Option.none())),
+    )
+    if (Option.isNone(chunks)) return { forward: false, request }
+    const parts = Array.from(chunks.value)
+    const size = parts.reduce((total, part) => total + part.byteLength, 0)
+    if (size > FIM_INSPECT_LIMIT) return { forward: false, request }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const part of parts) {
+      bytes.set(part, offset)
+      offset += part.byteLength
+    }
+    const text = new TextDecoder().decode(bytes)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      // A malformed body must fail locally rather than reach a remote workspace.
+      return { forward: false, request: replayFimBody(request, bytes, text, undefined) }
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return { forward: false, request: replayFimBody(request, bytes, text, parsed) }
+    const provider = "provider" in parsed ? parsed.provider : undefined
+    const model = "model" in parsed ? parsed.model : undefined
+    if ((provider !== undefined && typeof provider !== "string") || (model !== undefined && typeof model !== "string"))
+      return { forward: false, request: replayFimBody(request, bytes, text, parsed) }
+    return {
+      forward: !fimTargetStaysLocal(provider, model),
+      request: replayFimBody(request, bytes, text, parsed),
+    }
+  })
+}
+// kilocode_change end
+
 function planRequest(
   request: HttpServerRequest.HttpServerRequest,
   session?: Session.Info,
@@ -206,7 +276,35 @@ function planRequest(
     }
 
     if (workspace !== undefined && !envWorkspaceID && !shouldStayOnControlPlane(request, url)) {
-      return yield* planWorkspaceRequest(request, url, workspace)
+      const plan = yield* planWorkspaceRequest(request, url, workspace)
+      // kilocode_change start - only a Kilo-targeted FIM request stays local to
+      // receive the managed refusal; direct-provider FIM still forwards with
+      // the original body, and a malformed body stays local to fail there.
+      if (
+        plan._tag === "Remote" &&
+        isManagedFimRoute(
+          request.method,
+          url.pathname,
+          route ? { path: route.route.path, params: route.params } : undefined,
+        )
+      ) {
+        const inspected = yield* inspectFimRequest(request)
+        if (!inspected.forward) {
+          return RequestPlan.Local({
+            directory: defaultDirectory(request, url),
+            workspaceID: envWorkspaceID ?? workspaceID,
+            request: inspected.request,
+          })
+        }
+        return RequestPlan.Remote({
+          request: inspected.request,
+          workspace: plan.workspace,
+          target: plan.target,
+          url: plan.url,
+        })
+      }
+      // kilocode_change end
+      return plan
     }
 
     // kilocode_change start - a fork targeting an explicit directory (e.g. a worktree) must not inherit the source session's directory
@@ -239,8 +337,13 @@ function routeWorkspace<E>(
     MissingWorkspace: ({ workspaceID }) => Effect.succeed(missingWorkspaceResponse(workspaceID)),
     Remote: ({ request, workspace, target, url }) => proxyRemote(client, request, workspace, target, url),
     Hosted: ({ plan, request }) => HostedRouting.respond(plan, request), // kilocode_change - opaque hosted attachment
-    Local: ({ directory, workspaceID }) =>
-      effect.pipe(Effect.provideService(WorkspaceRouteContext, WorkspaceRouteContext.of({ directory, workspaceID }))),
+    Local: ({ directory, workspaceID, request }) => {
+      const routed = effect.pipe(
+        Effect.provideService(WorkspaceRouteContext, WorkspaceRouteContext.of({ directory, workspaceID })),
+      )
+      // kilocode_change - replay a buffered FIM body to the local handler
+      return request ? Effect.provideService(routed, HttpServerRequest.HttpServerRequest, request) : routed
+    },
   })
 }
 
