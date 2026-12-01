@@ -1120,10 +1120,10 @@ class KiloBackendAppService private constructor(
         val raw = loopbackPost(
             "/provider/kilo/oauth/authorize" + directoryQuery(directory),
             buildJsonObject {
-                put("method", 0)
-                put("flow", "device")
+                put("method", JsonPrimitive(0))
+                put("flow", JsonPrimitive("device"))
                 // The guided same-account path; ordinary sign-in omits it.
-                if (reconnect) put("reconnect", true)
+                if (reconnect) put("reconnect", JsonPrimitive(true))
             }.toString(),
         )
         val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
@@ -1482,16 +1482,6 @@ internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
 
 /** Kept for callers that only need the projection. */
 internal fun parseManagedAccount(text: String): ManagedAccountStateDto? = parseManagedAuthStatus(text)?.account
-    val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
-    val uts = obj["uts"] as? JsonObject ?: return null
-    val state = uts["state"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
-    return ManagedAccountStateDto(
-        state = state,
-        displayName = uts["displayName"]?.jsonPrimitive?.contentOrNull,
-        reason = uts["reason"]?.jsonPrimitive?.contentOrNull,
-        retryAfterSeconds = uts["retryAfterSeconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-    )
-}
 
 /** A completed account step: the published profile, or the confirmation the user must approve. */
 internal data class LoginCompletion(
