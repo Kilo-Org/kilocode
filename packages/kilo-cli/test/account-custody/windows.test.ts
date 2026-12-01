@@ -241,9 +241,12 @@ describe("Windows custody bindings", () => {
   )
 
   test("sets persisted signing-only and non-exportable policy before finalizing", () => {
-    const { backend, events, freed } = fake()
+    const { backend, state, events, freed } = fake()
+    state.open = ABSENT
     backend.generate(NAME)
     expect(events).toEqual([
+      ...ACQUIRE,
+      "open",
       "create",
       "set Export Policy 0",
       "set Key Usage 2",
@@ -251,12 +254,18 @@ describe("Windows custody bindings", () => {
       "get Export Policy",
       "get Key Usage",
       "get Algorithm Name",
+      ...RELEASE,
     ])
     expect(freed).toEqual([KEY, PROVIDER])
+    state.open = 0
+    events.length = 0
+    expect(() => backend.generate(NAME)).toThrow("device key already exists")
+    expect(events).toEqual([...ACQUIRE, "open", ...RELEASE])
   })
 
   test("rolls back only a key that was finalized", () => {
     const { backend, state, events, freed } = fake()
+    state.open = ABSENT
     state.finalize = 0x8009000f | 0
     expect(() => backend.generate(NAME)).toThrow("NCryptFinalizeKey failed with Windows status 0x8009000f")
     expect(events).not.toContain("delete")
@@ -265,7 +274,7 @@ describe("Windows custody bindings", () => {
     state.finalize = 0
     state.policy = 2
     expect(() => backend.generate(NAME)).toThrow("not non-exportable")
-    expect(events.at(-1)).toBe("delete")
+    expect(events.slice(-3)).toEqual(["delete", ...RELEASE])
     expect(freed).toEqual([KEY, PROVIDER, PROVIDER])
   })
 
@@ -304,7 +313,7 @@ describe("Windows custody bindings", () => {
     const { backend, state, events, freed } = fake()
     state.open = ABSENT
     backend.deleteKey(NAME)
-    expect(events).toEqual(["open"])
+    expect(events).toEqual([...ACQUIRE, "open", ...RELEASE])
     expect(freed).toEqual([PROVIDER])
     expect(() => backend.publicJwk(NAME)).toThrow("NCryptOpenKey failed with Windows status 0x80090016")
     state.open = 0
@@ -354,11 +363,11 @@ describe("Windows custody bindings", () => {
     other.backend.deleteRefresh(otherTarget)
 
     expect(writer.mutexNames).toEqual([
-      "Global\\ai.kilo.cli.uts.windows.refresh-mutex.698c055c36e4eb3aba400703afc5e430413cd04856e18866d2a014ed3b8ad9af",
+      "Global\\ai.kilo.cli.uts.windows.custody-mutex.1a80ebfb7e74fd63d081805e9724e4f3a7354344e6d371deeebdc6c81fe20b83",
     ])
     expect(deleter.mutexNames).toEqual(writer.mutexNames)
     expect(other.mutexNames).toEqual([
-      "Global\\ai.kilo.cli.uts.windows.refresh-mutex.1a9aed5525ff264c40e9aa9a5677a6c3bcb380146dce30b529036f188f5c19c2",
+      "Global\\ai.kilo.cli.uts.windows.custody-mutex.2a3e72f91cd81b5d3dea367c787bb861297496719dae676aced43e71e4f287b8",
     ])
   })
 
@@ -398,7 +407,7 @@ describe("Windows custody bindings", () => {
   test("on timeout closes without releasing ownership or touching Credential Manager", () => {
     const { backend, state, events } = fake()
     state.wait = () => 0x102
-    const timeout = "timed out waiting for the refresh credential mutex"
+    const timeout = "timed out waiting for the mutation mutex"
     expect(() => backend.writeRefresh(TARGET, "fake")).toThrow(timeout)
     expect(() => backend.deleteRefresh(TARGET)).toThrow(timeout)
     expect(events).toEqual([...ACQUIRE, "close mutex", ...ACQUIRE, "close mutex"])
