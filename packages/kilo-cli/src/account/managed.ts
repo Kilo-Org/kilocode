@@ -379,6 +379,28 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return idle.failure ? failureStatus(idle.failure) : { state: "signed_out" }
   }
 
+  async function coldStatus(signal: AbortSignal, owner: Attempt, version: number): Promise<ManagedStatus | undefined> {
+    try {
+      const { oauth, record, meta } = await snapshot(signal)
+      if (!ownsRead(owner, version)) return undefined
+      if (meta.revoking) return { state: "failed", reason: "revocation_pending" }
+      if (!record || record.phase === "enrolling" || meta.handle === null) return idleStatus()
+      if (record.phase === "verifying" || record.phase === "revoking")
+        return { state: "failed", reason: "revocation_pending" }
+      const { grant } = record
+      const { handle } = meta
+      const check = () => durableFence(handle, owner, version)
+      const session = await oauth.profileSession(grant, signal, check)
+      await check()
+      if (!ownsRead(owner, version)) return undefined
+      cached = { oauth, grant, handle, session }
+      return { state: "signed_in", displayName: session.profile.name ?? session.profile.email }
+    } catch (error) {
+      if (!ownsRead(owner, version)) return undefined
+      return { state: "failed", ...detail(normalize(error, signal)) }
+    }
+  }
+
   async function status(signal: AbortSignal): Promise<ManagedStatus> {
     for (let tries = 0; tries < 3; tries++) {
       if (signal.aborted) return { state: "failed", reason: "cancelled" }
@@ -400,25 +422,8 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       if (live.handle === null) return idleStatus()
       if (warm && Date.now() < warm.expiresAt - 1_000)
         return { state: "signed_in", displayName: warm.profile.name ?? warm.profile.email }
-      try {
-        const { oauth, record, meta } = await snapshot(signal)
-        if (!ownsRead(owner, version)) continue
-        if (meta.revoking) return { state: "failed", reason: "revocation_pending" }
-        if (!record || record.phase === "enrolling" || meta.handle === null) return idleStatus()
-        if (record.phase === "verifying" || record.phase === "revoking")
-          return { state: "failed", reason: "revocation_pending" }
-        const { grant } = record
-        const { handle } = meta
-        const check = () => durableFence(handle, owner, version)
-        const session = await oauth.profileSession(grant, signal, check)
-        await check()
-        if (!ownsRead(owner, version)) continue
-        cached = { oauth, grant, handle, session }
-        return { state: "signed_in", displayName: session.profile.name ?? session.profile.email }
-      } catch (error) {
-        if (!ownsRead(owner, version)) continue
-        return { state: "failed", ...detail(normalize(error, signal)) }
-      }
+      const cold = await coldStatus(signal, owner, version)
+      if (cold && ownsRead(owner, version)) return cold
     }
     return { state: "failed", reason: "unavailable" }
   }
