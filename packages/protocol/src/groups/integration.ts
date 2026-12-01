@@ -108,6 +108,8 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         methodID: Integration.MethodID,
         answer: Schema.optional(Form.Answer),
         label: Schema.optional(Schema.String),
+        // kilocode_change(managed-account) - explicit host selection: only this starts a held reconnect
+        reconnect: Schema.optionalKey(Schema.Literal(true)),
       }),
       success: Location.response(Integration.Attempt),
       error: InvalidRequestError,

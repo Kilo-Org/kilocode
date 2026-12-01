@@ -145,6 +145,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
               key: ctx.payload.key,
               answer: ctx.payload.answer,
               label: ctx.payload.label,
+              reconnect: ctx.payload.reconnect === true, // kilocode_change(managed-account)
             }),
           )
           if (authorized.type === "throttled")

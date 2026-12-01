@@ -49,6 +49,8 @@ export interface ManagedBalance {
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
 export interface ManagedAccountController {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
+  /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
+  reconnect(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   status(signal: AbortSignal): Promise<ManagedAccountStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
@@ -177,12 +179,12 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
 
-    const begin = (flow: "device" | "loopback") =>
+    const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
         const attempt = yield* Effect.tryPromise({
-          try: () => account.authorize(flow, abort.signal),
+          try: () => (reconnect ? account.reconnect(flow, abort.signal) : account.authorize(flow, abort.signal)),
           catch: (error) => authorizationFailure(error),
         })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
@@ -229,7 +231,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         method: { id: methodID, type: "oauth", label },
         // A credentialless method: core persists nothing and the gateway RPCs are the only account surface.
         managed: true,
-        authorize: () => begin(flow),
+        authorize: (_answer, selection) => begin(flow, selection?.reconnect === true),
       }) satisfies IntegrationOAuthMethodRegistration
 
     yield* ctx.integration.transform((editor) => {

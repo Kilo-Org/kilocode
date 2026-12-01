@@ -129,7 +129,7 @@ describe("managed integration", () => {
         })
       })
 
-      const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+      const attempt = yield* integrations.oauth.connect({ integrationID, methodID, reconnect: true })
       yield* Effect.yieldNow
       expect(yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).toEqual({
         status: "confirm",
@@ -180,9 +180,44 @@ describe("managed integration", () => {
         })
       })
 
-      const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+      const attempt = yield* integrations.oauth.connect({ integrationID, methodID, reconnect: true })
       yield* Effect.yieldNow
       yield* integrations.oauth.cancel({ integrationID, attemptID: attempt.attemptID })
+      expect(
+        yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
+      ).toBeInstanceOf(Integration.AttemptNotFoundError)
+    }),
+  )
+
+  it.effect("refuses a confirmation when the host did not select reconnect", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const integrationID = Integration.ID.make("kilocode")
+      const methodID = Integration.MethodID.make("device")
+      yield* integrations.transform((editor) => {
+        editor.update(integrationID, (integration) => (integration.name = "Kilo Code"))
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Device sign in" },
+          authorize: () =>
+            Effect.succeed({
+              mode: "auto" as const,
+              url: "https://example.com/device",
+              instructions: "Approve the device",
+              callback: Effect.succeed({
+                type: "confirm" as const,
+                displayName: "igor@example.com",
+                email: "igor@example.com",
+                confirm: () => Effect.succeed({ type: "active" as const, displayName: "igor@example.com" }),
+              }),
+            }),
+          managed: true,
+        })
+      })
+
+      const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+      yield* Effect.yieldNow
+      expect((yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).status).toBe("failed")
       expect(
         yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
       ).toBeInstanceOf(Integration.AttemptNotFoundError)
