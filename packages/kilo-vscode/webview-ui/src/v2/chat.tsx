@@ -60,11 +60,12 @@ export function Chat() {
   const transfer = createWorktreeTransfer()
   // A turn's changes belong to its tab, so switching tabs returns to that tab's chat.
   createEffect(on(tabs.active, () => setChanges(false), { defer: true }))
-  // The history search asks for autofocus, which a browser applies only on page load, so focus it on each open.
   let history: HTMLDivElement | undefined
   createEffect(
     on(view, (value) => {
       if (value !== "history") return
+      // A TUI server sharing the profile can write sessions without emitting events on this connection.
+      void v2.refreshSessions()
       requestAnimationFrame(() => history?.querySelector<HTMLInputElement>('[data-slot="list-search"] input')?.focus())
     }),
   )

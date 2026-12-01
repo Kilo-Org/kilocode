@@ -9,7 +9,9 @@ body.vscode-high-contrast-light {
   /* Buttons */
   .scroll-to-bottom-button,
   .feedback-button,
+  .startup-error-action,
   .startup-error-dismiss,
+  .session-recap-dismiss,
   .image-attachment-remove,
   .prompt-review-row-remove,
   .session-tab-bar .am-tab-close,
@@ -55,8 +57,9 @@ body.vscode-high-contrast-light {
     border: 1px solid var(--vscode-contrastBorder, transparent);
   }
 
-  /* Revert banner */
-  .revert-banner {
+  /* Revert & recap banners */
+  .revert-banner,
+  .session-recap-banner {
     border-color: var(--vscode-contrastBorder, var(--vscode-editorWidget-border));
   }
 

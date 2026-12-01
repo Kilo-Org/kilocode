@@ -28,7 +28,9 @@ import { promptFiles } from "./prompt-attachments"
 import { transcriptChildren } from "../components/chat/background-agents"
 import { useV2 } from "./client"
 import { useDisplaySettings } from "./display-settings"
-import { ErrorBanner } from "./error-banner"
+import { createBannerState, ErrorBanner } from "./error-banner"
+import { createRecap } from "./recap"
+import { RecapBanner } from "./recap-banner"
 import { createInboxRefresh } from "./inbox-refresh"
 import { sessionMissing } from "./scope"
 import { childTools, createChildSessions } from "./child-session"
@@ -36,6 +38,7 @@ import { MessageList } from "./messages"
 import { PermissionDock } from "./permission"
 import { createPermissionPresentation } from "./permission-presentation"
 import { PromptInput, setPromptDraft, type SendTarget } from "./prompt"
+import { answerQuestion } from "./question-answer"
 import { createRevertQueue, EMPTY_DRAFT, redoTarget, restoredDraft, type ComposerDraft } from "./revert"
 import { sendBinding } from "./send-binding"
 import { createSelection, Selectors } from "./selectors"
@@ -53,6 +56,7 @@ import { reviewScopes, slashActions, worktreeAction, type SlashHandlers } from "
 import { createSlashCatalog } from "./slash-catalog"
 import { dispatchSlash } from "./slash-dispatch"
 import { TranscriptSearchProvider } from "./transcript-search"
+import { freezeMemo, sameArray, useViewActive } from "./view-active"
 
 export function SessionView(props: {
   session: string | undefined
@@ -122,20 +126,25 @@ export function SessionView(props: {
   focusOnDraftChange?: () => boolean
   /** Receives each focus and blur of the composer, so the Agent Manager restores the prompt on return. */
   onFocusChange?: (focused: boolean) => void
+  /** True when the host panel already requests display settings once for all views. */
+  displayManaged?: boolean
 }) {
   const v2 = useV2()
+  const viewActive = useViewActive()
   const language = useLanguage()
   const session = () => props.session
   const work = useWorkStyleOptional()
   // Display layouts and the reasoning mode are Kilo-only config keys, so the host reads them. Every surface that
-  // renders a transcript asks on connect and after each config change.
-  const display = useDisplaySettings()
-  createEffect(
-    on(v2.connection.status, (status) => {
-      if (status === "connected") display.request()
-    }),
-  )
-  onCleanup(v2.data.on("config.updated", () => display.request()))
+  // renders a transcript asks on connect and after each config change, unless the host panel already manages it.
+  if (!props.displayManaged) {
+    const display = useDisplaySettings()
+    createEffect(
+      on(v2.connection.status, (status) => {
+        if (status === "connected") display.request()
+      }),
+    )
+    onCleanup(v2.data.on("config.updated", () => display.request()))
+  }
   // Each session and pending tab has its own composer draft. The keyed mount below discards the previous composer
   // state and the draft store restores the text of the target one.
   const draftKey = () => props.draftKey ?? session() ?? "new"
@@ -167,8 +176,8 @@ export function SessionView(props: {
   )
   onCleanup(() => children.release(session()))
   createEffect(
-    on(session, (id) => {
-      if (id) getVSCodeAPI().postMessage({ type: "trackCostSession", sessionID: id } satisfies ToHost as never)
+    on([session, viewActive] as const, ([id, active]) => {
+      if (id && active) getVSCodeAPI().postMessage({ type: "trackCostSession", sessionID: id } satisfies ToHost as never)
     }),
   )
 
@@ -180,15 +189,28 @@ export function SessionView(props: {
   })
   // Sibling-aware identicons for the subagents this session spawned. The shared transcript helper reads the child
   // IDs from the session's subagent tool parts, matching the palette the open session's transcript had.
-  const siblings = createMemo(() => {
-    const id = session()
-    if (!id) return []
-    return transcriptChildren(v2.data.session.message.list(id))
-  })
+  const siblings = freezeMemo(
+    viewActive,
+    () => {
+      const id = session()
+      return id ? transcriptChildren(v2.data.session.message.list(id)) : []
+    },
+    sameArray,
+  )
   const permissions = createMemo(() => family().flatMap((id) => v2.data.session.permission.list(id) ?? []))
   const forms = createMemo(() => family().flatMap((id) => v2.data.session.form.list(id) ?? []))
 
   const inbox = createInboxRefresh(v2.data.session.pending.sync)
+  const banner = createBannerState({
+    handshake: v2.handshake,
+    failure: v2.failure,
+    clearError: v2.clearError,
+    inbox: inbox.failure,
+    dismissInbox: inbox.dismiss,
+    kiloFailure: v2.kiloFailure,
+    signInLabel: () => language.t("common.signIn"),
+    onSignIn: () => getVSCodeAPI().postMessage({ type: "openProfile", login: true } satisfies ToHost as never),
+  })
   // The session-start loader lasts until the first transcript page lands. createData reports loading only for pages it
   // adds, and an already loaded transcript must stay instant, so the view that starts the first request tracks it. A
   // newer request owns the loader, so the settle of a superseded one cannot clear it.
@@ -238,12 +260,23 @@ export function SessionView(props: {
   const runningOf = (id: string | undefined) => !!id && v2.data.session.status(id) === "running"
   const running = () => runningOf(session())
 
-  // Users can steer while a question is open and still answer it. Only a permission blocks sending.
+  // Plain text answers the pending question; a send with attachments or references still steers. Only
+  // a permission blocks sending.
   const blocked = () => permissions().length > 0
   const dockBlocked = () => blocked() || forms().length > 0
   // Only a pending permission changes the Send label. A pending question leaves Send in place instead of Stop.
   const questioning = () => !blocked() && forms().length > 0
   const selection = createSelection(session, draftKey)
+  // Emit one-shot startup marks when the composer becomes connected and its agent catalog lands
+  // so performance profiles capture exact time-to-interactive without polling jitter.
+  let markedInteractive = false
+  createEffect(() => {
+    if (markedInteractive) return
+    if (v2.connection.status() !== "connected" || v2.handshake()) return
+    if (selection.agents().length === 0) return
+    markedInteractive = true
+    if (typeof performance !== "undefined") performance.mark("kilo.startup.interactive")
+  })
   const preferences = useModelPreferences()
   const autoApprove = createAutoApprove()
   const visiblePermission = createPermissionPresentation({
@@ -263,14 +296,15 @@ export function SessionView(props: {
     onToggle: sandbox.toggle,
   }
   // The host sends the cycle action for the cycleAgentMode/cyclePreviousAgentMode commands, as in main.
-  // A read-only view, for example an Agent Manager subagent, has no composer to cycle.
-  if (!props.readOnly)
-    v2.onCommand((name) => {
-      if (name === "cycleAgentMode") selection.cycleAgent(1)
-      if (name === "cyclePreviousAgentMode") selection.cycleAgent(-1)
-    })
+  // Check props.readOnly dynamically so a cached slot promoted from read-only to editable starts responding.
+  v2.onCommand((name) => {
+    if (!viewActive() || props.readOnly) return
+    if (name === "cycleAgentMode") selection.cycleAgent(1)
+    if (name === "cyclePreviousAgentMode") selection.cycleAgent(-1)
+  })
   const working = createWorking(session)
   const goal = createGoal(session, (id) => selection.commit(id, selection.draft(id)))
+  const recap = createRecap({ session, draftKey, readOnly: () => !!props.readOnly })
   // Subagent jobs feed the dock's agent stack and the stop and "continue in background" actions of subagent cards. A
   // read-only view has no dock and offers neither action.
   const jobs = createBackgroundJobs({ session })
@@ -433,6 +467,11 @@ export function SessionView(props: {
       target?: SendTarget
     },
   ) => {
+    // The question dock owns the question on screen, so typed composer text is its custom answer,
+    // as v1. Attachments and references are a prompt, not an answer. A dock that cannot take the
+    // text (the review step, a field that is not text) returns undefined and the send continues.
+    const answered = await answerQuestion(forms()[0], text, input)
+    if (answered !== undefined) return answered
     const { id, gate, model, draft, delivery } = await begin(mode, input?.target)
     const files = promptFiles(input?.items ?? [], input?.files ?? [])
     return v2.data.session
@@ -565,8 +604,8 @@ export function SessionView(props: {
   // Escape first consumes the event, so this only fires for a press nothing else used. A read-only view has no
   // composer, so it also has nothing to interrupt.
   onMount(() => {
-    if (props.readOnly) return
     const handler = (event: KeyboardEvent) => {
+      if (!viewActive() || props.readOnly) return
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (!running() && !working.submitting() && !goal.active()) return
       event.preventDefault()
@@ -620,16 +659,16 @@ export function SessionView(props: {
           </div>
           <Show when={!props.readOnly}>
             <div class="chat-input">
-              <Show when={v2.handshake() ?? v2.failure() ?? inbox.failure()}>
-                {(failure) => (
-                  <ErrorBanner
-                    failure={failure()}
-                    onDismiss={v2.handshake() ? undefined : v2.failure() ? v2.clearError : inbox.dismiss}
-                  />
+              <Show when={banner()}>
+                {(item) => (
+                  <ErrorBanner failure={item().failure} action={item().action} onDismiss={item().onDismiss} />
                 )}
               </Show>
               <Show when={visiblePermission()} keyed>
                 {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
+              </Show>
+              <Show when={!visiblePermission() ? recap.state() : undefined}>
+                {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
               </Show>
               <SessionDock
                 session={session()}

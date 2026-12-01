@@ -222,6 +222,11 @@ export const dict = {
   "session.export.success": "セッション記録を Markdown としてエクスポートしました。",
   "session.export.error": "セッション記録をエクスポートできませんでした",
 
+  // Session recap
+  "session.recap.label": "要約",
+  "session.recap.generating": "前回の続きを要約しています…",
+  "session.recap.dismiss": "閉じる",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "チャットは右側にあります",
   "sessions.sidebar.chatLeft": "チャットは左側にあります",

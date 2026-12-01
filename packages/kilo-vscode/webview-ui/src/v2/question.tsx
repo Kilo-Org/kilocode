@@ -1,15 +1,18 @@
 import type { FormField, FormInfo, FormValue } from "@opencode/client"
 import { Button } from "@kilocode/kilo-ui/button"
 import { Icon } from "@kilocode/kilo-ui/icon"
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useLanguage } from "../context/language"
 import { isTextControl } from "../utils/focus"
 import { isEnterKeyCommitNotIme } from "../utils/ime-enter"
 import { useV2 } from "./client"
-import { type Draft, formAnswer } from "./form"
+import { composerDraft, type Draft, formAnswer, hasCustomOption, usesComposerReply } from "./form"
+import { registerQuestionAnswer } from "./question-answer"
+import { useViewActive } from "./view-active"
 
 export function QuestionDock(props: { form: FormInfo }) {
   const v2 = useV2()
+  const viewActive = useViewActive()
   const language = useLanguage()
   const [values, setValues] = createSignal<Draft>({})
   const [custom, setCustom] = createSignal<Record<string, string>>({})
@@ -30,13 +33,7 @@ export function QuestionDock(props: { form: FormInfo }) {
     const current = field()
     return current?.type === "string" || current?.type === "multiselect" ? (current.options ?? []) : []
   }
-  const free = () => {
-    const current = field()
-    return (
-      (current?.type === "multiselect" || (current?.type === "string" && !!current.options?.length)) &&
-      current.custom === true
-    )
-  }
+  const free = () => !usesComposerReply(props.form) && hasCustomOption(field())
   const value = (current: FormField | undefined = field()) => {
     if (!current || current.type === "external") return undefined
     return values()[current.key] ?? current.default ?? (current.type === "boolean" ? false : undefined)
@@ -57,12 +54,12 @@ export function QuestionDock(props: { form: FormInfo }) {
     const current = field()
     return current ? (custom()[current.key] ?? "") : ""
   }
-  const answered = () => {
+  const answered = (next = result()) => {
     const current = field()
     if (!current) return true
     if (current.type === "external") return values()[current.key] === true
     if (props.form.metadata?.kind !== "question" && !current.required) return true
-    const answer = result().answer[current.key]
+    const answer = next.answer[current.key]
     return answer !== undefined && (!Array.isArray(answer) || answer.length > 0)
   }
 
@@ -127,24 +124,33 @@ export function QuestionDock(props: { form: FormInfo }) {
     }
     setEditing(false)
     if (single()) {
-      submit()
+      void submit()
       return
     }
     if (!multi()) select(tab() + 1)
   }
   const focus = () => requestAnimationFrame(() => window.dispatchEvent(new Event("focusPrompt")))
-  const submit = () => {
-    if (sending() || (!confirm() && !answered())) return
-    if (result().errors.length) {
-      v2.report(result().errors.join("\n"))
-      return
+  const submit = async (next = result()) => {
+    if (sending() || (!confirm() && !answered(next))) return false
+    if (next.errors.length) {
+      v2.report(next.errors.join("\n"))
+      return false
     }
     setSending(true)
-    void v2.data.session.form
-      .reply({ sessionID: props.form.sessionID, formID: props.form.id, answer: result().answer })
-      .then(focus)
-      .catch(v2.report)
-      .finally(() => setSending(false))
+    try {
+      await v2.data.session.form.reply({
+        sessionID: props.form.sessionID,
+        formID: props.form.id,
+        answer: next.answer,
+      })
+      focus()
+      return true
+    } catch (error) {
+      v2.report(error)
+      return false
+    } finally {
+      setSending(false)
+    }
   }
   const reject = () => {
     if (sending()) return
@@ -155,6 +161,21 @@ export function QuestionDock(props: { form: FormInfo }) {
       .catch(v2.report)
       .finally(() => setSending(false))
   }
+  const answerCustom = (text: string) => {
+    if (sending() || confirm()) return
+    const draft = composerDraft(field(), text, values(), custom())
+    if (!draft) return
+    const next = formAnswer(props.form.fields, draft.values, draft.custom)
+    // Submit the candidate without overwriting the dock's answer if the reply fails.
+    if (next.visible.length === 1) return submit(next)
+    if (!answered(next)) return false
+    setValues(draft.values)
+    setCustom(draft.custom)
+    select(tab() + 1)
+    focus()
+    return true
+  }
+  onCleanup(registerQuestionAnswer(props.form.id, answerCustom))
   const toggleCollapse = () => {
     const next = !collapsed()
     setCollapsed(next)
@@ -180,9 +201,10 @@ export function QuestionDock(props: { form: FormInfo }) {
 
   createEffect(() => {
     tab()
-    if (collapsed() || editing() || confirm()) return
+    if (!viewActive() || collapsed() || editing() || confirm()) return
     requestAnimationFrame(() => {
-      if (!document.hasFocus() || isTextControl(document.activeElement) || !refs.root?.isConnected) return
+      if (!viewActive() || !document.hasFocus() || isTextControl(document.activeElement) || !refs.root?.isConnected)
+        return
       const selector = "button[data-slot='question-option']:not(:disabled)"
       const button =
         refs.root.querySelector<HTMLButtonElement>(`${selector}[data-picked='true']`) ??
@@ -211,7 +233,7 @@ export function QuestionDock(props: { form: FormInfo }) {
         if (!isEnterKeyCommitNotIme(event) || (!event.metaKey && !event.ctrlKey)) return
         event.preventDefault()
         event.stopPropagation()
-        submit()
+        void submit()
       }}
     >
       <div data-slot="question-dock-header" onClick={toggleCollapse}>
@@ -498,7 +520,7 @@ export function QuestionDock(props: { form: FormInfo }) {
                     <Button
                       variant={last() && single() ? "primary" : "secondary"}
                       size="small"
-                      onClick={last() && single() ? submit : () => select(tab() + 1)}
+                      onClick={last() && single() ? () => void submit() : () => select(tab() + 1)}
                       disabled={sending() || !answered()}
                     >
                       {language.t(
@@ -507,7 +529,7 @@ export function QuestionDock(props: { form: FormInfo }) {
                     </Button>
                   }
                 >
-                  <Button variant="primary" size="small" onClick={submit} disabled={sending()}>
+                  <Button variant="primary" size="small" onClick={() => void submit()} disabled={sending()}>
                     {language.t("ui.common.submit")}
                   </Button>
                 </Show>

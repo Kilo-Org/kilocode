@@ -1,5 +1,7 @@
 import type { AnnotationSide, DiffLineAnnotation } from "@pierre/diffs"
+import { createSignal } from "solid-js"
 import type { ReviewCommentEntry, WorktreeFileDiff } from "../src/types/messages/agent-manager"
+import { createReviewedDiffRetention } from "./diff-state"
 import { extractLines, formatReviewCommentsMarkdown, type ReviewComment } from "./review-comments"
 
 // The translation parameters of the kilo-ui i18n context, declared here so the host tests can load this module.
@@ -68,15 +70,35 @@ export type ReviewDraft = Pick<AnnotationMeta, "file" | "side" | "line" | "endLi
 export interface ReviewComposer {
   draft: AnnotationMeta | null
   edit: AnnotationMeta | null
+  /** The revision a pending comment or draft was written against. */
+  retain: (live: WorktreeFileDiff[], files: Set<string>) => WorktreeFileDiff[]
+  /** Stop retaining a reverted file until live data drops it. */
+  release: (file: string) => void
+  /** Forget retained revisions after an explicit source change. */
+  reset: () => void
 }
 
 export function createReviewComposer(): ReviewComposer {
-  return { draft: null, edit: null }
+  const [draft, setDraft] = createSignal<AnnotationMeta | null>(null)
+  const retention = createReviewedDiffRetention()
+  return {
+    get draft() {
+      return draft()
+    },
+    set draft(value) {
+      setDraft(value)
+    },
+    edit: null,
+    retain: (live, files) => retention.retain("review", live, files),
+    release: (file) => retention.release("review", file),
+    reset: () => retention.clear("review"),
+  }
 }
 
 export function clearReviewComposer(composer: ReviewComposer): void {
   composer.draft = null
   composer.edit = null
+  composer.reset()
 }
 
 export function reviewComposerDraft(composer: ReviewComposer): ReviewDraft | null {

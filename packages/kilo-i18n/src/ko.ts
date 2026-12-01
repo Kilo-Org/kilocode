@@ -217,6 +217,11 @@ export const dict = {
   "session.export.success": "세션 기록을 Markdown으로 내보냈습니다.",
   "session.export.error": "세션 기록을 내보내지 못했습니다",
 
+  // Session recap
+  "session.recap.label": "요약",
+  "session.recap.generating": "중단한 지점을 요약하는 중…",
+  "session.recap.dismiss": "닫기",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "채팅이 오른쪽에 있습니다",
   "sessions.sidebar.chatLeft": "채팅이 왼쪽에 있습니다",

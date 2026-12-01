@@ -31,6 +31,7 @@ import { ReviewDiffItem } from "./ReviewDiffItem"
 import { type ReviewViewProps } from "./review-controller"
 import { focusDiff, pageDiff } from "./review-scroll"
 import { createReviewSurface } from "./review-surface"
+import { createReviewComposer } from "./review-annotations"
 import { SendAllButton } from "./SendAllButton"
 import type { PRDiffSnapshot, PRTarget } from "../../src/shared/pr-comment-actions"
 
@@ -60,6 +61,15 @@ interface FullScreenDiffViewProps extends ReviewViewProps {
 
 export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) => {
   let rootRef: HTMLDivElement | undefined
+  // Keep a pending review on the revision that supplied its selected text.
+  const localComposer = createReviewComposer()
+  const composer = () => props.composer ?? localComposer
+  const diffs = createMemo(() => {
+    const files = new Set(props.comments.map((comment) => comment.file))
+    const draft = composer().draft
+    if (draft) files.add(draft.file)
+    return composer().retain(props.diffs, files)
+  })
   const {
     t,
     noticeText,
@@ -87,16 +97,16 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
     sendAllGithubAvailable,
     sendAllPending,
     sendAllError,
-  } = createReviewSurface(props, () => rootRef)
+  } = createReviewSurface(props, () => rootRef, { diffs, composer })
 
   const [manualActiveFile, setManualActiveFile] = createSignal<Record<string, string | null>>({})
   const activeFile = createMemo(() => {
     const key = props.sessionKey ?? ""
-    const diffs = props.diffs
-    if (diffs.length === 0) return null
+    const files = diffs()
+    if (files.length === 0) return null
     const manual = manualActiveFile()[key]
-    if (manual && diffs.some((d) => d.file === manual)) return manual
-    return diffs[0]?.file ?? null
+    if (manual && files.some((d) => d.file === manual)) return manual
+    return files[0]?.file ?? null
   })
   const setActiveFile = (file: string | null) => {
     const key = props.sessionKey ?? ""
@@ -109,7 +119,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
 
   createEffect(
     on(
-      () => [props.sessionKey, props.diffs, props.initialFile] as const,
+      () => [props.sessionKey, diffs(), props.initialFile] as const,
       ([key, diffs, initial]) => {
         if (!initial || !diffs.some((diff) => diff.file === initial)) return
         const next = `${key ?? ""}:${initial}`
@@ -120,7 +130,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
     ),
   )
   const handleFileSelect = (path: string) => {
-    const diff = props.diffs.find((item) => item.file === path)
+    const diff = diffs().find((item) => item.file === path)
     if (diff) request(diff)
     setActiveFile(path)
     if (diff && isDiffExpandable(diff) && !open().includes(path)) setOpen((prev) => [...prev, path])
@@ -134,7 +144,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
   }
 
   const handleExpandAll = () => {
-    setOpen(toggleOpenFiles(props.diffs, open()))
+    setOpen(toggleOpenFiles(diffs(), open()))
   }
 
   const syncActiveFileFromScroll = () => {
@@ -174,19 +184,22 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
 
   createEffect(
     on(
-      () => [props.diffs, open()] as const,
+      () => [diffs(), open()] as const,
       () => scheduleSyncActiveFile(),
     ),
   )
 
-  const totals = createMemo(() => ({
-    files: props.diffs.length,
-    additions: props.diffs.reduce((s, d) => s + d.additions, 0),
-    deletions: props.diffs.reduce((s, d) => s + d.deletions, 0),
-    large: props.diffs.filter((diff) => isDiffExpandable(diff) && isLargeDiffFile(diff)).length,
-    collapsed: props.diffs.filter((diff) => isDiffExpandable(diff) && !open().includes(diff.file)).length,
-  }))
-  const allOpen = createMemo(() => allOpenFiles(props.diffs, open()))
+  const totals = createMemo(() => {
+    const files = diffs()
+    return {
+      files: files.length,
+      additions: files.reduce((s, d) => s + d.additions, 0),
+      deletions: files.reduce((s, d) => s + d.deletions, 0),
+      large: files.filter((diff) => isDiffExpandable(diff) && isLargeDiffFile(diff)).length,
+      collapsed: files.filter((diff) => isDiffExpandable(diff) && !open().includes(diff.file)).length,
+    }
+  })
+  const allOpen = createMemo(() => allOpenFiles(diffs(), open()))
   const openLabel = () => (allOpen() ? t("ui.sessionReview.collapseAll") : t("ui.sessionReview.expandAll"))
 
   return (
@@ -265,7 +278,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
         <div class="am-review-tree-resize" style={{ width: `${treeWidth()}px` }}>
           <div class="am-review-tree-wrapper">
             <FileTree
-              diffs={props.diffs}
+              diffs={diffs()}
               activeFile={activeFile()}
               onFileSelect={handleFileSelect}
               comments={comments()}
@@ -295,22 +308,22 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
           >
             <DiffViewerNotice text={noticeText()} role="status" />
 
-            <Show when={props.loading && props.diffs.length === 0}>
+            <Show when={props.loading && diffs().length === 0}>
               <div class="am-diff-loading">
                 <Spinner />
                 <span>{t("session.review.loadingChanges")}</span>
               </div>
             </Show>
 
-            <Show when={!props.loading && props.diffs.length === 0 && !noticeText()}>
+            <Show when={!props.loading && diffs().length === 0 && !noticeText()}>
               <div class="am-diff-empty">
                 <span>{t("session.review.noChanges")}</span>
               </div>
             </Show>
 
-            <Show when={props.diffs.length > 0}>
+            <Show when={diffs().length > 0}>
               <div class="am-review-diff-content" data-component="session-review">
-                <Accordion multiple value={open()} onChange={(files) => setOpen(sanitizeOpenFiles(props.diffs, files))}>
+                <Accordion multiple value={open()} onChange={(files) => setOpen(sanitizeOpenFiles(diffs(), files))}>
                   <VirtualDiffList
                     context={props.sessionKey}
                     data={rows()}
@@ -347,7 +360,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
                     }}
                   />
                 </Accordion>
-                <Show when={props.diffs.length > LONG_DIFF_MARKER_FILE_COUNT}>
+                <Show when={diffs().length > LONG_DIFF_MARKER_FILE_COUNT}>
                   <DiffEndMarker />
                 </Show>
               </div>

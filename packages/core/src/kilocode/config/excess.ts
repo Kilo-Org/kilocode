@@ -1,6 +1,7 @@
 export * as KiloConfigExcess from "./excess.js"
 
 import { ConfigNormalize } from "../../config/normalize.js"
+import type { ConfigDiscovery } from "../../config/discovery.js"
 
 /**
  * Report one diagnostic per top-level key the reader does not recognize, the reader half of v1's `Excess.keys`.
@@ -15,12 +16,12 @@ export function report(
   input: unknown,
   known: ReadonlySet<string>,
   skip: ReadonlySet<string>,
-  report?: (diagnostic: ConfigNormalize.Diagnostic) => void,
+  report?: (diagnostic: ConfigDiscovery.Diagnostic) => void,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return
   for (const key of Object.keys(input)) {
     if (known.has(key) || skip.has(key) || recognized(key)) continue
-    report?.({ path: [key], kind: "unsupported", message: `ignored unrecognized key "${key}"` })
+    report?.({ path: [key], kind: "unsupported", severity: "warning", message: `ignored unrecognized key "${key}"` })
   }
 }
 

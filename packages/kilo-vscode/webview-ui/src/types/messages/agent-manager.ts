@@ -10,6 +10,7 @@ import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
+  BrowserStateFields,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../../../../src/shared/browser-stream"
@@ -375,10 +376,8 @@ export interface AgentManagerProjectParentMessage {
   parent?: string
 }
 
-export interface AgentManagerSelectionActivatedMessage {
-  type: "agentManager.selectionActivated"
-  target: AgentManagerSidebarTarget
-}
+import type { ActivateSelectionMessage, AgentManagerSelectionActivatedMessage } from "./agent-manager-selection"
+export type { ActivateSelectionMessage, AgentManagerSelectionActivatedMessage } from "./agent-manager-selection"
 
 /** Host request to select a managed session and scroll its chat to the latest message. */
 export interface AgentManagerRevealSessionMessage {
@@ -569,23 +568,8 @@ export interface AgentManagerWorktreeDiffLoadingMessage {
 /** Source-level diff notice. */
 export type DiffViewerNotice = "snapshots-disabled"
 
-export interface BrowserStateMessage {
+export interface BrowserStateMessage extends BrowserStateFields {
   type: "agentManager.browserState"
-  browserId: string
-  projectId?: string
-  sessionId: string
-  navigation?: number
-  status: "starting" | "ready" | "loading" | "error" | "closed"
-  inspecting?: boolean
-  url?: string
-  title?: string
-  errors: number
-  logs?: string[]
-  error?: string
-  missing?: "chrome" | "chromium"
-  frameError?: string
-  back?: boolean
-  forward?: boolean
 }
 
 export interface BrowserInspectionMessage {
@@ -1023,13 +1007,6 @@ export interface RemoveProjectMessage {
 export interface SelectProjectMessage {
   type: "agentManager.selectProject"
   projectId: string
-}
-
-export interface ActivateSelectionMessage {
-  type: "agentManager.activateSelection"
-  target: AgentManagerSidebarTarget
-  /** Resolve the project's persisted target instead of using `target` verbatim. */
-  restore?: boolean
 }
 
 /** Persist the current selection for seamless restore after switching back. */

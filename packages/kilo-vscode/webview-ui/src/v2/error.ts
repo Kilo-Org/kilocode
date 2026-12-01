@@ -11,16 +11,24 @@ export interface Failure {
   readonly message: string
   readonly params?: Record<string, string | number | boolean> | undefined
   readonly details?: string | undefined
+  /** True when missing, expired, or rejected authentication caused this failure. */
+  readonly auth?: boolean | undefined
 }
 
 const connectionFailed = "Couldn't reach the Kilo server. Check that it is running, then try again."
 const unreadableResponse = "The Kilo server sent a response this client couldn't read."
 
+/** Whether a structured session error represents missing, expired, or rejected authentication. */
+export function isAuthSessionError(error: { type?: string; status?: number }): boolean {
+  return error.type === "provider.auth" || error.status === 401
+}
+
 export function toFailure(error: unknown): Failure {
   const reason = reasonFor(error)
+  const auth = isAuthError(error) ? { auth: true as const } : {}
   const details = technicalDetails(error)
-  if (details === undefined || details.trim() === "" || details === reason.message) return reason
-  return { ...reason, details }
+  if (details === undefined || details.trim() === "" || details === reason.message) return { ...reason, ...auth }
+  return { ...reason, ...auth, details }
 }
 
 /** The readable sentence for an error, or for a message the server already recorded. */
@@ -32,6 +40,41 @@ export function readableMessage(error: unknown, t?: Translate): string {
 /** The alert text in the user's language, falling back to the English text of an unknown key. */
 export function failureText(failure: Failure, t: Translate): string {
   return t(failure.key, failure.params)
+}
+
+const KILO_ERROR_CODES = {
+  PAID_MODEL_AUTH_REQUIRED: "PAID_MODEL_AUTH_REQUIRED",
+  PROMOTION_MODEL_LIMIT_REACHED: "PROMOTION_MODEL_LIMIT_REACHED",
+  INVALID_TOKEN: "INVALID_TOKEN",
+} as const
+
+interface ParsedSessionError {
+  readonly status?: number
+  readonly code?: string
+}
+
+/** Extracts the HTTP status and structured error code from a `SessionStructuredError`. */
+function parseSessionError(error: unknown): ParsedSessionError | undefined {
+  if (!isRecord(error)) return undefined
+  const status = typeof error.status === "number" ? error.status : undefined
+  const body = isRecord(error.response) && typeof error.response.body === "string" ? error.response.body : undefined
+  if (status === undefined && body === undefined) return undefined
+  const parsed = body ? parse(body) : undefined
+  const code = isRecord(parsed)
+    ? ((isRecord(parsed.error) ? text(parsed.error.code) : undefined) ?? text(parsed.code))
+    : undefined
+  return { status, code }
+}
+
+/**
+ * The Kilo Gateway rejected the stored credential: the user was signed out
+ * and has to sign in again before any request can succeed.
+ */
+export function isSignedOutError(error: unknown): boolean {
+  const parsed = parseSessionError(error)
+  if (!parsed) return false
+  // INVALID_TOKEN is a generic name, so it only counts on the 401 the gateway sends with it.
+  return parsed.status === 401 && parsed.code === KILO_ERROR_CODES.INVALID_TOKEN
 }
 
 /** The best message an unknown error value carries, before any rewriting. */
@@ -162,6 +205,18 @@ function parse(value: string): unknown {
 
 function text(value: unknown) {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+function isAuthError(error: unknown): boolean {
+  if (error instanceof Error) {
+    if (error.name === "AuthorizationError" || error.name === "AuthenticationError") return true
+    if (/^UnexpectedStatus:\s*401\b/.test(error.message)) return true
+    if (causeStatus(error) === 401) return true
+  }
+  if (!isRecord(error)) return false
+  if (error.type === "provider.auth" || error.type === "unauthorized") return true
+  if (error.status === 401 || causeStatus(error) === 401) return true
+  return isRecord(error.error) && isAuthError(error.error)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

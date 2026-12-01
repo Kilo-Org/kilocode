@@ -208,6 +208,11 @@ export const dict = {
   "session.export.success": "工作階段記錄已匯出為 Markdown。",
   "session.export.error": "無法匯出工作階段記錄",
 
+  // Session recap
+  "session.recap.label": "回顧",
+  "session.recap.generating": "正在總結上次進度…",
+  "session.recap.dismiss": "忽略",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "聊天位於右側",
   "sessions.sidebar.chatLeft": "聊天位於左側",

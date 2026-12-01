@@ -230,6 +230,11 @@ export const dict = {
   "session.export.success": "Het sessietranscript is geëxporteerd als Markdown.",
   "session.export.error": "Exporteren van sessietranscript mislukt",
 
+  // Session recap
+  "session.recap.label": "Samenvatting",
+  "session.recap.generating": "Samenvatten waar je gebleven was…",
+  "session.recap.dismiss": "Negeren",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "Chat staat rechts",
   "sessions.sidebar.chatLeft": "Chat staat links",

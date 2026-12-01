@@ -229,6 +229,11 @@ export const dict = {
   "session.export.success": "Transkript sesije je izvezen kao Markdown.",
   "session.export.error": "Izvoz transkripta sesije nije uspio",
 
+  // Session recap
+  "session.recap.label": "Sažetak",
+  "session.recap.generating": "Sažimanje mjesta gdje ste stali…",
+  "session.recap.dismiss": "Odbaci",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "Chat je na desnoj strani",
   "sessions.sidebar.chatLeft": "Chat je na lijevoj strani",

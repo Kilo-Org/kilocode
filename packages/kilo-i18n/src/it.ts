@@ -228,6 +228,11 @@ export const dict = {
   "session.export.success": "Trascrizione della sessione esportata in formato Markdown.",
   "session.export.error": "Impossibile esportare la trascrizione della sessione",
 
+  // Session recap
+  "session.recap.label": "Riepilogo",
+  "session.recap.generating": "Riepilogo di dove eri rimasto…",
+  "session.recap.dismiss": "Ignora",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "La chat è a destra",
   "sessions.sidebar.chatLeft": "La chat è a sinistra",

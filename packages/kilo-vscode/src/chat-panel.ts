@@ -7,6 +7,7 @@ import type { GitChanges } from "./git-changes"
 import { promptKeybindings, promptSelection, watchPromptContext } from "./prompt-keybindings"
 import type { GitChangesStats, ToWebview } from "./protocol"
 import type { Manager } from "./server"
+import type { SpeechAuthSubscribe } from "./speech-to-text/host"
 import type { ToolDiff } from "./tool-diff"
 
 export const CHAT_PANEL_TYPE = "kilo-code.v2.chatPanel"
@@ -27,6 +28,7 @@ export function chatPanels(input: {
   worktree?: ChatWorktree
   openBrowser?: (sessionId: string, url: string) => boolean
   documents?: () => DocumentViewerProvider | undefined
+  onSpeechAuthChange?: SpeechAuthSubscribe
 }) {
   const tabs = new Map<WebviewPanel, Tab>()
   let active: Tab | undefined

@@ -5,6 +5,7 @@
 import { createContext, createSignal, onCleanup, useContext, type Accessor, type ParentComponent } from "solid-js"
 import type { ModelPreferenceRef, ModelPreferences, ModelUsageMap } from "../../../src/protocol"
 import { useVSCode } from "./vscode"
+import { readKiloInitialState } from "../v2/initial-state"
 
 const RECENT_LIMIT = 5
 
@@ -14,12 +15,10 @@ export interface ModelPreferencesValue {
   usage: Accessor<ModelUsageMap>
   /** Whether the host answered; a default model must not skip the recents before they load. */
   loaded: Accessor<boolean>
-  /** The model a new-session draft or dialog in this webview last picked for that agent. */
+  /** The model last picked for that agent in this webview. */
   pick: (agent: string | undefined) => { providerID: string; id: string } | undefined
   toggleFavorite: (providerID: string, modelID: string) => void
-  /** Records an explicit pick: first in the recents, at most 5. */
-  pushRecent: (providerID: string, modelID: string) => void
-  /** Records a draft or dialog pick for that agent in this webview and pushes it to the shared recents. */
+  /** Records an explicit pick for that agent in this webview and pushes it to the shared recents. */
   rememberPick: (agent: string | undefined, providerID: string, modelID: string) => void
   /** Counts a sent prompt for the most used group. */
   recordUsage: (providerID: string, modelID: string) => void
@@ -45,21 +44,24 @@ const PREFERENCES_WAIT = 5000
 
 export const ModelPreferencesProvider: ParentComponent = (props) => {
   const vscode = useVSCode()
-  const [state, setState] = createSignal<ModelPreferences>({ favorites: [], recents: [], usage: {}, variants: {} })
-  const [loaded, setLoaded] = createSignal(false)
+  const seeded = readKiloInitialState()?.modelPreferences
+  const [state, setState] = createSignal<ModelPreferences>(seeded ?? { favorites: [], recents: [], usage: {}, variants: {} })
+  const [loaded, setLoaded] = createSignal(seeded !== undefined)
   const [picks, setPicks] = createSignal<Record<string, { providerID: string; id: string }>>({})
-  const answered = setTimeout(() => setLoaded(true), PREFERENCES_WAIT)
+  const answered = seeded !== undefined ? undefined : setTimeout(() => setLoaded(true), PREFERENCES_WAIT)
   onCleanup(
     vscode.onMessage((message) => {
       if (message.type !== "modelPreferencesLoaded") return
-      clearTimeout(answered)
+      if (answered) clearTimeout(answered)
       if (loaded() && message.value.recents.length === 0) setPicks({})
       setState(message.value)
       setLoaded(true)
     }),
   )
-  onCleanup(() => clearTimeout(answered))
-  vscode.postMessage({ type: "requestModelPreferences" })
+  onCleanup(() => {
+    if (answered) clearTimeout(answered)
+  })
+  if (seeded === undefined) vscode.postMessage({ type: "requestModelPreferences" })
 
   const pushRecent = (providerID: string, modelID: string) => {
     const recents = [
@@ -86,7 +88,6 @@ export const ModelPreferencesProvider: ParentComponent = (props) => {
       }))
       vscode.postMessage({ type: "toggleFavorite", action: starred ? "remove" : "add", providerID, modelID })
     },
-    pushRecent,
     rememberPick(agent, providerID, modelID) {
       if (agent) setPicks((prev) => ({ ...prev, [agent]: { providerID, id: modelID } }))
       pushRecent(providerID, modelID)

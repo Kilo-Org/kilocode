@@ -12,6 +12,7 @@ import {
   type BrowserBrokerOptions,
 } from "../src/services/browser-automation/browser-broker"
 import { BrowserDevtools } from "../src/services/browser-automation/browser-devtools"
+import { identity, userAgent } from "../src/services/browser-automation/browser-runtime"
 import type { LaunchOptions } from "playwright-core"
 import type { BrowserFrame } from "../src/shared/browser-stream"
 
@@ -240,6 +241,59 @@ describe("BrowserBroker", () => {
     theme = "light"
     broker.retheme()
     expect(emulated).toEqual(["light"])
+  })
+
+  test("presents the installed Chrome identity to pages, including client hints", async () => {
+    const contexts: Array<{ userAgent?: string }> = []
+    const configs: LaunchOptions[] = []
+    let override: Record<string, unknown> | undefined
+    let detached = 0
+    const page = {
+      url: () => "http://localhost:3000/",
+      title: async () => "Identity",
+      screenshot: async () => Buffer.from("jpeg"),
+      off: () => undefined,
+      on: () => undefined,
+      mainFrame: () => undefined,
+      goto: async () => undefined,
+    }
+    const session = {
+      send: async (method: string, params: Record<string, unknown>) => {
+        if (method === "Emulation.setUserAgentOverride") override = params
+      },
+      detach: async () => {
+        detached++
+      },
+    }
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      useSystemChrome: () => false,
+      launch: async (config) => {
+        configs.push(config)
+        return {
+          version: () => "158.0.8127.37",
+          newContext: async (opts: { userAgent?: string }) => {
+            contexts.push(opts)
+            return {
+              close: async () => undefined,
+              newPage: async () => page,
+              newCDPSession: async () => session,
+            }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    brokers.push(broker)
+    await broker.open({ sessionId: "identity", directory: "/tmp/project" }, "http://localhost:3000/")
+    expect(configs[0]?.channel).toBeUndefined()
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.userAgent).toBe(userAgent("158.0.8127.37"))
+    expect(override?.userAgent).toBe(userAgent("158.0.8127.37"))
+    expect(override?.userAgentMetadata).toEqual(identity("158.0.8127.37").userAgentMetadata)
+    expect(JSON.stringify(override?.userAgentMetadata)).not.toContain("HeadlessChrome")
+    expect(detached).toBe(0)
   })
 
   test("reloads repeated agent opens and returns fresh page diagnostics", async () => {
@@ -720,7 +774,7 @@ describe("BrowserBroker", () => {
     expect(broker.sessions()).toEqual([])
   })
 
-  test("falls back from missing Chrome without changing sandbox or network options", async () => {
+  test("preserves sandbox, network and high-refresh defaults on fallback", async () => {
     const configs: Array<Parameters<NonNullable<BrowserBrokerOptions["launch"]>>[0]> = []
     const broker = makeBroker({
       log: () => {},
@@ -742,6 +796,7 @@ describe("BrowserBroker", () => {
     ).rejects.toThrow("Chromium launched")
     expect(configs).toHaveLength(2)
     expect(configs.at(0)?.channel).toBe("chrome")
+    expect(configs.at(0)?.args).not.toContain("--disable-frame-rate-limit")
     expect(configs.at(1)).toEqual({ ...configs.at(0), channel: undefined })
     expect(configs.at(1)).toMatchObject({ chromiumSandbox: true, headless: true })
   })
@@ -870,6 +925,60 @@ describe("BrowserBroker", () => {
     expect((await broker.open(two, "http://localhost:3001/", false)).status).toBe("ready")
     expect(launches).toBe(2)
     expect(contexts).toBe(4)
+  })
+
+  test("clears a browser that disconnects while loading the capture extension and relaunches on next open", async () => {
+    let launches = 0
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      launch: async () => {
+        launches++
+        if (launches === 1) {
+          const listeners: Array<() => void> = []
+          let connected = true
+          return {
+            debugging: 9222,
+            isConnected: () => connected,
+            on: (_event: "disconnected", listener: () => void) => listeners.push(listener),
+            newBrowserCDPSession: async () => ({
+              send: async () => {
+                connected = false
+                for (const listener of listeners) listener()
+                return {}
+              },
+              detach: async () => undefined,
+            }),
+            newContext: async () => {
+              throw new Error("should not create context on disconnected browser")
+            },
+            close: async () => undefined,
+          }
+        }
+        return {
+          newContext: async () => ({
+            close: async () => undefined,
+            newPage: async () => ({
+              url: () => "http://localhost:3000/",
+              title: async () => "Recovered",
+              screenshot: async () => Buffer.from("jpeg"),
+              off: () => undefined,
+              on: () => undefined,
+              mainFrame: () => undefined,
+              goto: async () => ({ status: () => 200 }),
+              reload: async () => ({ status: () => 200 }),
+            }),
+          }),
+          close: async () => undefined,
+        }
+      },
+    })
+    brokers.push(broker)
+    const route = { sessionId: "ext-crash", directory: "/tmp/ext-crash" }
+    await expect(broker.open(route, "http://localhost:3000/", false)).rejects.toThrow("Browser disconnected during startup")
+    const reopened = await broker.open(route, "http://localhost:3000/", false)
+    expect(reopened).toMatchObject({ status: "ready", url: "http://localhost:3000/" })
+    expect(launches).toBe(2)
   })
 
   test("replaces a crashed page on refresh", async () => {

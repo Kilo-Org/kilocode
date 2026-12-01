@@ -225,6 +225,11 @@ export const dict = {
   "session.export.success": "Sesjonsutskriften ble eksportert som Markdown.",
   "session.export.error": "Eksport av sesjonsutskrift mislyktes",
 
+  // Session recap
+  "session.recap.label": "Oppsummering",
+  "session.recap.generating": "Oppsummerer hvor du slapp…",
+  "session.recap.dismiss": "Avvis",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "Chatten er til høyre",
   "sessions.sidebar.chatLeft": "Chatten er til venstre",

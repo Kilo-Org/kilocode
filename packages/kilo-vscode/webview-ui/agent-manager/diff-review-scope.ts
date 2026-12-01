@@ -27,6 +27,8 @@ export interface DiffReviewScopeOptions {
   panelOpen: Accessor<boolean>
   /** Whether the full-screen review tab is active. */
   reviewActive: Accessor<boolean>
+  /** Forget retained revisions when the user selects another base. */
+  composers?: { resetSource: (ctx: string) => void }
   vscode: VsCode
   project: Accessor<string | undefined>
 }
@@ -106,6 +108,8 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
   const selectBase = (branch: string | undefined) => {
     const ctx = opts.ctx()
     if (!ctx) return
+    const next = branch ?? autoBase()
+    if (next !== currentBase() || isAuto() !== (branch === undefined)) opts.composers?.resetSource(ctx)
     // Optimistic update; the extension echoes authoritative state back.
     setCurrentBase(branch ?? autoBase())
     setIsAuto(branch === undefined)

@@ -29,6 +29,7 @@ import { DiffViewerProvider } from "./diff/DiffViewerProvider"
 import { DiffSourceCatalog } from "./diff/sources/catalog"
 import { commitMessageCommand, commitMessageLanguage, connect, type GitExports } from "./commit-message"
 import { createCostAlerts } from "./cost-alert"
+import { local } from "./local"
 import { command, indexingEnvironment, manager, serverPlans, settingsEnvironment } from "./server"
 import { usePlanDir } from "./documents/document-reader"
 import { readKiloSettings } from "./settings-host"
@@ -46,6 +47,7 @@ import {
   migrateIntegratedBrowserUseSystemChrome,
 } from "./services/browser-automation/chrome-setting"
 import { createConnection } from "./services/autocomplete/connection"
+import { createSpeechAuthWatcher } from "./speech-to-text/host"
 import {
   createChatTarget,
   KiloCodeActionProvider,
@@ -150,6 +152,7 @@ export function activate(context: ExtensionContext) {
     useSystemChrome: integratedBrowserUseSystemChrome,
     fallback: () => process.platform === "linux" && integratedBrowserFallback(),
     theme: browserTheme,
+    writeClipboard: (text) => env.clipboard.writeText(text),
   })
   context.subscriptions.push(
     window.onDidChangeActiveColorTheme(() => broker.retheme()),
@@ -160,19 +163,20 @@ export function activate(context: ExtensionContext) {
   // feature is enabled, so a session sees each tool exactly when the feature is on.
   const serverSettings = async () => {
     const values = readKiloSettings()
-    const browser =
+    const [browser, notebook] = await Promise.all([
       integratedBrowserEnabled() && workspace.isTrusted
-        ? await broker.env().catch((error: unknown) => {
+        ? broker.env().catch((error: unknown) => {
             output.appendLine(`Integrated Browser broker failed: ${String(error)}`)
             return {}
           })
-        : {}
-    const notebook = notebookToolsEnabled()
-      ? await notebooks.env().catch((error: unknown) => {
-          output.appendLine(`Notebook broker failed: ${String(error)}`)
-          return {}
-        })
-      : {}
+        : Promise.resolve({}),
+      notebookToolsEnabled()
+        ? notebooks.env().catch((error: unknown) => {
+            output.appendLine(`Notebook broker failed: ${String(error)}`)
+            return {}
+          })
+        : Promise.resolve({}),
+    ])
     return {
       ...settingsEnvironment({
         claudeCodeCompat: values.claudeCodeCompat === true,
@@ -195,12 +199,20 @@ export function activate(context: ExtensionContext) {
     env: process.env,
     settings: serverSettings,
     log: (text) => output.append(text),
-    // The autocomplete connection is declared below; the server starts only after activation returns.
+    // The autocomplete connection is declared below; the server starts asynchronously while activation finishes.
     onStart: (started) => {
       shutdown.started(started)
       connection.started(started)
       alerts.start(started)
       autocomplete.started()
+      // Boot the workspace Location's plugins immediately in trusted workspaces so catalogs and Kilo RPCs warm up before webviews ask.
+      if (workspace.isTrusted) {
+        void local(new URL(`/api/plugin?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, started.url), {
+          headers: { authorization: started.authorization },
+        })
+          .then((response) => response.body?.cancel().catch(() => undefined))
+          .catch(() => undefined)
+      }
       // Consent lives in globalState; a fresh server starts without it, so re-send it for the workspace project.
       void indexing?.sync()
     },
@@ -217,6 +229,8 @@ export function activate(context: ExtensionContext) {
       })
     },
   })
+  // Start booting the backend server immediately in trusted workspaces so it overlaps with extension setup and webview loading.
+  if (workspace.isTrusted) void server.get().catch(() => undefined)
   const diffs = new DiffVirtualProvider(context.extensionUri)
   // The browser tools' settings: the `browser` config keys and the origin allowlist, plus the one-time move of the old
   // `kilo-code.v2.browserAutomation.*` settings into them.
@@ -265,6 +279,8 @@ export function activate(context: ExtensionContext) {
   indexing = indexingService
   context.subscriptions.push(indexingService)
   const connection = createAgentManagerConnection({ server })
+  const speechAuth = createSpeechAuthWatcher(connection)
+  context.subscriptions.push({ dispose: speechAuth.dispose })
   const autocomplete = createConnection({ server, directory })
   context.subscriptions.push({ dispose: autocomplete.dispose })
   context.subscriptions.push({ dispose: disposeGitChangesTarget })
@@ -302,6 +318,7 @@ export function activate(context: ExtensionContext) {
     },
     openBrowser: (sessionId: string, url: string) => browserTab?.openUrl(sessionId, url) ?? false,
     documents: () => documentsRef.current,
+    onSpeechAuthChange: speechAuth.subscribe,
   }
   const view = chat(chatInput)
   const tabs = chatPanels(chatInput)
@@ -320,6 +337,7 @@ export function activate(context: ExtensionContext) {
     directory,
     trackCostSession: alerts.track,
     saveImageDirectory: (sessionID) => agentManagerRef?.imageDirectory(sessionID),
+    onSpeechAuthChange: speechAuth.subscribe,
   })
   const agentManager = new AgentManagerProvider(agentHost, connection, agentPanel, undefined, broker)
   agentManagerRef = agentManager
@@ -439,6 +457,7 @@ export function activate(context: ExtensionContext) {
       tabs.syncState()
     },
     agentManager: () => agentManager.settings,
+    onSpeechAuthChange: speechAuth.subscribe,
   })
   const profilePanel = profile({ context, server, directory })
   const openSession = async (sessionID: string) => {
@@ -549,7 +568,7 @@ export function activate(context: ExtensionContext) {
       await commands.executeCommand("kilo-code.v2.chat.focus")
       await view.post({ type: "command", name: "history" })
     }),
-    commands.registerCommand("kilo-code.v2.profile", () => profilePanel.open()),
+    commands.registerCommand("kilo-code.v2.profile", (opts?: { login?: boolean }) => profilePanel.open(opts)),
     commands.registerCommand("kilo-code.v2.marketplace", () => marketplacePanel.open()),
     commands.registerCommand("kilo-code.v2.openSubagent", (target?: SubagentPanelTarget) => {
       if (target?.sessionID) subagents.open(target)
@@ -614,7 +633,10 @@ export function activate(context: ExtensionContext) {
         event.affectsConfiguration("kilo-code.v2.experimental.nativeNotebookTools")
       )
         void server.stop()
-      if (event.affectsConfiguration("kilo-code.v2.integratedBrowser")) agentManager.browserAutomationChanged()
+      if (event.affectsConfiguration("kilo-code.v2.integratedBrowser")) {
+        if (!integratedBrowserEnabled()) broker.suspend()
+        agentManager.browserAutomationChanged()
+      }
     }),
     window.registerWebviewPanelSerializer(PANEL_TYPE, {
       deserializeWebviewPanel: async (restored) => agentManager.deserializePanel(restored),

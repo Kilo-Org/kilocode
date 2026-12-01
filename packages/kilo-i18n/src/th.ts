@@ -220,6 +220,11 @@ export const dict = {
   "session.export.success": "ส่งออกบันทึกเซสชันเป็น Markdown แล้ว",
   "session.export.error": "ส่งออกบันทึกเซสชันไม่สำเร็จ",
 
+  // Session recap
+  "session.recap.label": "สรุป",
+  "session.recap.generating": "กำลังสรุปจุดที่คุณทำค้างไว้…",
+  "session.recap.dismiss": "ปิด",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "แชทอยู่ทางด้านขวา",
   "sessions.sidebar.chatLeft": "แชทอยู่ทางด้านซ้าย",

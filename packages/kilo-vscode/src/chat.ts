@@ -24,6 +24,7 @@ import { applyModelPreference, readModelPreferences } from "./model-preferences"
 import {
   DISPLAY_DEFAULTS,
   type GitChangesStats,
+  type KiloInitialState,
   type ModelPreferenceMessage,
   type ToHost,
   type ToWebview,
@@ -40,12 +41,13 @@ import {
   settingsHost,
   writeKiloSettings,
 } from "./settings-host"
-import { resolveKiloProfile } from "./settings-paths"
+import { resolveKiloProfile, resolveStateDir } from "./settings-paths"
+import { managedSessions } from "./managed-sessions"
 import { promptKeybindings, promptSelection, watchPromptContext } from "./prompt-keybindings"
 import { readDisplaySettings } from "./display-settings"
 import { workStyleHost } from "./work-style-host"
 import { SANDBOX_DEFAULT_KEY, SandboxPreference } from "./services/sandbox-preference"
-import { createSpeechToTextHost } from "./speech-to-text/host"
+import { createSpeechToTextHost, type SpeechAuthSubscribe } from "./speech-to-text/host"
 import { setSidebarSession, sidebarSession } from "./browser-tab/sidebar-session"
 import { openBrowserLink } from "./browser-links"
 import { DEVTOOLS } from "./browser-tab/html"
@@ -98,6 +100,8 @@ export function chat(input: {
   gitStats?: (onStats: (stats?: GitChangesStats) => void) => GitChanges
   /** The Agent Manager worktree actions of the sidebar chat. */
   worktree?: ChatWorktree
+  /** Shared host auth subscription for speech-to-text status refreshes. */
+  onSpeechAuthChange?: SpeechAuthSubscribe
 }) {
   // This host owns the persisted auto-approve flag, and the Agent Manager sweep reads it. Record it at activation, so
   // the sweep works before any webview resolves.
@@ -164,6 +168,8 @@ export function chat(input: {
         gitStats: () => stats?.read() ?? Promise.resolve(undefined),
       })
       stats?.setVisible(view.visible)
+      void send({ type: "webviewActiveChanged", active: view.visible })
+      void send({ type: "windowFocusChanged", focused: window.state.focused })
       const visibility = view.onDidChangeVisibility(() => {
         setVisible(view.visible)
         if (!view.visible) focus(false)
@@ -211,6 +217,18 @@ function isWorkStyleMessage(message: ToHost) {
   return message.type === "requestWorkStyle" || message.type === "applyWorkStyle" || message.type === "setWorkStyle"
 }
 
+function readInitialState(context: ExtensionContext): { KILO_INITIAL_STATE?: KiloInitialState } {
+  if (!context.globalState) return {}
+  return {
+    KILO_INITIAL_STATE: {
+      autoApprove: context.globalState.get(AUTO_APPROVE, false),
+      modelSelectorExpanded: context.globalState.get(EXPANDED, true),
+      modelPreferences: readModelPreferences(context.globalState),
+      dismissedNotifications: dismissedNotifications(context),
+    },
+  }
+}
+
 export function wire(input: {
   context: ExtensionContext
   server: Manager
@@ -245,15 +263,29 @@ export function wire(input: {
   openBrowser?: (sessionId: string, url: string) => boolean
   /** The editor tab that previews Markdown files, when this view has one. */
   documents?: () => DocumentViewerProvider | undefined
+  /** Shared host auth subscription for speech-to-text status refreshes. */
+  onSpeechAuthChange?: SpeechAuthSubscribe
 }) {
   const webview = input.webview
   const root = input.context.extensionUri
   const dist = Uri.joinPath(root, "dist")
   webview.options = { enableScripts: true, localResourceRoots: [dist, Uri.joinPath(root, "assets")] }
   let currentSession: string | undefined
+  const post = (message: ToWebview) => void webview.postMessage(message)
+  const managed =
+    input.view === "chat" && workspace.isTrusted
+      ? managedSessions({
+          state: resolveStateDir(process.env, resolveKiloProfile(input.context)),
+          directory: input.directory,
+          postEvent: (event) => post({ type: "managedSessionEvent", event }),
+          postSessions: (state) => post({ type: "managedSessions", state }),
+        })
+      : undefined
   const link = bridge({
     target: () => input.server.get(),
-    post: (message) => void webview.postMessage(message),
+    post,
+    route: managed?.target,
+    response: managed?.response,
     open: (url, external) => {
       const session = input.view === "chat" ? sidebarSession() : currentSession
       // Without an in-app opener the link goes to the system browser, which is what shift-click asks for.
@@ -264,7 +296,10 @@ export function wire(input: {
     },
     fetch: local,
   })
-  const post = (message: ToWebview) => void webview.postMessage(message)
+  const stopServerStatus = input.server.onStatus?.((status) => {
+    if (status === "ready" || status === "failed") post({ type: "serverStatus", status })
+    else if (status === "idle") post({ type: "serverStatus", status: "stopped" })
+  })
   // The consent store is machine-local, so one host per extension answers every view.
   const indexing = indexingHost({
     context: input.context,
@@ -290,6 +325,7 @@ export function wire(input: {
     remote: !!env.remoteName,
     profile: resolveKiloProfile(input.context),
     secrets: input.view === "settings",
+    onAuthChange: speechAuthSubscription(input.view, input.directory, input.onSpeechAuthChange),
     post,
   })
   // Config read and write are host-side: the Settings panel uses the full host, and the sidebar writes the
@@ -343,7 +379,7 @@ export function wire(input: {
         })
       : undefined
   // The display layouts are Kilo-only config keys, so the chat reads them through the host when the webview asks,
-  // and again when the config changes. A failed read keeps the v1 defaults.
+  // and again when the config changes. A failed read keeps the built-in defaults.
   const postDisplaySettings = () => {
     void input.server
       .get()
@@ -465,8 +501,17 @@ export function wire(input: {
         return false
     }
   }
+  const handleServerStatus = (message: ToHost): boolean => {
+    if (message.type !== "requestServerStatus") return false
+    const current = input.server.status?.()
+    if (current === "ready" || current === "failed") post({ type: "serverStatus", status: current })
+    else void input.server.get?.().catch(() => undefined)
+    return true
+  }
+
   // Leaf host actions that carry no state, kept together so the main handler stays within the complexity limit.
   const handleLeafMessage = (message: ToHost): boolean => {
+    if (handleServerStatus(message)) return true
     if (message.type === "exportSessionTranscript") {
       void exportTranscript(input.server, message.sessionID)
       return true
@@ -502,7 +547,7 @@ export function wire(input: {
     if (routeWorktreeMessage(message, input.worktree, post)) return true
     // The Kilo Gateway sign-in runs in the Profile panel, as main opens its Profile tab.
     if (message.type === "openProfile") {
-      void commands.executeCommand("kilo-code.v2.profile")
+      void commands.executeCommand("kilo-code.v2.profile", message.login ? { login: true } : undefined)
       return true
     }
     if (message.type === "openMarketplace") {
@@ -593,17 +638,27 @@ export function wire(input: {
     view: input.view,
     sidebar,
     settings: readKiloSettings(),
-    globals: input.globals,
+    globals: {
+      KILO_SERVER_READY: input.server.ready?.() ?? true,
+      ...readInitialState(input.context),
+      ...input.globals,
+    },
+  })
+  const windowState = window.onDidChangeWindowState((value) => {
+    post({ type: "windowFocusChanged", focused: value.focused })
   })
   return {
     post,
     dispose() {
+      stopServerStatus?.()
+      managed?.dispose()
       link.dispose()
       speech.dispose()
       surfaces.delete(post)
       detachIndexing()
       settings.dispose()
       settingsWatch?.dispose()
+      windowState.dispose()
       subscription.dispose()
     },
   }
@@ -671,7 +726,7 @@ export function html(input: {
     // Worker scripts must be same-origin, so the webview starts them from blob URLs of the fetched scripts.
     `worker-src ${input.csp} blob:`,
     `font-src ${input.csp}`,
-    `connect-src ${input.csp}`,
+    `connect-src ${input.csp}${input.view === "agentManager" ? " ws://127.0.0.1:*" : ""}`,
     `img-src ${input.csp} data: https:`,
     // The Agent Manager browser panel embeds DevTools for the open page.
     ...(input.view === "agentManager" ? [`frame-src ${DEVTOOLS}`] : []),
@@ -689,14 +744,9 @@ export function html(input: {
     KILO_EXTENSION_VERSION: input.version,
     ...input.globals,
   }
-  const preload =
-    typeof input.globals?.KILO_GHOSTTY_WASM_URI === "string"
-      ? ` if (typeof WebAssembly !== "undefined" && typeof WebAssembly.instantiateStreaming === "function") { window.__KILO_GHOSTTY_WASM_PROMISE = WebAssembly.instantiateStreaming(fetch(window.KILO_GHOSTTY_WASM_URI), { env: { log: function() {} } }).catch(function() { return null; }); }`
-      : ""
-  const script =
-    Object.entries(globals)
-      .map(([key, value]) => `window.${key} = ${JSON.stringify(value).replace(/</g, "\\u003c")};`)
-      .join(" ") + preload
+  const script = Object.entries(globals)
+    .map(([key, value]) => `window.${key} = ${JSON.stringify(value).replace(/</g, "\\u003c")};`)
+    .join(" ")
   return `<!DOCTYPE html>
 <html lang="${escape(input.language)}" data-theme="kilo-vscode" data-sidebar="${input.sidebar ?? ""}">
 <head>
@@ -785,6 +835,17 @@ type View =
   | "documents"
   | "diffViewer"
   | "subagent"
+
+const SPEECH_VIEWS: ReadonlySet<View> = new Set(["chat", "agentManager", "settings"])
+
+function speechAuthSubscription(
+  view: View,
+  directory: string,
+  subscribe?: SpeechAuthSubscribe,
+): ((listener: () => void) => () => void) | undefined {
+  if (!subscribe || !SPEECH_VIEWS.has(view)) return undefined
+  return (listener) => subscribe(directory, listener)
+}
 
 /** The Changes editor tab: the session, working tree and turn diffs with review comments. */
 export type ChangesTab = {

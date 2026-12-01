@@ -217,6 +217,11 @@ export const dict = {
   "session.export.success": "تم تصدير سجل الجلسة بتنسيق Markdown.",
   "session.export.error": "فشل تصدير سجل الجلسة",
 
+  // Session recap
+  "session.recap.label": "ملخص",
+  "session.recap.generating": "جارٍ تلخيص آخر ما توقفت عنده…",
+  "session.recap.dismiss": "رفض",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "المحادثة على اليمين",
   "sessions.sidebar.chatLeft": "المحادثة على اليسار",

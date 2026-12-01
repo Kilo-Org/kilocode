@@ -227,6 +227,11 @@ export const dict = {
   "session.export.success": "Запис сеансу експортовано у форматі Markdown.",
   "session.export.error": "Не вдалося експортувати запис сеансу",
 
+  // Session recap
+  "session.recap.label": "Підсумок",
+  "session.recap.generating": "Підсумовуємо, на чому ви зупинилися…",
+  "session.recap.dismiss": "Закрити",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "Чат розташовано праворуч",
   "sessions.sidebar.chatLeft": "Чат розташовано ліворуч",

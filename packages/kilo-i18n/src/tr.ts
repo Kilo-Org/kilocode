@@ -226,6 +226,11 @@ export const dict = {
   "session.export.success": "Oturum dökümü Markdown olarak dışa aktarıldı.",
   "session.export.error": "Oturum dökümü dışa aktarılamadı",
 
+  // Session recap
+  "session.recap.label": "Özet",
+  "session.recap.generating": "Kaldığınız yer özetleniyor…",
+  "session.recap.dismiss": "Kapat",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "Sohbet sağ tarafta",
   "sessions.sidebar.chatLeft": "Sohbet sol tarafta",

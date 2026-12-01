@@ -227,6 +227,11 @@ export const dict = {
   "session.export.success": "Transcripción de la sesión exportada como Markdown.",
   "session.export.error": "Error al exportar la transcripción de la sesión",
 
+  // Session recap
+  "session.recap.label": "Resumen",
+  "session.recap.generating": "Resumiendo dónde lo dejaste…",
+  "session.recap.dismiss": "Descartar",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "El chat está a la derecha",
   "sessions.sidebar.chatLeft": "El chat está a la izquierda",

@@ -152,18 +152,23 @@ export const layer = (options?: Options) =>
           return
         }
         // kilocode_change start - config seam: host decoders share the normalization diagnostic pipeline
-        const normalized = ConfigNormalize.normalize(layout.normalize?.(input) ?? input)
-        const result = { ...normalized, diagnostics: [...normalized.diagnostics] }
+        const result = ConfigNormalize.normalize(layout.normalize?.(input) ?? input)
+        const diagnostics: ConfigDiscovery.Diagnostic[] = [...result.diagnostics]
         const info = result.type === "rejected"
           ? undefined
           : layout.parse
-            ? layout.parse(input, result.encoded, (diagnostic) => result.diagnostics.push(diagnostic))
+            ? layout.parse(input, result.encoded, (diagnostic) => diagnostics.push(diagnostic))
             : Option.getOrUndefined(decodeInfo(result.encoded))
         // kilocode_change end
         // Every reload repeats the routine notes on a config that loads. A rejected config or a dropped malformed
         // setting is the user's to fix, so those stay warnings.
-        yield* Effect.forEach(result.diagnostics, (diagnostic) => {
-          const log = result.type === "rejected" || diagnostic.kind === "invalid" ? Effect.logWarning : Effect.logDebug
+        // kilocode_change start - config seam: honor warnings requested by the host decoder
+        yield* Effect.forEach(diagnostics, (diagnostic) => {
+          const log =
+            result.type === "rejected" || diagnostic.kind === "invalid" || diagnostic.severity === "warning"
+              ? Effect.logWarning
+              : Effect.logDebug
+          // kilocode_change end
           return log("configuration normalization diagnostic", {
             source,
             path: diagnostic.path[0] === "$" ? "$" : `$.${diagnostic.path.join(".")}`,

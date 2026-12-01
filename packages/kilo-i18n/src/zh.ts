@@ -209,6 +209,11 @@ export const dict = {
   "session.export.success": "会话记录已导出为 Markdown。",
   "session.export.error": "导出会话记录失败",
 
+  // Session recap
+  "session.recap.label": "回顾",
+  "session.recap.generating": "正在总结上次进度…",
+  "session.recap.dismiss": "忽略",
+
   // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
   "sessions.sidebar.chatRight": "聊天位于右侧",
   "sessions.sidebar.chatLeft": "聊天位于左侧",

@@ -9,7 +9,14 @@
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
 import type { BrowserElement } from "../services/browser-automation"
-import type { BrowserCursor, BrowserFrame, BrowserInteraction, BrowserViewIdentity, BrowserViewport } from "../shared/browser-stream"
+import type {
+  BrowserCursor,
+  BrowserFrame,
+  BrowserInteraction,
+  BrowserStateFields,
+  BrowserViewIdentity,
+  BrowserViewport,
+} from "../shared/browser-stream"
 import type { DiffImage } from "../diff/types"
 import type { Worktree, ManagedSession, Section } from "./WorktreeStateManager"
 import type { WorktreeStats, LocalStats } from "./GitStatsPoller"
@@ -21,7 +28,11 @@ import type { InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
-import type { SidebarTarget } from "./project/route"
+import type {
+  ActivateSelectionIn,
+  SelectionActivatedMessage,
+  SidebarTarget,
+} from "./project/route"
 
 type ScriptTerminalKind = "run" | "setup"
 type ScriptTerminalState = "running" | "stopping" | "exited" | "failed"
@@ -203,11 +214,6 @@ interface StateMessage {
 interface ProjectsMessage {
   type: "agentManager.projects"
   projects: ProjectSnapshot[]
-}
-
-interface SelectionActivatedMessage {
-  type: "agentManager.selectionActivated"
-  target: SidebarTarget
 }
 
 /** Default (or picked) parent folder for the new-project dialog. */
@@ -525,23 +531,8 @@ interface CommentReactionResultMessage {
   error?: string
 }
 
-interface BrowserStateMessage {
+interface BrowserStateMessage extends BrowserStateFields {
   type: "agentManager.browserState"
-  browserId: string
-  projectId?: string
-  sessionId: string
-  navigation?: number
-  status: "starting" | "ready" | "loading" | "error" | "closed"
-  inspecting?: boolean
-  url?: string
-  title?: string
-  errors: number
-  logs?: string[]
-  error?: string
-  missing?: "chrome" | "chromium"
-  frameError?: string
-  back?: boolean
-  forward?: boolean
 }
 
 interface BrowserInspectionMessage {
@@ -711,13 +702,6 @@ interface RemoveProjectIn {
 interface SelectProjectIn {
   type: "agentManager.selectProject"
   projectId: string
-}
-
-interface ActivateSelectionIn {
-  type: "agentManager.activateSelection"
-  target: SidebarTarget
-  /** Resolve the project's persisted target instead of using `target` verbatim. */
-  restore?: boolean
 }
 
 /** Persist the webview's current selection for seamless restore after switching back. */
