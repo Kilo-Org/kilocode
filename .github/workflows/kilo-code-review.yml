@@ -53,7 +53,7 @@ jobs:
         env:
           KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
           KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
-          KILO_REVIEW_MODEL: ${{ vars.KILO_REVIEW_MODEL || 'kilo/anthropic/claude-sonnet-4.6' }}
+          KILO_REVIEW_MODEL: ${{ steps.collect.outputs.model }}
           KILO_DISABLE_PROJECT_CONFIG: "1"
           KILO_DISABLE_DEFAULT_PLUGINS: "1"
           KILO_DISABLE_AUTOUPDATE: "1"

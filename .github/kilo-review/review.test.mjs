@@ -1,17 +1,46 @@
 // kilocode_change - new file
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { once } from "node:events"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
+import config from "./config.json" with { type: "json" }
 import { collect, github, publish } from "./review.mjs"
 
 const sha = "a".repeat(40)
-const marker = "<!-- kilo-actions-review -->\n"
-const diff = "diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new"
+const diff = [
+  "diff --git a/file.ts b/file.ts",
+  "--- a/file.ts",
+  "+++ b/file.ts",
+  "@@ -1,2 +1,3 @@",
+  " context",
+  "-old",
+  "+new",
+  "+++ b/not-a-file.ts",
+  "@@ -7 +8 @@",
+  "-before",
+  "+after",
+  'diff --git a/old.ts "b/caf\\303\\251.ts"',
+  "--- a/old.ts",
+  '+++ "b/caf\\303\\251.ts"',
+  "@@ -1 +4 @@",
+  "-before",
+  "+after",
+  "diff --git a/deleted.ts b/deleted.ts",
+  "--- a/deleted.ts",
+  "+++ /dev/null",
+  "@@ -1 +0,0 @@",
+  "-deleted",
+].join("\n")
 
 function log(findings, reason = "stop") {
   return [
-    { type: "text", part: { text: JSON.stringify({ findings }) } },
+    { type: "text", part: { text: JSON.stringify({ findings, event: "REQUEST_CHANGES" }) } },
     { type: "step_finish", part: { reason } },
   ]
     .map((event) => JSON.stringify(event))
@@ -19,7 +48,7 @@ function log(findings, reason = "stop") {
 }
 
 async function fixture(t) {
-  const state = { head: sha, draft: false, diff, comments: [], calls: [] }
+  const state = { head: sha, draft: false, diff, reviews: [], calls: [] }
   const server = createServer(async (req, res) => {
     const route = req.url.replace("/repos/Kilo-Org/kilocode/", "")
     state.calls.push(`${req.method} ${route}`)
@@ -35,17 +64,10 @@ async function fixture(t) {
       )
       return
     }
-    if (req.method === "GET" && route.startsWith("issues/42/comments?")) {
-      res.end(JSON.stringify(state.comments))
-      return
-    }
-    if (req.method === "POST" || req.method === "PATCH") {
+    if (req.method === "POST" && route === "pulls/42/reviews") {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
-      const { body } = JSON.parse(Buffer.concat(chunks).toString())
-      const item = req.method === "PATCH" && state.comments.find((comment) => route === `issues/comments/${comment.id}`)
-      if (item) item.body = body
-      if (!item) state.comments.push({ id: 7, user: { login: "github-actions[bot]" }, body })
+      state.reviews.push(JSON.parse(Buffer.concat(chunks).toString()))
       res.end("{}")
       return
     }
@@ -54,7 +76,8 @@ async function fixture(t) {
   server.listen(0, "127.0.0.1")
   t.after(() => server.close())
   await once(server, "listening")
-  return { state, api: github(`http://127.0.0.1:${server.address().port}`, "test-token", "Kilo-Org/kilocode") }
+  const url = `http://127.0.0.1:${server.address().port}`
+  return { state, url, api: github(url, "test-token", "Kilo-Org/kilocode") }
 }
 
 test("collects the current diff as text and skips stale, draft, or oversized inputs", async (t) => {
@@ -78,33 +101,88 @@ test("collects the current diff as text and skips stale, draft, or oversized inp
   assert.deepEqual(state.calls, ["GET pulls/42"])
 })
 
-test("posts one advisory comment, ignores another author's marker, and updates in place", async (t) => {
-  const { api, state } = await fixture(t)
-  state.comments.push({ id: 1, user: { login: "contributor" }, body: `${marker}unrelated` })
-  assert.match(await publish(api, 42, sha, log([])), /Posted/)
-  assert.match(state.comments.at(-1).body, /No actionable findings/)
-  assert.match(await publish(api, 42, sha, log([])), /already current/)
+test("passes the model and prompt from the config to the workflow", async (t) => {
+  const { url } = await fixture(t)
+  const dir = await mkdtemp(path.join(tmpdir(), "kilo-review-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const out = path.join(dir, "outputs")
+  await promisify(execFile)(process.execPath, [fileURLToPath(new URL("./review.mjs", import.meta.url)), "collect"], {
+    env: {
+      ...process.env,
+      PR_NUMBER: "42",
+      HEAD_SHA: sha,
+      GH_TOKEN: "test-token",
+      GITHUB_API_URL: url,
+      GITHUB_REPOSITORY: "Kilo-Org/kilocode",
+      GITHUB_OUTPUT: out,
+      RUNNER_TEMP: dir,
+    },
+  })
+  assert.equal(await readFile(out, "utf8"), `ready=true\nmodel=${config.model}\n`)
+  assert.equal(await readFile(path.join(dir, "kilo-review", "diff.patch"), "utf8"), diff)
+  assert.ok((await readFile(path.join(dir, "kilo-review", "prompt.txt"), "utf8")).startsWith(config.prompt.join("\n")))
+})
 
-  state.head = "b".repeat(40)
-  const result = log(["[P2] file.ts:1: Missing fallback.\n![image](https://example.com/x) @maintainers"])
-  assert.match(await publish(api, 42, state.head, result), /Updated/)
+test("posts one COMMENT review per pass, even without findings, and never takes a model-supplied action", async (t) => {
+  const { api, state } = await fixture(t)
+  assert.match(await publish(api, 42, sha, diff, log([])), /Posted/)
+  assert.match(state.reviews[0].body, /No Issues Found \| \*\*Recommendation:\*\* Merge/)
+  assert.deepEqual(state.reviews[0].comments, [])
+
+  const result = log([{ severity: "SUGGESTION", path: "file.ts", line: 2, message: "Consider explicit fallback." }])
+  assert.match(await publish(api, 42, sha, diff, result), /Posted/)
+  assert.deepEqual(state.calls, ["GET pulls/42", "POST pulls/42/reviews", "GET pulls/42", "POST pulls/42/reviews"])
   assert.deepEqual(
-    state.calls.filter((call) => !call.startsWith("GET")),
-    ["POST issues/42/comments", "PATCH issues/comments/7"],
+    state.reviews.map((item) => item.event),
+    ["COMMENT", "COMMENT"],
   )
-  assert.equal(state.comments[0].body, `${marker}unrelated`)
-  assert.ok(state.comments[1].body.includes(state.head))
-  assert.match(state.comments[1].body, /\n    \[P2\] file.ts:1: Missing fallback\. !\[image\].* @maintainers$/)
+  assert.match(state.reviews[1].body, /1 Issue Found \| \*\*Recommendation:\*\* Address before merge/)
+  assert.match(state.reviews[1].body, /\| SUGGESTION \| 1 \|/)
+  assert.ok(state.reviews[1].body.includes(sha))
+  assert.doesNotMatch(state.reviews[1].body, /explicit fallback/)
+})
+
+test("anchors only to valid right-side hunks and keeps model text inert", async (t) => {
+  const { api, state } = await fixture(t)
+  const result = log([
+    { severity: "CRITICAL", path: "file.ts", line: 1, message: "Context line." },
+    {
+      severity: "WARNING",
+      path: "file.ts",
+      line: 8,
+      message: "Missing fallback.\n![image](https://example.com/x) @maintainers",
+    },
+    { severity: "SUGGESTION", path: "caf\u00e9.ts", line: 4, message: "Renamed file." },
+    { severity: "WARNING", path: "deleted.ts", line: 1, message: "Deleted file." },
+    { severity: "WARNING", path: "file.ts", line: 7, message: "Not visible on the right side." },
+    { severity: "WARNING", path: "not-a-file.ts", line: 3, message: "Fake header inside the hunk." },
+  ])
+  await publish(api, 42, sha, diff, result)
+  const review = state.reviews[0]
+  assert.equal(review.commit_id, sha)
+  assert.match(review.body, /\| CRITICAL \| 1 \|/)
+  assert.match(review.body, /\| WARNING \| 4 \|/)
+  assert.match(review.body, /3 findings could not be anchored to the diff/)
+  assert.deepEqual(review.comments, [
+    { path: "file.ts", line: 1, side: "RIGHT", body: "**CRITICAL:**\n\n    Context line." },
+    {
+      path: "file.ts",
+      line: 8,
+      side: "RIGHT",
+      body: "**WARNING:**\n\n    Missing fallback. ![image](https://example.com/x) @maintainers",
+    },
+    { path: "caf\u00e9.ts", line: 4, side: "RIGHT", body: "**SUGGESTION:**\n\n    Renamed file." },
+  ])
 })
 
 test("does not publish stale, invalid, or incomplete reviews", async (t) => {
   const { api, state } = await fixture(t)
   state.head = "b".repeat(40)
-  assert.match(await publish(api, 42, sha, log([])), /newer head/)
-  assert.deepEqual(state.calls, ["GET issues/42/comments?per_page=100&page=1", "GET pulls/42"])
+  assert.match(await publish(api, 42, sha, diff, log([])), /newer head/)
+  assert.deepEqual(state.calls, ["GET pulls/42"])
   state.calls.length = 0
-  await assert.rejects(publish(api, 42, sha, log([], "length")), /did not return a valid review/)
-  await assert.rejects(publish(api, 42, sha, log(["not a finding"])), /did not return a valid review/)
-  await assert.rejects(publish(api, 42, sha, "not JSON"), /did not return a valid review/)
+  await assert.rejects(publish(api, 42, sha, diff, log([], "length")), /did not return a valid review/)
+  await assert.rejects(publish(api, 42, sha, diff, log(["not a finding"])), /did not return a valid review/)
+  await assert.rejects(publish(api, 42, sha, diff, "not JSON"), /did not return a valid review/)
   assert.deepEqual(state.calls, [])
 })

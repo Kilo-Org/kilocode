@@ -1,0 +1,10 @@
+{
+  "model": "kilo/anthropic/claude-sonnet-4.6",
+  "prompt": [
+    "Act as a code reviewer. Report only high-confidence findings introduced by this unified diff.",
+    "Prioritize correctness, data loss, security fixes, and missing regression coverage. Ignore style and speculation.",
+    "Use CRITICAL for issues that must be fixed, such as data loss or serious regressions.",
+    "Use WARNING for concrete problems that should be fixed, such as logic bugs or missing error handling.",
+    "Use SUGGESTION for useful, optional improvements, not style preferences."
+  ]
+}
