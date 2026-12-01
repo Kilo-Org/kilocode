@@ -1,11 +1,11 @@
 import { expect, mock, test } from "bun:test"
-import { macKeychain, type MacKeychain } from "../../../../src/kilocode/account/custody/macos"
+import { macKeychain, removeMatches, verifyGenerated, type MacKeychain } from "../../../../src/kilocode/account/custody/macos"
 
 function fake(extractable = false, der = Uint8Array.of(0x30, 7, 2, 2, 0, 0x80, 2, 1, 1)) {
   const key = Symbol("SecKeyRef")
   const point = Uint8Array.of(4, ...new Uint8Array(32).fill(1), ...new Uint8Array(32).fill(2))
   const api = {
-    create: mock(() => {}),
+    create: mock((_name: string, _extractable: false, verify: (key: symbol) => void) => verify(key)),
     withKey<T>(_name: string, run: (ref: symbol) => T) {
       return run(key)
     },
@@ -23,7 +23,7 @@ function fake(extractable = false, der = Uint8Array.of(0x30, 7, 2, 2, 0, 0x80, 2
 test("macOS requests a non-exportable key and signs ES256 through its native reference", () => {
   const { api, key, backend } = fake()
   backend.generate("device")
-  expect(api.create).toHaveBeenCalledWith("device", false)
+  expect(api.create).toHaveBeenCalledWith("device", false, expect.any(Function))
   const pub = backend.publicJwk("device")
   expect(pub).toEqual({
     crv: "P-256",
@@ -57,4 +57,28 @@ test("macOS cannot use an extractable device key or return a malformed ES256 sig
   ]) {
     expect(() => fake(false, der).backend.sign("device", new Uint8Array())).toThrow("invalid ES256 signature")
   }
+})
+
+test("macOS deletion exhausts duplicate matches and never treats a vault error as absence", () => {
+  const results = [0, 0, -25300]
+  const remove = mock(() => results.shift() ?? -25291)
+  removeMatches(remove, "delete")
+  expect(remove).toHaveBeenCalledTimes(3)
+  expect(() => removeMatches(() => -25291, "delete")).toThrow("OSStatus -25291")
+})
+
+test("failed macOS verification deletes only this attempt's pair and allows recreating the reference", () => {
+  const index = new Map<symbol, string>()
+  const other = Symbol("unrelated item")
+  index.set(other, "same tag")
+  function create(verify: () => void) {
+    const pair = [Symbol("private"), Symbol("public")]
+    for (const key of pair) index.set(key, "same tag")
+    verifyGenerated(pair, verify, (key) => { index.delete(key) })
+    return pair
+  }
+  expect(() => create(() => { throw new Error("reopen failed") })).toThrow("reopen failed")
+  expect([...index.keys()]).toEqual([other])
+  const pair = create(() => {})
+  expect([...index.keys()]).toEqual([other, ...pair])
 })

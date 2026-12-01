@@ -25,6 +25,8 @@ jobs:
             runner: blacksmith-6vcpu-macos-15
           - system: windows
             runner: blacksmith-4vcpu-windows-2025
+          - system: windows-arm64
+            runner: windows-11-arm
     env:
       KILO_NATIVE_CUSTODY_PROOF: "1"
       KILO_CLI_UTS_ENVIRONMENT: development
@@ -45,17 +47,24 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          chain="$RUNNER_TEMP/kilo-native-custody.keychain-db"
+          dir=$(mktemp -d "$RUNNER_TEMP/kilo-custody.XXXXXX")
+          chain="$dir/proof.keychain-db"
+          decoy="$dir/decoy.keychain-db"
           previous=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/' || true)
           password=$(uuidgen)
           cleanup() {
             if [ -n "$previous" ]; then security default-keychain -d user -s "$previous" || true; fi
             security delete-keychain "$chain"
+            security delete-keychain "$decoy"
+            rm -f "$dir/.kilo-uts-native.lock"
+            rmdir "$dir"
           }
           security create-keychain -p "$password" "$chain"
           trap cleanup EXIT
+          security create-keychain -p "$password" "$decoy"
           security default-keychain -d user -s "$chain"
           security unlock-keychain -p "$password" "$chain"
+          export KILO_NATIVE_CUSTODY_KEYCHAIN="$chain" KILO_NATIVE_CUSTODY_DECOY="$decoy"
           cd "$RUNNER_TEMP"
           sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
             bun --no-env-file test "$GITHUB_WORKSPACE/packages/opencode/test/kilocode/account/custody/" --timeout 15000
@@ -75,6 +84,7 @@ jobs:
           try {
             Get-NetFirewallRule -DisplayName $rule -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
             Set-Location $env:RUNNER_TEMP
+            $env:KILO_NATIVE_EXPECT_ARCH = if ('${{ matrix.system }}' -eq 'windows-arm64') { 'arm64' } else { 'x64' }
             & $bun --no-env-file test "$env:GITHUB_WORKSPACE/packages/opencode/test/kilocode/account/custody/" --timeout 15000
             if ($LASTEXITCODE -ne 0) { throw "Native custody test failed: $LASTEXITCODE" }
           } finally {

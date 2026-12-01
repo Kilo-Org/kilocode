@@ -1,9 +1,12 @@
 import { dlopen, FFIType, read, toArrayBuffer, type Pointer } from "bun:ffi"
+import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs"
+import { userInfo } from "node:os"
+import { dirname, isAbsolute, join } from "node:path"
 import { publicJwk, type NativeBackend } from "./types"
 
 type Ref = Pointer | bigint
 export type MacKeychain<Key> = {
-  create(name: string, extractable: false): void
+  create(name: string, extractable: false, verify: (key: Key) => void): void
   withKey<T>(name: string, run: (key: Key) => T): T
   nonExportable(key: Key): boolean
   publicPoint(key: Key): Uint8Array
@@ -23,8 +26,10 @@ export function macKeychain<Key>(api: MacKeychain<Key>): NativeBackend {
   }
   return {
     generate(name) {
-      api.create(name, false)
-      withKey(name, (key) => macPublicJwk(api.publicPoint(key)))
+      api.create(name, false, (key) => {
+        if (!api.nonExportable(key)) throw new Error("Kilo macOS device key is not marked non-exportable")
+        macPublicJwk(api.publicPoint(key))
+      })
     },
     publicJwk: (name) => withKey(name, (key) => macPublicJwk(api.publicPoint(key))),
     sign: (name, message) => withKey(name, (key) => signature(api.signature(key, message))),
@@ -65,7 +70,8 @@ function signature(der: Uint8Array) {
 }
 
 const missing = -25300 // errSecItemNotFound
-const user = 0 // kSecPreferencesDomainUser
+const unlocked = 1 // kSecUnlockStateStatus
+const exclusive = 2 | 4 // LOCK_EX | LOCK_NB
 const utf8 = 0x08000100 // kCFStringEncodingUTF8
 const framework = (name: string) => "/System/Library/Frameworks/" + name + ".framework/" + name
 
@@ -73,12 +79,34 @@ function status(operation: string, code: number) {
   if (code !== 0) throw new Error("Kilo macOS Keychain could not " + operation + " (OSStatus " + code + ")")
 }
 
-function bind(): MacKeychain<Ref> {
+export function removeMatches(remove: () => number, action: string) {
+  for (let code = remove(); code !== missing; code = remove()) status(action, code)
+}
+
+export function verifyGenerated<Key>(keys: readonly Key[], verify: () => void, remove: (key: Key) => void) {
+  try {
+    verify()
+  } catch (error) {
+    const failures: unknown[] = [error]
+    for (const key of keys) {
+      try {
+        remove(key)
+      } catch (cleanup) {
+        failures.push(cleanup)
+      }
+    }
+    if (failures.length > 1) throw new AggregateError(failures, "Kilo macOS Keychain could not roll back the generated key pair")
+    throw error
+  }
+}
+
+function load() {
   const security = framework("Security")
   const foundation = framework("CoreFoundation")
   const sys = dlopen("/usr/lib/libSystem.B.dylib", {
     dlopen: { args: ["cstring", "i32"], returns: "ptr" },
     dlsym: { args: ["ptr", "cstring"], returns: "ptr" },
+    flock: { args: ["i32", "i32"], returns: "i32" },
   }).symbols
   function symbols(path: string) {
     const lib = sys.dlopen(Buffer.from(path + "\0"), 1) // RTLD_LAZY
@@ -100,12 +128,17 @@ function bind(): MacKeychain<Ref> {
     CFDictionaryCreate: { args: ["ptr", "ptr", "ptr", FFIType.i64_fast, "ptr", "ptr"], returns: "ptr" },
     CFDictionaryGetValue: { args: ["ptr", "ptr"], returns: "ptr" },
     CFArrayCreate: { args: ["ptr", "ptr", FFIType.i64_fast, "ptr"], returns: "ptr" },
+    CFArrayGetCount: { args: ["ptr"], returns: FFIType.i64_fast },
+    CFArrayGetValueAtIndex: { args: ["ptr", FFIType.i64_fast], returns: "ptr" },
+    CFEqual: { args: ["ptr", "ptr"], returns: "u8" },
   }).symbols
   const os = dlopen(security, {
-    SecKeychainCopyDomainDefault: { args: ["i32", "ptr"], returns: "i32" },
+    SecKeychainOpen: { args: ["cstring", "ptr"], returns: "i32" },
+    SecKeychainGetStatus: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainGetUserInteractionAllowed: { args: ["ptr"], returns: "i32" },
     SecKeychainSetUserInteractionAllowed: { args: ["u8"], returns: "i32" },
-    SecKeyCreateRandomKey: { args: ["ptr", "ptr"], returns: "ptr" },
+    SecKeyGeneratePair: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
+    SecKeychainItemDelete: { args: ["ptr"], returns: "i32" },
     SecKeyCopyAttributes: { args: ["ptr"], returns: "ptr" },
     SecKeyCopyPublicKey: { args: ["ptr"], returns: "ptr" },
     SecKeyCopyExternalRepresentation: { args: ["ptr", "ptr"], returns: "ptr" },
@@ -126,10 +159,20 @@ function bind(): MacKeychain<Ref> {
     extractable: sec("kSecAttrIsExtractable"), permanent: sec("kSecAttrIsPermanent"),
     derive: sec("kSecAttrCanDerive"), decrypt: sec("kSecAttrCanDecrypt"), unwrap: sec("kSecAttrCanUnwrap"),
     addTo: sec("kSecUseKeychain"), search: sec("kSecMatchSearchList"), ref: sec("kSecReturnRef"),
+    limit: sec("kSecMatchLimit"), all: sec("kSecMatchLimitAll"),
     password: sec("kSecClassGenericPassword"), service: sec("kSecAttrService"), account: sec("kSecAttrAccount"),
     value: sec("kSecValueData"), data: sec("kSecReturnData"),
     es256: sec("kSecKeyAlgorithmECDSASignatureMessageX962SHA256"),
   }
+  return { sys, cf, os, yes, no, dictKeys, dictValues, array, attr }
+}
+
+let library: ReturnType<typeof load> | undefined
+
+export function openMacKeychain(path: string): MacKeychain<Ref> {
+  if (!isAbsolute(path)) throw new Error("Kilo macOS Keychain path must be absolute")
+  const uid = userInfo().uid
+  const { sys, cf, os, yes, no, dictKeys, dictValues, array, attr } = (library ??= load())
   function keep(ref: Ref | null, stack: DisposableStack, action: string): Ref {
     if (!ref) throw new Error("Kilo macOS Keychain could not " + action)
     stack.defer(() => cf.CFRelease(ref))
@@ -164,9 +207,40 @@ function bind(): MacKeychain<Ref> {
     }
   }
   function keychain(stack: DisposableStack) {
+    const info = lstatSync(path, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.uid !== uid || (info.mode & 0o022) !== 0) {
+      throw new Error("Kilo macOS login Keychain is missing or unsafe")
+    }
     const out = new BigUint64Array(1)
-    status("open the user default Keychain", os.SecKeychainCopyDomainDefault(user, out))
-    return keep(out[0] ?? 0n, stack, "open the user default Keychain")
+    status("open the pinned Keychain", os.SecKeychainOpen(Buffer.from(path + "\0"), out))
+    const chain = keep(out[0] ?? 0n, stack, "open the pinned Keychain")
+    const flags = new Uint32Array(1)
+    status("check the pinned Keychain", os.SecKeychainGetStatus(chain, flags))
+    if (((flags[0] ?? 0) & unlocked) === 0) throw new Error("Kilo macOS login Keychain is locked")
+    return chain
+  }
+  function mutate<T>(run: () => T) {
+    const dir = dirname(path)
+    const info = lstatSync(dir, { throwIfNoEntry: false })
+    if (!info?.isDirectory() || info.uid !== uid || (info.mode & 0o022) !== 0) {
+      throw new Error("Kilo macOS Keychain directory is missing or unsafe")
+    }
+    // Keep the inode stable across opens. Closing the fd releases the lock on normal exit or crash.
+    const fd = openSync(
+      join(dir, ".kilo-uts-native.lock"),
+      constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      0o600,
+    )
+    try {
+      const lock = fstatSync(fd)
+      if (!lock.isFile() || lock.uid !== uid || lock.nlink !== 1 || (lock.mode & 0o077) !== 0) {
+        throw new Error("Kilo macOS Keychain lock is not private")
+      }
+      if (sys.flock(fd, exclusive) !== 0) throw new Error("Kilo macOS Keychain mutation lock is unavailable or busy")
+      return noninteractive(run)
+    } finally {
+      closeSync(fd)
+    }
   }
   function search(stack: DisposableStack, chain = keychain(stack)): [Ref, Ref] {
     const refs = new BigUint64Array([BigInt(chain)])
@@ -179,21 +253,30 @@ function bind(): MacKeychain<Ref> {
     status(action, code)
     return keep(out[0] ?? 0n, stack, action)
   }
-  function remove(query: Ref, action: string) {
-    const code = os.SecItemDelete(query)
-    if (code !== missing) status(action, code)
+  function keyQuery(tag: Ref, scope: [Ref, Ref], role: Ref): [Ref, Ref][] {
+    return [[attr.class, attr.key], [attr.tag, tag], [attr.keyClass, role], scope, [attr.limit, attr.all]]
+  }
+  function oneKey(stack: DisposableStack, entries: [Ref, Ref][]) {
+    const list = lookup(stack, dict(stack, [...entries, [attr.ref, yes]]), "open the device key")
+    if (!list) return undefined
+    if (Number(cf.CFArrayGetCount(list)) !== 1) throw new Error("Kilo macOS device key reference has duplicate matches")
+    const key = cf.CFArrayGetValueAtIndex(list, 0)
+    if (!key) throw new Error("Kilo macOS Keychain returned an invalid device key reference")
+    return key
   }
   function credential(stack: DisposableStack, name: string): [Ref, Ref][] {
     return [[attr.class, attr.password], [attr.service, string(stack, "ai.kilo.cli.uts.refresh")], [attr.account, string(stack, name)]]
   }
   return {
-    create(name, extractable) {
-      noninteractive(() => {
+    create(name, extractable, verify) {
+      mutate(() => {
         using stack = new DisposableStack()
         const chain = keychain(stack)
         const tag = data(stack, Buffer.from(name))
-        const match = dict(stack, [[attr.class, attr.key], [attr.tag, tag], search(stack, chain), [attr.ref, yes]])
-        if (lookup(stack, match, "check the device key reference")) throw new Error("Kilo macOS device key already exists")
+        const scope = search(stack, chain)
+        const priv = keyQuery(tag, scope, attr.private)
+        const pub = keyQuery(tag, scope, attr.public)
+        if (oneKey(stack, priv) || oneKey(stack, pub)) throw new Error("Kilo macOS device key already exists")
         // Keep both halves so the public key can be reopened without extracting the private key.
         const params = dict(stack, [
           [attr.addTo, chain],
@@ -206,22 +289,35 @@ function bind(): MacKeychain<Ref> {
           [attr.decrypt, no],
           [attr.unwrap, no],
         ])
-        keep(os.SecKeyCreateRandomKey(params, null), stack, "generate the non-exportable device key")
+        const publicOut = new BigUint64Array(1)
+        const privateOut = new BigUint64Array(1)
+        const code = os.SecKeyGeneratePair(params, publicOut, privateOut)
+        const publicKey = publicOut[0] || undefined
+        const privateKey = privateOut[0] || undefined
+        const created = [privateKey, publicKey].filter((key) => key !== undefined)
+        for (const key of created) keep(key, stack, "retain the generated key")
+        verifyGenerated(created, () => {
+          status("generate the non-exportable device key", code)
+          const opened = oneKey(stack, priv)
+          const paired = oneKey(stack, pub)
+          if (!privateKey || !publicKey || !opened || !paired || !cf.CFEqual(opened, privateKey) || !cf.CFEqual(paired, publicKey)) {
+            throw new Error("Kilo macOS Keychain could not reopen the generated key pair")
+          }
+          verify(opened)
+        }, (key) => {
+          const result = os.SecKeychainItemDelete(key)
+          if (result !== missing) status("roll back the generated device key", result)
+        })
       })
     },
     withKey(name, run) {
       return noninteractive(() => {
         using stack = new DisposableStack()
-        const query = dict(stack, [
-          [attr.class, attr.key],
-          [attr.keyClass, attr.private],
-          [attr.keyType, attr.ec],
-          [attr.tag, data(stack, Buffer.from(name))],
-          search(stack),
-          [attr.ref, yes],
-        ])
-        const key = lookup(stack, query, "open the device key")
+        const tag = data(stack, Buffer.from(name))
+        const scope = search(stack)
+        const key = oneKey(stack, keyQuery(tag, scope, attr.private))
         if (!key) throw new Error("Kilo macOS device key is missing")
+        if (!oneKey(stack, keyQuery(tag, scope, attr.public))) throw new Error("Kilo macOS public device key is missing")
         return run(key)
       })
     },
@@ -243,11 +339,13 @@ function bind(): MacKeychain<Ref> {
       return view(result, 8, 72).slice()
     },
     deleteKey(name) {
-      noninteractive(() => {
+      mutate(() => {
         using stack = new DisposableStack()
-        const entries: [Ref, Ref][] = [[attr.class, attr.key], [attr.tag, data(stack, Buffer.from(name))], search(stack)]
+        const tag = data(stack, Buffer.from(name))
+        const scope = search(stack)
         for (const role of [attr.private, attr.public]) {
-          remove(dict(stack, [...entries, [attr.keyClass, role]]), "delete the device key")
+          const query = dict(stack, keyQuery(tag, scope, role))
+          removeMatches(() => os.SecItemDelete(query), "delete the device key")
         }
       })
     },
@@ -274,13 +372,14 @@ function bind(): MacKeychain<Ref> {
     deleteRefresh(name) {
       noninteractive(() => {
         using stack = new DisposableStack()
-        remove(dict(stack, [...credential(stack, name), search(stack)]), "delete the refresh token")
+        const query = dict(stack, [...credential(stack, name), search(stack), [attr.limit, attr.all]])
+        removeMatches(() => os.SecItemDelete(query), "delete the refresh token")
       })
     },
   }
 }
 
-let api: MacKeychain<Ref> | undefined
-export function macBackend(): NativeBackend {
-  return macKeychain((api ??= bind()))
+// The default Keychain can change. All production lookups target the same user login file.
+export function macBackend(path = join(userInfo().homedir, "Library", "Keychains", "login.keychain-db")): NativeBackend {
+  return macKeychain(openMacKeychain(path))
 }
