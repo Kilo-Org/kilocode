@@ -41,8 +41,10 @@ import {
 const args = hideBin(process.argv)
 
 // kilocode_change start - keep UTS-only modules out of legacy startup
-// Load the account implementation only in opt-in mode; static imports would evaluate it on legacy startup.
-if (process.env.KILO_CLI_TOKEN_ISSUER !== undefined && process.env.KILO_CLI_TOKEN_ISSUER !== "legacy") {
+const issuer = process.env.KILO_CLI_TOKEN_ISSUER
+const managedServe = issuer === "uts" && (args[0] === "serve" ||
+  (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
+if (issuer !== undefined && issuer !== "legacy" && !managedServe) {
   const { runAccount } = await import("@/kilocode/account")
   process.exit(await runAccount(args, "kilo"))
 }

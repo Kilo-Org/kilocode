@@ -257,11 +257,40 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
       expect(request.headers.get("DPoP")).toBeNull()
       expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
       expect(request.redirect).toBe("error")
-      return Response.json({ user: { email: "fixture@example.invalid", name: null } })
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
     }),
   )
   expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
   expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("mints separately for pinned balance and rejects a different receiver subject", async () => {
+  const paths: string[] = []
+  const proofs = new Set<string | null>()
+  const oauth = client("development", transport(async (request) => {
+    paths.push(request.url)
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("grant_type")).toBe("refresh_token")
+      expect(body.get("scope")).toBe(scope)
+      expect(body.get("resource")).toBe("urn:kilo:service:kilo-api")
+      proof(request)
+      proofs.add(request.headers.get("DPoP"))
+      return tokens()
+    }
+    expect(request.redirect).toBe("error")
+    expect(request.headers.get("DPoP")).toBeNull()
+    expect(request.headers.get("Authorization")).toStartWith("Bearer eyJ9.")
+    if (request.url.endsWith("/balance")) return Response.json({ balance: 17, isDepleted: false })
+    return Response.json({ user: { id: "different-subject", email: "fixture@example.invalid", name: null } })
+  }))
+  await rejects(oauth.profile(grant, signal), /Unexpected Kilo profile identity/)
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false })
+  expect(proofs.size).toBe(2)
+  expect(paths).toEqual([
+    issuer + "/token", "http://localhost:3000/api/profile",
+    issuer + "/token", "http://localhost:3000/api/profile/balance",
+  ])
 })
 
 test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }])(

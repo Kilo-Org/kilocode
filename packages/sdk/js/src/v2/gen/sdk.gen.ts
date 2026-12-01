@@ -359,6 +359,8 @@ import type {
   ProviderOauthAuthorizeResponses,
   ProviderOauthCallbackErrors,
   ProviderOauthCallbackResponses,
+  ProviderOauthCancelKiloErrors,
+  ProviderOauthCancelKiloResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
@@ -4200,6 +4202,7 @@ export class Oauth extends HeyApiClient {
       inputs?: {
         [key: string]: string
       }
+      flow?: "device" | "loopback"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4213,6 +4216,7 @@ export class Oauth extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "method" },
             { in: "body", key: "inputs" },
+            { in: "body", key: "flow" },
           ],
         },
       ],
@@ -4275,6 +4279,40 @@ export class Oauth extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Cancel pending Kilo OAuth authorization
+   *
+   * Cancel managed enrollment without signing out an active Kilo account.
+   */
+  public cancelKilo<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      ProviderOauthCancelKiloResponses,
+      ProviderOauthCancelKiloErrors,
+      ThrowOnError
+    >({
+      url: "/provider/kilo/oauth",
+      ...options,
+      ...params,
     })
   }
 }

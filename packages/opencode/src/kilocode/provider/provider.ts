@@ -355,6 +355,7 @@ export function hasKiloCredentials(
   auth: unknown,
   env: Record<string, string | undefined>,
 ) {
+  if (process.env.KILO_CLI_TOKEN_ISSUER === "uts") return false
   if (env.KILO_API_KEY) return true
   if (auth) return true
   if (cfg.provider?.["kilo"]?.options?.apiKey) return true

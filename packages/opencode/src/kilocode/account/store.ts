@@ -16,13 +16,18 @@ type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
 const Metadata = z.object({ handle: Handle.nullable() })
 const Retired = z.array(z.object({ handle: Handle }))
+export type AccountStore = {
+  read: (signal?: AbortSignal) => Promise<Record | undefined>
+  write: (record: Record, signal?: AbortSignal) => Promise<void>
+  clear: (signal?: AbortSignal) => Promise<void>
+}
 
 async function protect(file: string) {
   const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
   try {
     const stat = await fd.stat()
     if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-      throw new AccountError("Kilo account store is not private")
+      throw new AccountError("Kilo account store is not private", "store_unavailable")
     }
   } finally {
     await fd.close()
@@ -32,12 +37,12 @@ async function protect(file: string) {
 export async function withAccountStore<T>(
   dir: string,
   env: Environment,
-  fn: (store: ReturnType<typeof credentialStore>) => Promise<T>,
+  fn: (store: AccountStore) => Promise<T>,
 ) {
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const stat = await lstat(dir)
   if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account directory is not private")
+    throw new AccountError("Kilo account directory is not private", "store_unavailable")
   }
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
@@ -46,7 +51,7 @@ export async function withAccountStore<T>(
     lock.run("BEGIN IMMEDIATE")
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
-      throw new AccountError("Another Kilo account operation is running")
+      throw new AccountError("Another Kilo account operation is running", "account_busy")
     }
     throw error
   }

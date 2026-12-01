@@ -52,6 +52,7 @@ import {
   vertexAuthFetch,
 } from "@/kilocode/provider/provider"
 import * as ModelsRefresh from "@/kilocode/provider/models-refresh"
+import { usesManagedKiloAccount } from "@/kilocode/account/mode"
 import { bedrockAuth, providerKey, vertexAuth, vertexCredentials, vertexOptions } from "@/kilocode/provider/cloud-auth"
 import {
   EndpointConfigError,
@@ -1501,6 +1502,7 @@ const layer = Layer.effect(
         // now read config providers - includes any modifications from plugin config() hook
         const configProviders = Object.entries(cfg.provider ?? {})
         const disabled = new Set(cfg.disabled_providers ?? [])
+        if (usesManagedKiloAccount()) disabled.add("kilo") // kilocode_change
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : null
 
         function isProviderAllowed(providerID: ProviderV2.ID): boolean {
@@ -1538,6 +1540,7 @@ const layer = Layer.effect(
 
         // extend database from config
         for (const [providerID, provider] of configProviders) {
+          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
           if (!provider) continue // kilocode_change - null entries are transient delete sentinels
           const existing = database[providerID]
           const parsed: Info = {
@@ -1992,6 +1995,11 @@ const layer = Layer.effect(
     )
 
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
+      // kilocode_change start
+      if (providerID === "kilo" && usesManagedKiloAccount()) {
+        return yield* new ModelNotFoundError({ providerID, modelID, catalogError: "not_available_in_this_mode" })
+      }
+      // kilocode_change end
       const s = yield* InstanceState.get(state)
       const provider = s.providers[providerID]
       if (!provider) {

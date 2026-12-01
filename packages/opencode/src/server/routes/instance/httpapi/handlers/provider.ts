@@ -16,11 +16,13 @@ import {
 import { providerMetadata } from "@/kilocode/provider/metadata" // kilocode_change
 import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" // kilocode_change
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
+import { isKiloAuthKey, usesManagedKiloAccount } from "@/kilocode/account/mode" // kilocode_change
+import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
-import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
 import { InstanceHttpApi } from "../api"
-import { ProviderAuthApiError } from "../groups/provider"
+import { OAuthAuthorizeInput, ProviderAuthApiError } from "../groups/provider" // kilocode_change
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
@@ -161,6 +163,23 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       request: HttpServerRequest.HttpServerRequest
     }) {
       const body = yield* Effect.orDie(ctx.request.text)
+      // kilocode_change start
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+        const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(OAuthAuthorizeInput))(body).pipe(
+          Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })),
+        )
+        if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        const result = yield* managedAccountOperation((account) => account.start(payload.flow ?? "device")).pipe(
+          Effect.mapError((error) => new ProviderAuthApiError({
+            name: "BadRequest",
+            data: { reason: error.error === "pending" ? "unavailable" : error.error },
+          })),
+        )
+        return HttpServerResponse.jsonUnsafe(result)
+      }
+      // kilocode_change end
       const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ProviderAuth.AuthorizeInput))(body).pipe(
         Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: {} })),
       )
@@ -175,6 +194,20 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       params: { providerID: ProviderV2.ID }
       payload: ProviderAuth.CallbackInput
     }) {
+      // kilocode_change start
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+        if (ctx.payload.method !== 0 || ctx.payload.code !== undefined) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        yield* managedAccountOperation((account) => account.complete()).pipe(
+          Effect.mapError((error) => new ProviderAuthApiError({
+            name: "ProviderAuthOauthCallbackFailed",
+            data: { reason: error.error === "pending" ? "unavailable" : error.error },
+          })),
+        )
+        return true
+      }
+      // kilocode_change end
       yield* mapProviderAuthError(
         svc.callback({
           providerID: ctx.params.providerID,
@@ -189,10 +222,19 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       return true
     })
 
+    // kilocode_change start
+    const cancelKiloOAuth = Effect.fn("ProviderHttpApi.cancelKiloOAuth")(function* () {
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      yield* managedAccountOperation((account) => account.cancelEnrollment())
+      return true
+    })
+    // kilocode_change end
+
     return handlers
       .handle("list", list)
       .handle("auth", auth)
       .handleRaw("authorize", authorizeRaw)
       .handle("callback", callback)
+      .handle("cancelKiloOAuth", cancelKiloOAuth) // kilocode_change
   }),
 )

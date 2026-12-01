@@ -8,6 +8,7 @@ import {
   WorkspaceRoutingQueryFields,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
+import { AccountState, AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
 const root = "/kilo"
 
@@ -47,6 +48,7 @@ export const AuthStatus = Schema.Struct({
   authenticated: Schema.Boolean,
   type: Schema.optional(Schema.Literals(["api", "oauth"])),
   organizationId: Schema.optional(Schema.String),
+  uts: Schema.optional(AccountState),
 })
 
 export const NotificationAction = Schema.Struct({
@@ -225,7 +227,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("profile", KiloGatewayPaths.profile, {
           query: WorkspaceRoutingQuery,
           success: described(ProfileWithBalance, "Profile data"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, ManagedAccountApiError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.profile",
@@ -247,6 +249,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("modes", KiloGatewayPaths.modes, {
           query: WorkspaceRoutingQuery,
           success: described(OrganizationModes, "Organization modes list"),
+          error: AccountUnavailable,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.modes",
@@ -258,7 +261,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: FimBody,
           success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/event-stream" })),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.fim",
@@ -270,7 +273,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: AudioTranscriptionsBody,
           success: described(TranscriptionResponse, "Transcription response"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.audio.transcriptions",
@@ -281,7 +284,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("imageModels", KiloGatewayPaths.imageModels, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Array(ImageModel), "Image-capable model list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.models.images",
@@ -292,7 +295,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("transcriptionModels", KiloGatewayPaths.transcriptionModels, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Array(TranscriptionModel), "Speech-to-text model list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.models.transcriptions",
@@ -315,7 +318,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: OrganizationBody,
           success: described(Schema.Boolean, "Organization updated successfully"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.organization.set",
@@ -331,7 +334,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
             gitUrl: Schema.optional(Schema.String),
           },
           success: described(CloudSessions, "Cloud sessions list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloudSessions",
@@ -343,7 +346,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           params: { id: Schema.String },
           query: WorkspaceRoutingQuery,
           success: described(CloudSessionData, "Cloud session data"),
-          error: [HttpApiError.Unauthorized, HttpApiError.NotFound],
+          error: [HttpApiError.Unauthorized, HttpApiError.NotFound, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloud.session.get",
@@ -355,7 +358,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: CloudSessionImportBody,
           success: described(CloudSessionData.fields.info, "Imported session info"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, HttpApiError.NotFound, CloudSessionImportError],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, HttpApiError.NotFound, CloudSessionImportError, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloud.session.import",

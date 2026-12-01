@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID,
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
+import type { AccountFailureReason } from "./wire"
 
 const CLIENT = "kilo-cli"
 const LOOPBACK = "127.0.0.1"
@@ -24,7 +25,11 @@ export function environment(input: string | undefined): Environment {
   return parsed.data
 }
 
-export class AccountError extends Error {}
+export class AccountError extends Error {
+  constructor(message: string, readonly reason: AccountFailureReason = "unavailable") {
+    super(message)
+  }
+}
 
 const prefix = "kilo_rt_"
 export const RefreshToken = z
@@ -77,7 +82,8 @@ const Device = z.object({
   expires_in: z.number().int().min(1).max(600),
   interval: z.number().int().min(1).max(600).default(5),
 })
-const Profile = z.object({ user: z.object({ email: z.string(), name: z.string().nullable() }) })
+const Profile = z.object({ user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }) })
+const Balance = z.object({ balance: z.number().finite(), isDepleted: z.boolean() })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
   Identity.extend({
@@ -184,12 +190,28 @@ async function retryUnavailable<T>(run: () => Promise<T>, deadline: number, sign
   }
 }
 
+export type PersonalProfile = { email: string; name: string | null }
+export type AccountClient = {
+  acquire: (
+    kind: "browser" | "device",
+    key: string,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+    browserFallback?: boolean,
+  ) => Promise<Grant>
+  status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
+  profile: (grant: Grant, signal: AbortSignal) => Promise<PersonalProfile>
+  balance: (grant: Grant, signal: AbortSignal) => Promise<{ balance: number; isDepleted: boolean }>
+  revoke: (refresh: string, signal: AbortSignal) => Promise<void>
+}
+
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
 export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
-) {
+): AccountClient {
   const where = locations[env]
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
@@ -235,6 +257,7 @@ export function client(
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
+    browserFallback = true,
   ) {
     const device = signer(key)
     async function complete(params: URLSearchParams, signal: AbortSignal) {
@@ -245,6 +268,7 @@ export function client(
       return grant.data
     }
     const code = kind === "browser" ? await loopback(where.issuer, device.jkt, display, open, signal) : undefined
+    if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) {
       const params = tokenParams({
         grant_type: "authorization_code",
@@ -281,16 +305,17 @@ export function client(
     let delay = interval
     for (;;) {
       try {
-        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired")
+        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired", "expired")
         await wait(delay, pollSignal)
         return await complete(params, pollSignal)
       } catch (error) {
         if (signal.aborted) throw error
-        if (pollSignal.aborted) throw new AccountError("Kilo device code expired")
+        if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
         if (error instanceof OAuthError) {
           if (error.status === 400 && error.code === "access_denied")
-            throw new AccountError("Kilo device sign-in was denied")
-          if (error.status === 400 && error.code === "expired_token") throw new AccountError("Kilo device code expired")
+            throw new AccountError("Kilo device sign-in was denied", "denied")
+          if (error.status === 400 && error.code === "expired_token")
+            throw new AccountError("Kilo device code expired", "expired")
           if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
           else if (
             !(
@@ -327,11 +352,11 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function profile(grant: Grant, signal: AbortSignal) {
+  async function personalReceiver(grant: Grant, destination: "profile" | "balance", signal: AbortSignal) {
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
     const { answer, sub, sid } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
       if (error instanceof OAuthError && error.code === "invalid_grant")
-        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
       throw error
     })
     if (
@@ -342,19 +367,26 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo grant binding")
     }
-    const response = await request(where.profile, {
+    const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
       headers: { Authorization: "Bearer " + answer.access_token },
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
-    if (!response.ok)
-      throw new AccountError(
-        "Kilo profile request failed (HTTP " + response.status + "); the Web receiver must accept UTS",
-      )
-    return checked(Profile, await json(response)).user
+    if (!response.ok) throw new AccountError("Kilo personal receiver request failed")
+    return json(response)
   }
 
-  return { acquire, status, revoke, profile }
+  async function profile(grant: Grant, signal: AbortSignal) {
+    const { id, email, name } = checked(Profile, await personalReceiver(grant, "profile", signal)).user
+    if (id !== grant.sub) throw new AccountError("Unexpected Kilo profile identity")
+    return { email, name }
+  }
+
+  async function balance(grant: Grant, signal: AbortSignal) {
+    return checked(Balance, await personalReceiver(grant, "balance", signal))
+  }
+
+  return { acquire, status, revoke, profile, balance }
 }
 
 export type Display = (
@@ -427,7 +459,11 @@ async function loopback(
     display({ kind: "browser", url })
     const ready = Promise.withResolvers<Callback | undefined>()
     const abort = () =>
-      ready.reject(new AccountError(signal.aborted ? "Kilo sign-in cancelled" : "Kilo browser sign-in expired"))
+      ready.reject(
+        signal.aborted
+          ? new AccountError("Kilo sign-in cancelled")
+          : new AccountError("Kilo browser sign-in expired", "expired"),
+      )
     if (deadline.aborted) abort()
     else {
       deadline.addEventListener("abort", abort, { once: true })
@@ -439,7 +475,7 @@ async function loopback(
     if (result.kind === "error") {
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
-      if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied")
+      if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied", "denied")
       throw new AccountError("Kilo browser sign-in was refused")
     }
     return { code: result.code, receivedAt: result.receivedAt, redirect, verifier }
