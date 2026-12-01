@@ -1,7 +1,10 @@
 name: nix-hashes
 
+# kilocode_change start
+# Default is read; each job widens only what it uses.
 permissions:
-  contents: write
+  contents: read
+# kilocode_change end
 
 on:
   workflow_dispatch:
@@ -37,12 +40,21 @@ jobs:
           - system: x86_64-darwin
             runner: macos-15-intel
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: blacksmith-6vcpu-macos-latest # kilocode_change
     runs-on: ${{ matrix.runner }}
+
+    # kilocode_change start
+    permissions:
+      contents: read
+    # kilocode_change end
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        # kilocode_change start
+        with:
+          persist-credentials: false
+        # kilocode_change end
 
       - name: Setup Nix
         uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
@@ -94,6 +106,11 @@ jobs:
     if: github.repository == 'Kilo-Org/kilocode' && github.event_name != 'pull_request'
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
+    # kilocode_change start
+    permissions:
+      contents: read
+    # kilocode_change end
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6 # kilocode_change
@@ -109,6 +126,8 @@ jobs:
           # kilocode_change start
           kilo-maintainer-app-id: ${{ secrets.KILO_MAINTAINER_APP_ID }}
           kilo-maintainer-app-secret: ${{ secrets.KILO_MAINTAINER_APP_SECRET }}
+          repositories: kilocode
+          permission-contents: write
           # kilocode_change end
 
       - name: Pull latest changes
