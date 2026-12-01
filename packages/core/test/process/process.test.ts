@@ -26,16 +26,31 @@ const waitForFile = (file: string) =>
     }
   })
 
-// Publishes markers atomically and installs the SIGTERM handler before readiness, so a reader never
-// observes a truncated marker and the process cannot miss the signal that it advertises.
-const markerScript = (ready: string, settled: string) =>
+// kilocode_change start
+// Writes through a temp file and renames, so a reader never observes a half-written marker.
+// The optional gate pauses the writer between opening the temp file and writing its content.
+type MarkerGate = { opened: string; release: string }
+const markerWriter = (gate?: MarkerGate) =>
   [
     "const fs=require('fs')",
-    "const publish=(file,value)=>{const temp=file+'.tmp';fs.writeFileSync(temp,value);fs.renameSync(temp,file)}",
+    gate
+      ? `const hold=()=>{fs.writeFileSync(${JSON.stringify(gate.opened)},'');while(!fs.existsSync(${JSON.stringify(gate.release)})){}}`
+      : "",
+    `const publish=(file,value)=>{const temp=file+'.tmp';const fd=fs.openSync(temp,'w');${gate ? "hold();" : ""}fs.writeSync(fd,value);fs.closeSync(fd);fs.renameSync(temp,file)}`,
+  ]
+    .filter(Boolean)
+    .join(";")
+
+// Installs the SIGTERM handler before publishing readiness, so the process cannot miss the signal
+// that it advertises.
+const markerScript = (ready: string, settled: string) =>
+  [
+    markerWriter(),
     `process.on('SIGTERM',()=>{publish(${JSON.stringify(settled)},'settled');process.exit(0)})`,
     `publish(${JSON.stringify(ready)},String(process.pid))`,
     "setInterval(()=>{},60000)",
   ].join(";")
+// kilocode_change end
 
 describe("AppProcess", () => {
   describe("run", () => {
@@ -170,7 +185,7 @@ describe("AppProcess", () => {
           (directory) => {
             const ready = path.join(directory, "ready")
             const settled = path.join(directory, "settled")
-            const script = markerScript(ready, settled)
+            const script = markerScript(ready, settled) // kilocode_change
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const exit = yield* Effect.exit(svc.run(cmd("-e", script), { timeout: "250 millis" }))
@@ -191,7 +206,7 @@ describe("AppProcess", () => {
           (directory) => {
             const ready = path.join(directory, "ready")
             const settled = path.join(directory, "settled")
-            const script = markerScript(ready, settled)
+            const script = markerScript(ready, settled) // kilocode_change
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const fiber = yield* svc.run(cmd("-e", script)).pipe(Effect.forkChild)
@@ -204,6 +219,74 @@ describe("AppProcess", () => {
         ),
         5_000,
       )
+
+      // kilocode_change start
+      it.live(
+        "marker writer exposes the final path only once its content is complete",
+        Effect.acquireUseRelease(
+          Effect.promise(() => fs.mkdtemp(path.join(tmpdir(), "opencode-process-marker-writer-"))),
+          (directory) => {
+            const isMissingFile = (error: unknown) =>
+              typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+            const read = (file: string) =>
+              Effect.promise(async () => {
+                try {
+                  return await fs.readFile(file, "utf8")
+                } catch (error) {
+                  if (isMissingFile(error)) return undefined
+                  throw error
+                }
+              })
+            const gate = (name: string): MarkerGate => ({
+              opened: path.join(directory, `${name}.opened`),
+              release: path.join(directory, `${name}.release`),
+            })
+            const waitForOpened = (file: string) =>
+              Effect.promise(async () => {
+                while (true) {
+                  try {
+                    await fs.stat(file)
+                    return
+                  } catch (error) {
+                    if (!isMissingFile(error)) throw error
+                  }
+                  await new Promise<void>((resolve) => setTimeout(resolve, 5))
+                }
+              })
+            return Effect.gen(function* () {
+              const svc = yield* AppProcess.Service
+              const observe = (script: string, paused: MarkerGate, target: string) =>
+                Effect.gen(function* () {
+                  const fiber = yield* svc.run(cmd("-e", script)).pipe(Effect.forkChild)
+                  yield* waitForOpened(paused.opened)
+                  const pending = yield* read(target)
+                  yield* Effect.promise(() => fs.writeFile(paused.release, ""))
+                  const result = yield* Fiber.join(fiber)
+                  expect(result.exitCode).toBe(0)
+                  expect(yield* read(target)).toBe("settled")
+                  return pending
+                })
+
+              const base = path.join(directory, "base")
+              const baseGate = gate("base")
+              const baseScript = [
+                "const fs=require('fs')",
+                `const hold=()=>{fs.writeFileSync(${JSON.stringify(baseGate.opened)},'');while(!fs.existsSync(${JSON.stringify(baseGate.release)})){}}`,
+                `const fd=fs.openSync(${JSON.stringify(base)},'w');hold();fs.writeSync(fd,'settled');fs.closeSync(fd)`,
+              ].join(";")
+              expect(yield* observe(baseScript, baseGate, base)).toBe("")
+
+              const fixed = path.join(directory, "fixed")
+              const fixedGate = gate("fixed")
+              const fixedScript = `${markerWriter(fixedGate)};publish(${JSON.stringify(fixed)},'settled')`
+              expect(yield* observe(fixedScript, fixedGate, fixed)).toBeUndefined()
+            })
+          },
+          (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
+        ),
+        5_000,
+      )
+      // kilocode_change end
     }
   })
 
