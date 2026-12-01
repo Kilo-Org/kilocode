@@ -285,8 +285,9 @@ export function managedAccount(
         continue
       }
       if (owner.failure) return { state: owner.failure }
+      let stamp: string | null | undefined
       try {
-        const stamp = version()
+        stamp = version()
         let snapshot = cached
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
           cached = undefined
@@ -313,6 +314,13 @@ export function managedAccount(
         return { ...snapshot.projection, balance: balance.balance }
       } catch (error) {
         if (error === staleRead || owner !== state) continue
+        if (stamp !== undefined) {
+          try {
+            if (stamp !== version()) continue
+          } catch (error) {
+            return { state: accountFailure(error) }
+          }
+        }
         const failure = accountFailure(error)
         if (failure.reason === "inactive") cached = undefined
         return { state: failure }

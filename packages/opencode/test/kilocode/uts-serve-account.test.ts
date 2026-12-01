@@ -279,6 +279,48 @@ test("ties the public version to the active record, not the account identity or 
   expect((await account.read()).state).toEqual(next.state)
 })
 
+test.each(["profile", "balance"] as const)("retries an inactive %s read after another account is published", async (operation) => {
+  const { account, create, store, issuer, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const first = await account.read()
+  if (!("profile" in first)) throw new Error("Expected the original account")
+
+  const replacement = { ...grant, sub: "replacement-subject" }
+  const nextProfile = { email: "replacement@example.invalid", name: "Replacement" }
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  async function inactive(): Promise<never> {
+    entered.resolve()
+    await release.promise
+    throw new AccountError("Fixture grant became inactive", "inactive")
+  }
+  issuer.profile = async (current) => current.sub === grant.sub
+    ? inactive()
+    : { profile: nextProfile, expiresAt: clock.now + 100 }
+  issuer.balance = async (current) => current.sub === grant.sub ? inactive() : { balance: 23, isDepleted: false }
+  if (operation === "profile") clock.now = 100
+
+  const reading = account.read(operation === "balance")
+  try {
+    await entered.promise
+    store.verify(replacement.sub)
+    await store.write({ phase: "active", grant: replacement })
+    const expected = await create().read(true)
+    if (!("profile" in expected)) throw new Error("Expected the replacement account")
+    expect(expected.state.version).not.toBe(first.state.version)
+    expect(expected.profile).toEqual(nextProfile)
+    expect(expected.balance).toBe(23)
+
+    release.resolve()
+    expect(await reading).toEqual(operation === "balance" ? expected : { state: expected.state, profile: nextProfile })
+    expect(await account.read(true)).toEqual(expected)
+  } finally {
+    release.resolve()
+    await reading
+  }
+})
+
 test("held balance cannot delay logout or return a stale profile after it", async () => {
   const { account, issued, issuer } = fixture()
   const challenge = await account.start("device")
