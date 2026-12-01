@@ -40,6 +40,8 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   const payload = ["post", "requestBody", "content", media, "schema", "properties"]
   expect(old.paths[authStatus]).toHaveProperty([...schema, "authenticated", "type"], "boolean")
   expect(old.paths[authStatus]).not.toHaveProperty([...schema, "uts"])
+  expect(old.paths[authStatus]).not.toHaveProperty([...schema, "legacyAccount"])
+  expect(uts.paths[authStatus]).toHaveProperty([...schema, "legacyAccount", "type"], "boolean")
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf"])
   expect(old.paths[authorize]).toHaveProperty([...payload, "method", "type"], "number")
   expect(old.paths[authorize]).not.toHaveProperty([...payload, "flow"])

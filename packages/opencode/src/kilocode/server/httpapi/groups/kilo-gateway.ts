@@ -49,6 +49,7 @@ export const AuthStatus = Schema.Struct({
   type: Schema.optional(Schema.Literals(["api", "oauth"])),
   organizationId: Schema.optional(Schema.String),
   uts: Schema.optional(AccountState),
+  legacyAccount: Schema.optional(Schema.Boolean), // kilocode_change - Kilo auth entry presence only
 })
 
 export const NotificationAction = Schema.Struct({

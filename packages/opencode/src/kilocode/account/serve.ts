@@ -306,8 +306,9 @@ export function managedAccount(
       if (owner.reconnect) {
         const held = await owner.reconnect.report.promise
         projection = held
-        // An unknown identity is not published: return the verified account so the host can ask the user.
-        if (held.confirmationRequired) {
+        // An unknown identity that is still held is not published: return it so the host can ask the user. Once a
+        // confirmation has cleared the hold, join the in-flight publish and report its terminal outcome instead.
+        if (held.confirmationRequired && owner.reconnect.held) {
           if (state !== owner) throw fail("cancelled")
           return held
         }

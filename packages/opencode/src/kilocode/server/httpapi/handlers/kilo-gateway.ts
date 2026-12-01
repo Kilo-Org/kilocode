@@ -114,9 +114,11 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         const { state: uts } = yield* managedAccountOperation((account) => account.read()).pipe(
           Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
         )
+        // Presence only: never decode or read the legacy entry; the host uses it to gate the reconnect CTA.
+        const legacyAccount = yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false))
         return uts.state === "signed_in"
-          ? { authenticated: true, type: "oauth" as const, uts }
-          : { authenticated: false, uts }
+          ? { authenticated: true, type: "oauth" as const, uts, legacyAccount }
+          : { authenticated: false, uts, legacyAccount }
       }
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       const cfg = yield* config.get()

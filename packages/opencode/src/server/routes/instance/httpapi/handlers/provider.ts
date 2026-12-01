@@ -58,6 +58,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const cfg = yield* Config.Service
     const provider = yield* Provider.Service
     const svc = yield* ProviderAuth.Service
+    const auth = yield* Auth.Service // kilocode_change - managed reconnect eligibility
     const cache = yield* ModelCache.Service // kilocode_change
     const access = yield* Auth.Service // kilocode_change
 
@@ -177,6 +178,9 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
           Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })),
         )
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        if (payload.reconnect === true && !(yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
         const start = payload.reconnect === true
