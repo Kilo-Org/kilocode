@@ -74,6 +74,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -238,7 +239,21 @@ internal class ProvidersSettingsUi(
             withContext(edt) {
                 if (oauth == null) syncOAuthWaiting(id)
             }
-            val result = service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code, ready.attemptID))
+            val result = try {
+                service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code, ready.attemptID))
+            } catch (e: CancellationException) {
+                cancelProviderAttempt(directory, provider.id, ready.attemptID)
+                throw e
+            } catch (e: Exception) {
+                // Any give-up after authorize ends the exact server attempt.
+                cancelProviderAttempt(directory, provider.id, ready.attemptID)
+                throw e
+            }
+            if (result.error != null) {
+                // The callback action reports typed refusal as an error result; end the exact
+                // attempt here too so a failed completion never leaves it pending.
+                cancelProviderAttempt(directory, provider.id, ready.attemptID)
+            }
             apply(id, result.state, result.error)
         }) return
         showProgress(
@@ -455,6 +470,14 @@ internal class ProvidersSettingsUi(
         oauth?.dispose()
         oauth = null
         setModalContent(null)
+    }
+
+    /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
+    private suspend fun cancelProviderAttempt(directory: String, providerId: String, attemptID: String?) {
+        if (attemptID == null) return
+        withContext(NonCancellable) {
+            runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, providerId, attemptID)) }
+        }
     }
 
     /** Cancel the exact managed attempt this panel started; legacy flows carry no attempt. */

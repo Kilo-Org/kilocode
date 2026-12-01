@@ -28,6 +28,7 @@ import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.HealthDto
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -1075,9 +1076,12 @@ class KiloBackendAppService private constructor(
      */
     suspend fun completeLogin(directory: String?, attemptID: String? = null): KiloProfile200Response? {
         if (attemptID != null) {
+            // The managed callback is a long poll: it arms the attempt and returns only when the
+            // user finishes. Use the unbounded API client, exactly like the legacy callback.
             loopbackPost(
                 "/provider/kilo/oauth/callback" + directoryQuery(directory),
                 JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attemptID))).toString(),
+                timeoutSeconds = null,
             )
             return refreshAccount()
         }
@@ -1100,15 +1104,19 @@ class KiloBackendAppService private constructor(
     private fun directoryQuery(directory: String?): String =
         directory?.takeIf { it.isNotBlank() }?.let { "?directory=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
-    private suspend fun loopbackPost(path: String, body: String): String {
+    private suspend fun loopbackPost(path: String, body: String, timeoutSeconds: Long? = 15): String {
         val http = connection.apiClient ?: throw IllegalStateException("Not connected")
         return withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url("http://127.0.0.1:$port$path")
                 .post(body.toRequestBody("application/json".toMediaType()))
                 .build()
-            KiloBackendHttpClients.bounded(http, 15).newCall(request).execute().use { response ->
+            val client = timeoutSeconds?.let { KiloBackendHttpClients.bounded(http, it) } ?: http
+            client.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
+                if (response.code == 429) {
+                    throw ManagedAccountWire.rateLimited(retryAfterSeconds(response.header("Retry-After")))
+                }
                 if (!response.isSuccessful) {
                     // Surface only the typed reason, never the body: it can carry account material.
                     val reason = runCatching {
@@ -1123,6 +1131,10 @@ class KiloBackendAppService private constructor(
             }
         }
     }
+
+    /** Bounded Retry-After seconds; an unreadable or absent header falls back to one minute. */
+    private fun retryAfterSeconds(value: String?): Int =
+        value?.trim()?.toIntOrNull()?.coerceIn(0, 3600) ?: 60
 
     private suspend fun loopbackDelete(path: String): Boolean {
         val http = connection.apiClient ?: throw IllegalStateException("Not connected")

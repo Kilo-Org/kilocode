@@ -43,6 +43,7 @@ class KiloBackendCliManagerEnvTest {
         assertEquals("true", env["KILO_DISABLE_CLAUDE_CODE"])
         assertEquals("jetbrains-plugin", env["KILOCODE_FEATURE"])
         assertEquals("pwd123", env["KILO_SERVER_PASSWORD"])
+        assertEquals("1", env["KILO_CLI_MANAGED_ACCOUNT_WIRE"])
     }
 
     @Test
@@ -77,6 +78,7 @@ class KiloBackendCliManagerEnvTest {
         val env = manager.buildEnv("pwd123", emptyMap(), pinned = false)
 
         assertFalse(env.containsKey("KILO_DISABLE_CHANNEL_DB"))
+        assertEquals("1", env["KILO_CLI_MANAGED_ACCOUNT_WIRE"], "the host advertises the managed wire in both CLI modes")
     }
 
     @Test

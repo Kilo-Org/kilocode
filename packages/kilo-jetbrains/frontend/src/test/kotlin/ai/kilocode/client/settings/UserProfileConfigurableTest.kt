@@ -16,6 +16,7 @@ import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.LoadProgressDto
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileKiloPassDto
@@ -671,6 +672,34 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             assertTrue(t, t.contains("Login failed"))
             assertTrue(buttons(panel).any { it.text == "Try Again" })
         }
+    }
+
+    fun `test rate limited login shows the bounded retry message`() {
+        rpc.startError = ManagedAccountWire.rateLimited(42)
+
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        flushUntil { text(panel).contains("Too many sign-in attempts") }
+
+        edt {
+            val t = text(panel)
+            assertTrue(t, t.contains("Too many sign-in attempts. Try again in 42 seconds."))
+            assertFalse(t, t.contains("kilo_rate_limited"))
+        }
+    }
+
+    fun `test login give-up cancels the exact managed attempt`() {
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-giveup-1",
+        )
+        rpc.completeError = IllegalStateException("boom")
+
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        flushUntil { rpc.cancelAttempts.isNotEmpty() }
+
+        assertEquals(listOf<String?>("attempt-giveup-1"), rpc.cancelAttempts)
+        edt { assertTrue(text(panel), text(panel).contains("boom")) }
     }
 
     fun `test failed profile read after sign-in keeps the account and shows the notice`() {
