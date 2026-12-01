@@ -68,7 +68,11 @@ describe("managed sign-in cancellation races", () => {
     attempt = 2 // the user cancelled before the CLI answered authorize
 
     authorize.resolve({
-      data: { url: "http://localhost:8800/device", instructions: "Open URL and enter code: ABCD-1234", attemptID: "attempt-a" },
+      data: {
+        url: "http://localhost:8800/device",
+        instructions: "Open URL and enter code: ABCD-1234",
+        attemptID: "attempt-a",
+      },
     })
     await flow
 
@@ -85,7 +89,11 @@ describe("managed sign-in cancellation races", () => {
     const flow = handleLogin(site.ctx, 1, () => attempt)
 
     authorize.resolve({
-      data: { url: "http://localhost:8800/device", instructions: "Open URL and enter code: ABCD-1234", attemptID: "attempt-b" },
+      data: {
+        url: "http://localhost:8800/device",
+        instructions: "Open URL and enter code: ABCD-1234",
+        attemptID: "attempt-b",
+      },
     })
     await Promise.resolve()
     await Promise.resolve()
@@ -108,7 +116,11 @@ describe("managed sign-in cancellation races", () => {
     const flow = handleLogin(site.ctx, 1, () => attempt)
 
     authorize.resolve({
-      data: { url: "http://localhost:8800/device", instructions: "Open URL and enter code: ABCD-1234", attemptID: "attempt-c" },
+      data: {
+        url: "http://localhost:8800/device",
+        instructions: "Open URL and enter code: ABCD-1234",
+        attemptID: "attempt-c",
+      },
     })
     await Promise.resolve()
     await Promise.resolve()

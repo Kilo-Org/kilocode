@@ -77,10 +77,9 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     // Step 2: Wait for callback (blocks until polling completes)
     const settlement = { providerID: "kilo", method: 0, directory: dir }
     try {
-      await ctx.client.provider.oauth.callback(
-        attemptID === undefined ? settlement : { ...settlement, attemptID },
-        { throwOnError: true },
-      )
+      await ctx.client.provider.oauth.callback(attemptID === undefined ? settlement : { ...settlement, attemptID }, {
+        throwOnError: true,
+      })
     } finally {
       ctx.clearManagedAttempt?.(attemptID)
     }

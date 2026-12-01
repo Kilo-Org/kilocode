@@ -5360,9 +5360,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const params = { directory: this.getWorkspaceDirectory(), attemptID }
     await client.provider.oauth
       .cancelKilo(params, { throwOnError: true })
-      .catch((error: unknown) =>
-        console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error),
-      )
+      .catch((error: unknown) => console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error))
   }
 
   private invalidateProviderUsage(): void {
