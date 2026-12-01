@@ -137,6 +137,30 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
+    fun `a consumed body releases the call it was tracked with`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("{\"ok\":true}"))
+        server.start()
+        val client = KiloBackendHttpClients.api("secret")
+        try {
+            val response = client.newCall(Request.Builder().url(server.url("/data")).build()).execute()
+            assertTrue(
+                KiloBackendHttpClients.trackedCalls(client) > 0,
+                "an executed call must be tracked until its body is read",
+            )
+            assertEquals("{\"ok\":true}", response.body!!.string())
+            assertEquals(
+                0,
+                KiloBackendHttpClients.trackedCalls(client),
+                "a body read through string() must release its call and body from the registry",
+            )
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `shutdown cancels an in-flight blocking call`() = runBlocking {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val accepted = CompletableDeferred<Unit>()

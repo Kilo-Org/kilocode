@@ -11,7 +11,10 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.ResponseBody
+import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.io.IOException
@@ -80,7 +83,7 @@ object KiloBackendHttpClients {
             val tracked = object : ResponseBody() {
                 override fun contentType() = body.contentType()
                 override fun contentLength() = body.contentLength()
-                override fun source(): BufferedSource = body.source()
+                override fun source(): BufferedSource = trackedSource(call, body)
                 override fun close() {
                     try {
                         body.close()
@@ -99,6 +102,30 @@ object KiloBackendHttpClients {
             }
             return response.newBuilder().body(tracked).build()
         }
+
+        /**
+         * Body readers close and exhaust the delegated source, not this wrapper, so a
+         * body read through [ResponseBody.string] would otherwise stay tracked together
+         * with the call that holds its client. Release on close or end of stream.
+         */
+        private fun trackedSource(call: Call, body: ResponseBody): BufferedSource =
+            object : ForwardingSource(body.source()) {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    val read = super.read(sink, byteCount)
+                    if (read == -1L) untrack(call, body)
+                    return read
+                }
+
+                override fun close() {
+                    try {
+                        super.close()
+                    } finally {
+                        untrack(call, body)
+                    }
+                }
+            }.buffer()
+
+        fun trackedCount(): Int = synchronized(lock) { calls.size + bodies.size }
 
         private fun untrack(call: Call, body: ResponseBody?) = synchronized(lock) {
             calls.remove(call)
@@ -122,6 +149,10 @@ object KiloBackendHttpClients {
         registries[client] = registry
         return client
     }
+
+    /** Test seam: calls and bodies the client is still holding for shutdown. */
+    internal fun trackedCalls(client: OkHttpClient): Int =
+        registries[client]?.trackedCount() ?: 0
 
     /** API client — no call/read timeout (SSE and long-running ops). */
     fun api(password: String): OkHttpClient = tracked(
