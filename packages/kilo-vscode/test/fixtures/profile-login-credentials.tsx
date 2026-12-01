@@ -123,12 +123,8 @@ const usageRpc = {
   refresh: async () => ({ items: [], fetchedAt: 0 }),
 }
 /** The gateway/usage RPCs are separate from the OAuth boundary under test. */
-const scopedApi = new Proxy(api, {
-  get(target, property) {
-    if (property === "rpc")
-      return (definition: { id: string }) => (definition.id === "kilocode.gateway" ? gatewayRpc : usageRpc)
-    return Reflect.get(target, property)
-  },
+const scopedApi = Object.assign(Object.create(api) as typeof api, {
+  rpc: (definition: { id: string }) => (definition.id === "kilocode.gateway" ? gatewayRpc : usageRpc),
 })
 
 const scope = {
