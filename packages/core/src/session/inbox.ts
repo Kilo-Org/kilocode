@@ -642,7 +642,7 @@ const publish = Effect.fn("SessionInbox.publish")(function* <E = never>( // kilo
 
 const promoteUnlocked = <E = never>(db: DatabaseService, bus: Bus.Interface, sessionID: SessionSchema.ID, scope: Promotable, policy?: DeliveryPolicy<E>) => // kilocode_change(workflow-model) seam
   Effect.gen(function* () {
-    const next = plan(yield* pending(db, sessionID), scope)
+    const next = plan(yield* pending(db, sessionID, !!policy), scope) // kilocode_change(workflow-model) seam
     if (next._tag === "Control") return undefined
     if (next._tag !== "Promote") return 0
     // kilocode_change start - workflow-model seam: only shorten a batch selected by the native planner
@@ -652,7 +652,7 @@ const promoteUnlocked = <E = never>(db: DatabaseService, bus: Bus.Interface, ses
     if (next.items[0].delivery === "steer") return promoted
     // Admission does not take the inbox lock: steers admitted while the queued prompt was
     // published join it at this boundary.
-    const joined = plan(yield* pending(db, sessionID), "steer")
+    const joined = plan(yield* pending(db, sessionID, !!policy), "steer") // kilocode_change(workflow-model) seam
     return promoted + (joined._tag === "Promote" ? yield* publish(db, bus, sessionID, batch(joined.items, next.items[0]), policy) : 0) // kilocode_change(workflow-model) seam
   })
 
@@ -672,7 +672,7 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   return yield* inbox.serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope))
 })
 
-const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+const pending = (db: DatabaseService, sessionID: SessionSchema.ID, withPayload = false) => // kilocode_change(workflow-model) seam
   db
     .select({
       id: SessionInboxTable.id,
@@ -684,12 +684,14 @@ const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
     .where(eq(SessionInboxTable.session_id, sessionID))
     .orderBy(asc(SessionInboxTable.enqueued_seq))
     .all()
-    .pipe(Effect.orDie, Effect.map(Array.map(promotion)))
+    .pipe(Effect.orDie, Effect.map(Array.map((row) => promotion(row, withPayload)))) // kilocode_change(workflow-model) seam
 
 const promotion = (
   row: Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "delivery" | "payload">,
+  withPayload: boolean, // kilocode_change(workflow-model) seam - only the installed delivery policy consumes user payloads
 ): Promotion => {
   if (row.type === "move") return { id: row.id, type: "move", delivery: row.delivery, payload: decodeMove(row.payload) }
   if (row.type === "compaction") return { id: row.id, type: "compaction", delivery: row.delivery }
-  return { id: row.id, type: row.type, delivery: row.delivery, payload: row.payload } // kilocode_change(workflow-model) seam
+  if (withPayload && row.type === "user") return { id: row.id, type: row.type, delivery: row.delivery, payload: row.payload } // kilocode_change(workflow-model) seam
+  return { id: row.id, type: row.type, delivery: row.delivery }
 }
