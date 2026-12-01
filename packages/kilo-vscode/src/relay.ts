@@ -11,6 +11,8 @@ export function bridge(input: {
   post: (message: ToWebview) => void
   open?: (url: string, external: boolean) => void
   fetch?: typeof globalThis.fetch
+  route?: (target: Target, url: URL) => Promise<Target>
+  response?: (url: URL, response: Response) => Promise<Response>
 }) {
   const requests = new Map<number, AbortController>()
   const run = input.fetch ?? globalThis.fetch
@@ -24,14 +26,19 @@ export function bridge(input: {
       // The credential only goes to the server: the path comes from the webview and must stay on its origin.
       if (!message.path.startsWith("/") || url.origin !== new URL(target.url).origin)
         throw new Error(`Refused request outside the Kilo server: ${message.path}`)
+      const routed = (await input.route?.(target, url)) ?? target
+      const request = new URL(routed.url)
+      request.pathname = url.pathname
+      request.search = url.search
       const headers = new Headers(message.headers)
-      headers.set("authorization", target.authorization)
-      const response = await run(url.href, {
+      headers.set("authorization", routed.authorization)
+      const result = await run(request.href, {
         method: message.method,
         headers,
         body: message.body,
         signal: abort.signal,
       })
+      const response = (await input.response?.(url, result)) ?? result
       input.post({
         type: "response",
         id: message.id,

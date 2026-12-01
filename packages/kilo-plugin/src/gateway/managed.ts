@@ -5,6 +5,7 @@
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
 import { Context, Effect, Scope } from "effect"
 
@@ -28,7 +29,7 @@ export type ManagedAccountStatus =
   | { readonly state: "signed_out" }
   | { readonly state: "pending" }
   | { readonly state: "signed_in"; readonly displayName: string }
-  | { readonly state: "failed"; readonly reason: string }
+  | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
 export interface ManagedProfile {
   readonly email: string
@@ -60,6 +61,7 @@ type FailureCode =
   | "account_busy"
   | "sign_in_in_progress"
   | "cancelled"
+  | "rate_limited"
   | "denied"
   | "expired"
   | "inactive"
@@ -74,6 +76,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
   account_busy: true,
   sign_in_in_progress: true,
   cancelled: true,
+  rate_limited: true,
   denied: true,
   expired: true,
   inactive: true,
@@ -88,6 +91,7 @@ const FAILURE_MESSAGE: Record<FailureCode, string> = {
   already_signed_in: "A Kilo personal account is already signed in.",
   account_busy: "Another Kilo account operation is in progress.",
   sign_in_in_progress: "A Kilo sign-in is already in progress.",
+  rate_limited: "Kilo rate limited this account request; retry later.",
   cancelled: "The Kilo account operation was cancelled.",
   denied: "The Kilo sign-in was denied.",
   expired: "The Kilo sign-in expired.",
@@ -107,13 +111,47 @@ function failureCode(error: unknown): FailureCode {
   return error instanceof Error && error.name === "AbortError" ? "cancelled" : "unavailable"
 }
 
+const MAX_RETRY_AFTER_SECONDS = 600
+
+// The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
+// reports. Other failures never carry a retry hint.
+function boundedRetryAfter(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.max(1, Math.ceil(value)))
+    : undefined
+}
+
+function failureRetryAfter(error: unknown): number | undefined {
+  return typeof error === "object" && error !== null && "retryAfterSeconds" in error
+    ? boundedRetryAfter(error.retryAfterSeconds)
+    : undefined
+}
+
+// The generic integration edge preserves this tagged failure: a rate limit stays a rate limit (with its bounded retry)
+// instead of becoming the generic "managed authorization failed". The cause stays in-process.
+function authorizationFailure(error: unknown) {
+  const code = failureCode(error)
+  const retry = code === "rate_limited" ? boundedRetryAfter(failureRetryAfter(error)) : undefined
+  return new Integration.ManagedFailure({
+    cause: error,
+    ...(code === "rate_limited"
+      ? { reason: "rate_limited" as const, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
+      : {}),
+  })
+}
+
+function failedStatus(reason: string, retryAfterSeconds?: number) {
+  const retry = boundedRetryAfter(retryAfterSeconds)
+  return { state: "failed" as const, reason, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
+}
+
 function authStatus(status: ManagedAccountStatus): KiloGatewayRpc.AuthStatus {
   return {
     // Legacy readers that ignore `uts` see a usable account while signed in and none otherwise.
     authenticated: status.state === "signed_in",
     organizationID: null,
     server: MANAGED_SERVER,
-    uts: status,
+    uts: status.state === "failed" ? failedStatus(status.reason, status.retryAfterSeconds) : status,
   }
 }
 
@@ -128,7 +166,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     }).pipe(
       // A store or keyring failure must not hide the account mode: report its closed failure code in `uts` instead of
       // failing `authStatus`, and never echo the underlying message.
-      Effect.catch((error) => Effect.succeed({ state: "failed" as const, reason: failureCode(error) })),
+      Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
 
     const begin = (flow: "device" | "loopback") =>
@@ -137,7 +175,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
         const attempt = yield* Effect.tryPromise({
           try: () => account.authorize(flow, abort.signal),
-          catch: (error) => new Error(FAILURE_MESSAGE[failureCode(error)]),
+          catch: (error) => authorizationFailure(error),
         })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
         // away without completing (a canceled attempt, a disposed Location, a refused completion).
@@ -156,7 +194,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           ...(attempt.expiresAt === undefined ? {} : { expiresAt: attempt.expiresAt }),
           callback: Effect.tryPromise({
             try: () => attempt.complete(),
-            catch: (error) => new Error(FAILURE_MESSAGE[failureCode(error)]),
+            catch: (error) => authorizationFailure(error),
           }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
         }
       })
@@ -175,11 +213,15 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
     })
 
-    // A signed-out controller answers `inactive`; that is an ordinary unauthorized read while every other closed
-    // failure (store, issuer, revocation) is a real failure with a constant message.
+    // A signed-out controller answers `inactive`; a destination that refuses UTS is a typed unavailable; every other
+    // closed failure (store, issuer, revocation) is a real failure with a constant message.
     const readFailure = (error: unknown) => {
       const code = failureCode(error)
-      return code === "inactive" ? ("unauthorized" as const) : ("failed" as const)
+      return code === "not_available_in_this_mode"
+        ? ("not_available_in_this_mode" as const)
+        : code === "inactive"
+          ? ("unauthorized" as const)
+          : ("failed" as const)
     }
 
     yield* ctx.rpc
@@ -196,9 +238,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               try: (signal) => account.profile(signal),
               catch: (error) => error,
             }).pipe(
-              Effect.catch((error) =>
-                Effect.fail(context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-              ),
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
             )
             return {
               email: profile.email,
@@ -214,9 +254,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               try: (signal) => account.balance(signal),
               catch: (error) => error,
             }).pipe(
-              Effect.catch((error) =>
-                Effect.fail(context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-              ),
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
             )
             return { balance: balance.balance, isDepleted: balance.isDepleted }
           }),

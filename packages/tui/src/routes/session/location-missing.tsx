@@ -10,6 +10,9 @@ import { useToast } from "../../ui/toast"
 import { errorMessage } from "../../util/error"
 import { DialogWorkspaces, type WorkspaceSelection } from "../../component/dialog-workspaces"
 import { useData } from "../../context/data"
+import { recoveryDirectoryInput } from "../../kilocode/recovery-directory-input" // kilocode_change(session-recovery)
+
+const chooseDirectory = "Choose directory" // kilocode_change(session-recovery) - reuse the recovery action label for the picker
 
 export function SessionLocationMissing(props: { directory: string; projectID: string; sessionID: string }) {
   const dialog = useDialog()
@@ -18,9 +21,11 @@ export function SessionLocationMissing(props: { directory: string; projectID: st
   const data = useData()
 
   function open() {
+    const selectProps = recoveryDirectoryInput(chooseDirectory) // kilocode_change(session-recovery)
     dialog.replace(() => (
       <DialogWorkspaces
         projectID={props.projectID}
+        selectProps={selectProps} // kilocode_change(session-recovery)
         location={{ directory: props.directory }}
         current={{
           type: "directory",
@@ -74,7 +79,7 @@ export function SessionLocationUnavailable(props: { directory: string; onMove: (
           <text fg={theme.text.base}>Choose another directory to continue this session.</text>
         </box>
       }
-      options={{ move: "Choose directory" }}
+      options={{ move: chooseDirectory }} // kilocode_change(session-recovery)
       onSelect={props.onMove}
     />
   )

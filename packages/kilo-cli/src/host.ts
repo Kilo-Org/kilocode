@@ -51,6 +51,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
+import { managedAccount } from "./managed-mode"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloPluginNpm } from "./plugin-npm"
@@ -68,10 +69,11 @@ import { Remote } from "./remote"
 export const activations = new Map<string, number>()
 
 /**
- * `KILO_CLI_TOKEN_ISSUER=uts`: the managed account mode. `serve` registers the managed Gateway instead of the legacy
- * one, and the Gateway model resolver overrides stay out so no activation reads a legacy Kilo credential.
+ * The managed account mode. `serve` registers the managed Gateway instead of the legacy one only when the selector and
+ * the host wire capability match, and the Gateway model resolver overrides stay out so no activation reads a legacy
+ * Kilo credential. An old host that sets only the selector stays legacy.
  */
-export const managed = process.env.KILO_CLI_TOKEN_ISSUER === "uts"
+export const managed = managedAccount(process.env)
 
 // The server's SdkPlugins store with the Kilo plugins registered, the seam upstream offers to embedders. The
 // plugin loader gives a registered plugin only its Scope, so the host provides the global services that a Kilo

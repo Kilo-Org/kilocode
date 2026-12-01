@@ -1,13 +1,14 @@
-// The managed (`KILO_CLI_TOKEN_ISSUER=uts`) fence of the session-sync transport. The node still exists so local capture
+// The managed-account fence of the session-sync transport. The node still exists so local capture
 // keeps working, but the legacy Kilo credential, admission and RPCs never run: every read or mutation is refused before
 // it starts. Keeping the fence here keeps the legacy composition in `index.ts` unchanged.
 import { KiloAccount } from "@kilocode/gateway-core"
 import { Credential } from "@opencode/core/credential"
 import { IntegrationID } from "@opencode/schema/integration-id"
 import { Effect } from "effect"
+import { managedAccount } from "../managed-mode"
 import { fail } from "./protocol"
 
-export const managed = process.env.KILO_CLI_TOKEN_ISSUER === "uts"
+export const managed = managedAccount(process.env)
 const MESSAGE = "Session sync is not available in the managed account mode"
 const credentialFailure = fail("credential_unavailable", MESSAGE)
 const syncFailure = fail("sync_disabled", MESSAGE)

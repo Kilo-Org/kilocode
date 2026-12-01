@@ -15,8 +15,9 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
-const Metadata = z.object({ handle: Handle.nullable() })
+const Metadata = z.object({ handle: Handle.nullable(), revoking: z.literal([0, 1]).default(0) })
 const Retired = z.array(z.object({ handle: Handle }))
+export type AccountMetadata = { handle: string | null; revoking: boolean }
 
 async function protect(file: string) {
   const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
@@ -37,9 +38,9 @@ type Keyring = {
 }
 type KeyringFactory = (env: Environment, handle: string) => Keyring
 
-export async function accountHandle(dir: string, env: Environment): Promise<string | null> {
+export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch(() => undefined)
-  if (!stat) return null
+  if (!stat) return { handle: null, revoking: false }
   if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
     throw new AccountError("Kilo account directory is not private")
   }
@@ -48,7 +49,7 @@ export async function accountHandle(dir: string, env: Environment): Promise<stri
   try {
     descriptor = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false }
     throw error
   }
   try {
@@ -62,11 +63,12 @@ export async function accountHandle(dir: string, env: Environment): Promise<stri
   using metadata = new Database(file, { readonly: true })
   metadata.run("PRAGMA busy_timeout = 1000")
   try {
-    const row = metadata.query("SELECT handle FROM account WHERE id = 1").get()
-    if (!row) return null
-    return Metadata.parse(row).handle
+    const row = metadata.query("SELECT * FROM account WHERE id = 1").get()
+    if (!row) return { handle: null, revoking: false }
+    const parsed = Metadata.parse(row)
+    return { handle: parsed.handle, revoking: parsed.revoking === 1 }
   } catch (error) {
-    if (error instanceof Error && /no such table/i.test(error.message)) return null
+    if (error instanceof Error && /no such table/i.test(error.message)) return { handle: null, revoking: false }
     throw error
   }
 }
@@ -100,10 +102,13 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0")
+    }
     return await fn(credentialStore(metadata, env, keys))
   } finally {
     lock.run("ROLLBACK")
@@ -111,11 +116,11 @@ export async function withAccountStore<T>(
 }
 
 function credentialStore(metadata: Database, env: Environment, keys: KeyringFactory) {
-  const pointer = metadata.query("SELECT handle FROM account WHERE id = 1")
+  const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   const publish = metadata.transaction((next: string | null) => {
     const { handle: previous } = Metadata.parse(pointer.get())
     if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
-    metadata.run("UPDATE account SET handle = ? WHERE id = 1", [next])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
   })
@@ -137,17 +142,24 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
   }
 
   return {
-    async handle() {
-      return Metadata.parse(pointer.get()).handle
+    async metadata(): Promise<AccountMetadata> {
+      const parsed = Metadata.parse(pointer.get())
+      return { handle: parsed.handle, revoking: parsed.revoking === 1 }
+    },
+    async fenceRevocation() {
+      if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes)
+        throw new AccountError("Kilo account credential is missing")
     },
     async read(signal?: AbortSignal) {
-      const { handle } = Metadata.parse(pointer.get())
-      if (!handle) return undefined
-      const raw = await keys(env, handle).read(signal)
+      const parsed = Metadata.parse(pointer.get())
+      if (!parsed.handle) return undefined
+      const raw = await keys(env, parsed.handle).read(signal)
       if (raw === undefined) return undefined
-      const parsed = Record.safeParse(JSON.parse(raw))
-      if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
-      return parsed.data
+      const record = Record.safeParse(JSON.parse(raw))
+      if (!record.success) throw new AccountError("Invalid Kilo account credential record")
+      if (parsed.revoking === 1 && (record.data.phase === "verifying" || record.data.phase === "active"))
+        return { phase: "revoking" as const, refresh: record.data.grant.refresh }
+      return record.data
     },
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()
@@ -156,6 +168,8 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
       await keys(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
       const previous = publish(handle)
+      // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
+      if (record.phase === "active") return handle
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
@@ -169,10 +183,10 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
         // leaves the grant-bearing record readable and logout can resume.
         await keys(env, live).clear(signal)
         signal?.throwIfAborted()
-        publish(null)
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
         metadata.run("DELETE FROM retired WHERE handle = ?", [live])
       } else {
-        publish(null)
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
       }
       const retired = Retired.parse(metadata.query("SELECT handle FROM retired WHERE confirmed = 1 LIMIT 8").all())
       for (const { handle } of retired) await cleanup(handle, true, signal)

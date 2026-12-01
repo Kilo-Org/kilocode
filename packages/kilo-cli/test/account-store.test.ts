@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { chmod, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { withAccountStore } from "../src/account/store"
+import { accountMetadata, withAccountStore } from "../src/account/store"
 import { AccountError, type Environment, type Grant } from "../src/account/uts"
 
 function grantFor(): Grant {
@@ -109,6 +110,65 @@ test("reads and clears a verifying grant-bearing record", async () => {
       keys.factory,
     )
     expect(keys.items.size).toBe(0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("fences revocation through the canonical account.revoking column", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const keys = memoryKeyring()
+  const grant = grantFor()
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant })
+        expect(await store.metadata()).toMatchObject({ revoking: false })
+        await store.fenceRevocation()
+        expect(await store.metadata()).toMatchObject({ revoking: true })
+        expect(await store.read()).toEqual({ phase: "revoking", refresh: grant.refresh })
+      },
+      keys.factory,
+    )
+    expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: true })
+    await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("migrates a legacy account table to the canonical revoking column", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const keys = memoryKeyring()
+  const file = join(dir, "development.keyring.sqlite")
+  const handle = randomUUID()
+  try {
+    const legacy = new Database(file)
+    legacy.exec(
+      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT) STRICT;" +
+        "INSERT INTO account (id, handle) VALUES (1, '" +
+        handle +
+        "');",
+    )
+    legacy.close()
+    await chmod(file, 0o600)
+    expect(await accountMetadata(dir, "development")).toEqual({ handle, revoking: false })
+
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.fenceRevocation()
+        expect(await store.metadata()).toEqual({ handle, revoking: true })
+      },
+      keys.factory,
+    )
+
+    using check = new Database(file, { readonly: true })
+    expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()).toBeTruthy()
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
