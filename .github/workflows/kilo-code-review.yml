@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   review:
-    if: github.repository == 'Kilo-Org/kilocode' && !github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot' && vars.KILO_ACTION_REVIEWER_ENABLED != 'false'
+    if: github.repository == 'Kilo-Org/kilocode' && !github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot' && vars.KILO_ACTION_REVIEWER_ENABLED == 'true'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
