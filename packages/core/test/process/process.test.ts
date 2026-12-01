@@ -14,6 +14,7 @@ const it = testEffect(LayerNode.compile(AppProcess.node))
 const NODE = process.execPath
 const cmd = (...args: string[]) => ChildProcess.make(NODE, args)
 
+// kilocode_change start
 const isMissingFile = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
 
@@ -27,7 +28,6 @@ const readIfPresent = (file: string) =>
     }
   })
 
-// kilocode_change start
 // Every marker wait has a deadline well below Bun's 5 s test timeout, so a marker that never
 // appears fails the test and runs the temp-directory finalizer instead of leaving the poll pending.
 const MARKER_DEADLINE = "1 second"
@@ -253,6 +253,7 @@ describe("AppProcess", () => {
     )
 
     if (process.platform !== "win32") {
+      // kilocode_change start
       it.live(
         "timeout cleans up the scoped child process",
         Effect.acquireUseRelease(
@@ -304,6 +305,7 @@ describe("AppProcess", () => {
         ),
         5_000,
       )
+      // kilocode_change end
 
       // kilocode_change start
       it.live(
