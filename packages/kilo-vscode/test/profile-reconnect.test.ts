@@ -16,24 +16,29 @@ interface Scope {
   v2: V2
   account: { signedIn: boolean }
   attempts: string[]
-  confirms: string[]
+  connects: Array<Record<string, unknown>>
+  confirms: Array<Record<string, unknown>>
   cancels: string[]
   status: { value: Record<string, unknown> }
+  authStatus: { value: Record<string, unknown> }
   connectError: { value: unknown }
 }
 
 function scope(): Scope {
   const account = { signedIn: false }
   const attempts: string[] = []
-  const confirms: string[] = []
+  const connects: Array<Record<string, unknown>> = []
+  const confirms: Array<Record<string, unknown>> = []
   const cancels: string[] = []
   const status = { value: { status: "pending" } as Record<string, unknown> }
+  const authStatus = { value: {} as Record<string, unknown> }
   const connectError = { value: undefined as unknown }
   const gateway = {
     authStatus: async () => ({
       authenticated: account.signedIn,
       method: account.signedIn ? "oauth" : "none",
       organizationID: null,
+      ...authStatus.value,
     }),
     profile: async () => ({
       email: "dev@example.test",
@@ -55,7 +60,8 @@ function scope(): Scope {
       rpc: (definition: unknown) => (definition === KiloGatewayRpc.Definition ? gateway : usage),
       integration: {
         oauth: {
-          connect: async () => {
+          connect: async (input: Record<string, unknown>) => {
+            connects.push(input)
             if (connectError.value !== undefined) throw connectError.value
             const attemptID = `attempt-${attempts.length + 1}`
             attempts.push(attemptID)
@@ -69,14 +75,10 @@ function scope(): Scope {
             }
           },
           status: async () => ({ data: status.value }),
-          confirm: async ({ attemptID, accept }: { attemptID: string; accept: true }) => {
-            confirms.push(attemptID)
-            if (accept !== true) throw new Error("accept must be true")
+          confirm: async (input: { attemptID: string; accept?: boolean }) => {
+            if (input.accept !== true) throw new Error("accept must be true")
+            confirms.push(input)
             return { data: { displayName: "Igor", confirmationRequired: false as const } }
-          },
-          confirm: async ({ attemptID }: { attemptID: string }) => {
-            confirms.push(attemptID)
-            return { data: { confirmationRequired: false } }
           },
           cancel: async ({ attemptID }: { attemptID: string }) => {
             cancels.push(attemptID)
@@ -95,7 +97,7 @@ function scope(): Scope {
       },
     },
   }
-  return { v2: fake as unknown as V2, account, attempts, confirms, cancels, status, connectError }
+  return { v2: fake as unknown as V2, account, attempts, connects, confirms, cancels, status, authStatus, connectError }
 }
 
 const flush = async () => {
@@ -150,7 +152,9 @@ describe("Reconnect Kilo on the v2 profile store", () => {
       await flush()
       return { confirms: site.confirms, shown: profile.data() !== null }
     })
-    expect(result.confirms).toEqual(["attempt-1"])
+    expect(result.confirms).toEqual([
+      { integrationID: "kilo", attemptID: "attempt-1", accept: true, location: { directory: "/project" } },
+    ])
     expect(result.shown).toBe(true)
   })
 
@@ -186,5 +190,35 @@ describe("Reconnect Kilo on the v2 profile store", () => {
       return { cancels: site.cancels, confirms: site.confirms, shown: profile.data() !== null }
     })
     expect(result).toEqual({ cancels: ["attempt-1"], confirms: [], shown: false })
+  })
+
+  it("sends the reconnect selector only on the reconnect flow", async () => {
+    const login = await run(async (profile, site) => {
+      profile.login()
+      await flush()
+      return site.connects
+    })
+    const reconnect = await run(async (profile, site) => {
+      profile.reconnect()
+      await flush()
+      return site.connects
+    })
+    const base = { integrationID: "kilo", location: { directory: "/project" }, methodID: "device" }
+    expect(login).toEqual([base])
+    expect(reconnect).toEqual([{ ...base, reconnect: true }])
+  })
+
+  it("offers Reconnect only for a legacy account with a settled managed sign-in", async () => {
+    const offers = async (status: Record<string, unknown>) =>
+      run(async (profile, site) => {
+        site.authStatus.value = status
+        return profile.checkReconnect()
+      })
+    expect(await offers({ legacyAccount: true, uts: { state: "signed_out" } })).toBe(true)
+    expect(await offers({ legacyAccount: true, uts: { state: "failed", reason: "network" } })).toBe(true)
+    expect(await offers({ legacyAccount: true, uts: { state: "signed_in", displayName: "Igor" } })).toBe(false)
+    expect(await offers({ legacyAccount: true, uts: { state: "pending" } })).toBe(false)
+    expect(await offers({ uts: { state: "signed_out" } })).toBe(false)
+    expect(await offers({ legacyAccount: true })).toBe(false)
   })
 })

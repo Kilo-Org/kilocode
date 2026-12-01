@@ -315,8 +315,8 @@ export function createProfile(v2: V2 = useV2()) {
         integrationID: KILO,
         location,
         methodID: method.id,
-        ...(request.mode === "reconnect" ? { reconnect: true } : {}),
-      } as Parameters<typeof v2.api.integration.oauth.connect>[0])
+        ...(request.mode === "reconnect" ? { reconnect: true as const } : {}),
+      })
       state.connecting = connect.then(
         () => undefined,
         () => undefined,
