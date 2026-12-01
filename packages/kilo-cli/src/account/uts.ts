@@ -26,6 +26,13 @@ export function environment(input: string | undefined): Environment {
 
 export class AccountError extends Error {}
 
+export class RateLimitError extends AccountError {
+  constructor(readonly retryAfterSeconds: number) {
+    super("Kilo sign-in is rate limited; retry later")
+    this.name = "RateLimitError"
+  }
+}
+
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -77,7 +84,10 @@ const Device = z.object({
   expires_in: z.number().int().min(1).max(600),
   interval: z.number().int().min(1).max(600).default(5),
 })
-const Profile = z.object({ user: z.object({ email: z.string(), name: z.string().nullable() }) })
+const Profile = z.object({
+  user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }),
+})
+const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
   Identity.extend({
@@ -115,6 +125,11 @@ class OAuthError extends AccountError {
         : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
     )
   }
+}
+
+function boundedRetry(ms: number) {
+  const seconds = ms > 0 ? Math.ceil(ms / 1000) : 60
+  return Math.min(Math.max(seconds, 1), 600)
 }
 
 function devicePollInterval(error: OAuthError, interval: number) {
@@ -237,7 +252,7 @@ export function client(
     if (claims.iss !== where.issuer || claims.env !== env || claims.exp <= Date.now() / 1000) {
       throw new AccountError("Unexpected Kilo token binding")
     }
-    return { answer, sub: claims.sub, sid: claims.sid }
+    return { answer, sub: claims.sub, sid: claims.sid, expiresAt: claims.exp * 1000 }
   }
 
   async function acquire(
@@ -277,10 +292,17 @@ export function client(
     signal: AbortSignal,
   ) {
     const started = Date.now()
-    const challenge = checked(
-      Device,
-      await json(await post("/device_authorization", new URLSearchParams({ scope: PROFILE_SCOPE }), signal)),
-    )
+    let challenge
+    try {
+      challenge = checked(
+        Device,
+        await json(await post("/device_authorization", new URLSearchParams({ scope: PROFILE_SCOPE }), signal)),
+      )
+    } catch (error) {
+      if (error instanceof OAuthError && error.status === 429 && error.code === "slow_down")
+        throw new RateLimitError(boundedRetry(error.retryAfter))
+      throw error
+    }
     const verify = where.issuer + "/device"
     if (
       challenge.verification_uri !== verify ||
@@ -336,34 +358,141 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function profile(grant: Grant, signal: AbortSignal) {
+  type Mint = { refresh: string; sub: string; sid: string; access: string; expiresAt: number }
+  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object> }
+  const minted = new Map<string, Mint>()
+  const minting = new Map<string, Flight>()
+  let epoch = 0
+
+  function key(grant: Grant, path: "" | "/balance") {
+    return path + "|" + grant.sub + "|" + grant.sid + "|" + grant.refresh
+  }
+
+  function awaitAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(new DOMException("aborted", "AbortError"))
+    const pending = Promise.withResolvers<T>()
+    const abort = () => pending.reject(new DOMException("aborted", "AbortError"))
+    signal.addEventListener("abort", abort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", abort)
+        pending.resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener("abort", abort)
+        pending.reject(error)
+      },
+    )
+    return pending.promise
+  }
+
+  async function mint(grant: Grant, signal: AbortSignal): Promise<Mint> {
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
-    const { answer, sub, sid } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
+    const token = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
       if (error instanceof OAuthError && error.code === "invalid_grant")
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       throw error
     })
     if (
-      answer.refresh_token !== undefined ||
-      answer.refresh_token_expires_in !== undefined ||
-      sub !== grant.sub ||
-      sid !== grant.sid
+      token.answer.refresh_token !== undefined ||
+      token.answer.refresh_token_expires_in !== undefined ||
+      token.sub !== grant.sub ||
+      token.sid !== grant.sid
     ) {
       throw new AccountError("Unexpected Kilo grant binding")
     }
-    const response = await request(where.profile, {
-      headers: { Authorization: "Bearer " + answer.access_token },
+    return {
+      refresh: grant.refresh,
+      sub: token.sub,
+      sid: token.sid,
+      access: token.answer.access_token,
+      expiresAt: token.expiresAt,
+    }
+  }
+
+  async function accessToken(grant: Grant, path: "" | "/balance", signal: AbortSignal): Promise<Mint> {
+    const id = key(grant, path)
+    const cached = minted.get(id)
+    if (cached && Date.now() < cached.expiresAt - 1_000) return cached
+    let flight = minting.get(id)
+    if (!flight) {
+      const start = epoch
+      const controller = new AbortController()
+      const promise = mint(grant, controller.signal).then((value) => {
+        if (start === epoch) minted.set(id, value)
+        return value
+      })
+      flight = { promise, controller, waiters: new Set() }
+      minting.set(id, flight)
+      void promise.then(
+        () => {
+          if (minting.get(id) === flight) minting.delete(id)
+        },
+        () => {
+          if (minting.get(id) === flight) minting.delete(id)
+        },
+      )
+    }
+    const token = {}
+    flight.waiters.add(token)
+    try {
+      return await awaitAbort(flight.promise, signal)
+    } finally {
+      flight.waiters.delete(token)
+      if (flight.waiters.size === 0) {
+        if (minting.get(id) === flight) minting.delete(id)
+        flight.controller.abort()
+      }
+    }
+  }
+
+  async function receive(
+    grant: Grant,
+    path: "" | "/balance",
+    signal: AbortSignal,
+    beforeSend?: () => void | Promise<void>,
+  ) {
+    const token = await accessToken(grant, path, signal)
+    if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
+      throw new AccountError("Unexpected Kilo grant binding")
+    await beforeSend?.()
+    const response = await request(where.profile + path, {
+      headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
-    if (!response.ok)
-      throw new AccountError(
-        "Kilo profile request failed (HTTP " + response.status + "); the Web receiver must accept UTS",
-      )
-    return checked(Profile, await json(response)).user
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403 || response.status === 404)
+        throw new AccountError("Kilo personal receiver does not accept UTS")
+      throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
+    }
+    return { body: await json(response), expiresAt: token.expiresAt }
   }
 
-  return { acquire, status, revoke, profile }
+  async function profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
+    const { body, expiresAt } = await receive(grant, "", signal, beforeSend)
+    const { id, email, name } = checked(Profile, body).user
+    if (id !== grant.sub) throw new AccountError("Unexpected Kilo profile identity")
+    return { profile: { email, name }, expiresAt }
+  }
+
+  async function profile(grant: Grant, signal: AbortSignal) {
+    return (await profileSession(grant, signal)).profile
+  }
+
+  async function balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
+    const { body } = await receive(grant, "/balance", signal, beforeSend)
+    return checked(Balance, body)
+  }
+
+  function forget() {
+    epoch++
+    minted.clear()
+    for (const flight of minting.values()) flight.controller.abort()
+    minting.clear()
+  }
+
+  return { acquire, status, revoke, profile, profileSession, balance, forget }
 }
 
 export type Display = (

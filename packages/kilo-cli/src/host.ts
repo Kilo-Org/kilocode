@@ -1,6 +1,16 @@
 export * as KiloHost from "./host"
 
-import { KiloPlugins, KiloPostPlugins, KiloRemote, KiloSandbox, KiloSessionSync } from "@kilocode/kilo-plugin"
+import {
+  KiloManagedPlugins,
+  KiloManagedPostPlugins,
+  KiloPlugins,
+  KiloPostPlugins,
+  KiloRemote,
+  KiloSandbox,
+  KiloSessionSync,
+  ManagedAccount,
+  type ManagedAccountController,
+} from "@kilocode/kilo-plugin"
 import { BrowserHub } from "@kilocode/kilo-plugin/browser/hub"
 import { PagesAuth } from "@kilocode/kilo-plugin/pages/auth"
 import { PluginGitSource } from "@kilocode/kilo-plugin/plugin/git-source"
@@ -39,6 +49,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
+import { managedAccount } from "./managed-mode"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloPluginNpm } from "./plugin-npm"
@@ -55,71 +66,95 @@ import { Remote } from "./remote"
  */
 export const activations = new Map<string, number>()
 
+/**
+ * The managed account mode. `serve` registers the managed Gateway instead of the legacy one only when the selector and
+ * the host wire capability match, and the Gateway model resolver overrides stay out so no activation reads a legacy
+ * Kilo credential. An old host that sets only the selector stays legacy.
+ */
+export const managed = managedAccount(process.env)
+
 // The server's SdkPlugins store with the Kilo plugins registered, the seam upstream offers to embedders. The
 // plugin loader gives a registered plugin only its Scope, so the host provides the global services that a Kilo
-// plugin requires: the Gateway publishes on the global Bus, the agents read the Global paths. They are the
-// services of the server's own graph.
+// plugin requires: the Gateway publishes on the global Bus and the agents read the Global paths. In the managed
+// account mode the CLI also provides the account controller, only to the plugin that needs it.
+type HostServices =
+  | Bus.Service
+  | FSUtil.Service
+  | Global.Service
+  | Npm.Service
+  | Automation.Service
+  | KiloSessionSync.Service
+  | KiloRemote.Service
+  | BrowserHub.Service
+  | SessionStore.Service
+  | Scope.Scope
+
+const pluginLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    // The account module (keyring, crypto, store) loads only in the opt-in mode; the legacy server never imports it.
+    const controller = managed
+      ? (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount()
+      : undefined
+    return Layer.effectDiscard(
+      Effect.gen(function* () {
+        const sdk = yield* SdkPlugins.Service
+        const services = Context.pick(
+          Bus.Service,
+          FSUtil.Service,
+          Global.Service,
+          Npm.Service,
+          Automation.Service,
+          KiloSessionSync.Service,
+          KiloRemote.Service,
+          BrowserHub.Service,
+          SessionStore.Service,
+        )(yield* Effect.context<Exclude<HostServices, Scope.Scope>>())
+        const timed = (id: string, effect: Effect.Effect<void, never, Scope.Scope>) =>
+          effect.pipe(
+            Effect.timed,
+            Effect.map(([duration]) => {
+              activations.set(id, Duration.toMillis(duration))
+            }),
+          )
+        const register = (plugin: PluginDefinition<HostServices>, phase?: "post") =>
+          sdk.register(
+            {
+              id: plugin.id,
+              effect: (context) => timed(plugin.id, plugin.effect(context).pipe(Effect.provide(services))),
+            },
+            { phase },
+          )
+        const registerManaged = (
+          plugin: PluginDefinition<HostServices | ManagedAccount>,
+          account: ManagedAccountController,
+          phase?: "post",
+        ) =>
+          sdk.register(
+            {
+              id: plugin.id,
+              effect: (context) =>
+                timed(
+                  plugin.id,
+                  plugin.effect(context).pipe(Effect.provideService(ManagedAccount, account), Effect.provide(services)),
+                ),
+            },
+            { phase },
+          )
+        if (controller) {
+          yield* Effect.forEach(KiloManagedPlugins, (plugin) => registerManaged(plugin, controller))
+          yield* Effect.forEach(KiloManagedPostPlugins, (plugin) => registerManaged(plugin, controller, "post"))
+        } else {
+          yield* Effect.forEach(KiloPlugins, (plugin) => register(plugin))
+          yield* Effect.forEach(KiloPostPlugins, (plugin) => register(plugin, "post"))
+        }
+      }),
+    )
+  }),
+)
+
 const plugins = makeGlobalNode({
   service: SdkPlugins.Service,
-  layer: Layer.effectDiscard(
-    Effect.gen(function* () {
-      const sdk = yield* SdkPlugins.Service
-      const services = Context.pick(
-        Bus.Service,
-        FSUtil.Service,
-        Global.Service,
-        Npm.Service,
-        Automation.Service,
-        KiloSessionSync.Service,
-        KiloRemote.Service,
-        BrowserHub.Service,
-        SessionStore.Service,
-      )(
-        yield* Effect.context<
-          | Bus.Service
-          | FSUtil.Service
-          | Global.Service
-          | Npm.Service
-          | Automation.Service
-          | KiloSessionSync.Service
-          | KiloRemote.Service
-          | BrowserHub.Service
-          | SessionStore.Service
-        >(),
-      )
-      const register = (
-        plugin: PluginDefinition<
-          | Bus.Service
-          | FSUtil.Service
-          | Global.Service
-          | Npm.Service
-          | Automation.Service
-          | KiloSessionSync.Service
-          | KiloRemote.Service
-          | BrowserHub.Service
-          | SessionStore.Service
-          | Scope.Scope
-        >,
-        phase?: "post",
-      ) =>
-        sdk.register(
-          {
-            id: plugin.id,
-            effect: (context) =>
-              plugin.effect(context).pipe(
-                Effect.provide(services),
-                Effect.timed,
-                Effect.map(([duration]) => {
-                  activations.set(plugin.id, Duration.toMillis(duration))
-                }),
-              ),
-          },
-          { phase },
-        )
-      yield* Effect.forEach(KiloPlugins, (plugin) => register(plugin))
-      yield* Effect.forEach(KiloPostPlugins, (plugin) => register(plugin, "post"))
-    }),
-  ).pipe(Layer.provideMerge(SdkPlugins.layer)),
+  layer: pluginLayer.pipe(Layer.provideMerge(SdkPlugins.layer)),
   deps: [
     Bus.node,
     FSUtil.node,
@@ -224,8 +259,13 @@ export const overrides: LayerNode.Replacements = [
       ).pipe(Layer.provide(layer)),
     ),
   ),
-  ModelResolver.node.replace(KiloGatewayModel.resolverNode),
-  SessionRunnerModel.node.replace(KiloGatewayModel.node),
+  // The managed account mode has no Gateway models or stored Kilo credential, so its resolver stays upstream's.
+  ...(managed
+    ? []
+    : [
+        ModelResolver.node.replace(KiloGatewayModel.resolverNode),
+        SessionRunnerModel.node.replace(KiloGatewayModel.node),
+      ]),
   Session.node.replace(KiloSessionRevert.node),
   // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),

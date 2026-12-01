@@ -471,8 +471,9 @@ export function fromPromise(plugin: Plugin) {
                         if (!("authorize" in input)) return editor.method.update(input)
                         const refresh = input.refresh
                         const revoke = input.revoke
+                        const { managed, ...registration } = input // kilocode_change(managed-account) - keep the boolean marker explicit
                         editor.method.update({
-                          ...input,
+                          ...registration, // kilocode_change(managed-account) - managed is carried below
                           authorize: (answer) =>
                             Effect.promise(() => input.authorize(answer)).pipe(
                               Effect.map((authorization) => {
@@ -502,6 +503,9 @@ export function fromPromise(plugin: Plugin) {
                               ? undefined
                               : (credential) =>
                                   Effect.tryPromise({ try: () => revoke(credential), catch: (error) => error }),
+                          // kilocode_change start - managed-account: carry the plugin's boolean marker to the effect host
+                          ...(managed ? { managed } : {}),
+                          // kilocode_change end
                         })
                       },
                       remove: editor.method.remove,
