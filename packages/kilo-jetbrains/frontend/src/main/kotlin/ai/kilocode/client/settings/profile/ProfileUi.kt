@@ -89,7 +89,6 @@ internal class ProfileUi(
         logout = ::logout,
         organization = ::organization,
         refresh = ::refreshProfile,
-        reconnect = ::reconnect,
     )
 
     private var prof = profile
@@ -193,9 +192,10 @@ internal class ProfileUi(
     private fun sync(skipAccount: Boolean = false) {
         checkEdt()
         val target = targetCard()
-        val reconnect = managed != null
+        // Availability: offer the action only when the CLI has no active managed account. A
+        // signed-in or pending account is never replaced, and the CLI rejects `already_signed_in`.
+        val reconnect = managed?.state == "signed_out" || managed?.state == "failed"
         out.setReconnect(reconnect)
-        account.setReconnectVisible(reconnect)
         if (target == Card.LOGGED_OUT) {
             out.update(status, login)
         } else if (!skipAccount) {
@@ -300,6 +300,13 @@ internal class ProfileUi(
                         }
                         return@launch
                     }
+                    // Cancel/supersede may have landed while the prompt was open: never send a
+                    // confirm for an attempt the UI no longer owns.
+                    val stillCurrent = withContext(edt) { id == attempt }
+                    if (!stillCurrent) {
+                        cancelAttempt(next.attemptID)
+                        return@launch
+                    }
                     result = app.confirmLogin(next.attemptID)
                 }
                 val error = result.error
@@ -347,9 +354,6 @@ internal class ProfileUi(
             }
         }
     }
-
-    /** The one guided same-account action; it shares the exact attempt/cancel path of sign-in. */
-    private fun reconnect() = start()
 
     /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
     private suspend fun cancelAttempt(attemptID: String?) {

@@ -506,12 +506,16 @@ class FakeAppRpcApi : KiloAppRpcApi {
     /** When set, [confirmLogin] returns this result instead of the profile-derived one. */
     var confirmResult: ProfileSyncDto? = null
 
+    /** When set, [confirmLogin] awaits this before returning. */
+    var confirmGate: CompletableDeferred<Unit>? = null
+
     /** When set, [confirmLogin] throws this exception. */
     var confirmError: Exception? = null
 
     override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto {
         assertNotEdt("confirmLogin")
         confirmAttempts.add(attemptID)
+        confirmGate?.await()
         confirmError?.let { throw it }
         confirmResult?.let { result ->
             result.profile?.let { p -> fakeProfile = p }

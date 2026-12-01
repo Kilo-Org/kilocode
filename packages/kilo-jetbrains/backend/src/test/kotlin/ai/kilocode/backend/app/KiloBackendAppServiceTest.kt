@@ -1118,6 +1118,23 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `managed callback types a 400 failure reason`() = runBlocking<Unit> {
+        mock.authorizeResponse =
+            """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
+        mock.callbackStatus = 400
+        mock.callbackBody = """{"name":"ProviderAuthOauthCallbackFailed","data":{"reason":"account_mismatch"}}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val auth = svc.startLogin(null)
+        val failure = assertFailsWith<IllegalStateException> { svc.completeLogin(null, auth.attemptID) }
+
+        assertEquals("account_mismatch", ManagedAccountWire.terminalOf(failure.message)?.reason)
+        assertFalse(failure.message.orEmpty().contains("ProviderAuthOauthCallbackFailed"))
+    }
+
+    @Test
     fun `cancel login sends the exact attempt to the managed CLI`() = runBlocking<Unit> {
         val svc = create()
         svc.connect()

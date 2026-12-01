@@ -44,7 +44,6 @@ internal class LoggedInProfileUi(
     private val logout: () -> Unit,
     private val organization: (String?) -> Unit,
     private val refresh: () -> Unit,
-    private val reconnect: () -> Unit,
 ) : BorderLayoutPanel() {
 
     companion object {
@@ -159,21 +158,9 @@ internal class LoggedInProfileUi(
     val logoutBtn = JButton(KiloBundle.message("profile.action.logout"))
         .also { it.addActionListener { logout() } }
 
-    /**
-     * The guided same-account migration action. Shown only when the connected CLI runs the managed
-     * account mode; an older CLI keeps the legacy credential and never offers it.
-     */
-    val reconnectBtn = JButton(KiloBundle.message("profile.action.reconnect"))
-        .also {
-            it.name = "kilo.profile.reconnect"
-            it.isVisible = false
-            it.addActionListener { reconnect() }
-        }
-
     private val actionRow = Stack.horizontal(UiStyle.Gap.md())
         .next(dashboardBtn)
         .next(topUpBtn)
-        .next(reconnectBtn)
         .next(logoutBtn)
 
     private val header = JPanel(BorderLayout()).apply {
@@ -360,12 +347,6 @@ internal class LoggedInProfileUi(
         if (component.isVisible == show) return false
         component.isVisible = show
         return true
-    }
-
-    @RequiresEdt
-    fun setReconnectVisible(show: Boolean) {
-        if (!visible(reconnectBtn, show)) return
-        syncLayout()
     }
 
     @RequiresEdt

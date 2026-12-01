@@ -570,9 +570,9 @@ class KiloAppService internal constructor(
      * nothing and reports the CLI's typed reason.
      */
     suspend fun confirmLogin(attemptID: String?): ProfileSyncDto {
-        val result = call { confirmLogin(attemptID) }
-        publish(result)
-        return result
+        // Deliberately no publish: the caller applies the result only when its attempt is still
+        // current, so a superseded confirm can never write over newer account state.
+        return call { confirmLogin(attemptID) }
     }
 
     /**

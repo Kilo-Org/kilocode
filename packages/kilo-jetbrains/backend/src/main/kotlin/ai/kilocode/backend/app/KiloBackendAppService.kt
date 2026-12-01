@@ -1201,16 +1201,16 @@ class KiloBackendAppService private constructor(
                     throw ManagedAccountWire.rateLimited(retryAfterSeconds(response.header("Retry-After")))
                 }
                 if (!response.isSuccessful) {
-                    // Surface only the typed reason, never the body: it can carry account material.
+                    // Surface only a typed reason, never the body: it can carry account material.
                     val reason = runCatching {
                         val obj = Json.parseToJsonElement(text).jsonObject
                         obj["error"]?.jsonPrimitive?.contentOrNull
                             ?: obj["reason"]?.jsonPrimitive?.contentOrNull
                             ?: obj["data"]?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull
                     }.getOrNull()
-                    if (response.code == 409 || response.code == 403) {
-                        // Managed terminal state (account_choice_required, account_mismatch, …).
-                        reason?.let { throw ManagedAccountWire.terminal(it, retryAfterSecondsOrNull(response.header("Retry-After"))) }
+                    // The managed wire types its failures as `reason` on 400/403/409 alike.
+                    if (reason != null && MANAGED_REASON.matches(reason)) {
+                        throw ManagedAccountWire.terminal(reason, retryAfterSecondsOrNull(response.header("Retry-After")))
                     }
                     throw IllegalStateException("Kilo account request failed: HTTP ${response.code}" + (reason?.let { " ($it)" } ?: ""))
                 }
@@ -1479,6 +1479,9 @@ internal fun parseLoginConfirmation(text: String): LoginConfirmation? {
     val required = obj["confirmationRequired"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
     return LoginConfirmation(required, email, name ?: email)
 }
+
+/** The managed wire's failure reason shape; anything else is never surfaced as a token. */
+private val MANAGED_REASON = Regex("^[a-z_]{1,40}$")
 
 /** Why a startup migration offer is or is not made. */
 internal enum class MigrationGate { Proceed, Suppressed, AlreadyOffered, StatusSet }
