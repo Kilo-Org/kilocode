@@ -1,7 +1,8 @@
 // The Kilo account for main's ProfileView, on native v2 APIs: the `kilocode.gateway` RPC reads the account and
 // switches the team, the `kilo` integration's OAuth method signs in (device authorization, as the TUI connect
-// dialog), and removing the Kilo credentials signs out. createData reloads models and providers on the
-// integration and model events these cause, so the prompt's model selector follows without extra work here.
+// dialog), and signing out uses the gateway's `auth.logout` for the managed CLI account while a legacy account still
+// removes its Kilo credentials. createData reloads models and providers on the integration and model events these
+// cause, so the prompt's model selector follows without extra work here.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
 import { createSignal, onCleanup } from "solid-js"
