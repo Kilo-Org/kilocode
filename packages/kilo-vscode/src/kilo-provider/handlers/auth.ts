@@ -38,6 +38,10 @@ export interface AuthContext {
   claimAccount?(): number
   /** True while `generation` still owns the account. */
   accountCurrent?(generation: number): boolean
+  /** The sign-out count a sign-in must outlive: a sign-out during its enrollment owns the account. */
+  signOutToken?(): number
+  /** True when the account's last transition was a sign-out, so a discarded sign-in is not reported as success. */
+  accountSignedOut?(): boolean
 }
 
 /**
@@ -56,6 +60,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
   const start = ctx.accountGeneration?.() ?? 0
   // Set once the callback commits: the failure path then belongs to this commit's generation, not the older one.
   let claimed: number | undefined
+  const signOuts = ctx.signOutToken?.() ?? 0
 
   try {
     const dir = ctx.getWorkspaceDirectory()
@@ -99,27 +104,55 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
       ctx.clearManagedAttempt?.(attemptID)
     }
 
-    // The callback resolved, so the grant is committed and a Cancel can no longer undo it: cancel ends an
-    // enrollment still in progress, and after the commit it does not sign out. Publishing is owed from here,
-    // otherwise the panel stays signed out while Sign In fails as `already_signed_in`. The commit claims the
-    // account so a sign-out or a newer commit supersedes this publication instead of being overwritten by it.
-    const generation = ctx.claimAccount?.() ?? start
-    claimed = generation
-    const current = () => ctx.accountCurrent?.(generation) !== false
-    console.log("[Kilo New] KiloProvider: 🔐 Login successful")
-
-    ctx.invalidateProviderUsage()
-    ctx.invalidateProviders()
-    await ctx.disposeGlobal(current)
-
-    // Step 3: Fetch profile and push to webview
-    const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
-    // A superseded generation must not publish its account, but the card belongs to this local attempt: leaving it
-    // pending would hide the account another surface already committed.
-    if (current()) ctx.postMessage({ type: "profileData", data: profile })
-    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
+    await commitLogin(ctx, client, attempt, getAttempt, start, signOuts, (generation) => {
+      claimed = generation
+    })
   } catch (error) {
-    await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start)
+    await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start, signOuts)
+  }
+}
+
+/**
+ * Publish the account a resolved callback committed, or settle its card when a sign-out owns the account.
+ * Returns after the terminal `deviceAuth*` message so the caller has nothing left to decide.
+ */
+async function commitLogin(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  start: number,
+  signOuts: number,
+  onClaim: (generation: number) => void,
+): Promise<void> {
+  // A sign-out that landed while the callback was in flight owns the account: this late answer must not
+  // re-claim it or republish the account the person just signed out of.
+  if ((ctx.signOutToken?.() ?? 0) !== signOuts) {
+    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+    return
+  }
+
+  // The callback resolved, so the grant is committed and a Cancel can no longer undo it: cancel ends an
+  // enrollment still in progress, and after the commit it does not sign out. Publishing is owed from here,
+  // otherwise the panel stays signed out while Sign In fails as `already_signed_in`. The commit claims the
+  // account so a sign-out or a newer commit supersedes this publication instead of being overwritten by it.
+  const generation = ctx.claimAccount?.() ?? start
+  onClaim(generation)
+  const current = () => ctx.accountCurrent?.(generation) !== false
+  console.log("[Kilo New] KiloProvider: 🔐 Login successful")
+
+  ctx.invalidateProviderUsage()
+  ctx.invalidateProviders()
+  await ctx.disposeGlobal(current)
+
+  // Step 3: Fetch profile and push to webview
+  const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
+  // A superseded generation must not publish its account, but the card belongs to this local attempt: leaving it
+  // pending would hide the account another surface already committed. A sign-out settles it without success.
+  const signedOut = ctx.accountSignedOut?.() === true
+  if (current() && !signedOut) ctx.postMessage({ type: "profileData", data: profile })
+  if (attempt === getAttempt()) {
+    ctx.postMessage(signedOut ? { type: "deviceAuthCancelled" } : { type: "deviceAuthComplete" })
   }
 }
 
@@ -134,13 +167,19 @@ async function failLogin(
   attempt: number,
   getAttempt: () => number,
   generation: number,
+  signOuts: number,
 ): Promise<void> {
   const committed = await client.kilo.profile(undefined).catch(() => undefined)
   if (committed?.data) {
     // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
-    // still this attempt's: it must leave the device code, or the committed account stays hidden behind it.
-    if (ctx.accountCurrent?.(generation) !== false) ctx.postMessage({ type: "profileData", data: committed.data })
-    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
+    // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and a
+    // sign-out settles it without reporting success for the account it dropped.
+    const signedOut = (ctx.signOutToken?.() ?? 0) !== signOuts || ctx.accountSignedOut?.() === true
+    if (ctx.accountCurrent?.(generation) !== false && !signedOut)
+      ctx.postMessage({ type: "profileData", data: committed.data })
+    if (attempt === getAttempt()) {
+      ctx.postMessage(signedOut ? { type: "deviceAuthCancelled" } : { type: "deviceAuthComplete" })
+    }
     return
   }
   if (attempt !== getAttempt()) return

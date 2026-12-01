@@ -134,6 +134,113 @@ describe("managed sign-in cancellation races", () => {
     expect(stopped(site.posted, "deviceAuthComplete")).toBe(false)
   })
 
+  test("a sign-out during the enrollment drops the late commit", async () => {
+    const posted: unknown[] = []
+    const callback = deferred<unknown>()
+    const account = { generation: 0, signOuts: 0, signedOut: false }
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => ({
+            data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "slow" },
+          }),
+          callback: () => callback.promise,
+        },
+      },
+      kilo: { profile: () => Promise.resolve({ data: { profile: { email: "late@example.test" } } }) },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => account.generation,
+      claimAccount: () => {
+        account.signedOut = false
+        return ++account.generation
+      },
+      accountCurrent: (value: number) => value === account.generation,
+      signOutToken: () => account.signOuts,
+      accountSignedOut: () => account.signedOut,
+    } as unknown as AuthContext
+    const flow = handleLogin(ctx, 1, () => 1)
+    await Promise.resolve()
+    await Promise.resolve()
+    // Another surface signs out while the callback answer is still in flight.
+    account.generation++
+    account.signOuts++
+    account.signedOut = true
+    callback.resolve({ data: true })
+    await flow
+
+    expect(stopped(posted, "profileData")).toBe(false)
+    expect(stopped(posted, "deviceAuthComplete")).toBe(false)
+    expect(stopped(posted, "deviceAuthCancelled")).toBe(true)
+  })
+
+  test("a sign-out after the commit settles the card without reporting success", async () => {
+    const posted: unknown[] = []
+    const read = deferred<unknown>()
+    const account = { generation: 0, signOuts: 0, signedOut: false }
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => ({
+            data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "held" },
+          }),
+          callback: () => Promise.resolve({ data: true }),
+        },
+      },
+      kilo: { profile: () => read.promise },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => account.generation,
+      claimAccount: () => {
+        account.signedOut = false
+        return ++account.generation
+      },
+      accountCurrent: (value: number) => value === account.generation,
+      signOutToken: () => account.signOuts,
+      accountSignedOut: () => account.signedOut,
+    } as unknown as AuthContext
+    const flow = handleLogin(ctx, 1, () => 1)
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    // The commit is claimed; another surface signs out before the held profile read answers.
+    account.generation++
+    account.signOuts++
+    account.signedOut = true
+    read.resolve({ data: { profile: { email: "stale@example.test" } } })
+    await flow
+
+    expect(stopped(posted, "profileData")).toBe(false)
+    expect(stopped(posted, "deviceAuthComplete")).toBe(false)
+    expect(stopped(posted, "deviceAuthCancelled")).toBe(true)
+  })
+
   test("a late commit leaves the retry's device card terminal even when its answer is superseded", async () => {
     const posted: unknown[] = []
     const callback = deferred<unknown>()
