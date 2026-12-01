@@ -871,12 +871,18 @@ class KiloBackendAppService private constructor(
         synchronized(loadLock) {
             val state = _appState.value as? KiloAppState.Ready ?: return
             if (connection.state.value != conn) return
-            // A telemetry probe updates the snapshot independently of the global config read.
-            val previous = state.data.config.copy(telemetry = before.config.telemetry)
-            if (state.data.copy(config = previous) != before) return
-            val next = cfg.copy(telemetry = state.data.config.telemetry)
+            // The telemetry probe and the managed-account probe update the snapshot independently
+            // of the global config read; neither may reject a configuration that did save.
+            val data = state.data
+            val previous = data.copy(
+                config = data.config.copy(telemetry = before.config.telemetry),
+                managedAccount = before.managedAccount,
+                managedReconnectEligible = before.managedReconnectEligible,
+            )
+            if (previous != before) return
+            val next = cfg.copy(telemetry = data.config.telemetry)
             config = next
-            setAppReady(state.data.copy(config = next))
+            setAppReady(data.copy(config = next))
         }
     }
 

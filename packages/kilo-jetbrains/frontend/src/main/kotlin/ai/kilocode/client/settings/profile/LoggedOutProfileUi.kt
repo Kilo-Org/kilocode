@@ -45,6 +45,9 @@ internal class LoggedOutProfileUi(
     private val cardLayout = cards.layout as CardLayout
     private var mode: OutMode? = null
 
+    /** The failure the error card currently shows, so Try Again can keep its original flow. */
+    private var failure: LoginState.Error? = null
+
     // -- retained buttons --
     val loginBtn = JButton(KiloBundle.message("profile.action.login"))
         .also { it.addActionListener { login() } }
@@ -67,7 +70,7 @@ internal class LoggedOutProfileUi(
         .also { it.addActionListener { retry() } }
 
     private val authRetryBtn = JButton(KiloBundle.message("profile.login.tryAgain"))
-        .also { it.addActionListener { login() } }
+        .also { it.addActionListener { retryAuth() } }
 
     private val authRefreshBtn = JButton(KiloBundle.message("profile.action.refresh"))
         .also {
@@ -176,6 +179,7 @@ internal class LoggedOutProfileUi(
             this.auth.update(DeviceOAuthInfo(auth.verificationUrl, auth.code, auth.expiresIn, login.started, auth.attemptID))
         }
 
+        failure = login as? LoginState.Error
         if (target == OutMode.LOGIN_ERROR && login is LoginState.Error) {
             if (errLabel.text != login.message) errLabel.text = login.message
             // Exactly one action recovers from the failure: restarting the sign-in, or re-reading
@@ -241,6 +245,11 @@ internal class LoggedOutProfileUi(
     }
 
     // ---- helpers ----
+
+    /** Restart the flow the failure came from: a guided reconnect stays a reconnect. */
+    private fun retryAuth() {
+        if (failure?.reconnect == true) reconnect() else login()
+    }
 
     private fun padded() = JPanel(GridBagLayout()).apply {
         border = JBUI.Borders.empty(UiStyle.Gap.pad())

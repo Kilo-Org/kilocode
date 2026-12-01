@@ -931,6 +931,27 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test a failed guided reconnect retries as a reconnect`() {
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("failed", reason = "account_mismatch"),
+            managedReconnectEligible = true,
+        )
+        rpc.startError = IllegalStateException("boom")
+
+        edt { panel.update(app._state.value) }
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { text(panel).contains("boom") }
+
+        rpc.startError = null
+        rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+        edt { buttons(panel).first { it.text == "Try Again" }.doClick() }
+        flushUntil { rpc.starts == 2 }
+
+        assertEquals(listOf(true, true), rpc.startReconnects)
+        flushUntil { text(panel).contains("Alice") }
+    }
+
     fun `test a cancelled reconnect leaves the signed-out state untouched`() {
         rpc.startError = ManagedAccountWire.terminal("cancelled")
 

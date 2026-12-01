@@ -83,6 +83,10 @@ class MockCliServer : AutoCloseable {
     @Volatile var callbackRelease: java.util.concurrent.CountDownLatch? = null
     @Volatile var callbackDelayMs = 0L
 
+    /** Holds the global config PATCH open before it merges, for an independent probe mid-save. */
+    @Volatile var patchEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var patchRelease: java.util.concurrent.CountDownLatch? = null
+
     /** Last exact-cancel request (`DELETE /provider/kilo/oauth?attemptID=...`) and its status. */
     @Volatile var lastCancelPath: String? = null
     @Volatile var cancelStatus = 200
@@ -572,6 +576,8 @@ class MockCliServer : AutoCloseable {
                 bare == "/global/config" && method == "GET" -> respond(output, configStatus, config)
                 bare == "/global/config" && method == "PATCH" -> {
                     lastConfigPatchBody = body
+                    patchEntered?.countDown()
+                    patchRelease?.await()
                     config = mergeConfig(config, body)
                     respond(output, configStatus, config)
                 }

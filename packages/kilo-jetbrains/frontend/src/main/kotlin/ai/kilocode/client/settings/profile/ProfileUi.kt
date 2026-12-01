@@ -351,7 +351,7 @@ internal class ProfileUi(
                             login = LoginState.Idle
                             notice = message
                         }
-                        else -> login = LoginState.Error(message)
+                        else -> login = LoginState.Error(message, reconnect = reconnect)
                     }
                     sync()
                 }

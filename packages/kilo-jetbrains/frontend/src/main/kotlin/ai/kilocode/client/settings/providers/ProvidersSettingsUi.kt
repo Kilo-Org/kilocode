@@ -203,11 +203,11 @@ internal class ProvidersSettingsUi(
                     // The authorize finished after cancel/supersede: end exactly the attempt it
                     // returned instead of showing or completing it.
                     ready.attemptID?.let { attempt ->
-                        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, provider.id, attempt)) } }
+                        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, attempt)) } }
                     }
                     return@withContext null
                 }
-                oauthCancel = ready.attemptID?.let { ProviderOAuthCancelDto(directory, provider.id, it) }
+                oauthCancel = ready.attemptID?.let { ProviderOAuthCancelDto(directory, it) }
                 ready.url?.let(BrowserUtil::browse)
                 if (ready.method == "code") {
                     val input = Messages.showInputDialog(this@ProvidersSettingsUi, ready.instructions ?: "Enter OAuth code", provider.name, null)
@@ -242,17 +242,17 @@ internal class ProvidersSettingsUi(
             val result = try {
                 service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code, ready.attemptID))
             } catch (e: CancellationException) {
-                cancelProviderAttempt(directory, provider.id, ready.attemptID)
+                cancelProviderAttempt(directory, ready.attemptID)
                 throw e
             } catch (e: Exception) {
                 // Any give-up after authorize ends the exact server attempt.
-                cancelProviderAttempt(directory, provider.id, ready.attemptID)
+                cancelProviderAttempt(directory, ready.attemptID)
                 throw e
             }
             if (result.error != null) {
                 // The callback action reports typed refusal as an error result; end the exact
                 // attempt here too so a failed completion never leaves it pending.
-                cancelProviderAttempt(directory, provider.id, ready.attemptID)
+                cancelProviderAttempt(directory, ready.attemptID)
             }
             apply(id, result.state, result.error)
         }) return
@@ -473,10 +473,10 @@ internal class ProvidersSettingsUi(
     }
 
     /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
-    private suspend fun cancelProviderAttempt(directory: String, providerId: String, attemptID: String?) {
+    private suspend fun cancelProviderAttempt(directory: String, attemptID: String?) {
         if (attemptID == null) return
         withContext(NonCancellable) {
-            runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, providerId, attemptID)) }
+            runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, attemptID)) }
         }
     }
 

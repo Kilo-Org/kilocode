@@ -34,6 +34,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -334,6 +335,29 @@ class KiloBackendAppServiceTest {
         val cfg = appStateDto(state).config
         assertEquals(true, cfg?.shared_agent_board)
         assertEquals(true, svc.config?.shared_agent_board)
+    }
+
+    @Test
+    fun `update config publishes the saved config when the managed probe moved the projection`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        mock.authStatus = """{"authenticated":false,"legacyAccount":true,"uts":{"state":"failed","reason":"cancelled"}}"""
+        mock.patchEntered = CountDownLatch(1)
+        mock.patchRelease = CountDownLatch(1)
+
+        val saved = async { svc.updateConfig(ConfigPatchDto(snapshot = false)) }
+        assertTrue("the config patch reached the CLI", mock.patchEntered!!.await(5, TimeUnit.SECONDS))
+        // The independent managed probe lands between the config read and its publish.
+        svc.refreshManagedAccount()
+        assertEquals("failed", svc.managedAccount?.state)
+        mock.patchRelease!!.countDown()
+        val state = saved.await()
+
+        assertEquals(false, appStateDto(state).config?.snapshot, "the saved config is published")
+        assertEquals("failed", appStateDto(state).managedAccount?.state, "the probe's projection is kept")
+        assertEquals(false, svc.config?.snapshot)
     }
 
     @Test
@@ -1290,7 +1314,7 @@ class KiloBackendAppServiceTest {
         val profile = svc.confirmLogin("a-confirm")
 
         assertEquals("alice@test.com", profile?.profile?.email)
-        assertEquals("""{"method":0,"attemptID":"a-confirm"}""", mock.lastConfirmBody)
+        assertEquals("""{"attemptID":"a-confirm"}""", mock.lastConfirmBody)
     }
 
     @Test
