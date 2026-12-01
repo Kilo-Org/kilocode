@@ -199,6 +199,17 @@ internal class LoggedOutProfileUi(
     @RequiresEdt
     fun preferredFocus(): JComponent = loginBtn
 
+    /**
+     * The guided same-account migration action. In managed mode the single login action is the
+     * "Reconnect Kilo" action; an older CLI keeps its legacy sign-in label.
+     */
+    @RequiresEdt
+    fun setReconnect(reconnect: Boolean) {
+        val text = if (reconnect) KiloBundle.message("profile.action.reconnect")
+        else KiloBundle.message("profile.action.login")
+        if (loginBtn.text != text) loginBtn.text = text
+    }
+
     /** Stop the timer and suspend all animated icons. Safe to call multiple times. */
     @RequiresEdt
     fun dispose() {

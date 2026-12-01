@@ -8,6 +8,7 @@ import ai.kilocode.client.util.UiTimerSource
 import ai.kilocode.client.util.UiTimers
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.KiloAppStateDto
+import ai.kilocode.rpc.dto.ManagedAccountStateDto
 import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProfileDto
@@ -19,6 +20,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.Messages
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CancellationException
@@ -52,6 +54,7 @@ internal class ProfileUi(
     private val cs: CoroutineScope,
     private val app: KiloAppService = service(),
     private val browse: (String) -> Unit = { BrowserUtil.browse(it) },
+    private val confirm: (String?) -> Boolean = ::confirmReconnect,
     private val timers: UiTimerSource = UiTimers,
 ) : JPanel(BorderLayout()) {
 
@@ -86,12 +89,19 @@ internal class ProfileUi(
         logout = ::logout,
         organization = ::organization,
         refresh = ::refreshProfile,
+        reconnect = ::reconnect,
     )
 
     private var prof = profile
     private var status = status
     private var login: LoginState = LoginState.Idle
     private var attempt = 0
+
+    /** Managed-mode account state from the CLI; null when it keeps the legacy credential store. */
+    private var managed: ManagedAccountStateDto? = null
+
+    /** A failed reconnect's reason, kept on the signed-in card without replacing the account. */
+    private var notice: String? = null
 
     /** Whether an account step reported that its follow-up account read did not complete. */
     private var unavailable = false
@@ -140,7 +150,9 @@ internal class ProfileUi(
     fun update(state: KiloAppStateDto) {
         checkEdt()
         this.status = state.status
+        this.managed = state.managedAccount
         val fresh = state.profile
+        if (fresh != null && prof != null && fresh != prof) notice = null
         if (fresh != null && unavailable && fresh != held) clearUnavailable()
         val transient = fresh == null && state.progress?.profile == ProfileStatusDto.PENDING
         val keep = unavailable && fresh == null && !transient
@@ -181,10 +193,16 @@ internal class ProfileUi(
     private fun sync(skipAccount: Boolean = false) {
         checkEdt()
         val target = targetCard()
+        val reconnect = managed != null
+        out.setReconnect(reconnect)
+        account.setReconnectVisible(reconnect)
         if (target == Card.LOGGED_OUT) {
             out.update(status, login)
         } else if (!skipAccount) {
-            prof?.let { account.update(it) }
+            prof?.let {
+                account.update(it)
+                account.setNotice(notice ?: if (unavailable) accountUnavailable() else null)
+            }
         }
         if (shown != target) {
             cardLayout.show(cards, target.name)
@@ -201,9 +219,13 @@ internal class ProfileUi(
         // avoid focus loss during reconnects, initial loads, and org switches.
         val transientLoad = s == KiloAppStatusDto.DOWNLOADING || s == KiloAppStatusDto.CONNECTING || s == KiloAppStatusDto.LOADING || s == KiloAppStatusDto.MIGRATION_REQUIRED
         if (transientLoad && shown == Card.LOGGED_IN) return Card.LOGGED_IN
+        // An account step owns the card even for a signed-in account, so a reconnect's device code
+        // and its Cancel action are reachable instead of being hidden behind the account card.
+        val stepping = login is LoginState.Initiating || login is LoginState.Pending
         return when {
             s == KiloAppStatusDto.DISCONNECTED || transientLoad -> Card.LOGGED_OUT
             s == KiloAppStatusDto.ERROR -> Card.LOGGED_OUT
+            stepping -> Card.LOGGED_OUT
             p == null -> Card.LOGGED_OUT
             else -> Card.LOGGED_IN
         }
@@ -238,8 +260,9 @@ internal class ProfileUi(
 
     private fun start() {
         val id = ++attempt
+        val reconnecting = managed != null
         login = LoginState.Initiating
-        telemetry("Account Connect Clicked", mapOf("surface" to "settings"))
+        telemetry(if (reconnecting) "Account Reconnect Clicked" else "Account Connect Clicked", mapOf("surface" to "settings"))
         sync()
         cs.launch {
             var attemptID: String? = null
@@ -259,7 +282,26 @@ internal class ProfileUi(
                     next.attemptID?.let { runCatching { app.cancelLogin(it) } }
                     return@launch
                 }
-                val result = app.completeLogin(attemptID = next.attemptID)
+                var result = app.completeLogin(attemptID = next.attemptID)
+                if (result.confirmationRequired) {
+                    // The CLI verified this account but has not published it: only an explicit
+                    // approval of exactly this attempt may activate it. Declining ends the attempt
+                    // and leaves whatever account the user already had.
+                    val approved = withContext(edt) {
+                        if (id != attempt) return@withContext false
+                        confirm(result.accountName ?: result.accountEmail)
+                    }
+                    if (!approved) {
+                        cancelAttempt(next.attemptID)
+                        withContext(edt) {
+                            if (id != attempt) return@withContext
+                            login = LoginState.Idle
+                            sync()
+                        }
+                        return@launch
+                    }
+                    result = app.confirmLogin(next.attemptID)
+                }
                 val error = result.error
                 if (error == null) {
                     telemetry("Account Connect Success", mapOf("surface" to "settings", "hasOrganizations" to ((result.profile?.organizations?.isNotEmpty()) == true).toString()))
@@ -285,14 +327,29 @@ internal class ProfileUi(
                 // pending. The cleanup is bounded and cannot replace the original failure.
                 cancelAttempt(attemptID)
                 telemetry("Account Connect Failed", mapOf("stage" to "complete", "errorClass" to e::class.java.name))
+                val cancelled = ManagedAccountWire.terminalOf(e.message)?.reason == "cancelled"
+                val message = compactLoginError(e)
                 withContext(edt) {
                     if (id != attempt) return@withContext
-                    login = LoginState.Error(compactLoginError(e))
+                    when {
+                        // A cancelled attempt published nothing: the account state is untouched.
+                        cancelled -> login = LoginState.Idle
+                        // Never replace a signed-in account from a failed reconnect; report it on
+                        // that account's card and keep the account itself.
+                        prof != null -> {
+                            login = LoginState.Idle
+                            notice = message
+                        }
+                        else -> login = LoginState.Error(message)
+                    }
                     sync()
                 }
             }
         }
     }
+
+    /** The one guided same-account action; it shares the exact attempt/cancel path of sign-in. */
+    private fun reconnect() = start()
 
     /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
     private suspend fun cancelAttempt(attemptID: String?) {
@@ -325,6 +382,7 @@ internal class ProfileUi(
                     // notice outright. Relying on the next state emission would not do it: while the
                     // notice is up, an account-less emission deliberately keeps the held account.
                     clearUnavailable()
+                    notice = null
                     prof = null
                     applyState()
                 }
@@ -376,6 +434,7 @@ internal class ProfileUi(
     @RequiresEdt
     private fun showUnavailable(fallback: ProfileDto?, appStatus: KiloAppStatusDto) {
         unavailable = true
+        notice = null
         val known = prof ?: fallback
         held = known
         if (known == null) {
@@ -396,6 +455,7 @@ internal class ProfileUi(
     private fun clearUnavailable() {
         unavailable = false
         held = null
+        notice = null
         val current = login
         if (current is LoginState.Error && current.retry == LoginState.Retry.PROFILE) login = LoginState.Idle
         account.setNotice(null)
@@ -443,9 +503,26 @@ internal class ProfileUi(
 private val HTML_MARKERS = listOf("<!doctype html", "<html", "<head", "<body")
 private val HTTP_STATUS_RE = Regex("""(?:^|\s)([45]\d{2})(?:\s|$)""")
 
+/** Explicit approval of the account a managed attempt verified; runs on the EDT. */
+private fun confirmReconnect(account: String?): Boolean =
+    Messages.showYesNoDialog(
+        KiloBundle.message("profile.reconnect.confirm", account ?: KiloBundle.message("profile.action.reconnect")),
+        KiloBundle.message("profile.action.reconnect"),
+        Messages.getQuestionIcon(),
+    ) == Messages.YES
+
 internal fun compactLoginError(e: Exception): String {
     ManagedAccountWire.rateLimitedSeconds(e.message)?.let {
         return KiloBundle.message("profile.login.rateLimited", it)
+    }
+    ManagedAccountWire.terminalOf(e.message)?.let { terminal ->
+        return when (terminal.reason) {
+            "account_mismatch" -> KiloBundle.message("profile.reconnect.mismatch")
+            "cancelled" -> KiloBundle.message("profile.reconnect.cancelled")
+            "not_available_in_this_mode" -> KiloBundle.message("profile.reconnect.unavailable")
+            "rate_limited" -> KiloBundle.message("profile.login.rateLimited", terminal.retryAfterSeconds ?: 60)
+            else -> KiloBundle.message("profile.login.failed")
+        }
     }
     val msg = e.message?.trim() ?: return KiloBundle.message("profile.login.failed")
     val lower = msg.lowercase()

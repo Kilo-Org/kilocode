@@ -252,6 +252,16 @@ data class ProfileDto(
 data class ProfileSyncDto(
     val profile: ProfileDto? = null,
     val error: LoadErrorDto? = null,
+    /**
+     * The managed CLI admitted the attempt but has not published the grant yet: the user must
+     * explicitly confirm the exact verified account before it becomes active. Legacy flows and
+     * known accounts complete without it.
+     */
+    val confirmationRequired: Boolean = false,
+    /** The issuer-verified account email the confirmation names, when [confirmationRequired]. */
+    val accountEmail: String? = null,
+    /** Display name for the confirmation, falling back to the verified email. */
+    val accountName: String? = null,
 )
 
 @Serializable
@@ -261,6 +271,22 @@ data class DeviceAuthDto(
     val expiresIn: Int = 900,
     /** Managed CLI attempt to cancel or complete exactly; null for the legacy flow. */
     val attemptID: String? = null,
+)
+
+/**
+ * The managed (`KILO_CLI_TOKEN_ISSUER=uts`) account projection from `GET /kilo/auth-status`.
+ *
+ * Present only when the connected CLI runs the managed account mode. An older CLI keeps the legacy
+ * credential entirely, and the host then shows no reconnect affordance at all.
+ */
+@Serializable
+data class ManagedAccountStateDto(
+    /** `pending`, `signed_in`, `signed_out`, or `failed`. */
+    val state: String,
+    val displayName: String? = null,
+    /** Wire terminal reason for `failed`, e.g. `account_choice_required` or `account_mismatch`. */
+    val reason: String? = null,
+    val retryAfterSeconds: Int? = null,
 )
 
 @Serializable
@@ -274,6 +300,8 @@ data class KiloAppStateDto(
     val downloadPlatform: String? = null,
     val config: ConfigDto? = null,
     val profile: ProfileDto? = null,
+    /** Managed-mode account projection; null when the CLI keeps the legacy credential store. */
+    val managedAccount: ManagedAccountStateDto? = null,
     val migration: LegacyMigrationDetectionDto? = null,
     /**
      * Whether the connected CLI allows background subagents, from `GET /experimental/capabilities`.

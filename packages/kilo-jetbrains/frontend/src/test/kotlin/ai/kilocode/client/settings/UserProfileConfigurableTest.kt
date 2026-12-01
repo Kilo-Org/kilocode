@@ -17,6 +17,7 @@ import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.LoadProgressDto
+import ai.kilocode.rpc.dto.ManagedAccountStateDto
 import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
@@ -680,6 +681,169 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             val t = text(panel)
             assertTrue(t, t.contains("Login failed"))
             assertTrue(buttons(panel).any { it.text == "Try Again" })
+        }
+    }
+
+    fun `test managed mode labels the sign-in action Reconnect Kilo`() {
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+        )
+        rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+
+        edt { panel.update(app._state.value) }
+        edt { assertTrue(buttons(panel).any { it.text == "Reconnect Kilo" }) }
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { text(panel).contains("Alice") }
+
+        assertTrue(text(panel).contains("Alice"))
+    }
+
+    fun `test legacy mode keeps the sign-in label`() {
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, managedAccount = null)
+
+        edt { panel.update(app._state.value) }
+        edt {
+            assertTrue(buttons(panel).any { it.text == "Login with Kilo Code" })
+            assertFalse(buttons(panel).any { it.text == "Reconnect Kilo" })
+        }
+    }
+
+    fun `test managed mode shows Reconnect Kilo on the signed-in card`() {
+        val profile = ProfileDto(email = "alice@test.com", name = "Alice")
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            profile = profile,
+            managedAccount = ManagedAccountStateDto("signed_in", displayName = "Alice"),
+        )
+
+        edt { panel.update(app._state.value) }
+
+        edt {
+            assertTrue(text(panel).contains("Alice"))
+            assertTrue(buttons(panel).any { it.text == "Reconnect Kilo" })
+        }
+    }
+
+    fun `test reconnect from the signed-in card shows the device code`() {
+        val profile = ProfileDto(email = "alice@test.com", name = "Alice")
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            profile = profile,
+            managedAccount = ManagedAccountStateDto("signed_in", displayName = "Alice"),
+        )
+        edt { panel.update(app._state.value) }
+        rpc.completeGate = CompletableDeferred()
+
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { urls.isNotEmpty() }
+
+        edt {
+            val t = text(panel)
+            assertTrue(t, t.contains("TEST-1234"))
+            assertTrue(t, buttons(panel).any { it.text == "Cancel" })
+        }
+        edt { rpc.completeGate!!.complete(Unit) }
+        flush()
+    }
+
+    fun `test an unknown prior account needs explicit confirmation of the same attempt`() {
+        val confirms = mutableListOf<String?>()
+        val managed = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+        )
+        edt {
+            panel = ProfileUi(
+                profile = null,
+                status = KiloAppStatusDto.READY,
+                cs = coroutines.scope,
+                app = app,
+                browse = { urls.add(it) },
+                confirm = { account -> confirms.add(account); true },
+            )
+            panel.update(managed)
+        }
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-confirm-1",
+        )
+        rpc.completeResult = ProfileSyncDto(confirmationRequired = true, accountEmail = "alice@test.com", accountName = "Alice")
+        rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { rpc.confirmAttempts.isNotEmpty() }
+
+        assertEquals(listOf<String?>("Alice"), confirms, "the confirmation must name the verified account")
+        assertEquals(listOf<String?>("attempt-confirm-1"), rpc.confirmAttempts, "only the shown attempt may be confirmed")
+        flushUntil { text(panel).contains("alice@test.com") }
+    }
+
+    fun `test declining the confirmation cancels the exact attempt and keeps the signed-out state`() {
+        val managed = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+        )
+        edt {
+            panel = ProfileUi(
+                profile = null,
+                status = KiloAppStatusDto.READY,
+                cs = coroutines.scope,
+                app = app,
+                browse = { urls.add(it) },
+                confirm = { false },
+            )
+            panel.update(managed)
+        }
+        rpc.fakeDeviceAuth = DeviceAuthDto(
+            code = "TEST-1234",
+            verificationUrl = "https://auth.kilo.ai/device",
+            attemptID = "attempt-decline-1",
+        )
+        rpc.completeResult = ProfileSyncDto(confirmationRequired = true, accountEmail = "alice@test.com")
+
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { rpc.cancelAttempts.isNotEmpty() }
+        flush()
+
+        assertEquals(listOf<String?>("attempt-decline-1"), rpc.cancelAttempts)
+        assertTrue(rpc.confirmAttempts.isEmpty(), "a declined confirmation must never be sent")
+        edt { assertTrue(text(panel).contains("Not logged in")) }
+    }
+
+    fun `test a different account keeps the existing account and reports the mismatch`() {
+        val profile = ProfileDto(email = "alice@test.com", name = "Alice")
+        app._state.value = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            profile = profile,
+            managedAccount = ManagedAccountStateDto("signed_in", displayName = "Alice"),
+        )
+        edt { panel.update(app._state.value) }
+        rpc.startError = ManagedAccountWire.terminal("account_mismatch")
+
+        edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
+        flushUntil { text(panel).contains("A different Kilo account was used.") }
+
+        edt {
+            val t = text(panel)
+            assertTrue(t, t.contains("A different Kilo account was used. Your existing Kilo account was kept."))
+            assertTrue("the existing account must survive a mismatch", t.contains("alice@test.com"))
+            assertFalse("the notice must not offer the signed-out login", buttons(panel).any { it.text == "Login with Kilo Code" })
+        }
+    }
+
+    fun `test a cancelled reconnect leaves the signed-out state untouched`() {
+        rpc.startError = ManagedAccountWire.terminal("cancelled")
+
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        flushUntil { rpc.starts > 0 }
+        flush()
+
+        edt {
+            val t = text(panel)
+            assertTrue(t, t.contains("Not logged in"))
+            assertFalse(t, t.contains("kilo_account_reason"))
         }
     }
 

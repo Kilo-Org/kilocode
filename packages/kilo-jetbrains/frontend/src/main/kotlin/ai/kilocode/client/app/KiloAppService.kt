@@ -566,6 +566,16 @@ class KiloAppService internal constructor(
     }
 
     /**
+     * Approve the exact pending managed attempt the user confirmed. A stale attempt publishes
+     * nothing and reports the CLI's typed reason.
+     */
+    suspend fun confirmLogin(attemptID: String?): ProfileSyncDto {
+        val result = call { confirmLogin(attemptID) }
+        publish(result)
+        return result
+    }
+
+    /**
      * Cancel one pending managed sign-in attempt. Legacy attempts carry no attempt id and cancel
      * nothing, so an older CLI keeps its current behaviour.
      */
@@ -612,7 +622,9 @@ class KiloAppService internal constructor(
      * as it was.
      */
     private fun publish(result: ProfileSyncDto) {
-        if (result.error == null) setProfile(result.profile)
+        // A managed attempt awaiting explicit confirmation has not published anything yet: writing
+        // its null profile would clear the account the user still has.
+        if (result.error == null && !result.confirmationRequired) setProfile(result.profile)
     }
 
     /**

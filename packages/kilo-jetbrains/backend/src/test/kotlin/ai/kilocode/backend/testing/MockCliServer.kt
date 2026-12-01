@@ -64,6 +64,10 @@ class MockCliServer : AutoCloseable {
     @Volatile var warningsStatus = 200
     @Volatile var notificationsStatus = 200
 
+    /** `GET /kilo/auth-status`; the managed projection lives in the optional `uts` member. */
+    @Volatile var authStatus = """{"authenticated":false}"""
+    @Volatile var authStatusStatus = 200
+
     // Auth / OAuth responses
     @Volatile var authorizeResponse = """{"url":"https://auth.kilo.ai/device","method":"code","instructions":"Open URL and enter code: TEST-1234"}"""
     @Volatile var authorizeStatus = 200
@@ -83,6 +87,11 @@ class MockCliServer : AutoCloseable {
     @Volatile var lastCancelPath: String? = null
     @Volatile var cancelStatus = 200
     @Volatile var cancelBody = "true"
+
+    /** Last confirmation (`POST /provider/kilo/oauth/confirm`) and its status. */
+    @Volatile var lastConfirmBody: String? = null
+    @Volatile var confirmStatus = 200
+    @Volatile var confirmBody = "true"
     @Volatile var authRemoveStatus = 200
 
     /** Response body of `DELETE /auth/{id}`; `false` models a CLI that refused the removal. */
@@ -605,6 +614,7 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/config" -> respond(output, workspaceConfigStatus, workspaceConfig)
                 path.startsWith("/kilo/notifications") -> respond(output, notificationsStatus, notifications)
+                bare == "/kilo/auth-status" && method == "GET" -> respond(output, authStatusStatus, authStatus)
                 path.startsWith("/kilo/profile") && method == "GET" -> {
                     if (profileStatus == 401) {
                         respond(output, 401, """{"message":"Unauthorized"}""")
@@ -637,6 +647,10 @@ class MockCliServer : AutoCloseable {
                 bare == "/provider/kilo/oauth" && method == "DELETE" -> {
                     lastCancelPath = path
                     respond(output, cancelStatus, cancelBody)
+                }
+                bare == "/provider/kilo/oauth/confirm" && method == "POST" -> {
+                    lastConfirmBody = body
+                    respond(output, confirmStatus, confirmBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "DELETE" -> {
                     lastAuthDeletePath = bare

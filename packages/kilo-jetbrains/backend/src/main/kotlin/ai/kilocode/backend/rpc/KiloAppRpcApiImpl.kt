@@ -254,8 +254,21 @@ class KiloAppRpcApiImpl internal constructor(
 
     override suspend fun startLogin(directory: String?): DeviceAuthDto = app.startLogin(directory)
 
-    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto =
-        sync { app.completeLogin(directory, attemptID) }
+    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto = try {
+        val result = app.completeLogin(directory, attemptID)
+        val confirmation = result.confirmation
+        ProfileSyncDto(
+            profile = result.profile?.let(::profileDto),
+            confirmationRequired = confirmation?.required == true,
+            accountEmail = confirmation?.email,
+            accountName = confirmation?.name,
+        )
+    } catch (e: LoadFailure) {
+        ProfileSyncDto(error = error(e.error))
+    }
+
+    override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto =
+        sync { app.confirmLogin(attemptID) }
 
     override suspend fun cancelLogin(attemptID: String?): Boolean = app.cancelLogin(attemptID)
 
@@ -309,6 +322,7 @@ internal fun appStateDto(state: KiloAppState, backgroundSubagents: Boolean = fal
             ),
             config = state.data.config,
             profile = state.data.profile?.let(::profileDto),
+            managedAccount = state.data.managedAccount,
             backgroundSubagents = backgroundSubagents,
         )
         is KiloAppState.Error -> KiloAppStateDto(

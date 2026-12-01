@@ -500,6 +500,26 @@ class FakeAppRpcApi : KiloAppRpcApi {
     /** Attempt ids passed to [cancelLogin] in order. */
     val cancelAttempts = mutableListOf<String?>()
 
+    /** Attempt ids passed to [confirmLogin] in order. */
+    val confirmAttempts = mutableListOf<String?>()
+
+    /** When set, [confirmLogin] returns this result instead of the profile-derived one. */
+    var confirmResult: ProfileSyncDto? = null
+
+    /** When set, [confirmLogin] throws this exception. */
+    var confirmError: Exception? = null
+
+    override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto {
+        assertNotEdt("confirmLogin")
+        confirmAttempts.add(attemptID)
+        confirmError?.let { throw it }
+        confirmResult?.let { result ->
+            result.profile?.let { p -> fakeProfile = p }
+            return result
+        }
+        return ProfileSyncDto(profile = fakeProfile)
+    }
+
     /** When set, [cancelLogin] returns this result. */
     var cancelLoginResult = true
 

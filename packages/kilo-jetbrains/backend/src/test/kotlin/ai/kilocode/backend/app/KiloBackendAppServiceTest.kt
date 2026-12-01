@@ -1099,6 +1099,7 @@ class KiloBackendAppServiceTest {
         val failure = assertFailsWith<IllegalStateException> { svc.startLogin(null) }
         assertEquals(42, ManagedAccountWire.rateLimitedSeconds(failure.message))
         assertFalse(failure.message?.contains("attemptID") == true)
+        assertEquals("""{"method":0,"flow":"device"}""", mock.lastAuthorizeBody, "authorize must name the device flow")
     }
 
     @Test
@@ -1124,6 +1125,105 @@ class KiloBackendAppServiceTest {
 
         assertTrue(svc.cancelLogin("a1"))
         assertContains(mock.lastCancelPath.orEmpty(), "attemptID=a1")
+    }
+
+    @Test
+    fun `managed auth status projects the uts account`() = runBlocking<Unit> {
+        mock.authStatus =
+            """{"authenticated":true,"type":"oauth","uts":{"state":"signed_in","displayName":"Alice"}}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        svc.refreshManagedAccount()
+
+        val state = svc.managedAccount
+        assertNotNull(state, "a managed CLI must project its account state")
+        assertEquals("signed_in", state.state)
+        assertEquals("Alice", state.displayName)
+    }
+
+    @Test
+    fun `legacy auth status projects no managed account`() = runBlocking<Unit> {
+        mock.authStatus = """{"authenticated":true,"type":"oauth"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        svc.refreshManagedAccount()
+
+        assertNull(svc.managedAccount, "an older CLI keeps the legacy store and gets no reconnect affordance")
+    }
+
+    @Test
+    fun `managed authorize maps a typed terminal`() = runBlocking<Unit> {
+        mock.authorizeStatus = 409
+        mock.authorizeResponse = """{"name":"BadRequest","data":{"reason":"account_choice_required"}}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val failure = assertFailsWith<IllegalStateException> { svc.startLogin(null) }
+        assertEquals("account_choice_required", ManagedAccountWire.terminalOf(failure.message)?.reason)
+        assertFalse(failure.message.orEmpty().contains("BadRequest"), "the RPC carries only the typed reason, never the body")
+    }
+
+    @Test
+    fun `parseManagedAccount ignores a missing uts member`() {
+        assertNull(parseManagedAccount("""{"authenticated":false}"""))
+        assertEquals(
+            "failed",
+            parseManagedAccount("""{"authenticated":false,"uts":{"state":"failed","reason":"account_mismatch","retryAfterSeconds":7}}""")?.state,
+        )
+    }
+
+    @Test
+    fun `managed callback returns the account that needs confirmation`() = runBlocking<Unit> {
+        mock.authorizeResponse =
+            """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
+        mock.callbackBody =
+            """{"displayName":"Alice","account":{"email":"alice@test.com","name":"Alice"},"confirmationRequired":true}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val auth = svc.startLogin(null)
+        val completion = svc.completeLogin(null, auth.attemptID)
+
+        assertNull(completion.profile, "an unconfirmed attempt must publish no profile")
+        assertEquals(true, completion.confirmation?.required)
+        assertEquals("alice@test.com", completion.confirmation?.email)
+        assertEquals("Alice", completion.confirmation?.name)
+    }
+
+    @Test
+    fun `a legacy boolean callback completes without confirmation`() = runBlocking<Unit> {
+        mock.authorizeResponse =
+            """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
+        mock.callbackBody = "true"
+        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":null}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val auth = svc.startLogin(null)
+        val completion = svc.completeLogin(null, auth.attemptID)
+
+        assertNull(completion.confirmation)
+        assertEquals("alice@test.com", completion.profile?.profile?.email)
+    }
+
+    @Test
+    fun `confirm posts the exact attempt and publishes the account`() = runBlocking<Unit> {
+        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":null}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val profile = svc.confirmLogin("a-confirm")
+
+        assertEquals("alice@test.com", profile?.profile?.email)
+        assertEquals("""{"method":0,"attemptID":"a-confirm"}""", mock.lastConfirmBody)
     }
 
     @Test

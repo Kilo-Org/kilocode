@@ -28,6 +28,7 @@ import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.HealthDto
+import ai.kilocode.rpc.dto.ManagedAccountStateDto
 import ai.kilocode.rpc.dto.ManagedAccountWire
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
@@ -171,6 +172,14 @@ class KiloBackendAppService private constructor(
     val models = KiloBackendModelStateManager(log)
     val workspaces = KiloBackendWorkspaceManager(cs, sessions, log)
     @Volatile var profile: KiloProfile200Response? = null
+        private set
+
+    /**
+     * The managed-mode account projection from `GET /kilo/auth-status`, or null when the connected
+     * CLI keeps the legacy credential store (no `uts` field). Read alongside the profile and after
+     * every account step, so the Reconnect affordance follows the CLI's real state.
+     */
+    @Volatile var managedAccount: ManagedAccountStateDto? = null
         private set
 
     @Volatile var config: ConfigDto? = null
@@ -433,6 +442,7 @@ class KiloBackendAppService private constructor(
                 var cfg: ConfigDto? = null
                 var prof: KiloProfile200Response? = null
                 var notifs: List<KiloNotifications200ResponseInner> = emptyList()
+                var managed: ManagedAccountStateDto? = null
 
                 try {
                     withTimeout(loadTimeoutMs) {
@@ -489,6 +499,8 @@ class KiloBackendAppService private constructor(
                                 throw LoadFailure(err)
                             }
                         }
+                        // Optional: a legacy CLI answers without `uts`; the read never fails the load.
+                        launch { managed = fetchManagedAccount() }
                         }
                     }
 
@@ -496,6 +508,7 @@ class KiloBackendAppService private constructor(
                     profile = prof
                     config = cfg
                     notifications = notifs
+                    managedAccount = managed
                     models.start(connection.apiClient!!, connection.port)
                     sessions.start(connection.api!!, connection.apiClient!!, connection.port, connection.events)
                     chat.start(connection.apiClient!!, connection.port, connection.events)
@@ -513,6 +526,7 @@ class KiloBackendAppService private constructor(
                             profile = prof,
                             config = cfg!!,
                             notifications = notifs,
+                            managedAccount = managed,
                         )
                     )
                     log.info(
@@ -734,6 +748,49 @@ class KiloBackendAppService private constructor(
         } catch (e: Exception) {
             logFailure("Notifications fetch failed", e)
             FetchResult.fail("notifications", e)
+        }
+    }
+
+    /**
+     * Reads the managed-mode account projection from `GET /kilo/auth-status`.
+     *
+     * Returns null when the connected CLI keeps the legacy credential store — the response carries
+     * no `uts` field — or when the read cannot complete. The Reconnect affordance therefore never
+     * appears against a CLI that cannot honour it, and a failed read never fails the app load.
+     */
+    private suspend fun fetchManagedAccount(): ManagedAccountStateDto? {
+        val http = connection.apiClient ?: return null
+        return try {
+            val text = withContext(Dispatchers.IO) {
+                val request = Request.Builder()
+                    .url("http://127.0.0.1:$port/kilo/auth-status")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                KiloBackendHttpClients.bounded(http, 10).newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    response.body?.string()
+                }
+            }
+            text?.let(::parseManagedAccount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.debug { "Managed account state unavailable: ${e.message}" }
+            null
+        }
+    }
+
+    /**
+     * Re-reads the managed account state after an account step and republishes it, so the
+     * Reconnect affordance follows the CLI's real state instead of a client-side guess.
+     */
+    internal suspend fun refreshManagedAccount() {
+        val fresh = fetchManagedAccount()
+        synchronized(loadLock) {
+            val current = _appState.value
+            if (current is KiloAppState.Ready) setAppReady(current.data.copy(managedAccount = fresh))
+            managedAccount = fresh
         }
     }
 
@@ -1051,7 +1108,12 @@ class KiloBackendAppService private constructor(
         // the legacy CLI with the historical authorization only.
         val raw = loopbackPost(
             "/provider/kilo/oauth/authorize" + directoryQuery(directory),
-            JsonObject(mapOf("method" to JsonPrimitive(0))).toString(),
+            JsonObject(
+                mapOf(
+                    "method" to JsonPrimitive(0),
+                    "flow" to JsonPrimitive("device"),
+                ),
+            ).toString(),
         )
         val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: throw IllegalStateException("Kilo authorize returned no authorization")
@@ -1072,21 +1134,44 @@ class KiloBackendAppService private constructor(
     /**
      * Complete the Kilo device auth login flow.
      * Blocks until the user completes authentication on the browser side.
-     * Returns the user profile on success; null only when the CLI reports nobody signed in.
+     *
+     * A managed CLI whose verified account the issuer could not match against a prior grant answers
+     * with `confirmationRequired` instead of publishing: the caller must show that exact account and
+     * call [confirmLogin] before anything becomes active. Legacy flows and known accounts publish
+     * immediately.
      */
-    suspend fun completeLogin(directory: String?, attemptID: String? = null): KiloProfile200Response? {
+    suspend fun completeLogin(directory: String?, attemptID: String? = null): LoginCompletion {
         if (attemptID != null) {
             // The managed callback is a long poll: it arms the attempt and returns only when the
             // user finishes. Use the unbounded API client, exactly like the legacy callback.
-            loopbackPost(
+            val body = loopbackPost(
                 "/provider/kilo/oauth/callback" + directoryQuery(directory),
                 JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attemptID))).toString(),
                 timeoutSeconds = null,
             )
-            return refreshAccount()
+            parseLoginConfirmation(body)?.takeIf { it.required }?.let { return LoginCompletion(profile = null, confirmation = it) }
+            refreshManagedAccount()
+            return LoginCompletion(refreshAccount())
         }
         val client = connection.api ?: throw IllegalStateException("Not connected")
         client.providerOauthCallback(providerID = "kilo", directory = directory, providerOauthCallbackRequest = ProviderOauthCallbackRequest(method = 0.0))
+        refreshManagedAccount()
+        return LoginCompletion(refreshAccount())
+    }
+
+    /**
+     * Approve the exact pending managed attempt the user confirmed. A stale attempt fails with the
+     * CLI's typed reason and publishes nothing, so an old confirmation can never replace state.
+     */
+    suspend fun confirmLogin(attemptID: String?): KiloProfile200Response? {
+        val attempt = attemptID?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Kilo confirm requires the attempt that was shown to the user")
+        loopbackPost(
+            "/provider/kilo/oauth/confirm",
+            JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attempt))).toString(),
+            timeoutSeconds = null,
+        )
+        refreshManagedAccount()
         return refreshAccount()
     }
 
@@ -1125,6 +1210,10 @@ class KiloBackendAppService private constructor(
                             ?: obj["reason"]?.jsonPrimitive?.contentOrNull
                             ?: obj["data"]?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull
                     }.getOrNull()
+                    if (response.code == 409 || response.code == 403) {
+                        // Managed terminal state (account_choice_required, account_mismatch, …).
+                        reason?.let { throw ManagedAccountWire.terminal(it, retryAfterSecondsOrNull(response.header("Retry-After"))) }
+                    }
                     throw IllegalStateException("Kilo account request failed: HTTP ${response.code}" + (reason?.let { " ($it)" } ?: ""))
                 }
                 text
@@ -1135,6 +1224,9 @@ class KiloBackendAppService private constructor(
     /** Bounded Retry-After seconds; an unreadable or absent header falls back to one minute. */
     private fun retryAfterSeconds(value: String?): Int =
         value?.trim()?.toIntOrNull()?.coerceIn(0, 3600) ?: 60
+
+    private fun retryAfterSecondsOrNull(value: String?): Int? =
+        value?.trim()?.toIntOrNull()?.coerceIn(1, 600)
 
     private suspend fun loopbackDelete(path: String): Boolean {
         val http = connection.apiClient ?: throw IllegalStateException("Not connected")
@@ -1186,7 +1278,8 @@ class KiloBackendAppService private constructor(
             val current = _appState.value
             if (current is KiloAppState.Ready) {
                 profile = null
-                setAppReady(current.data.copy(profile = null))
+                managedAccount = null
+                setAppReady(current.data.copy(profile = null, managedAccount = null))
             }
         }
         // After the credential removal: the CLI rebuilds global state without the account. Reads the
@@ -1341,6 +1434,53 @@ private fun failureLogDetail(e: Exception): String {
 
 /** Thrown when a required data fetch exhausts all retries. */
 internal class LoadFailure(val error: LoadError) : Exception("Failed to load ${error.resource}")
+
+/**
+ * Parses the `uts` projection of `GET /kilo/auth-status`.
+ *
+ * Returns null when the field is absent (legacy credential store) or unreadable, so a host never
+ * claims managed mode the CLI did not report.
+ */
+internal fun parseManagedAccount(text: String): ManagedAccountStateDto? {
+    val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+    val uts = obj["uts"] as? JsonObject ?: return null
+    val state = uts["state"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+    return ManagedAccountStateDto(
+        state = state,
+        displayName = uts["displayName"]?.jsonPrimitive?.contentOrNull,
+        reason = uts["reason"]?.jsonPrimitive?.contentOrNull,
+        retryAfterSeconds = uts["retryAfterSeconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+    )
+}
+
+/** A completed account step: the published profile, or the confirmation the user must approve. */
+internal data class LoginCompletion(
+    val profile: KiloProfile200Response?,
+    val confirmation: LoginConfirmation? = null,
+)
+
+/** The issuer-verified account a managed confirmation names, before its grant becomes active. */
+internal data class LoginConfirmation(
+    val required: Boolean,
+    val email: String?,
+    val name: String?,
+)
+
+/**
+ * Parses a managed callback body.
+ *
+ * A compatible CLI answers with `{displayName, account:{email,name}, confirmationRequired}`; the
+ * pinned build answers `true`, which carries no confirmation and completes as before.
+ */
+internal fun parseLoginConfirmation(text: String): LoginConfirmation? {
+    val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+    val account = obj["account"] as? JsonObject
+    val email = account?.get("email")?.jsonPrimitive?.contentOrNull
+    val name = account?.get("name")?.jsonPrimitive?.contentOrNull
+        ?: obj["displayName"]?.jsonPrimitive?.contentOrNull
+    val required = obj["confirmationRequired"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+    return LoginConfirmation(required, email, name ?: email)
+}
 
 /** Why a startup migration offer is or is not made. */
 internal enum class MigrationGate { Proceed, Suppressed, AlreadyOffered, StatusSet }

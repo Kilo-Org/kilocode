@@ -139,6 +139,12 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
     suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto
 
     /**
+     * Approve the exact pending managed attempt the user was shown. A stale attempt publishes
+     * nothing and fails with the CLI's typed reason.
+     */
+    suspend fun confirmLogin(attemptID: String?): ProfileSyncDto
+
+    /**
      * Cancel one pending managed sign-in attempt. Legacy attempts carry no attempt id and cancel
      * nothing, so an older CLI keeps its current behaviour.
      */
