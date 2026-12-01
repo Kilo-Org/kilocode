@@ -1,6 +1,5 @@
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
-import { execFileSync } from "node:child_process" // kilocode_change
 import { realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -13,7 +12,7 @@ import { testEffect } from "../lib/effect"
 const it = testEffect(LayerNode.compile(AppProcess.node))
 
 const NODE = process.execPath
-const cmd = (...args: string[]) => ChildProcess.make(NODE, args)
+const cmd = (...args: string[]) => ChildProcess.make(NODE, args, { forceKillAfter: "500 millis" }) // kilocode_change
 
 // kilocode_change start
 const isMissingFile = (error: unknown) =>
@@ -112,42 +111,12 @@ const awaitRun = <A, E>(fiber: Fiber.Fiber<A, E>, deadline: Duration.Input = "25
     }),
   )
 
-// The interruption deadline bounds the wait, not the spawner's teardown: a child that ignores
-// SIGTERM can outlive the run fiber, so it is killed by the PID it published before the temp
-// directory is removed. A PID from disk may already be recycled, so the process is signalled only
-// while its command line still names this test's temp directory.
-const isOurChild = (pid: number, marker: string) => {
-  try {
-    return execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" }).includes(
-      path.dirname(marker),
-    )
-  } catch {
-    return false
-  }
-}
-
-const killByMarker = (file: string) =>
-  Effect.gen(function* () {
-    const pid = Number(yield* readIfPresent(file))
-    if (!Number.isInteger(pid) || pid <= 0) return
-    if (!(yield* Effect.sync(() => isOurChild(pid, file)))) return
-    yield* Effect.sync(() => {
-      try {
-        process.kill(pid, "SIGKILL")
-      } catch {
-        // the child exited between the check and the signal
-      }
-    })
-  })
-
-const reapChild = (fiber: Fiber.Fiber<unknown, unknown>, ...markers: string[]) =>
-  Effect.gen(function* () {
-    for (const marker of markers) yield* killByMarker(marker)
-    yield* stopFiber(fiber).pipe(Effect.ignore)
-  })
+// Teardown is bounded by the fixture command's forceKillAfter: the spawner escalates its SIGTERM
+// to SIGKILL, so a child that ignores the signal cannot outlive the finalizer that removes the
+// temp directory.
 // Writes through a temp file and renames, so a reader never observes a half-written marker.
 // The optional gate pauses the writer between opening the temp file and writing its content.
-type MarkerGate = { opened: string; release: string; pid: string }
+type MarkerGate = { opened: string; release: string }
 const markerWriter = (gate?: MarkerGate) =>
   [
     "const fs=require('fs')",
@@ -159,13 +128,11 @@ const markerWriter = (gate?: MarkerGate) =>
     .filter(Boolean)
     .join(";")
 
-// Publishes the child's PID first so teardown can still find it after a stall, then installs the
-// SIGTERM handler before publishing readiness, so the process cannot miss the signal that it
-// advertises.
-const markerScript = (pid: string, ready: string, settled: string) =>
+// Installs the SIGTERM handler before publishing readiness, so the process cannot miss the signal
+// that it advertises.
+const markerScript = (ready: string, settled: string) =>
   [
     markerWriter(),
-    `publish(${JSON.stringify(pid)},String(process.pid))`,
     `process.on('SIGTERM',()=>{publish(${JSON.stringify(settled)},'settled');process.exit(0)})`,
     `publish(${JSON.stringify(ready)},String(process.pid))`,
     "setInterval(()=>{},60000)",
@@ -304,10 +271,9 @@ describe("AppProcess", () => {
         Effect.acquireUseRelease(
           Effect.promise(() => fs.mkdtemp(path.join(tmpdir(), "opencode-process-timeout-"))),
           (directory) => {
-            const pid = path.join(directory, "pid")
             const ready = path.join(directory, "ready")
             const settled = path.join(directory, "settled")
-            const script = markerScript(pid, ready, settled) // kilocode_change
+            const script = markerScript(ready, settled) // kilocode_change
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const fiber = yield* svc.run(cmd("-e", script), { timeout: RUN_TIMEOUT }).pipe(Effect.forkChild)
@@ -316,7 +282,7 @@ describe("AppProcess", () => {
                 const exit = yield* awaitRun(fiber)
                 expect(Exit.isFailure(exit)).toBe(true)
                 expect(yield* awaitMarker(fiber, settled, "settled")).toBe("settled")
-              }).pipe(Effect.onExit(() => reapChild(fiber, pid, ready)))
+              }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
@@ -329,10 +295,9 @@ describe("AppProcess", () => {
         Effect.acquireUseRelease(
           Effect.promise(() => fs.mkdtemp(path.join(tmpdir(), "opencode-process-interrupt-"))),
           (directory) => {
-            const pid = path.join(directory, "pid")
             const ready = path.join(directory, "ready")
             const settled = path.join(directory, "settled")
-            const script = markerScript(pid, ready, settled) // kilocode_change
+            const script = markerScript(ready, settled) // kilocode_change
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
               const fiber = yield* svc.run(cmd("-e", script)).pipe(Effect.forkChild)
@@ -340,7 +305,7 @@ describe("AppProcess", () => {
                 expect(yield* awaitMarker(fiber, ready, "ready")).toMatch(/^\d+$/)
                 yield* stopFiber(fiber, "2 seconds")
                 expect(yield* awaitMarker(fiber, settled, "settled")).toBe("settled")
-              }).pipe(Effect.onExit(() => reapChild(fiber, pid, ready)))
+              }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
@@ -358,7 +323,6 @@ describe("AppProcess", () => {
             const gate = (name: string): MarkerGate => ({
               opened: path.join(directory, `${name}.opened`),
               release: path.join(directory, `${name}.release`),
-              pid: path.join(directory, `${name}.pid`),
             })
             const waitForOpened = (file: string) =>
               Effect.gen(function* () {
@@ -401,14 +365,13 @@ describe("AppProcess", () => {
                     expect(Exit.isSuccess(exit)).toBe(true)
                     expect(yield* readIfPresent(target)).toBe("settled")
                     return { status: "opened" as const, pending }
-                  }).pipe(Effect.onExit(() => reapChild(fiber, paused.pid)))
+                  }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
                 })
 
               const base = path.join(directory, "base")
               const baseGate = gate("base")
               const baseScript = [
                 "const fs=require('fs')",
-                `fs.writeFileSync(${JSON.stringify(baseGate.pid)},String(process.pid))`,
                 `const hold=()=>{fs.writeFileSync(${JSON.stringify(baseGate.opened)},'');while(!fs.existsSync(${JSON.stringify(baseGate.release)})){}}`,
                 `const fd=fs.openSync(${JSON.stringify(base)},'w');hold();fs.writeSync(fd,'settled');fs.closeSync(fd)`,
               ].join(";")
@@ -416,7 +379,7 @@ describe("AppProcess", () => {
 
               const fixed = path.join(directory, "fixed")
               const fixedGate = gate("fixed")
-              const fixedScript = `${markerWriter(fixedGate)};fs.writeFileSync(${JSON.stringify(fixedGate.pid)},String(process.pid));publish(${JSON.stringify(fixed)},'settled')`
+              const fixedScript = `${markerWriter(fixedGate)};publish(${JSON.stringify(fixed)},'settled')`
               expect(yield* observe(fixedScript, fixedGate, fixed)).toEqual({ status: "opened", pending: undefined })
 
               const early = path.join(directory, "early")
