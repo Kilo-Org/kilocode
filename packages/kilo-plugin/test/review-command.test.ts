@@ -17,6 +17,7 @@ import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Location as LocationSchema } from "@opencode/schema/location"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { FSUtil } from "@opencode/util/fs-util"
 import { location } from "../../core/test/fixture/location"
 import { emptyMcpLayer } from "../../core/test/fixture/mcp"
 import { testEffect } from "../../core/test/lib/effect"
@@ -27,7 +28,7 @@ import { generatePrompt } from "../src/review/prompt"
 const directory = AbsolutePath.make("/repo")
 const locationLayer = Layer.succeed(Location.Service, Location.Service.of(location({ directory })))
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node]), [
+  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node, FSUtil.node]), [
     Mcp.node.replace(emptyMcpLayer),
     Location.node.replace(locationLayer),
   ]),
@@ -119,28 +120,28 @@ describe("review command registration", () => {
       expect(prompts).toEqual([
         {
           sessionID,
-          text: generatePrompt(
-            { effort: "normal", guidance: "focus on auth $& $$" },
-            { target: "staged", context: { upstream: undefined } },
-          ),
+          text: generatePrompt({
+            args: { effort: "normal", guidance: "focus on auth $& $$" },
+            scope: { target: "staged", context: { upstream: undefined } },
+          }),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review staged focus on auth $& $$" } } },
         },
         {
           sessionID,
-          text: generatePrompt(
-            { effort: "normal", guidance: "" },
-            { target: "commit", ref: "HEAD", context: { upstream: undefined } },
-          ),
+          text: generatePrompt({
+            args: { effort: "normal", guidance: "" },
+            scope: { target: "commit", ref: "HEAD", context: { upstream: undefined } },
+          }),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review" } } },
         },
         {
           sessionID,
-          text: generatePrompt(
-            { effort: "quick", guidance: "" },
-            { target: "commit", ref: "HEAD", context: { upstream: undefined } },
-          ),
+          text: generatePrompt({
+            args: { effort: "quick", guidance: "" },
+            scope: { target: "commit", ref: "HEAD", context: { upstream: undefined } },
+          }),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review quick" } } },
         },
@@ -483,6 +484,65 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(prompts).toHaveLength(count + 1)
     }),
     30_000,
+  )
+
+  it.live("reads REVIEW.md from the project root on every review and puts it in the prompt", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-command-"))),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+      )
+      // The session sits in a subdirectory: the policy still comes from the project root.
+      mkdirSync(path.join(root, "packages"))
+      const command = yield* Command.Service
+      const projectLocation = location(
+        { directory: AbsolutePath.make(path.join(root, "packages")) },
+        { projectDirectory: AbsolutePath.make(root) },
+      )
+      const publicLocation = LocationSchema.PublicRef.make(projectLocation)
+      const prompts: string[] = []
+      const context = host({
+        location: projectLocation,
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "main" } } }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
+        },
+        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        session: {
+          prompt: (input) =>
+            Effect.sync(() => {
+              prompts.push(input.text)
+              return {} as never
+            }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+      const run = () =>
+        command.execute({
+          name: "review",
+          invocation: { sessionID: Session.ID.make("ses_review_policy"), prompt: { text: "staged" }, delivery: "steer" },
+        })
+
+      yield* run()
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+      expect(prompts.at(-1)).not.toContain("<review-policy>")
+
+      // Read at execute time, not at activation: a file written after the plugin loaded is picked up.
+      writeFileSync(path.join(root, "REVIEW.md"), "Flag AGENTS.md style violations.\n")
+      yield* run()
+      expect(prompts.at(-1)).toContain("<review-policy>\nFlag AGENTS.md style violations.\n</review-policy>")
+      expect(prompts.at(-1)).not.toContain("the only permitted review topics")
+
+      writeFileSync(path.join(root, "REVIEW.md"), "Flag missing tests.\n")
+      yield* run()
+      expect(prompts.at(-1)).toContain("<review-policy>\nFlag missing tests.\n</review-policy>")
+
+      rmSync(path.join(root, "REVIEW.md"))
+      yield* run()
+      expect(prompts.at(-1)).toBe(prompts[0])
+    }),
   )
 
   it.effect("fails without prompting when there is nothing to review", () =>

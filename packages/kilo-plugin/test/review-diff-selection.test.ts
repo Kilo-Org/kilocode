@@ -14,6 +14,7 @@ import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { FSUtil } from "@opencode/util/fs-util"
 import { location } from "../../core/test/fixture/location"
 import { emptyMcpLayer } from "../../core/test/fixture/mcp"
 import { withTempDir } from "../../core/test/fixture/tmpdir"
@@ -24,7 +25,7 @@ import { KiloReview } from "../src/review"
 const directory = AbsolutePath.make("/repo")
 const locationLayer = Layer.succeed(Location.Service, Location.Service.of(location({ directory })))
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node]), [
+  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node, FSUtil.node]), [
     Mcp.node.replace(emptyMcpLayer),
     Location.node.replace(locationLayer),
   ]),
