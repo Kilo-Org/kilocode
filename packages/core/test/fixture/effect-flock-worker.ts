@@ -54,7 +54,8 @@ await Effect.runPromise(
     )
   }).pipe(Effect.provide(testLayer)),
 ).catch((err) => {
-  const text = err instanceof Error ? (err.stack ?? err.message) : String(err)
-  process.stderr.write(text)
-  process.exit(1)
+  // kilocode_change start - include nested filesystem causes and let stderr flush
+  console.error(err)
+  process.exitCode = 1
+  // kilocode_change end
 })
