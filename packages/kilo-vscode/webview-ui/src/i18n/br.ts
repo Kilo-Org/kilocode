@@ -648,6 +648,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Aguardando autorização...",
   "deviceAuth.status.success": "Login realizado com sucesso!",
   "deviceAuth.status.failed": "Falha no login",
+  "deviceAuth.error.rateLimited": "Muitas tentativas de login. Tente novamente em {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalhes do erro de login",
   "deviceAuth.status.cancelled": "Login cancelado",
   "deviceAuth.action.tryAgain": "Tentar Novamente",
