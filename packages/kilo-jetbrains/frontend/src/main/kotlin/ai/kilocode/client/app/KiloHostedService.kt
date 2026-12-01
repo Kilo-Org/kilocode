@@ -218,13 +218,13 @@ class KiloHostedService internal constructor(
                         // `loading` after this signed-out state and strand the next sign-in.
                         // clear() is bookkeeping outside the lock so it cannot block admission
                         // on the watch lock or watch-job cancellation.
+                        clear()
                         synchronized(refreshLock) {
                             ++generation
                             queued = null
                             _state.value = HostedState(enabled = gate(), signedOut = gate())
                             afterInvalidation?.invoke()
                         }
-                        clear()
                         ready = false
                         context = null
                     }
