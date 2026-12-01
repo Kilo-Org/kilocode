@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1306,15 +1307,76 @@ class KiloBackendAppServiceTest {
 
     @Test
     fun `confirm posts the exact attempt and publishes the account`() = runBlocking<Unit> {
-        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":null}"""
+        mock.profileStatus = 401
         val svc = create()
         svc.connect()
         ready(svc)
 
-        val profile = svc.confirmLogin("a-confirm")
+        mock.profileStatus = 200
+        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":null}"""
+        val profile = confirmWithProfileHeld(svc) {
+            svc.updateConfig(ConfigPatchDto(snapshot = false))
+        }
 
         assertEquals("alice@test.com", profile?.profile?.email)
         assertEquals("""{"attemptID":"a-confirm"}""", mock.lastConfirmBody)
+        val state = appStateDto(svc.appState.value)
+        assertEquals("alice@test.com", state.profile?.email)
+        assertEquals(false, state.config?.snapshot)
+    }
+
+    @Test
+    fun `confirm profile cannot restore the shared account after logout`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        assertNotNull(appStateDto(svc.appState.value).profile)
+
+        val result = confirmWithProfileHeld(svc) {
+            mock.profileStatus = 401
+            assertTrue(svc.logout())
+            assertEquals("/auth/kilo", mock.lastAuthDeletePath)
+            assertEquals(1, mock.requestCount("/global/dispose"))
+            assertNull(appStateDto(svc.appState.value).profile)
+        }
+
+        assertNull(appStateDto(svc.appState.value).profile, "the delayed confirm republished the signed-out profile")
+        assertNull(svc.profile)
+        assertNull(result, "the delayed confirm returned the signed-out profile")
+    }
+
+    @Test
+    fun `confirm profile cannot replace a newer completed login`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        val result = confirmWithProfileHeld(svc) {
+            mock.profile = """{"profile":{"email":"bob@test.com","name":"Bob"},"balance":null,"currentOrgId":null}"""
+            assertEquals("bob@test.com", svc.completeLogin(null, "a-newer").profile?.profile?.email)
+            assertEquals("bob@test.com", appStateDto(svc.appState.value).profile?.email)
+        }
+
+        assertEquals("bob@test.com", appStateDto(svc.appState.value).profile?.email)
+        assertEquals("bob@test.com", svc.profile?.profile?.email)
+        assertNull(result)
+    }
+
+    private suspend fun confirmWithProfileHeld(svc: KiloBackendAppService, whileHeld: suspend () -> Unit) = coroutineScope {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.profileEntered = entered
+        mock.profileRelease = release
+        val confirm = async(Dispatchers.IO) { svc.confirmLogin("a-confirm") }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the confirm never reached its profile read")
+            // The server has captured this response; further profile requests are not held.
+            mock.profileRelease = null
+            whileHeld()
+        } finally {
+            release.countDown()
+        }
+        confirm.await()
     }
 
     @Test

@@ -45,6 +45,8 @@ class MockCliServer : AutoCloseable {
     @Volatile var profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":null}"""
     @Volatile var path = """{"home":"/tmp","state":"${createTempDirectory("kilo-model-state").toAbsolutePath()}","config":"/tmp","worktree":"/tmp","directory":"/tmp"}"""
     @Volatile var profileStatus = 200
+    @Volatile var profileEntered: CountDownLatch? = null
+    @Volatile var profileRelease: CountDownLatch? = null
     @Volatile var transcriptionModels = """[{"id":"openai/whisper-1","name":"Whisper"}]"""
     @Volatile var transcriptionModelsStatus = 200
     @Volatile var transcription = """{"text":"transcribed prompt"}"""
@@ -629,11 +631,13 @@ class MockCliServer : AutoCloseable {
                 path.startsWith("/kilo/notifications") -> respond(output, notificationsStatus, notifications)
                 bare == "/kilo/auth-status" && method == "GET" -> respond(output, authStatusStatus, authStatus)
                 path.startsWith("/kilo/profile") && method == "GET" -> {
-                    if (profileStatus == 401) {
-                        respond(output, 401, """{"message":"Unauthorized"}""")
-                    } else {
-                        respond(output, profileStatus, profile)
+                    val status = profileStatus
+                    val body = if (status == 401) """{"message":"Unauthorized"}""" else profile
+                    profileRelease?.let { release ->
+                        profileEntered?.countDown()
+                        release.await()
                     }
+                    respond(output, status, body)
                 }
                 bare == "/kilo/models/transcriptions" && method == "GET" -> {
                     lastTranscriptionModelsPath = path
