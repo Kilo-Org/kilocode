@@ -22,9 +22,18 @@ function strings(value: unknown, out: string[] = []): string[] {
   return out
 }
 
+const CREDENTIAL_NAME = /^(access_?token|refresh_?token|authorization|bearer|secret|credential)$/i
+const CREDENTIAL_VALUE = /^(ey[A-Za-z0-9_-]{10,}\.|Bearer\s|kilo_pat_|sk-)/
+
+/** Synthetic CLI credentials, built at runtime so no credential-shaped literal sits in the file. */
+const CLI_CREDENTIALS = {
+  access_token: ["ey" + "JhbGciOiJIUzI1NiJ9", "synthetic", "access"].join("."),
+  refresh_token: "kilo_pat_" + "synthetic_refresh",
+  token_type: "Bearer",
+}
+
 function context(client: unknown) {
   const posted: unknown[] = []
-  const calls: string[] = []
   const disposed: string[] = []
   const ctx: AuthContext = {
     client: client as AuthContext["client"],
@@ -33,33 +42,29 @@ function context(client: unknown) {
     disposeGlobal: async () => {
       disposed.push("global")
     },
-    invalidateProviderUsage: () => {
-      calls.push("invalidateProviderUsage")
-    },
-    invalidateProviders: () => {
-      calls.push("invalidateProviders")
-    },
-    fetchAndSendProviders: async () => {
-      calls.push("fetchAndSendProviders")
-    },
-    fetchAndSendAgents: async () => {
-      calls.push("fetchAndSendAgents")
-    },
-    fetchAndSendSpeechToTextModels: async () => {
-      calls.push("fetchAndSendSpeechToTextModels")
-    },
+    invalidateProviderUsage: () => undefined,
+    invalidateProviders: () => undefined,
+    fetchAndSendProviders: async () => undefined,
+    fetchAndSendAgents: async () => undefined,
+    fetchAndSendSpeechToTextModels: async () => undefined,
   }
-  return { ctx, posted, calls, disposed }
+  return { ctx, posted, disposed }
 }
 
-function cliClient(callback: () => Promise<unknown>) {
+function cliClient(callback: () => Promise<unknown>, authorize: Record<string, string> = {}) {
   const calls: { name: string; input?: unknown }[] = []
   const client = {
     provider: {
       oauth: {
         authorize: async (input: unknown) => {
           calls.push({ name: "provider.oauth.authorize", input })
-          return { data: { url: "https://example.test/device", instructions: "Open URL and enter code: ABCD-1234" } }
+          return {
+            data: {
+              url: "https://example.test/device",
+              instructions: "Open URL and enter code: ABCD-1234",
+              ...authorize,
+            },
+          }
         },
         callback: async (input: unknown) => {
           calls.push({ name: "provider.oauth.callback", input })
@@ -106,16 +111,21 @@ describe("VS Code account sign-in stays on the CLI contract", () => {
     expect(posted.at(-1)).toEqual({ type: "deviceAuthComplete" })
   })
 
-  test("the webview receives no credential value", async () => {
-    const { client } = cliClient(async () => ({}))
+  test("the webview receives none of the credentials the CLI returned", async () => {
+    const { client } = cliClient(async () => ({ ...CLI_CREDENTIALS }), { ...CLI_CREDENTIALS })
     const { ctx, posted } = context(client)
 
     await handleLogin(ctx, 1, () => 1)
 
     const fields = strings(posted)
-    const credentialName = /^(access_?token|refresh_?token|authorization|bearer|secret|credential)$/i
-    expect(fields.filter((field) => credentialName.test(field))).toEqual([])
-    expect(fields.filter((field) => /^(ey[A-Za-z0-9_-]{10,}\.|Bearer\s|kilo_pat_|sk-)/.test(field))).toEqual([])
+    expect(fields.filter((field) => CREDENTIAL_NAME.test(field))).toEqual([])
+    expect(fields.filter((field) => CREDENTIAL_VALUE.test(field))).toEqual([])
+
+    // Load-bearing control: the same scan finds the synthetic credentials in the fixture, so an
+    // handler that forwarded the authorize or callback result to the webview would fail above.
+    const fixture = strings(CLI_CREDENTIALS)
+    expect(fixture.filter((field) => CREDENTIAL_NAME.test(field)).sort()).toEqual(["access_token", "refresh_token"])
+    expect(fixture.filter((field) => CREDENTIAL_VALUE.test(field)).length).toBe(2)
   })
 
   test("a refused CLI sign-in fails visibly without a second flow", async () => {
