@@ -666,6 +666,7 @@ export const dict = {
   "profile.expired": "Twoje logowanie do Kilo wygasło lub zostało unieważnione. Zaloguj się ponownie, aby kontynuować.",
   "profile.unavailable": "Nie udało się wczytać Twojego profilu Kilo. Kilo może być teraz niedostępne.",
   "profile.stale": "Nie udało się odświeżyć Twojego profilu. Wyświetlane są ostatnio wczytane dane.",
+  "profile.rateLimited": "Zbyt wiele prób logowania. Czas do następnej próby: {{seconds}} sekund.",
   "profile.action.login": "Zaloguj się przez Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Odśwież saldo",
