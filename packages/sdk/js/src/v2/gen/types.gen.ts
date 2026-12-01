@@ -272,6 +272,29 @@ export type InvalidRequestError = {
   field?: string
 }
 
+export type KiloAccountUnavailable = {
+  error: "not_available_in_this_mode"
+}
+
+export type KiloManagedAccountError = {
+  error:
+    | "already_signed_in"
+    | "account_busy"
+    | "cancelled"
+    | "denied"
+    | "expired"
+    | "inactive"
+    | "invalid_request"
+    | "revocation_pending"
+    | "store_unavailable"
+    | "unavailable"
+    | "sign_in_in_progress"
+    | "not_available_in_this_mode"
+    | "rate_limited"
+    | "pending"
+  retryAfterSeconds?: number
+}
+
 export type MoveSessionError = {
   name: "MoveSessionError"
   data: {
@@ -3314,6 +3337,7 @@ export type ProviderAuthAuthorization = {
   url: string
   method: "auto" | "code"
   instructions: string
+  attemptID?: string
 }
 
 export type ProviderAuthError1 = {
@@ -3328,6 +3352,28 @@ export type ProviderAuthError1 = {
     field?: string
     message?: string
     kind?: string
+    reason?:
+      | "already_signed_in"
+      | "account_busy"
+      | "cancelled"
+      | "denied"
+      | "expired"
+      | "inactive"
+      | "invalid_request"
+      | "revocation_pending"
+      | "store_unavailable"
+      | "unavailable"
+      | "sign_in_in_progress"
+      | "not_available_in_this_mode"
+      | "rate_limited"
+  }
+}
+
+export type KiloAuthorizeRateLimited = {
+  name: "BadRequest"
+  data: {
+    reason: "rate_limited"
+    retryAfterSeconds: number
   }
 }
 
@@ -11631,6 +11677,10 @@ export type AuthRemoveErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
 }
 
 export type AuthRemoveError = AuthRemoveErrors[keyof AuthRemoveErrors]
@@ -11658,6 +11708,10 @@ export type AuthSetErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type AuthSetError = AuthSetErrors[keyof AuthSetErrors]
@@ -14224,6 +14278,7 @@ export type ProviderOauthAuthorizeData = {
     inputs?: {
       [key: string]: string
     }
+    flow?: "device" | "loopback"
   }
   path: {
     providerID: string
@@ -14240,6 +14295,10 @@ export type ProviderOauthAuthorizeErrors = {
    * ProviderAuthError | InvalidRequestError
    */
   400: ProviderAuthError1 | InvalidRequestError
+  /**
+   * Managed Kilo device authorization is rate limited. The Retry-After header gives the wait in seconds.
+   */
+  429: KiloAuthorizeRateLimited
 }
 
 export type ProviderOauthAuthorizeError = ProviderOauthAuthorizeErrors[keyof ProviderOauthAuthorizeErrors]
@@ -14260,6 +14319,7 @@ export type ProviderOauthCallbackData = {
      */
     method: number
     code?: string
+    attemptID?: string
   }
   path: {
     providerID: string
@@ -14288,6 +14348,43 @@ export type ProviderOauthCallbackResponses = {
 }
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
+
+export type ProviderOauthCancelKiloData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    attemptID?: string
+  }
+  url: "/provider/kilo/oauth"
+}
+
+export type ProviderOauthCancelKiloErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+}
+
+export type ProviderOauthCancelKiloError = ProviderOauthCancelKiloErrors[keyof ProviderOauthCancelKiloErrors]
+
+export type ProviderOauthCancelKiloResponses = {
+  /**
+   * Pending managed enrollment canceled
+   */
+  200: boolean
+}
+
+export type ProviderOauthCancelKiloResponse = ProviderOauthCancelKiloResponses[keyof ProviderOauthCancelKiloResponses]
 
 export type SessionListData = {
   body?: never
@@ -17123,6 +17220,10 @@ export type IndexingModelsErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type IndexingModelsError = IndexingModelsErrors[keyof IndexingModelsErrors]
@@ -17213,6 +17314,14 @@ export type KiloProfileErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
 }
 
 export type KiloProfileError = KiloProfileErrors[keyof KiloProfileErrors]
@@ -17275,6 +17384,35 @@ export type KiloAuthStatusResponses = {
     authenticated: boolean
     type?: "api" | "oauth"
     organizationId?: string
+    uts?:
+      | {
+          state: "pending"
+        }
+      | {
+          state: "signed_in"
+          displayName: string
+        }
+      | {
+          state: "signed_out"
+        }
+      | {
+          state: "failed"
+          reason:
+            | "already_signed_in"
+            | "account_busy"
+            | "cancelled"
+            | "denied"
+            | "expired"
+            | "inactive"
+            | "invalid_request"
+            | "revocation_pending"
+            | "store_unavailable"
+            | "unavailable"
+            | "sign_in_in_progress"
+            | "not_available_in_this_mode"
+            | "rate_limited"
+          retryAfterSeconds?: number
+        }
   }
 }
 
@@ -17295,6 +17433,10 @@ export type KiloModesErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloModesError = KiloModesErrors[keyof KiloModesErrors]
@@ -17356,6 +17498,10 @@ export type KiloFimErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloFimError = KiloFimErrors[keyof KiloFimErrors]
@@ -17405,6 +17551,10 @@ export type KiloAudioTranscriptionsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloAudioTranscriptionsError = KiloAudioTranscriptionsErrors[keyof KiloAudioTranscriptionsErrors]
@@ -17436,6 +17586,10 @@ export type KiloModelsImagesErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloModelsImagesError = KiloModelsImagesErrors[keyof KiloModelsImagesErrors]
@@ -17468,6 +17622,10 @@ export type KiloModelsTranscriptionsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloModelsTranscriptionsError = KiloModelsTranscriptionsErrors[keyof KiloModelsTranscriptionsErrors]
@@ -17500,6 +17658,10 @@ export type KiloNotificationsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloNotificationsError = KiloNotificationsErrors[keyof KiloNotificationsErrors]
@@ -17540,6 +17702,10 @@ export type KiloOrganizationSetErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloOrganizationSetError = KiloOrganizationSetErrors[keyof KiloOrganizationSetErrors]
@@ -17571,6 +17737,10 @@ export type KiloCloudSessionsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloCloudSessionsError = KiloCloudSessionsErrors[keyof KiloCloudSessionsErrors]
@@ -17610,6 +17780,10 @@ export type KiloCloudSessionGetErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
   /**
    * Not found
    */
@@ -17670,6 +17844,10 @@ export type KiloCloudSessionImportErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
   /**
    * Not found
    */
@@ -18212,6 +18390,10 @@ export type KilocodeProviderUsageGetErrors = {
    */
   400: BadRequestError
   /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
+  /**
    * ServiceUnavailable
    */
   503: EffectHttpApiErrorServiceUnavailable
@@ -18244,6 +18426,10 @@ export type KilocodeProviderUsageRefreshErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
   /**
    * ServiceUnavailable
    */

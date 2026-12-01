@@ -15,7 +15,7 @@
     "kilo-database-constructors": {
       "description": "Direct new Database() / new DatabaseSync() instantiations in Kilo-owned code. Target: all persistence routes through core Database.Service.",
       "allowed": {
-        "packages/opencode/src/kilocode/account/store.ts": { "count": 2, "owner": "account-runtime", "reason": "The opt-in process lock and opaque keyring-handle metadata must remain separate from session persistence" },
+        "packages/opencode/src/kilocode/account/store.ts": { "count": 3, "owner": "account-runtime", "reason": "The opt-in process lock and opaque keyring-handle metadata stay separate from session persistence; a read-only metadata open fences cached status across processes without touching the OS key store" },
         "packages/opencode/src/kilocode/session-export/sequence.ts": { "count": 1, "owner": "export-runtime", "reason": "Read-only offline export database reader" },
         "packages/opencode/src/kilocode/session-export/worker/storage.ts": { "count": 1, "owner": "export-runtime", "reason": "Worker-thread offline export database handle" }
       }

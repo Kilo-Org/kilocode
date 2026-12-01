@@ -39,6 +39,9 @@ import { InstanceStore } from "@/project/instance-store"
 import { ModelCache } from "@/provider/model-cache"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
+import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
 const FIM_TIMEOUT_MS = 30_000
 const log = Log.create({ service: "kilo-gateway" })
@@ -62,6 +65,33 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     const storage = yield* Storage.Service
 
     const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* () {
+      if (usesManagedKiloAccount()) {
+        const result = yield* managedAccountOperation((account) => account.read(true)).pipe(
+          Effect.mapError((error) =>
+            error.error === "not_available_in_this_mode"
+              ? new AccountUnavailable({ error: error.error })
+              : error,
+          ),
+        )
+        if (!("profile" in result)) {
+          if (result.state.state === "signed_out" || (result.state.state === "failed" && result.state.reason === "inactive"))
+            return yield* new HttpApiError.Unauthorized({})
+          if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
+            return yield* new AccountUnavailable({ error: result.state.reason })
+          const state = result.state
+          return yield* new ManagedAccountApiError(
+            state.state === "pending"
+              ? { error: "pending" }
+              : { error: state.reason, retryAfterSeconds: state.retryAfterSeconds },
+          )
+        }
+        return {
+          profile: { email: result.profile.email, ...(result.profile.name == null ? {} : { name: result.profile.name }) },
+          balance: result.balance === undefined ? null : { balance: result.balance },
+          kiloPass: null,
+          currentOrgId: null,
+        }
+      }
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       if (!info || info.type !== "oauth") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
 
@@ -80,6 +110,14 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* () {
+      if (usesManagedKiloAccount()) {
+        const { state: uts } = yield* managedAccountOperation((account) => account.read()).pipe(
+          Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
+        )
+        return uts.state === "signed_in"
+          ? { authenticated: true, type: "oauth" as const, uts }
+          : { authenticated: false, uts }
+      }
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       const cfg = yield* config.get()
       const organizationId = catalogOrganization(cfg.provider?.kilo?.options, info)
@@ -92,6 +130,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const proxyAuth = Effect.fn("KiloGatewayHttpApi.proxyAuth")(function* () {
+      yield* denyUnsupportedKiloOperation
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
       return {
         auth: info,
@@ -101,6 +140,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const modes = Effect.fn("KiloGatewayHttpApi.modes")(function* () {
+      yield* denyUnsupportedKiloOperation
       const info = yield* auth.get("kilo").pipe(Effect.catch(() => Effect.succeed(undefined)))
       if (!info || info.type !== "oauth" || !info.access || !info.accountId) return { modes: [] }
 
@@ -113,6 +153,9 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
 
     const fim = Effect.fn("KiloGatewayHttpApi.fim")(function* (ctx: { payload: typeof FimBody.Type }) {
       const target = resolveFimTarget(ctx.payload.provider, ctx.payload.model)
+      // kilocode_change - refuse only the Kilo target in managed mode; an
+      // explicit direct provider keeps its normal BYOK path.
+      if (target.provider === "kilo") yield* denyUnsupportedKiloOperation
       const info = target.provider === "kilo" ? yield* proxyAuth() : undefined
       const token = yield* Effect.gen(function* () {
         if (target.provider === "kilo") return info?.token
@@ -218,6 +261,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
+      yield* denyUnsupportedKiloOperation
       // Locally-detected notice about leftover opencode config; appended so it reuses each client's dismissal path.
       const notice = KilocodeConfig.opencodeConfigNotification({
         directory: Instance.directory,
@@ -241,6 +285,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const organization = Effect.fn("KiloGatewayHttpApi.organization")(function* (ctx) {
+      yield* denyUnsupportedKiloOperation
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
       if (!info || info.type !== "oauth") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
 
@@ -261,6 +306,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const cloudSessions = Effect.fn("KiloGatewayHttpApi.cloudSessions")(function* (ctx) {
+      yield* denyUnsupportedKiloOperation
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       const token = getToken(info)
       if (!token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
@@ -286,6 +332,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (ctx) {
+      yield* denyUnsupportedKiloOperation
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
       const token = getToken(info)
       if (!token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
@@ -307,6 +354,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const cloudSessionImport = Effect.fn("KiloGatewayHttpApi.cloudSessionImport")(function* (ctx) {
+      yield* denyUnsupportedKiloOperation
       // Load the helper lazily: a static top-level import pulls the HTTP
       // handler graph into the remote-sender module graph and breaks the
       // create_session test's module init. Run the helper's Effect on the
