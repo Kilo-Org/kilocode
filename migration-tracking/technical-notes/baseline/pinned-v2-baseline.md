@@ -1,10 +1,26 @@
 # Pinned upstream v2 baseline
 
-Status: living. The latest capture is for the `v2.4.1` sync stacked on `v2.4.0` (#16719). The base moves with every upstream sync, so re-measure after each sync. Earlier captures are below; the 2026-08-13 capture at `76dbaf20` survives in git history only.
+Status: living. The latest capture is for the `v2.4.2` and `v2.4.3` sync (#16726), stacked on `v2.4.1` (#16724). Re-measure after each sync. Earlier captures are below; the 2026-08-13 capture at `76dbaf20` survives in git history only.
 
 This file records the upstream release `origin/v2` is synced to, the validation commands that this tree defines, and the result of running them. Compare any failing check against this file, and against `origin/v2` before your change, before you attribute it to a change.
 
-## Current capture: `v2.4.1` (2026-12-01)
+## Current capture: `v2.4.2` and `v2.4.3` (2026-12-01)
+
+Release parents `55b3550c77d` and `45b0c952cf3` were merged separately. The intermediate v2.4.2 tree passed lint and all 33 workspace typechecks, 86 core conflict-area tests and 60 Solid history tests. The table compares full package suites on the v2.4.1 stack base (`8cf117e26db1`) and the first integrated v2.4.3 tree (`a2eb1a8aaa0c`), using Bun 1.4.4 on macOS with clean per-suite home, tmp and XDG directories. These are measurements, not skips.
+
+| Suite | v2.4.1 pass / fail | v2.4.3 pass / fail | Comparison |
+|---|---|---|---|
+| Core | 8,244 / 25 | 8,352 / 24 | One new failure: the unhosted inbox projection exposed the stored payload. Fixed in `9ecbd4c18995`. Rerunning all 14 affected files gave **identical 23 failing names** on the fixed sync and pristine v2.4.3 (957 and 950 passed, respectively). |
+| CLI | 460 / 3 | 482 / 1 | No sync-only failure name. |
+| Server | 159 / 8 | 224 / 4 | All four also failed on base: artifact location isolation and three Git project initialization/provider cases. |
+| TUI | 2,076 / 22 | 2,123 / 23 | The 22 base failures remained; the new session Find highlighting test failed alone on both sync and pristine v2.4.3 (7 pass / 1 fail each). |
+| Gateway core / upstream plugin | 140 / 0; 38 / 0 | 140 / 0; 38 / 0 | Same results. |
+
+Focused validation found an additional Agent Manager exact-approval regression under a wildcard. After its fix, 158 Kilo permission, browser, notebook and Code Mode tests passed, as did 143 native permission tests. Final lint and both typecheck paths passed (34/34 and 30/30). The first-request capture grew past the 6,700-token ceiling with upstream's inlined Code Mode agent guide. The Kilo plugin now points to the existing skill for workflow details; the same eight direct tools remained and the local capture fell from 6,944 to 6,619 tokens (parent: 6,447; counts vary slightly with temporary paths).
+
+Signed-out probes exercised Gateway CLI, notebook extraction through Code Mode, TUI model search and connect, and managed service startup. A real queued prompt submitted with `resume:false` stayed parked, switched to steer, ran, and left an empty inbox on both refs. PR #16726 records the release-specific resolutions, cross-PR impact and CI status.
+
+## Previous capture: `v2.4.1` (2026-12-01)
 
 Compared `sync-v2-4-1` (upstream release commit `698800f59cf`) with its first-parent stack base `9a878941be5` (upstream `609e4bb6aed`), not with the older pin on `origin/v2`. Both checkouts used Bun 1.4.4 on macOS arm64, frozen installs, per-suite temporary home and XDG directories, and the package `bun run test` scripts.
 
