@@ -35,41 +35,59 @@ function nonterminal(auth: KiloGatewayRpc.AuthStatus) {
 }
 
 /**
+ * The identity a profile snapshot belongs to, from the auth reading that framed it. The v2 wire has no
+ * account version, so this is the strongest available key: a changed key after the read means the snapshot
+ * belongs to a replaced account and must be re-read, never published.
+ */
+function accountKey(auth: KiloGatewayRpc.AuthStatus) {
+  if (auth.uts?.state === "signed_in") return `uts:${auth.uts.displayName}`
+  return auth.identity ?? `org:${auth.organizationID ?? ""}:${auth.method ?? ""}`
+}
+
+/**
  * Read the Kilo profile and classify failures so the UI can tell a rejected
  * OAuth login ("expired") apart from nobody being signed in ("signedOut") and
  * from a temporary outage ("unavailable"). An API-key or env login rejected
  * with `unauthorized` maps to "signedOut", not "expired".
  */
 export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
-  const auth = await rpc.authStatus().then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  )
-  if (!auth.ok) return isUnauthorized(auth.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-  // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
-  // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
-  if (nonterminal(auth.value)) return { kind: "unavailable" }
-  if (!auth.value.authenticated) return { kind: "signedOut" }
-  const [profile, balance, kiloPass] = await Promise.all([
-    rpc.profile().then(
+  while (true) {
+    const auth = await rpc.authStatus().then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
-    ),
-    rpc.balance().catch(() => null),
-    rpc.kiloPass().catch(() => null),
-  ])
-  if (profile.ok) {
-    // The profile is a snapshot: a sign-out that completed while it was in flight must not publish it.
-    // Re-read the CLI's current account and let that, not the snapshot, decide.
+    )
+    if (!auth.ok) return isUnauthorized(auth.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+    // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
+    // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
+    if (nonterminal(auth.value)) return { kind: "unavailable" }
+    if (!auth.value.authenticated) return { kind: "signedOut" }
+    const [profile, balance, kiloPass] = await Promise.all([
+      rpc.profile().then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+      rpc.balance().catch(() => null),
+      rpc.kiloPass().catch(() => null),
+    ])
+    if (profile.ok) {
+      // The profile is a snapshot already in transit: the server fence cannot invalidate it, so the CLI's
+      // current account decides. A failed recheck proves nothing and must not approve the snapshot from the
+      // initial reading; a different account now signed in means re-read for that account instead.
+      const latest = await rpc.authStatus().then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+      if (!latest.ok) return isUnauthorized(latest.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+      if (nonterminal(latest.value)) return { kind: "unavailable" }
+      if (!latest.value.authenticated) return { kind: "signedOut" }
+      if (accountKey(latest.value) !== accountKey(auth.value)) continue
+      return { kind: "ok", data: { profile: profile.value, balance, kiloPass } }
+    }
+    if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
+    if (auth.value.method !== "oauth") return { kind: "signedOut" }
     const latest = await rpc.authStatus().catch(() => auth.value)
-    if (nonterminal(latest)) return { kind: "unavailable" }
-    if (!latest.authenticated) return { kind: "signedOut" }
-    return { kind: "ok", data: { profile: profile.value, balance, kiloPass } }
+    return latest.authenticated && latest.method === "oauth" ? { kind: "expired" } : { kind: "signedOut" }
   }
-  if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
-  if (auth.value.method !== "oauth") return { kind: "signedOut" }
-  const latest = await rpc.authStatus().catch(() => auth.value)
-  return latest.authenticated && latest.method === "oauth" ? { kind: "expired" } : { kind: "signedOut" }
 }
 
 /**

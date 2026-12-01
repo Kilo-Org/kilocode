@@ -129,6 +129,47 @@ describe("readProfile", () => {
     ).toEqual({ kind: "signedOut" })
   })
 
+  test("does not approve a profile snapshot when the recheck itself fails", async () => {
+    for (const [error, kind] of [
+      [{ type: "unauthorized", message: "Not signed in" }, "signedOut"],
+      [new TypeError("fetch failed"), "unavailable"],
+    ] as const) {
+      let calls = 0
+      expect(
+        await readProfile(
+          mockRpc({
+            authStatus: async () => {
+              if (calls++ === 0)
+                return { authenticated: true, organizationID: null, server: "https://api.kilo.ai", method: "oauth" }
+              throw error
+            },
+          }),
+        ),
+      ).toEqual({ kind })
+    }
+  })
+
+  test("re-reads for the replacement account when sign-in changed under a held profile", async () => {
+    const other: KiloGatewayRpc.Profile = { ...profile, email: "other@example.test", name: "Other User" }
+    let authCalls = 0
+    let profileCalls = 0
+    const signedIn = (displayName: string) => ({
+      authenticated: true,
+      organizationID: null,
+      server: "https://api.kilo.ai",
+      uts: { state: "signed_in" as const, displayName },
+    })
+    expect(
+      await readProfile(
+        mockRpc({
+          // First framing check sees A; by the recheck B has replaced A, and the re-read sees B throughout.
+          authStatus: async () => signedIn(authCalls++ === 0 ? "Test User" : "Other User"),
+          profile: async () => (profileCalls++ === 0 ? profile : other),
+        }),
+      ),
+    ).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 4.25 }, kiloPass: null } })
+  })
+
   test("returns expired when a stored OAuth login is rejected with unauthorized", async () => {
     expect(
       await readProfile(
