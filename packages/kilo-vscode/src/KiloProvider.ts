@@ -1507,6 +1507,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         case "confirmReconnect":
           await this.reconnectFlowFor()?.confirm()
           break
+        case "requestReconnectAvailability":
+          void this.sendReconnectAvailability()
+          break
         case "logout":
           // A sign-out supersedes every publication that started before it, in every surface.
           supersedeAccount()
@@ -5391,6 +5394,19 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * refuses a different one. Reused across clicks so an in-flight attempt and
    * its exact cancel stay correlated.
    */
+  /** Offer Reconnect Kilo only where the CLI can honour it: a managed CLI with no active managed grant. */
+  private async sendReconnectAvailability(): Promise<void> {
+    const client = this.client
+    if (!client) {
+      this.postMessage({ type: "reconnectAvailability", available: false })
+      return
+    }
+    const { data: status } = await client.kilo
+      .authStatus(undefined, { throwOnError: true })
+      .catch(() => ({ data: undefined as unknown }))
+    this.postMessage({ type: "reconnectAvailability", available: reconnectRefusal(status) === undefined })
+  }
+
   private async startReconnect(): Promise<void> {
     const client = this.client
     if (!client) return

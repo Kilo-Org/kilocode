@@ -32,6 +32,8 @@ interface ServerContextValue {
   refreshProviderUsage: () => void
   deviceAuth: Accessor<DeviceAuthState>
   /** The CLI verified no prior account; the view must ask the user to approve the account it shows. */
+  reconnectAvailable: Accessor<boolean | undefined>
+  requestReconnectAvailability: () => void
   reconnectConfirm: Accessor<{ account?: { email: string; name?: string }; displayName?: string } | undefined>
   startReconnect: () => void
   confirmReconnect: () => void
@@ -79,6 +81,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const [providerUsageLoading, setProviderUsageLoading] = createSignal(false)
   const [providerUsageError, setProviderUsageError] = createSignal<string>()
   const [deviceAuth, setDeviceAuth] = createSignal<DeviceAuthState>(initialDeviceAuth)
+  const [reconnectAvailable, setReconnectAvailable] = createSignal<boolean>()
   const [reconnectConfirm, setReconnectConfirm] = createSignal<
     { account?: { email: string; name?: string }; displayName?: string } | undefined
   >()
@@ -214,6 +217,10 @@ export const ServerProvider: ParentComponent = (props) => {
           setDeviceAuth(initialDeviceAuth)
           break
 
+        case "reconnectAvailability":
+          setReconnectAvailable(message.available)
+          break
+
         case "reconnectConfirmRequired":
           // The CLI verified no prior identity and holds the grant; show that account for approval.
           setReconnectConfirm({ account: message.account, displayName: message.displayName })
@@ -267,6 +274,8 @@ export const ServerProvider: ParentComponent = (props) => {
     vscode.postMessage({ type: "reconnectKilo" })
   }
 
+  const requestReconnectAvailability = () => vscode.postMessage({ type: "requestReconnectAvailability" })
+
   const confirmReconnect = () => {
     setReconnectConfirm(undefined)
     setDeviceAuth({ status: "initiating", kind: "reconnect" })
@@ -300,6 +309,8 @@ export const ServerProvider: ParentComponent = (props) => {
     requestProviderUsage,
     refreshProviderUsage,
     deviceAuth,
+    reconnectAvailable,
+    requestReconnectAvailability,
     reconnectConfirm,
     startReconnect,
     confirmReconnect,

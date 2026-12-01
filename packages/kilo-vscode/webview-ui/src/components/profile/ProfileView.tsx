@@ -18,6 +18,8 @@ export interface ProfileViewProps {
   profileStatus?: "expired" | "unavailable"
   deviceAuth: DeviceAuthState
   /** The CLI verified no prior account; the user must approve the account it shows. */
+  /** Only a managed CLI with no active managed grant may offer Reconnect Kilo. */
+  reconnectAvailable?: boolean
   reconnectConfirm?: { account?: { email: string; name?: string }; displayName?: string }
   onReconnect: () => void
   onConfirmReconnect: () => void
@@ -72,6 +74,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   // Load current profile and usage when navigating to this view.
   onMount(() => {
     vscode.postMessage({ type: "refreshProfile" })
+    vscode.postMessage({ type: "requestReconnectAvailability" })
     props.onRequestProviderUsage?.()
   })
 
@@ -388,7 +391,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 </p>
               </Card>
 
-              {/* Reconnect: move this account onto the managed sign-in without switching accounts. */}
+              {/* Reconnect: only where the CLI can honour it, never over a healthy managed account. */}
+              <Show when={props.reconnectAvailable === true}>
               <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
                 <p
                   style={{
@@ -428,6 +432,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   </div>
                 </Show>
               </Card>
+              </Show>
 
               {/* Organization selector */}
               <Show when={orgOptions().length > 0}>
