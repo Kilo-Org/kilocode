@@ -364,6 +364,7 @@ test.if(process.platform === "win32" && process.env.KILO_NATIVE_CUSTODY_PROOF ==
     const dll = ffi.dlopen(win32.join(dir, "ncrypt.dll"), {
       NCryptOpenStorageProvider: { args: ["ptr", "ptr", "u32"], returns: "i32" },
       NCryptOpenKey: { args: ["u64", "ptr", "ptr", "u32", "u32"], returns: "i32" },
+      NCryptGetProperty: { args: ["u64", "ptr", "ptr", "u32", "ptr", "u32"], returns: "i32" },
       NCryptExportKey: { args: ["u64", "u64", "ptr", "ptr", "ptr", "u32", "ptr", "u32"], returns: "i32" },
       NCryptFreeObject: { args: ["u64"], returns: "i32" },
     })
@@ -383,12 +384,18 @@ test.if(process.platform === "win32" && process.env.KILO_NATIVE_CUSTODY_PROOF ==
         if (key == null || key === 0n) throw new Error("CNG did not return a key handle")
         try {
           const size = new Uint32Array(1)
+          const policy = new Uint32Array(1)
+          const property = Buffer.from("Export Policy\0", "utf16le")
+          expect(dll.symbols.NCryptGetProperty(key, property, policy, 4, size, 0x40)).toBe(0)
+          expect(size[0]).toBe(4)
+          expect(policy[0]).toBe(0)
           const pub = Buffer.from("ECCPUBLICBLOB\0", "utf16le")
           expect(dll.symbols.NCryptExportKey(key, 0n, pub, null, null, 0, size, 0x40)).toBe(0)
           expect(size[0]).toBe(72)
           const priv = Buffer.from("ECCPRIVATEBLOB\0", "utf16le")
           const status = dll.symbols.NCryptExportKey(key, 0n, priv, null, null, 0, size, 0x40) >>> 0
-          expect([0x8009000b, 0x80090010]).toContain(status) // NTE_BAD_KEY_STATE or NTE_PERM
+          // The Software KSP may report NTE_NOT_SUPPORTED instead of NTE_BAD_KEY_STATE or NTE_PERM.
+          expect([0x8009000b, 0x80090010, 0x80090029]).toContain(status)
         } finally {
           expect(dll.symbols.NCryptFreeObject(key)).toBe(0)
         }
