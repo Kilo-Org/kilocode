@@ -225,4 +225,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Oturum dökümü Markdown olarak dışa aktarıldı.",
   "session.export.error": "Oturum dökümü dışa aktarılamadı",
+
+  // Session recap
+  "session.recap.label": "Özet",
+  "session.recap.generating": "Kaldığınız yer özetleniyor…",
+  "session.recap.dismiss": "Kapat",
 }

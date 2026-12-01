@@ -219,4 +219,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "ส่งออกบันทึกเซสชันเป็น Markdown แล้ว",
   "session.export.error": "ส่งออกบันทึกเซสชันไม่สำเร็จ",
+
+  // Session recap
+  "session.recap.label": "สรุป",
+  "session.recap.generating": "กำลังสรุปจุดที่คุณทำค้างไว้…",
+  "session.recap.dismiss": "ปิด",
 }
