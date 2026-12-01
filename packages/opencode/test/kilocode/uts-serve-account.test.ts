@@ -256,6 +256,58 @@ test("held balance cannot delay logout or return a stale profile after it", asyn
   expect(await reading).toEqual({ state: { state: "signed_out" } })
 })
 
+test("logout waits for its own cold store read, then revokes the grant", async () => {
+  const { account, events, store, storeState } = fixture()
+  await store.write({ phase: "active", grant })
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const read = store.read
+  store.read = async (signal) => {
+    store.read = read
+    entered.resolve()
+    await release.promise
+    return read(signal)
+  }
+  const reading = account.read()
+  await entered.promise
+  expect(storeState.held).toBe(true)
+  const logout = account.logout()
+  void logout.catch(() => undefined)
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "revocation_pending" } })
+  expect(events).toEqual(["active"])
+  release.resolve()
+
+  await logout
+  await reading
+  expect(events).toEqual(["active", "revoking", "revoke"])
+  expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+})
+
+test("logout refuses a store lock held by a separate process", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-logout-lock-"))
+  const { issuer, events } = fixture()
+  try {
+    await withAccountStore(dir, "development", async () => {})
+    const holder = Bun.spawn([
+      process.execPath, "-e",
+      'import { Database } from "bun:sqlite"; const db = new Database(process.argv.at(-1)); db.run("BEGIN IMMEDIATE"); console.log("ready"); await Bun.stdin.text()',
+      join(dir, "development.lock.sqlite"),
+    ], { stdin: "pipe", stdout: "pipe", stderr: "inherit" })
+    try {
+      const { value } = await holder.stdout.getReader().read()
+      expect(new TextDecoder().decode(value).trim()).toBe("ready")
+      const account = managedAccount((run) => withAccountStore(dir, "development", (store) => run(store, issuer)))
+      await expect(account.logout()).rejects.toMatchObject({ reason: "account_busy" })
+      expect(events).toEqual([])
+    } finally {
+      holder.kill()
+      await holder.exited
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("lock, store and revoke failure stay typed and do not lose the durable grant", async () => {
   const { account, issued, events, faults, store } = fixture()
   faults.locked = true
