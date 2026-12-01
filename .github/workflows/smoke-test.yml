@@ -13,7 +13,12 @@
 # repository secrets):
 #   KILO_API_KEY         — Kilo Gateway key
 #   KILO_ORG_ID          — Kilo org ID
-#   BENCH_GITHUB_TOKEN   — PAT with contents:read on Kilo-Org/kilo-bench (private repo)
+#
+# The private Kilo-Org/kilo-bench checkout does not use a repository secret. `bench-checkout` reads
+# the Kilo Maintainer app key from the STS bundle of `ci-kilocode-smoke` (GitHub OIDC, environment
+# `automation`), mints an installation token scoped to kilo-bench with contents:read, uses it in one
+# checkout step and uploads the tree as an artifact. The `smoke-test` job that runs kilo-bench's
+# scripts has no id-token permission and never sees the bundle or the token.
 
 name: smoke-test
 
@@ -41,9 +46,6 @@ on:
       KILO_ORG_ID:
         description: "Kilo organization ID."
         required: true
-      BENCH_GITHUB_TOKEN:
-        description: "Token with read access to Kilo-Org/kilo-bench."
-        required: true
 
 concurrency:
   group: smoke-test
@@ -52,8 +54,65 @@ concurrency:
 permissions: {}
 
 jobs:
+  bench-checkout:
+    name: Check out kilo-bench
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    # The bundle policy pins smoke-test.yml at refs/heads/main and this environment; its branch
+    # policy admits main and v2, and STS refuses every other ref.
+    environment: automation
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Before the kilo-bench checkout: a checkout empties the workspace.
+      - name: Checkout the kilo-credentials action
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/kilo-credentials
+
+      - name: Read the STS bundle
+        id: creds
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-smoke
+          secrets: KILOCODE_MAINTAINER_APP_KEY
+
+      - name: Mint a kilo-bench read token
+        id: bench
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
+          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: kilo-bench
+          permission-contents: read
+
+      - name: Checkout kilo-bench
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          repository: Kilo-Org/kilo-bench
+          token: ${{ steps.bench.outputs.token }}
+          persist-credentials: false
+          path: kilo-bench
+
+      - name: Pack the checkout
+        run: tar -C kilo-bench --exclude=.git -czf "$RUNNER_TEMP/kilo-bench.tar.gz" .
+
+      - name: Upload the checkout
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 # kilocode_change
+        with:
+          name: kilo-bench
+          path: ${{ runner.temp }}/kilo-bench.tar.gz
+          retention-days: 1
+          compression-level: 0
+
   smoke-test:
     name: Smoke Test
+    needs: bench-checkout
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 30
     # Published releases and the caller's artifacts need only read access. publish.yml passes the
@@ -69,10 +128,9 @@ jobs:
         env:
           KILO_API_KEY_SET: ${{ secrets.KILO_API_KEY != '' }}
           KILO_ORG_ID_SET: ${{ secrets.KILO_ORG_ID != '' }}
-          BENCH_GITHUB_TOKEN_SET: ${{ secrets.BENCH_GITHUB_TOKEN != '' }}
         run: |
           missing=0
-          for name in KILO_API_KEY KILO_ORG_ID BENCH_GITHUB_TOKEN; do
+          for name in KILO_API_KEY KILO_ORG_ID; do
             flag="${name}_SET"
             if [[ "${!flag}" != "true" ]]; then
               echo "::error::${name} secret is not set."
@@ -81,13 +139,14 @@ jobs:
           done
           exit "$missing"
 
-      - name: Checkout kilo-bench
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
-        env: { BLACKSMITH_VM_ID: "" }
+      - name: Download the kilo-bench checkout
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          repository: Kilo-Org/kilo-bench
-          token: ${{ secrets.BENCH_GITHUB_TOKEN }}
-          persist-credentials: false
+          name: kilo-bench
+          path: ${{ runner.temp }}
+
+      - name: Extract the kilo-bench checkout
+        run: tar -xzf "$RUNNER_TEMP/kilo-bench.tar.gz" -C "$GITHUB_WORKSPACE"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

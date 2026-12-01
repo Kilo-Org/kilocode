@@ -983,8 +983,12 @@ jobs:
   # checked, before publishing the release and package artifacts.
   smoke-test:
     name: Smoke Test (pre-publish gate)
+    # The called workflow's `bench-checkout` job reads the Kilo Maintainer key from STS; a reusable
+    # workflow cannot request a permission the caller does not grant, so the caller grants the OIDC
+    # token too. The job that runs kilo-bench's scripts holds no id-token permission.
     permissions:
       contents: read
+      id-token: write
     needs:
       - release-draft
       - build-cli
@@ -998,7 +1002,6 @@ jobs:
     secrets:
       KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
       KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
-      BENCH_GITHUB_TOKEN: ${{ secrets.BENCH_GITHUB_TOKEN }}
   # kilocode_change end
 
   # kilocode_change start - the version commit and tag of the release. This job runs the version bump,
