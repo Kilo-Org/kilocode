@@ -102,8 +102,27 @@ export class Attempt extends Schema.Class<Attempt>("Integration.Attempt")({
   time: AttemptTime,
 }) {}
 
+// kilocode_change start - managed-account: a held managed attempt awaiting the user's confirmation
+/** The issuer-verified account a held managed reconnect would attach; recognition fields only. */
+export const ManagedConfirmation = Schema.Struct({
+  displayName: Schema.String,
+  email: Schema.String,
+  name: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "Integration.ManagedConfirmation" })
+export type ManagedConfirmation = typeof ManagedConfirmation.Type
+
+/** The confirmed hold; never carries a subject or grant material. */
+export const Confirmation = Schema.Struct({
+  displayName: Schema.String,
+  confirmationRequired: Schema.Literal(false),
+}).annotate({ identifier: "Integration.Confirmation" })
+export type Confirmation = typeof Confirmation.Type
+// kilocode_change end
+
 export const AttemptStatus = Schema.Union([
   Schema.Struct({ status: Schema.Literal("pending"), time: AttemptTime }),
+  // kilocode_change(managed-account) - held managed attempt, non-active
+  Schema.Struct({ status: Schema.Literal("confirm"), confirmation: ManagedConfirmation, time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("complete"), time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String, time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("expired"), time: AttemptTime }),

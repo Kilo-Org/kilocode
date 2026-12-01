@@ -102,6 +102,93 @@ describe("managed integration", () => {
     }),
   )
 
+  it.effect("holds a managed confirmation non-active until this attempt is confirmed", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("kilocode")
+      const methodID = Integration.MethodID.make("device")
+      yield* integrations.transform((editor) => {
+        editor.update(integrationID, (integration) => (integration.name = "Kilo Code"))
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Device sign in" },
+          authorize: () =>
+            Effect.succeed({
+              mode: "auto" as const,
+              url: "https://example.com/device",
+              instructions: "Approve the device",
+              callback: Effect.succeed({
+                type: "confirm" as const,
+                displayName: "igor@example.com",
+                email: "igor@example.com",
+                confirm: () => Effect.succeed({ type: "active" as const, displayName: "igor@example.com" }),
+              }),
+            }),
+          managed: true,
+        })
+      })
+
+      const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+      yield* Effect.yieldNow
+      expect(yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).toEqual({
+        status: "confirm",
+        confirmation: { displayName: "igor@example.com", email: "igor@example.com" },
+        time: attempt.time,
+      })
+      expect(yield* credentials.list(integrationID)).toEqual([])
+
+      expect(yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID })).toEqual({
+        displayName: "igor@example.com",
+        confirmationRequired: false,
+      })
+      expect(yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).toEqual({
+        status: "complete",
+        time: attempt.time,
+      })
+      expect(yield* credentials.list(integrationID)).toEqual([])
+      // A settled attempt cannot be confirmed again.
+      expect(
+        yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
+      ).toBeInstanceOf(Integration.AttemptNotFoundError)
+    }),
+  )
+
+  it.effect("drops a held confirmation when the attempt is cancelled", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const integrationID = Integration.ID.make("kilocode")
+      const methodID = Integration.MethodID.make("device")
+      yield* integrations.transform((editor) => {
+        editor.update(integrationID, (integration) => (integration.name = "Kilo Code"))
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Device sign in" },
+          authorize: () =>
+            Effect.succeed({
+              mode: "auto" as const,
+              url: "https://example.com/device",
+              instructions: "Approve the device",
+              callback: Effect.succeed({
+                type: "confirm" as const,
+                displayName: "held@example.com",
+                email: "held@example.com",
+                confirm: () => Effect.never,
+              }),
+            }),
+          managed: true,
+        })
+      })
+
+      const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+      yield* Effect.yieldNow
+      yield* integrations.oauth.cancel({ integrationID, attemptID: attempt.attemptID })
+      expect(
+        yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
+      ).toBeInstanceOf(Integration.AttemptNotFoundError)
+    }),
+  )
+
   it.effect("keeps saved credentials and env variables out of a managed integration", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service

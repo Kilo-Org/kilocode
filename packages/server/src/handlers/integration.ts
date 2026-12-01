@@ -276,6 +276,43 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         }),
       )
       .handle(
+        // kilocode_change start - managed-account: confirm publishes only the held managed attempt
+        "integration.oauth.confirm",
+        Effect.fn(function* (ctx) {
+          const service = yield* Integration.Service
+          if (!(yield* service.get(ctx.params.integrationID)))
+            return yield* new IntegrationNotFoundError({
+              integrationID: ctx.params.integrationID,
+              message: `Integration not found: ${ctx.params.integrationID}`,
+            })
+          return yield* response(
+            service.oauth
+              .confirm({
+                integrationID: ctx.params.integrationID,
+                attemptID: ctx.params.attemptID,
+              })
+              .pipe(
+                Effect.mapError((error) => {
+                  if (error._tag === "Integration.AttemptNotFound")
+                    return new IntegrationAttemptNotFoundError({
+                      integrationID: error.integrationID,
+                      attemptID: error.attemptID,
+                      message: `OAuth attempt not found: ${error.attemptID}`,
+                    })
+                  return new InvalidRequestError({
+                    message:
+                      error.cause instanceof Error && error.cause.message.trim()
+                        ? error.cause.message
+                        : "Authentication failed",
+                    kind: "integration_authorization",
+                  })
+                }),
+              ),
+          )
+        }),
+      )
+      // kilocode_change end
+      .handle(
         "integration.oauth.cancel",
         Effect.fn(function* (ctx) {
           const service = yield* Integration.Service
