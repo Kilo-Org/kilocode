@@ -22,6 +22,79 @@ export type DeviceAuthState = {
   verificationUrl?: string
   expiresIn?: number
   error?: string
+  /** A managed issuer throttle: render the localized "try again in N seconds" copy instead of `error`. */
+  rateLimitedSeconds?: number
+}
+
+/**
+ * The bounded retry interval of the managed sign-in throttle, or undefined for any other failure.
+ * The connect 429 body is intentionally undeclared in OpenAPI, so the body is parsed defensively:
+ * `{ error: "rate_limited", retryAfterSeconds }` or a `Retry-After` header. Only a body that names
+ * `rate_limited` (or a parseable Retry-After on the rejection) selects it; an ordinary failure does not.
+ */
+export function rateLimitSeconds(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined
+  const bodyOf = (value: object): unknown => {
+    if ("body" in value) return value.body
+    if ("data" in value) return value.data
+    return undefined
+  }
+  const parse = (value: unknown): object | undefined => {
+    if (typeof value === "string") {
+      try {
+        const parsed: unknown = JSON.parse(value)
+        return typeof parsed === "object" && parsed !== null ? parsed : undefined
+      } catch {
+        return undefined
+      }
+    }
+    return typeof value === "object" && value !== null ? value : undefined
+  }
+  const number = (value: object | undefined): number | undefined => {
+    if (!value || !("retryAfterSeconds" in value)) return undefined
+    const seconds = value.retryAfterSeconds
+    return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : undefined
+  }
+  const headerNumber = (value: object): number | undefined => {
+    const headers = "headers" in value ? value.headers : value
+    if (typeof headers !== "object" || headers === null) return undefined
+    const record = headers as Record<string, unknown>
+    const raw = record["retry-after"] ?? record["Retry-After"]
+    if (typeof raw !== "string" || !/^\d+$/.test(raw)) return undefined
+    return Number(raw)
+  }
+
+  const body = parse(bodyOf(error))
+  const bodyMarked = body !== undefined && "error" in body && body.error === "rate_limited"
+  const typed = "type" in error && error.type === "rate_limited"
+  const fromBody = number(body)
+  const fromTop = number(error)
+  const fromHeader =
+    headerNumber(error) ??
+    ("response" in error && typeof error.response === "object" && error.response !== null
+      ? headerNumber(error.response)
+      : undefined)
+
+  // The generic integration client reports HTTP rejections as ClientError("UnexpectedStatus: <code>")
+  // without the response body or headers, so the status is also read from the message.
+  const status =
+    "status" in error && typeof error.status === "number"
+      ? error.status
+      : "message" in error && typeof error.message === "string"
+        ? Number(/^UnexpectedStatus:\s*(\d{3})/.exec(error.message)?.[1]) || undefined
+        : undefined
+  // Only the typed managed throttle selects this copy: the body names `rate_limited`, the rejection is typed,
+  // or a 429 carries a Retry-After header. Unrelated failures never become the throttle message.
+  const seconds = bodyMarked
+    ? (fromBody ?? 60)
+    : typed
+      ? (fromTop ?? fromBody ?? fromHeader ?? 60)
+      : status === 429
+        ? (fromBody ?? fromHeader ?? 60)
+        : undefined
+  if (seconds === undefined) return undefined
+  // The server clamps the managed hint to 1..600 and defaults 60 when the provider gave none.
+  return Math.min(600, Math.max(1, Math.floor(seconds)))
 }
 
 export function createProfile() {
@@ -43,7 +116,11 @@ export function createProfile() {
     usage: number
     profile: number
     held: boolean
-  } = { usage: 0, profile: 0, held: false }
+    /** Supersedes a connect that has not returned yet, so Cancel/dispose can end its exact attempt. */
+    flow: number
+    /** A login request is in flight, including the window before connect names its attempt. */
+    pending: boolean
+  } = { usage: 0, profile: 0, held: false, flow: 0, pending: false }
 
   // Only the contract's `unauthorized` error means signed out; other failures are real errors.
   const authStatus = () =>
@@ -147,8 +224,14 @@ export function createProfile() {
 
   const cancel = () => {
     const attempt = stop()
+    // A connect that has not returned owns no stored attempt yet; the new flow supersedes it so its
+    // resolution cancels the exact returned ID instead of publishing a challenge.
+    ++state.flow
+    if (state.pending) {
+      state.pending = false
+      setAuth({ status: "cancelled" })
+    }
     if (!attempt) return
-    setAuth({ status: "cancelled" })
     void v2.api.integration.oauth.cancel({ integrationID: KILO, attemptID: attempt, location }).catch(() => undefined)
   }
   onCleanup(cancel)
@@ -165,18 +248,30 @@ export function createProfile() {
     refreshUsage: () => loadUsage(true),
     login() {
       cancel()
+      const flow = state.flow
       // Drop any stale signed-in profile (and supersede an in-flight mount refresh) so DeviceAuthCard shows immediately.
       ++state.profile
       setData(null)
+      state.pending = true
       setAuth({ status: "initiating" })
       void (async () => {
         await v2.data.location.integration.sync()
+        if (flow !== state.flow) return
         const method = v2.data.location.integration
           .list()
           ?.find((item) => item.id === KILO)
           ?.methods.find((item) => item.type === "oauth")
         if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
         const result = await v2.api.integration.oauth.connect({ integrationID: KILO, location, methodID: method.id })
+        // Cancel or disposal that landed while connect was in flight owns this exact attempt: end it and
+        // publish nothing, so a late approval cannot reach the UI.
+        if (flow !== state.flow) {
+          void v2.api.integration.oauth
+            .cancel({ integrationID: KILO, attemptID: result.data.attemptID, location })
+            .catch(() => undefined)
+          return
+        }
+        state.pending = false
         state.attempt = result.data.attemptID
         setAuth({
           status: "pending",
@@ -185,7 +280,16 @@ export function createProfile() {
           expiresIn: Math.max(0, Math.round((result.data.time.expires - Date.now()) / 1000)),
         })
         poll(result.data.attemptID)
-      })().catch((error: unknown) => setAuth({ status: "error", error: text(error) }))
+      })().catch((error: unknown) => {
+        if (flow !== state.flow) return
+        state.pending = false
+        const seconds = rateLimitSeconds(error)
+        setAuth(
+          seconds === undefined
+            ? { status: "error", error: text(error) }
+            : { status: "error", error: "", rateLimitedSeconds: seconds },
+        )
+      })
     },
     cancel,
     logout() {
