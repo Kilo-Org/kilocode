@@ -1,12 +1,4 @@
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  generateKeyPairSync,
-  randomBytes,
-  randomUUID,
-  sign,
-} from "node:crypto"
+import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign } from "node:crypto"
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
@@ -16,61 +8,61 @@ const LOOPBACK = "127.0.0.1"
 const CALLBACK = "/callback"
 const SIGN_IN_TIMEOUT = 600_000
 const HTTP_TIMEOUT = 10_000
+const PROFILE_SCOPE = "kilo-api:profile.read"
+const PROFILE_AUDIENCE = "kilo-api"
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
-const get = {
-  profile: { audience: "kilo-api", scope: "kilo-api:profile.read", path: "/api/profile" },
-  models: { audience: "kilo-gateway", scope: "kilo-gateway:inference", path: "/api/v1/models" },
-} as const
-export type Resource = keyof typeof get
-
 const locations = {
-  production: {
-    issuer: "https://uts.kiloapps.io",
-    profile: "https://app.kilo.ai",
-    models: "https://ai-gateway.kilo.ai",
-  },
-  staging: {
-    issuer: "https://uts-staging.kiloapps.io",
-    profile: "https://staging-app.kilo.ai",
-    models: "https://staging-ai-gateway.kilo.ai",
-  },
-  development: { issuer: "http://localhost:8800", profile: "http://localhost:3000", models: "http://localhost:3010" },
+  production: { issuer: "https://uts.kiloapps.io", profile: "https://app.kilo.ai/api/profile" },
+  staging: { issuer: "https://uts-staging.kiloapps.io", profile: "https://staging-app.kilo.ai/api/profile" },
+  development: { issuer: "http://localhost:8800", profile: "http://localhost:3000/api/profile" },
 } as const
 const Environment = z.enum(["production", "staging", "development"])
 export type Environment = z.infer<typeof Environment>
 export function environment(input: string | undefined): Environment {
   const parsed = Environment.safeParse(input ?? "production")
-  if (!parsed.success) throw new Error("Invalid KILO_CLI_UTS_ENVIRONMENT")
+  if (!parsed.success) throw new AccountError("Invalid KILO_CLI_UTS_ENVIRONMENT")
   return parsed.data
 }
 
-const scopeString = Object.values(get)
-  .map((item) => item.scope)
-  .join(" ")
-const credential = z.string().regex(/^kilo_rt_[A-Za-z0-9_-]+$/)
+export class AccountError extends Error {}
+
+const prefix = "kilo_rt_"
+export const RefreshToken = z
+  .string()
+  .regex(/^kilo_rt_[A-Za-z0-9_-]{65}$/)
+  .refine((token) => {
+    const id = token.slice(prefix.length, prefix.length + 22)
+    const secret = token.slice(prefix.length + 22)
+    return (
+      Buffer.from(id, "base64url").toString("base64url") === id &&
+      Buffer.from(secret, "base64url").toString("base64url") === secret
+    )
+  })
 const Identity = z.object({ sub: z.string().min(1), sid: z.string().uuid() })
-export const Grant = Identity.extend({ refresh: credential, key: z.string().regex(/^[A-Za-z0-9_-]+$/) })
+export const DeviceKey = z.string().regex(/^[A-Za-z0-9_-]+$/)
+export const Grant = Identity.extend({ refresh: RefreshToken, key: DeviceKey }).refine(
+  ({ sid, refresh }) =>
+    Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") ===
+    refresh.slice(prefix.length, prefix.length + 22),
+)
 export type Grant = z.infer<typeof Grant>
 const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.string(),
+  scope: z.literal(PROFILE_SCOPE),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z
-    .array(Access.extend({ audience: z.string() }))
-    .min(1)
-    .max(2),
-  refresh_token: credential.optional(),
+  issued_tokens: z.tuple([Access.extend({ audience: z.literal(PROFILE_AUDIENCE) })]),
+  refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.string(),
+  aud: z.literal(PROFILE_AUDIENCE),
   client_id: z.literal(CLIENT),
-  scope: z.string(),
+  scope: z.literal(PROFILE_SCOPE),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -79,14 +71,13 @@ const Claims = Identity.extend({
 })
 const Device = z.object({
   device_code: z.string().regex(/^[A-Za-z0-9_-]+$/),
-  user_code: z.string().regex(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/),
+  user_code: z.string().regex(/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/),
   verification_uri: z.string(),
   verification_uri_complete: z.string().optional(),
   expires_in: z.number().int().min(1).max(600),
   interval: z.number().int().min(1).max(600).default(5),
 })
 const Profile = z.object({ user: z.object({ email: z.string(), name: z.string().nullable() }) })
-const Models = z.object({ data: z.array(z.object({ id: z.string().min(1) })) })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
   Identity.extend({
@@ -94,28 +85,47 @@ const Status = z.discriminatedUnion("active", [
     iss: z.string(),
     client_id: z.literal(CLIENT),
     token_type: z.literal("refresh_token"),
+    scope: z.literal(PROFILE_SCOPE),
     exp: z.number().int().positive(),
   }),
 ])
+const ErrorResponse = z.object({
+  error: z.enum([
+    "authorization_pending",
+    "slow_down",
+    "expired_token",
+    "access_denied",
+    "invalid_grant",
+    "invalid_scope",
+    "invalid_target",
+    "invalid_dpop_proof",
+    "temporarily_unavailable",
+  ]),
+})
 
-class OAuthError extends Error {
+class OAuthError extends AccountError {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly retryAfter: number,
   ) {
-    super("Kilo sign-in request failed (HTTP " + status + ", " + code + ")")
+    super(
+      status === 503 && code === "temporarily_unavailable"
+        ? "Kilo sign-in is temporarily unavailable; try again later"
+        : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
+    )
   }
 }
 
 function checked<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
   const result = schema.safeParse(data)
-  if (!result.success) throw new Error("Invalid response from Kilo")
+  if (!result.success) throw new AccountError("Invalid response from Kilo")
   return result.data
 }
 
 async function json(response: Response): Promise<unknown> {
   return response.json().catch(() => {
-    throw new Error("Invalid response from Kilo")
+    throw new AccountError("Invalid response from Kilo")
   })
 }
 
@@ -123,262 +133,239 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest("base64url")
 }
 
-function keyInfo(key: string) {
+function signer(key: string) {
   const privateKey = createPrivateKey({ key: Buffer.from(key, "base64url"), type: "pkcs8", format: "der" })
-  const jwk = createPublicKey(privateKey).export({ format: "jwk" })
-  if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y) throw new Error("Invalid Kilo device key")
-  return { privateKey, jwk: { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y } }
-}
-
-function proof(url: string, key: string) {
-  const { privateKey, jwk } = keyInfo(key)
+  const pub = createPublicKey(privateKey).export({ format: "jwk" })
+  if (pub.kty !== "EC" || pub.crv !== "P-256" || !pub.x || !pub.y) throw new AccountError("Invalid Kilo device key")
+  const jwk = { crv: pub.crv, kty: pub.kty, x: pub.x, y: pub.y }
   const encode = (data: object) => Buffer.from(JSON.stringify(data)).toString("base64url")
-  const input =
-    encode({ typ: "dpop+jwt", alg: "ES256", jwk }) +
-    "." +
-    encode({
-      htu: url,
-      htm: "POST",
-      iat: Math.floor(Date.now() / 1000),
-      jti: randomUUID(),
-    })
-  return (
-    input +
-    "." +
-    sign("sha256", Buffer.from(input), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")
-  )
+  const header = encode({ typ: "dpop+jwt", alg: "ES256", jwk })
+  return {
+    jkt: digest(JSON.stringify(jwk)),
+    proof(url: string) {
+      const input =
+        header + "." + encode({ htu: url, htm: "POST", iat: Math.floor(Date.now() / 1000), jti: randomUUID() })
+      return (
+        input +
+        "." +
+        sign("sha256", Buffer.from(input), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")
+      )
+    },
+  }
 }
 
-function tokenParams(targets: readonly Resource[]) {
-  const params = new URLSearchParams({ scope: targets.map((target) => get[target].scope).join(" ") })
-  for (const target of targets) params.append("resource", "urn:kilo:service:" + get[target].audience)
-  return params
+function tokenParams(fields: Record<string, string>) {
+  return new URLSearchParams({ ...fields, scope: PROFILE_SCOPE, resource: "urn:kilo:service:" + PROFILE_AUDIENCE })
 }
 
-export function client(env: Environment, request: (url: string, init: RequestInit) => Promise<Response> = fetch) {
+function retryAfter(value: string | null) {
+  if (!value) return 0
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isNaN(ms) ? 0 : Math.max(0, ms)
+}
+
+async function retryUnavailable<T>(run: () => Promise<T>, deadline: number, signal: AbortSignal, wait: Wait) {
+  for (let retries = 0; ; retries++) {
+    signal.throwIfAborted()
+    try {
+      return await run()
+    } catch (error) {
+      if (
+        !(error instanceof OAuthError) ||
+        error.status !== 503 ||
+        error.code !== "temporarily_unavailable" ||
+        retries === 2
+      )
+        throw error
+      const delay = Math.max(1000 * (retries + 1), error.retryAfter)
+      if (delay >= deadline - Date.now()) throw error
+      await wait(delay, signal)
+    }
+  }
+}
+
+type Wait = (ms: number, signal: AbortSignal) => Promise<void>
+export function client(
+  env: Environment,
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
+) {
   const where = locations[env]
-  async function post(path: string, params: URLSearchParams, signal: AbortSignal, key?: string) {
+  async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
-    params.set("client_id", CLIENT)
+    body.set("client_id", CLIENT)
     const response = await request(url, {
       method: "POST",
-      body: params,
+      body,
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-      headers: key ? { DPoP: proof(url, key) } : undefined,
+      headers: device ? { DPoP: device.proof(url) } : undefined,
     })
     if (!response.ok) {
-      const body = z
-        .object({
-          error: z.enum([
-            "authorization_pending",
-            "slow_down",
-            "expired_token",
-            "access_denied",
-            "invalid_grant",
-            "invalid_scope",
-            "invalid_target",
-            "invalid_dpop_proof",
-            "temporarily_unavailable",
-          ]),
-        })
-        .safeParse(await json(response).catch(() => undefined))
-      throw new OAuthError(response.status, body.success ? body.data.error : "request_failed")
+      const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
+      throw new OAuthError(
+        response.status,
+        parsed.success ? parsed.data.error : "request_failed",
+        retryAfter(response.headers.get("Retry-After")),
+      )
     }
     return response
   }
 
-  async function tokens(params: URLSearchParams, targets: readonly Resource[], key: string, signal: AbortSignal) {
-    const answer = checked(TokenResponse, await json(await post("/token", params, signal, key)))
-    const first = answer.issued_tokens[0]
-    if (
-      answer.issued_tokens.length !== targets.length ||
-      first?.access_token !== answer.access_token ||
-      first.scope !== answer.scope ||
-      first.expires_in !== answer.expires_in
-    ) {
-      throw new Error("Unexpected Kilo token selection")
+  async function tokens(params: URLSearchParams, device: ReturnType<typeof signer>, signal: AbortSignal) {
+    const answer = checked(TokenResponse, await json(await post("/token", params, signal, device)))
+    const [issued] = answer.issued_tokens
+    if (issued.access_token !== answer.access_token || issued.expires_in !== answer.expires_in) {
+      throw new AccountError("Unexpected Kilo token selection")
     }
-    const seen = new Set<string>()
-    let identity: z.infer<typeof Identity> | undefined
-    for (const issued of answer.issued_tokens) {
-      const match = targets.find(
-        (target) => get[target].scope === issued.scope && get[target].audience === issued.audience,
-      )
-      if (!match || seen.has(match)) throw new Error("Unexpected Kilo token selection")
-      seen.add(match)
-      // This checks issuer-delivered routing claims, not a signature; the receiving service verifies the signature.
-      const claims = checked(
-        Claims,
-        JSON.parse(Buffer.from(issued.access_token.split(".")[1] ?? "", "base64url").toString()),
-      )
-      if (
-        claims.iss !== where.issuer ||
-        claims.env !== env ||
-        claims.aud !== issued.audience ||
-        claims.scope !== issued.scope ||
-        claims.exp <= Date.now() / 1000 ||
-        (identity && (claims.sub !== identity.sub || claims.sid !== identity.sid))
-      ) {
-        throw new Error("Unexpected Kilo token binding")
-      }
-      identity = claims
+    // The pinned issuer delivers these routing claims over TLS; the receiver verifies the signature.
+    const claims = checked(
+      Claims,
+      JSON.parse(Buffer.from(answer.access_token.split(".")[1] ?? "", "base64url").toString()),
+    )
+    if (claims.iss !== where.issuer || claims.env !== env || claims.exp <= Date.now() / 1000) {
+      throw new AccountError("Unexpected Kilo token binding")
     }
-    if (!identity) throw new Error("Missing Kilo token identity")
-    return { answer, sub: identity.sub, sid: identity.sid }
+    return { answer, sub: claims.sub, sid: claims.sid }
   }
 
   async function acquire(
     kind: "browser" | "device",
+    key: string,
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
   ) {
-    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
-      .privateKey.export({ type: "pkcs8", format: "der" })
-      .toString("base64url")
-    const targets = ["profile", "models"] as const
-    const code = kind === "browser" ? await loopback(where.issuer, key, targets, display, open, signal) : undefined
-    let params: URLSearchParams
+    const device = signer(key)
+    async function complete(params: URLSearchParams, signal: AbortSignal) {
+      const { answer, sub, sid } = await tokens(params, device, signal)
+      if (!answer.refresh_token_expires_in) throw new AccountError("Kilo did not issue a refresh grant")
+      const grant = Grant.safeParse({ sub, sid, refresh: answer.refresh_token, key })
+      if (!grant.success) throw new AccountError("Unexpected Kilo refresh grant binding")
+      return grant.data
+    }
+    const code = kind === "browser" ? await loopback(where.issuer, device.jkt, display, open, signal) : undefined
     if (code) {
-      params = tokenParams(targets)
-      params.set("grant_type", "authorization_code")
-      params.set("code", code.code)
-      params.set("code_verifier", code.verifier)
-      params.set("redirect_uri", code.redirect)
-    } else {
-      const started = Date.now()
-      const device = checked(
-        Device,
-        await json(await post("/device_authorization", new URLSearchParams({ scope: scopeString }), signal)),
-      )
-      const verify = where.issuer + "/device"
-      if (
-        device.verification_uri !== verify ||
-        (device.verification_uri_complete !== undefined &&
-          device.verification_uri_complete !== verify + "#user_code=" + device.user_code)
-      ) {
-        throw new Error("Unexpected Kilo device verification URL")
-      }
-      display({ kind: "device", url: verify, code: device.user_code })
-      let interval = device.interval * 1000
-      const expiresAt = started + device.expires_in * 1000
-      for (;;) {
-        const remaining = expiresAt - Date.now()
-        if (remaining <= interval) throw new Error("Kilo device code expired")
-        await sleep(interval, undefined, { signal })
-        params = tokenParams(targets)
-        params.set("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
-        params.set("device_code", device.device_code)
-        try {
-          return await complete(
-            params,
-            targets,
-            key,
-            AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, expiresAt - Date.now()))]),
+      const params = tokenParams({
+        grant_type: "authorization_code",
+        code: code.code,
+        code_verifier: code.verifier,
+        redirect_uri: code.redirect,
+      })
+      const deadline = code.receivedAt + 45_000
+      const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+      // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
+      return retryUnavailable(() => complete(params, exchangeSignal), deadline, exchangeSignal, wait)
+    }
+    const started = Date.now()
+    const challenge = checked(
+      Device,
+      await json(await post("/device_authorization", new URLSearchParams({ scope: PROFILE_SCOPE }), signal)),
+    )
+    const verify = where.issuer + "/device"
+    if (
+      challenge.verification_uri !== verify ||
+      (challenge.verification_uri_complete !== undefined &&
+        challenge.verification_uri_complete !== verify + "#user_code=" + challenge.user_code)
+    ) {
+      throw new AccountError("Unexpected Kilo device verification URL")
+    }
+    display({ kind: "device", url: verify, code: challenge.user_code })
+    const params = tokenParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      device_code: challenge.device_code,
+    })
+    const deadline = started + challenge.expires_in * 1000
+    const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+    let interval = challenge.interval * 1000
+    let delay = interval
+    for (;;) {
+      try {
+        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired")
+        await wait(delay, pollSignal)
+        return await complete(params, pollSignal)
+      } catch (error) {
+        if (signal.aborted) throw error
+        if (pollSignal.aborted) throw new AccountError("Kilo device code expired")
+        if (error instanceof OAuthError) {
+          if (error.status === 400 && error.code === "access_denied")
+            throw new AccountError("Kilo device sign-in was denied")
+          if (error.status === 400 && error.code === "expired_token") throw new AccountError("Kilo device code expired")
+          if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
+          else if (
+            !(
+              (error.status === 400 && error.code === "authorization_pending") ||
+              (error.status === 503 && error.code === "temporarily_unavailable")
+            )
           )
-        } catch (error) {
-          if (error instanceof OAuthError && error.status === 400 && error.code === "authorization_pending") continue
-          if (
-            error instanceof OAuthError &&
-            (error.status === 400 || error.status === 429) &&
-            error.code === "slow_down"
-          ) {
-            interval += 5_000
-            continue
-          }
-          if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
-            interval *= 2
-            continue
-          }
-          throw error
-        }
+            throw error
+          delay = Math.max(interval, error.retryAfter)
+          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
+        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+          delay *= 2
+        } else throw error
       }
     }
-    return complete(params, targets, key, signal)
-  }
-
-  async function complete(
-    params: URLSearchParams,
-    targets: readonly Resource[],
-    key: string,
-    signal: AbortSignal,
-  ): Promise<Grant> {
-    const { answer, sub, sid } = await tokens(params, targets, key, signal)
-    if (!answer.refresh_token || !answer.refresh_token_expires_in) throw new Error("Kilo did not issue a refresh grant")
-    return { sub, sid, refresh: answer.refresh_token, key }
   }
 
   async function status(grant: Grant, signal: AbortSignal) {
     const result = checked(
       Status,
-      await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, grant.key)),
+      await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key))),
     )
-    if (!result.active) return false
-    if (
-      result.iss !== where.issuer ||
-      result.sid !== grant.sid ||
-      result.sub !== grant.sub ||
-      result.exp <= Date.now() / 1000
-    ) {
-      throw new Error("Unexpected Kilo grant binding")
-    }
+    if (!result.active || result.exp <= Date.now() / 1000) return false
+    if (result.iss !== where.issuer || result.sid !== grant.sid || result.sub !== grant.sub)
+      throw new AccountError("Unexpected Kilo grant binding")
     return true
   }
 
   async function revoke(refresh: string, signal: AbortSignal) {
-    const response = await post(
-      "/revoke",
-      new URLSearchParams({ token: refresh, token_type_hint: "refresh_token" }),
-      signal,
-    )
-    if (response.status !== 200) throw new Error("Kilo did not acknowledge revocation")
+    const params = new URLSearchParams({ token: refresh, token_type_hint: "refresh_token" })
+    const deadline = Date.now() + HTTP_TIMEOUT
+    const revokeSignal = AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)])
+    const response = await retryUnavailable(() => post("/revoke", params, revokeSignal), deadline, revokeSignal, wait)
+    if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function read(target: Resource, grant: Grant, signal: AbortSignal) {
-    const params = tokenParams([target])
-    params.set("grant_type", "refresh_token")
-    params.set("refresh_token", grant.refresh)
-    const { answer, sub, sid } = await tokens(params, [target], grant.key, signal)
+  async function profile(grant: Grant, signal: AbortSignal) {
+    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
+    const { answer, sub, sid } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
+      if (error instanceof OAuthError && error.code === "invalid_grant")
+        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+      throw error
+    })
     if (
       answer.refresh_token !== undefined ||
       answer.refresh_token_expires_in !== undefined ||
       sub !== grant.sub ||
       sid !== grant.sid
     ) {
-      throw new Error("Unexpected Kilo grant binding")
+      throw new AccountError("Unexpected Kilo grant binding")
     }
-    const response = await request(where[target] + get[target].path, {
+    const response = await request(where.profile, {
       headers: { Authorization: "Bearer " + answer.access_token },
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
-    if (!response.ok) throw new Error("Kilo " + target + " request failed (HTTP " + response.status + ")")
-    // The public catalog shares this path; accepting it would mask a refused or unrecognized identity.
-    const cache = response.headers
-      .get("cache-control")
-      ?.split(",")
-      .map((value) => value.trim())
-    if (target === "models" && (!cache?.includes("private") || !cache.includes("no-store"))) {
-      throw new Error("Kilo did not return an authenticated model catalog")
-    }
-    const data = await json(response)
-    return target === "profile" ? checked(Profile, data).user : checked(Models, data).data.map((model) => model.id)
+    if (!response.ok)
+      throw new AccountError(
+        "Kilo profile request failed (HTTP " + response.status + "); the Web receiver must accept UTS",
+      )
+    return checked(Profile, await json(response)).user
   }
 
-  return { acquire, status, revoke, read }
+  return { acquire, status, revoke, profile }
 }
 
 export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
 ) => void
 
-type Callback = { kind: "code"; code: string } | { kind: "denied" }
+type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }
 
 async function loopback(
   issuer: string,
-  key: string,
-  targets: readonly Resource[],
+  jkt: string,
   display: Display,
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
@@ -413,33 +400,34 @@ async function loopback(
     response.end(valid ? "Return to Kilo to finish signing in." : "Invalid Kilo sign-in callback.")
     if (valid) {
       consumed = true
-      callback.resolve(code ? { kind: "code", code } : { kind: "denied" })
+      if (code) callback.resolve({ kind: "code", code, receivedAt: Date.now() })
+      else if (error) callback.resolve({ kind: "error", error })
     }
   })
-  const listening = await new Promise<boolean>((resolve) => {
-    server.once("error", () => resolve(false))
-    server.listen(0, LOOPBACK, () => resolve(true))
-  })
-  if (!listening) return undefined
+  const listening = Promise.withResolvers<boolean>()
+  server.once("error", () => listening.resolve(false))
+  server.listen(0, LOOPBACK, () => listening.resolve(true))
+  if (!(await listening.promise)) return undefined
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(SIGN_IN_TIMEOUT)])
   try {
     const address = server.address()
-    if (!address || typeof address === "string") throw new Error("Kilo callback listener has no port")
+    if (!address || typeof address === "string") throw new AccountError("Kilo callback listener has no port")
     host = LOOPBACK + ":" + address.port
     const redirect = "http://" + host + CALLBACK
-    const params = tokenParams(targets)
-    params.set("client_id", CLIENT)
-    params.set("response_type", "code")
-    params.set("redirect_uri", redirect)
-    params.set("state", state)
-    params.set("code_challenge", digest(verifier))
-    params.set("code_challenge_method", "S256")
-    params.set("dpop_jkt", digest(JSON.stringify(keyInfo(key).jwk)))
+    const params = tokenParams({
+      client_id: CLIENT,
+      response_type: "code",
+      redirect_uri: redirect,
+      state,
+      code_challenge: digest(verifier),
+      code_challenge_method: "S256",
+      dpop_jkt: jkt,
+    })
     const url = issuer + "/authorize?" + params.toString()
     display({ kind: "browser", url })
     const ready = Promise.withResolvers<Callback | undefined>()
     const abort = () =>
-      ready.reject(new Error(signal.aborted ? "Kilo sign-in cancelled" : "Kilo browser sign-in expired"))
+      ready.reject(new AccountError(signal.aborted ? "Kilo sign-in cancelled" : "Kilo browser sign-in expired"))
     if (deadline.aborted) abort()
     else {
       deadline.addEventListener("abort", abort, { once: true })
@@ -448,8 +436,13 @@ async function loopback(
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
     if (!result) return undefined
-    if (result.kind === "denied") throw new Error("Kilo browser sign-in was refused")
-    return { code: result.code, redirect, verifier }
+    if (result.kind === "error") {
+      if (result.error === "temporarily_unavailable")
+        throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
+      if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied")
+      throw new AccountError("Kilo browser sign-in was refused")
+    }
+    return { code: result.code, receivedAt: result.receivedAt, redirect, verifier }
   } finally {
     server.close()
     server.closeAllConnections()
