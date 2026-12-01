@@ -190,6 +190,30 @@ describe("readProfile", () => {
     ).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 4.25 }, kiloPass: null } })
   })
 
+  test("discards a confirmation batch whose balance was produced after an account swap", async () => {
+    const other: KiloGatewayRpc.Profile = { ...profile, email: "b@example.test" }
+    let current = profile
+    let balanceCalls = 0
+    const heldBalance = Promise.withResolvers<{ balance: number }>()
+    const reading = readProfile(
+      mockRpc({
+        authStatus: async () => ({
+          authenticated: true,
+          organizationID: null,
+          server: "https://api.kilo.ai",
+          uts: { state: "signed_in" as const, displayName: "Test User" },
+        }),
+        profile: async () => current,
+        // The first batch's balance is held before it reaches the server; later reads answer for B at once.
+        balance: async () => (balanceCalls++ === 0 ? heldBalance.promise : { balance: 9.5 }),
+      }),
+    )
+    while (balanceCalls < 1) await Promise.resolve()
+    current = other // sign out A and in as B in another client while the balance request is held
+    heldBalance.resolve({ balance: 9.5 }) // B's balance, against both of A's profiles
+    expect(await reading).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 9.5 }, kiloPass: null } })
+  })
+
   test("returns expired when a stored OAuth login is rejected with unauthorized", async () => {
     expect(
       await readProfile(

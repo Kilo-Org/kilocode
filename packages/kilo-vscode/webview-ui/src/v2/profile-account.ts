@@ -77,26 +77,48 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
       if (nonterminal(latest.value)) return { kind: "unavailable" }
       if (!latest.value.authenticated) return { kind: "signedOut" }
       if (accountKey(latest.value) !== accountKey(auth.value)) continue
-      // The key can collide (two accounts sharing a display name, or one org and method), so it cannot
-      // approve the snapshot alone: a second profile read, produced after the recheck, must agree on the
-      // account's own email identity, and that confirmed snapshot is the one published.
-      const [confirm, confirmBalance, confirmPass] = await Promise.all([
-        rpc.profile().then(
-          (value) => ({ ok: true as const, value }),
-          (error: unknown) => ({ ok: false as const, error }),
-        ),
-        rpc.balance().catch(() => null),
-        rpc.kiloPass().catch(() => null),
-      ])
-      if (!confirm.ok) return isUnauthorized(confirm.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-      if (confirm.value.email !== profile.value.email) continue
-      return { kind: "ok", data: { profile: confirm.value, balance: confirmBalance, kiloPass: confirmPass } }
+      const confirmed = await confirmSnapshot(rpc, profile.value)
+      if (confirmed === undefined) continue
+      return confirmed
     }
     if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
     if (auth.value.method !== "oauth") return { kind: "signedOut" }
     const latest = await rpc.authStatus().catch(() => auth.value)
     return latest.authenticated && latest.method === "oauth" ? { kind: "expired" } : { kind: "signedOut" }
   }
+}
+
+/**
+ * Confirm one profile snapshot against the account's own email identity. The framing key can collide (two
+ * accounts sharing a display name, or one org and method), so it cannot approve the snapshot alone: a
+ * second profile read, produced after the recheck, must agree on the email, and that confirmed snapshot is
+ * the one published. The batch is not atomic either: its balance can be produced after a swap its profiles
+ * predate, so a final profile read, produced after every part of the batch returned, must still name the
+ * same account, or the whole batch is discarded (`undefined`: re-read for the replacing account).
+ *
+ * Residual until the M235 snapshot version reaches this wire: profile and balance are separate RPCs, so a
+ * same-email replacement, or an A→B→A sequence inside one batch span, cannot be distinguished from an
+ * unchanged account here. The later host repin matches explicit status/profile/balance versions instead
+ * (absent = unknown, with this identity confirmation as the older-CLI fallback).
+ */
+async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile): Promise<ProfileRead | undefined> {
+  const [confirm, balance, kiloPass] = await Promise.all([
+    rpc.profile().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    ),
+    rpc.balance().catch(() => null),
+    rpc.kiloPass().catch(() => null),
+  ])
+  if (!confirm.ok) return isUnauthorized(confirm.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+  if (confirm.value.email !== snapshot.email) return undefined
+  const guard = await rpc.profile().then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
+  if (!guard.ok) return isUnauthorized(guard.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+  if (guard.value.email !== confirm.value.email) return undefined
+  return { kind: "ok", data: { profile: confirm.value, balance, kiloPass } }
 }
 
 /**
