@@ -203,6 +203,83 @@ linux(
   10_000,
 )
 
+linux(
+  "global options before serve start managed serve under uts",
+  async () => {
+    const env = {
+      KILO_CLI_TOKEN_ISSUER: "uts",
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+      KILO_SERVER_PASSWORD: password,
+    }
+    for (const prefix of [
+      ["--print-logs"],
+      ["--log-level", "INFO"],
+      ["--log-level=INFO", "--pure"],
+      ["--print-logs=false", "--no-pure"],
+      ["--help=false", "--version=false", "--print-logs"],
+    ]) {
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-prefix-"))
+      let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+      try {
+        child = cli(root, [...prefix, "serve", "--hostname", "127.0.0.1", "--port", "0"], env)
+        const base = await listening(child.stdout)
+        const status = await request(base, root, "/kilo/auth-status", "GET", undefined, basic(password))
+        expect(status.status, prefix.join(" ")).toBe(200)
+        expect(await status.json(), prefix.join(" ")).toEqual({
+          authenticated: false,
+          uts: { state: "signed_out" },
+        })
+      } finally {
+        child?.kill()
+        await child?.exited
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+    if (baseline) {
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-prefix-baseline-"))
+      try {
+        const child = cli(root, ["--print-logs", "serve", "--hostname", "127.0.0.1", "--port", "0"], env, baseline)
+        const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+        expect(exit).toBe(1)
+        expect(stderr).toContain("UTS is available for the personal account commands and serve")
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  },
+  60_000,
+)
+
+linux(
+  "serve-named values and trailing positionals do not start serve under uts",
+  async () => {
+    for (const args of [
+      ["--log-level", "serve"],
+      ["--log-level=serve"],
+      ["account", "status", "serve"],
+      ["--print-logs", "foo", "serve"],
+      ["--print-logs", "account", "status"],
+      ["--pure", "account", "status"],
+    ]) {
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-serve-value-"))
+      try {
+        const child = cli(root, args, { KILO_CLI_TOKEN_ISSUER: "uts" })
+        const [exit, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        expect(exit, args.join(" ")).toBe(1)
+        expect(stdout, args.join(" ")).not.toContain("listening on")
+        expect(stderr, args.join(" ")).toContain("UTS is available for the personal account commands and serve")
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  },
+  20_000,
+)
+
 linux("managed serve fences stored, configured and env Kilo credentials", fenced, 15_000)
 
 async function fenced() {
