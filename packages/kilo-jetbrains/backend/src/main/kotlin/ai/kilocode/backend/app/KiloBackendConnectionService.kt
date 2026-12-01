@@ -90,6 +90,8 @@ class KiloConnectionService(
     // Test seams: expose reconnect scheduling and health-poll completion.
     @Volatile internal var onScheduleReconnect: ((String) -> Unit)? = null
     @Volatile internal var onHealthPollFinished: ((Boolean) -> Unit)? = null
+    // Test seam: runs after clients close, before any later disconnect publication.
+    @Volatile internal var afterClientsClosed: (() -> Unit)? = null
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -185,6 +187,7 @@ class KiloConnectionService(
         source.getAndSet(null)?.cancel()
         log.info("teardown: shutting down OkHttp clients")
         close()
+        afterClientsClosed?.invoke()
         log.info("teardown: killing CLI process via ServerManager.stop()")
         server.stop()
         log.info("teardown: complete")

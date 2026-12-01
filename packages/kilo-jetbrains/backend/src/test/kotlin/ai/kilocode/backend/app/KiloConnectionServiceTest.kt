@@ -358,6 +358,13 @@ class KiloConnectionServiceTest {
         assertTrue(mock.awaitRequestCount("/global/health", before + 1, 5_000))
         val connections = mock.sseConnectionCount
         val pollsBefore = polls.get()
+        svc.afterClientsClosed = {
+            runBlocking {
+                withTimeout(5_000) {
+                    while (polls.get() <= pollsBefore) kotlinx.coroutines.delay(5)
+                }
+            }
+        }
 
         svc.restart()
         gate.countDown()
@@ -365,10 +372,6 @@ class KiloConnectionServiceTest {
         assertTrue(mock.awaitSseConnections(connections + 1))
         withTimeout(10_000) {
             svc.state.first { it is ConnectionState.Connected }
-        }
-        // Wait for the retired poll to finish; any scheduling decision it made is recorded first.
-        withTimeout(10_000) {
-            while (polls.get() <= pollsBefore) kotlinx.coroutines.delay(5)
         }
         assertEquals(0, reconnects.get())
         assertIs<ConnectionState.Connected>(svc.state.value)
