@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 180,
-    "markedLines": 3559,
+    "markedLines": 3561,
     "unmarkedLines": 560,
     "deletedFiles": 0
   },
@@ -17,7 +17,7 @@
     },
     "packages/server/src/handlers/credential.ts": {
       "rung": 4,
-      "seam": "The raw credential routes (`GET/POST/PATCH/DELETE /api/credential`) read and write the global credential store directly, including secret values. A managed integration's stored legacy rows would hand back authority its plugin owns, so the handler asks the generic in-process `Integration.managed` marker, hides those rows from the list, refuses create with the already-declared `InvalidRequestError`, and answers update/activate/remove with a raw 403 `{ error: \"not_available_in_this_mode\" }` so their declared schemas stay unchanged. No seam: these routes are the only generic credential surface and no plugin/host hook filters them; behavior for every non-managed integration is unchanged, and the managed account state stays in Kilo-owned modules."
+      "seam": "The raw credential routes (`GET/POST/PATCH/DELETE /api/credential`) read and write the global credential store directly, including secret values. A managed integration's stored legacy rows would hand back authority its plugin owns, so the handler waits for global Location plugin activation before checking `Integration.managed`, hides those rows from the list, refuses create with the already-declared `InvalidRequestError`, and answers update/activate/remove with a raw 403 `{ error: \"not_available_in_this_mode\" }` so their declared schemas stay unchanged. No seam: these routes are the only generic credential surface and no plugin/host hook filters them; behavior for every non-managed integration is unchanged, and the managed account state stays in Kilo-owned modules."
     },
     "packages/core/src/integration.ts": {
       "rung": 4,

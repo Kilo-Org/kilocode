@@ -2,6 +2,7 @@ import { Credential } from "@opencode/core/credential"
 import { FileSystem } from "@opencode/core/filesystem"
 // kilocode_change start - managed-account: reject raw credentials for a plugin-owned integration
 import { Integration } from "@opencode/core/integration"
+import { Plugin } from "@opencode/core/plugin"
 // kilocode_change end
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-services"
@@ -25,6 +26,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
     const services = locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))
     // kilocode_change start - managed-account: a managed integration's credentials stay in its plugin
     const integrationService = Effect.gen(function* () {
+      yield* Plugin.awaitActivation
       return yield* Integration.Service
     }).pipe(
       Effect.provide(services),
