@@ -600,6 +600,7 @@ export const dict = {
   "deviceAuth.status.waiting": "در انتظار تأیید...",
   "deviceAuth.status.success": "ورود موفقیت‌آمیز بود!",
   "deviceAuth.status.failed": "ورود ناموفق بود",
+  "deviceAuth.error.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{delay}} دیگر دوباره تلاش کنید.",
   "deviceAuth.status.cancelled": "ورود لغو شد",
   "deviceAuth.action.copyError": "خطا در کپی",
   "deviceAuth.action.showDetails": "مشاهده جزئیات",

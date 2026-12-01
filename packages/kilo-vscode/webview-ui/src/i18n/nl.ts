@@ -638,6 +638,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Wachten op autorisatie...",
   "deviceAuth.status.success": "Inloggen succesvol!",
   "deviceAuth.status.failed": "Inloggen mislukt",
+  "deviceAuth.error.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{delay}} opnieuw.",
   "deviceAuth.status.cancelled": "Inloggen geannuleerd",
   "deviceAuth.action.copyError": "Kopieer fout",
   "deviceAuth.action.showDetails": "Bekijk details",

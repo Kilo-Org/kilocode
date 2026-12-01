@@ -272,6 +272,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   verificationUrl={props.deviceAuth.verificationUrl}
                   expiresIn={props.deviceAuth.expiresIn}
                   error={props.deviceAuth.error}
+                  retryAfterSeconds={props.deviceAuth.retryAfterSeconds}
                   onCancel={handleCancelLogin}
                   onRetry={handleLogin}
                 />

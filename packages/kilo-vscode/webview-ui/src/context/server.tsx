@@ -190,8 +190,12 @@ export const ServerProvider: ParentComponent = (props) => {
           break
 
         case "deviceAuthFailed":
-          console.log("[Kilo New] Device auth failed:", message.error)
-          setDeviceAuth({ status: "error", error: message.error })
+          if ("retryAfterSeconds" in message) {
+            setDeviceAuth({ status: "error", retryAfterSeconds: message.retryAfterSeconds })
+          } else {
+            console.log("[Kilo New] Device auth failed:", message.error)
+            setDeviceAuth({ status: "error", error: message.error })
+          }
           break
 
         case "deviceAuthCancelled":

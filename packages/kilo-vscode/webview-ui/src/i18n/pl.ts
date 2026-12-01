@@ -643,6 +643,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Oczekiwanie na autoryzację...",
   "deviceAuth.status.success": "Logowanie powiodło się!",
   "deviceAuth.status.failed": "Logowanie nie powiodło się",
+  "deviceAuth.error.rateLimited": "Zbyt wiele prób logowania. Czas do następnej próby: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Szczegóły błędu logowania",
   "deviceAuth.status.cancelled": "Logowanie anulowane",
   "deviceAuth.action.tryAgain": "Spróbuj ponownie",

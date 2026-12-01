@@ -676,6 +676,7 @@ export const dict = {
   "deviceAuth.status.waiting": "กำลังรอการอนุญาต...",
   "deviceAuth.status.success": "เข้าสู่ระบบสำเร็จ!",
   "deviceAuth.status.failed": "เข้าสู่ระบบล้มเหลว",
+  "deviceAuth.error.rateLimited": "พยายามเข้าสู่ระบบหลายครั้งเกินไป ลองอีกครั้งใน {{delay}}",
   "deviceAuth.error.detailsTitle": "รายละเอียดข้อผิดพลาดการเข้าสู่ระบบ",
   "deviceAuth.status.cancelled": "ยกเลิกการเข้าสู่ระบบ",
   "deviceAuth.action.tryAgain": "ลองอีกครั้ง",

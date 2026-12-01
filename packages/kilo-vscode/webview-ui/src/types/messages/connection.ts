@@ -27,4 +27,5 @@ export interface DeviceAuthState {
   verificationUrl?: string
   expiresIn?: number
   error?: string
+  retryAfterSeconds?: number
 }

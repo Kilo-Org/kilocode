@@ -7,6 +7,7 @@
 
 import type { KiloClient } from "@kilocode/sdk/v2/client"
 import { getErrorMessage } from "../../kilo-provider-utils"
+import type { DeviceAuthFailedMessage } from "../../../webview-ui/src/types/messages"
 import type { ProfileData } from "../../../webview-ui/src/types/messages/profile"
 
 export interface AuthContext {
@@ -101,11 +102,31 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {
     if (attempt !== getAttempt()) return
-    ctx.postMessage({
-      type: "deviceAuthFailed",
-      error: getErrorMessage(error) || "Login failed",
-    })
+    const seconds = retryDelay(error)
+    const failure: DeviceAuthFailedMessage =
+      seconds === undefined
+        ? { type: "deviceAuthFailed", error: getErrorMessage(error) || "Login failed" }
+        : { type: "deviceAuthFailed", retryAfterSeconds: seconds }
+    ctx.postMessage(failure)
   }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object"
+}
+
+function retryDelay(error: unknown) {
+  if (!(error instanceof Error)) return undefined
+  const cause = error.cause
+  if (!record(cause) || cause.status !== 429 || !record(cause.body)) return undefined
+  const body = cause.body
+  if (body.name !== "BadRequest" || !record(body.data)) return undefined
+  const data = body.data
+  if (data.reason !== "rate_limited") return undefined
+  const seconds = data.retryAfterSeconds
+  return typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 1 && seconds <= 600
+    ? seconds
+    : undefined
 }
 
 /** Handle logout: remove auth credentials and clear profile. */

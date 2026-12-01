@@ -161,8 +161,8 @@ function isType(message: unknown, type: string): boolean {
   return typeof message === "object" && message !== null && "type" in message && message.type === type
 }
 
-describe("the managed CLI spawn passes the operator selector to the real child", () => {
-  test.skipIf(process.platform === "win32")("the spawned process receives KILO_CLI_TOKEN_ISSUER", async () => {
+describe("the managed CLI spawn advertises the host wire capability", () => {
+  test.skipIf(process.platform === "win32")("the real child receives the selector and the wire version", async () => {
     const root = mkdtempSync(join(tmpdir(), "uts-spawn-"))
     mkdirSync(join(root, "bin"), { recursive: true })
     const cli = join(root, "bin", "kilo")
@@ -170,7 +170,7 @@ describe("the managed CLI spawn passes the operator selector to the real child",
       cli,
       [
         "#!/bin/sh",
-        `echo "KILO_CLI_TOKEN_ISSUER=\${KILO_CLI_TOKEN_ISSUER}" > "${join(root, "child.selector")}"`,
+        `printf '%s\\n' "\${KILO_CLI_TOKEN_ISSUER}" "\${KILO_CLI_MANAGED_ACCOUNT_WIRE}" > "${join(root, "child.selector")}"`,
         'echo "kilo server listening on http://127.0.0.1:43210"',
         "exec sleep 30",
         "",
@@ -197,7 +197,7 @@ describe("the managed CLI spawn passes the operator selector to the real child",
       const server = await manager.getServer()
       expect(server.port).toBe(43210)
       const received = readFileSync(join(root, "child.selector"), "utf8")
-      expect(received).toBe("KILO_CLI_TOKEN_ISSUER=uts\n")
+      expect(received).toBe("uts\n1\n")
       expect(received).not.toContain("KILO_SERVER_PASSWORD")
     } finally {
       manager.dispose()

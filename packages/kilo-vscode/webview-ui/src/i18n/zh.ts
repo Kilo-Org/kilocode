@@ -657,6 +657,7 @@ export const dict = {
   "deviceAuth.status.waiting": "等待授权中...",
   "deviceAuth.status.success": "登录成功！",
   "deviceAuth.status.failed": "登录失败",
+  "deviceAuth.error.rateLimited": "登录尝试次数过多。请在 {{delay}}后重试。",
   "deviceAuth.error.detailsTitle": "登录错误详情",
   "deviceAuth.status.cancelled": "登录已取消",
   "deviceAuth.action.tryAgain": "重试",

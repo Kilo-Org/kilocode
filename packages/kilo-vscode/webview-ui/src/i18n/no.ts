@@ -647,6 +647,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Venter på autorisasjon...",
   "deviceAuth.status.success": "Pålogging vellykket!",
   "deviceAuth.status.failed": "Pålogging mislyktes",
+  "deviceAuth.error.rateLimited": "For mange påloggingsforsøk. Prøv igjen om {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detaljer om påloggingsfeil",
   "deviceAuth.status.cancelled": "Pålogging avbrutt",
   "deviceAuth.action.tryAgain": "Prøv igjen",
