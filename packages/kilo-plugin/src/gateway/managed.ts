@@ -7,6 +7,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
+import { Credential } from "@opencode/core/credential"
 import { Context, Effect, Scope } from "effect"
 
 const id = IntegrationID.make("kilo")
@@ -51,8 +52,6 @@ export interface ManagedAccountController {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
   reconnect(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
-  /** Present-only probe of the existing Kilo legacy credential entry; no value is read or decoded. */
-  legacyAccount(signal: AbortSignal): Promise<boolean>
   status(signal: AbortSignal): Promise<ManagedAccountStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
@@ -168,10 +167,15 @@ function authStatus(status: ManagedAccountStatus, legacyAccount: boolean): KiloG
   }
 }
 
-export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
+export const KiloManagedGatewayPlugin = define<ManagedAccount | Credential.Service | Scope.Scope>({
   id: "kilocode.gateway.managed",
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
+    const credentials = yield* Credential.Service
+    // Kilo's own existing credential row, existence only; an unavailable query stays unknown (ordinary sign-in).
+    const legacyPresent = credentials.present
+      ? credentials.present(id).pipe(Effect.orElseSucceed(() => false))
+      : Effect.succeed(false)
 
     const readStatus = Effect.tryPromise({
       try: (signal) => account.status(signal),
@@ -188,10 +192,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
         // An explicit reconnect is refused before any challenge unless the legacy entry exists.
         if (reconnect) {
-          const legacy = yield* Effect.tryPromise({
-            try: (signal) => account.legacyAccount(signal),
-            catch: () => false,
-          }).pipe(Effect.orElseSucceed(() => false))
+          const legacy = yield* legacyPresent
           if (!legacy)
             return yield* Effect.fail(
               authorizationFailure({ reason: "invalid_request" }),
@@ -269,11 +270,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         authStatus: () =>
           Effect.gen(function* () {
             const status = yield* readStatus
-            const legacy = yield* Effect.tryPromise({
-              try: (signal) => account.legacyAccount(signal),
-              catch: () => false,
-            }).pipe(Effect.orElseSucceed(() => false))
-            return authStatus(status, legacy)
+            return authStatus(status, yield* legacyPresent)
           }),
         "auth.logout": (_input, context) =>
           Effect.tryPromise({

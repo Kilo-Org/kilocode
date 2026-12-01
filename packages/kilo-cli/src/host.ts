@@ -1,15 +1,3 @@
-// Presence only: an existing Kilo legacy credential row in the v2 store. Never reads the value, auth.json contents,
-// environment tokens or JWT claims; an unimported legacy auth.json stays unknown (ordinary sign-in only).
-function legacyPresent(): boolean {
-  const file = process.env.OPENCODE_DB ?? path.join(Global.Path.data, "kilo2.db")
-  try {
-    using db = new Database(file, { readonly: true })
-    return Boolean(db.query("SELECT 1 FROM credential WHERE integration_id = 'kilo' LIMIT 1").get())
-  } catch {
-    return false
-  }
-}
-
 export * as KiloHost from "./host"
 
 import {
@@ -31,9 +19,6 @@ import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
 import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
-import { Database } from "bun:sqlite"
-import path from "node:path"
-import { Global } from "@opencode/util/global"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
@@ -110,7 +95,7 @@ const pluginLayer = Layer.unwrap(
   Effect.gen(function* () {
     // The account module (keyring, crypto, store) loads only in the opt-in mode; the legacy server never imports it.
     const controller = managed
-      ? (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount(undefined, legacyPresent)
+      ? (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount()
       : undefined
     return Layer.effectDiscard(
       Effect.gen(function* () {
