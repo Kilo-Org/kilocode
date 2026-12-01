@@ -14349,6 +14349,63 @@ export type ProviderOauthCallbackResponses = {
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
 
+/**
+ * A managed reconnect projection
+ */
+export type KiloReconnectProjection = {
+  displayName?: string
+  account?: {
+    email: string
+    name?: string | null
+  }
+  confirmationRequired?: boolean
+}
+
+export type ProviderOauthConfirmKiloData = {
+  body?: {
+    /**
+     * Auth method index
+     */
+    method: number
+    /**
+     * The attempt whose held grant is approved
+     */
+    attemptID: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/kilo/oauth/confirm"
+}
+
+export type ProviderOauthConfirmKiloErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+}
+
+export type ProviderOauthConfirmKiloError = ProviderOauthConfirmKiloErrors[keyof ProviderOauthConfirmKiloErrors]
+
+export type ProviderOauthConfirmKiloResponses = {
+  /**
+   * The approved managed reconnect
+   */
+  200: KiloReconnectProjection
+}
+
+export type ProviderOauthConfirmKiloResponse = ProviderOauthConfirmKiloResponses[keyof ProviderOauthConfirmKiloResponses]
+
 export type ProviderOauthCancelKiloData = {
   body?: never
   path?: never

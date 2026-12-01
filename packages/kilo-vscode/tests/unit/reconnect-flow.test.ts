@@ -1,0 +1,217 @@
+import { describe, expect, test } from "bun:test"
+import {
+  createReconnect,
+  failureReason,
+  reconnectCompletion,
+  type ReconnectChallenge,
+  type ReconnectFlow,
+  type ReconnectTransport,
+} from "../../src/kilo-provider/handlers/reconnect"
+
+function failure(name: string, data: Record<string, unknown>) {
+  return new Error(name, { cause: { status: 409, body: { name: "BadRequest", data } } })
+}
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  const { promise, resolve } = Promise.withResolvers<T>()
+  return { promise, resolve }
+}
+
+interface Standin {
+  flow: ReconnectFlow
+  started: number[]
+  completed: (string | undefined)[]
+  confirmed: string[]
+  cancelled: (string | undefined)[]
+  posted: unknown[]
+  committed: number[]
+}
+
+function standin(options: {
+  completion?: unknown
+  completeError?: unknown
+  confirmError?: unknown
+  hold?: { start?: Deferred<ReconnectChallenge>; complete?: Deferred<unknown>; confirm?: Deferred<void> }
+}): Standin {
+  const started: number[] = []
+  const completed: (string | undefined)[] = []
+  const confirmed: string[] = []
+  const cancelled: (string | undefined)[] = []
+  const transport: ReconnectTransport = {
+    start: async () => {
+      started.push(started.length + 1)
+      if (options.hold?.start) return options.hold.start.promise
+      return options.challenge ?? { attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }
+    },
+    complete: async (attemptID) => {
+      completed.push(attemptID)
+      if (options.completeError) throw options.completeError
+      if (options.hold?.complete) return options.hold.complete.promise
+      return options.completion ?? true
+    },
+    confirm: async (attemptID) => {
+      confirmed.push(attemptID)
+      if (options.confirmError) throw options.confirmError
+      if (options.hold?.confirm) return options.hold.confirm.promise
+    },
+    cancel: async (attemptID) => {
+      cancelled.push(attemptID)
+    },
+  }
+  const posted: unknown[] = []
+  const committed: number[] = []
+  const flow = createReconnect(transport, {
+    post: (message) => posted.push(message),
+    commit: async () => {
+      committed.push(committed.length + 1)
+    },
+  })
+  return { flow, started, completed, confirmed, cancelled, posted, committed }
+}
+
+function types(posted: unknown[]) {
+  return posted.map((message) => (typeof message === "object" && message !== null && "type" in message ? message.type : ""))
+}
+
+const PROJECTION = {
+  displayName: "Igor",
+  account: { id: "sub-1", email: "igor@example.test", name: "Igor" },
+  confirmationRequired: false,
+}
+
+const HELD = {
+  displayName: "Igor",
+  account: { id: "sub-1", email: "igor@example.test", name: "Igor" },
+  confirmationRequired: true,
+}
+
+describe("Reconnect Kilo keeps the same account", () => {
+  test("a verified prior account reconnects and publishes once", async () => {
+    const site = standin({ completion: PROJECTION })
+    await site.flow.start()
+
+    expect(site.started).toHaveLength(1)
+    expect(site.completed).toEqual(["attempt-1"])
+    expect(site.committed).toHaveLength(1)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+    expect(site.posted[0]).toMatchObject({ kind: "reconnect", verificationUrl: "https://example.test" })
+  })
+
+  test("a legacy boolean answer still publishes", async () => {
+    const site = standin({ completion: true })
+    await site.flow.start()
+    expect(site.committed).toHaveLength(1)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+  })
+
+  test("an unknown prior account shows the verified identity and publishes only after approval", async () => {
+    const site = standin({ completion: HELD })
+    await site.flow.start()
+
+    expect(site.committed).toHaveLength(0)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired"])
+    expect(site.posted[1]).toMatchObject({
+      account: { email: "igor@example.test", name: "Igor" },
+      displayName: "Igor",
+    })
+
+    await site.flow.confirm()
+
+    expect(site.confirmed).toEqual(["attempt-1"])
+    expect(site.committed).toHaveLength(1)
+    expect(types(site.posted)).toEqual([
+      "deviceAuthStarted",
+      "reconnectConfirmRequired",
+      "deviceAuthComplete",
+    ])
+  })
+
+  test("a known mismatch stays failed and publishes nothing", async () => {
+    const site = standin({ completion: failure("AccountError", { reason: "account_mismatch" }) })
+    await site.flow.start()
+
+    expect(site.committed).toHaveLength(0)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(site.posted[1]).toMatchObject({ reason: "account_mismatch" })
+    const failed = site.posted[1]
+    expect(typeof failed === "object" && failed !== null && "error" in failed ? failed.error : "").toContain(
+      "does not match",
+    )
+  })
+
+  test("cancel while the CLI holds the grant revokes it and publishes nothing", async () => {
+    const site = standin({ completion: HELD })
+    await site.flow.start()
+
+    site.flow.cancel()
+    await site.flow.confirm()
+
+    expect(site.cancelled).toEqual(["attempt-1"])
+    expect(site.confirmed).toEqual([])
+    expect(site.committed).toHaveLength(0)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthCancelled"])
+  })
+
+  test("cancel ends the exact attempt and a callback that lands later publishes nothing", async () => {
+    const complete = deferred<unknown>()
+    const site = standin({ hold: { complete } })
+    const running = site.flow.start()
+    await Promise.resolve()
+
+    site.flow.cancel()
+    complete.resolve(PROJECTION)
+    await running
+
+    expect(site.cancelled).toEqual(["attempt-1"])
+    expect(site.committed).toHaveLength(0)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthCancelled"])
+  })
+
+  test("a cancel during the start request cancels the attempt it later names", async () => {
+    const hold = deferred<ReconnectChallenge>()
+    const site = standin({ hold: { start: hold } })
+    const running = site.flow.start()
+
+    site.flow.cancel()
+    hold.resolve({ attemptID: "attempt-late", verificationUrl: "https://example.test", expiresIn: 600 })
+    await running
+
+    expect(site.cancelled).toEqual(["attempt-late"])
+    expect(types(site.posted)).toEqual(["deviceAuthCancelled"])
+    expect(site.committed).toHaveLength(0)
+  })
+
+  test("a rate-limited start reports the bounded retry instead of raw text", async () => {
+    const site = standin({
+      completeError: new Error("rate limited", {
+        cause: { status: 429, body: { name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 42 } } },
+      }),
+    })
+    await site.flow.start()
+
+    expect(site.posted[1]).toEqual({ type: "deviceAuthFailed", retryAfterSeconds: 42, reason: "rate_limited" })
+  })
+})
+
+describe("the reconnect projection and failure reasons are read from the wire", () => {
+  test("a projection exposes only the display name and account, never credential fields", () => {
+    const completion = reconnectCompletion({ ...PROJECTION, access_token: "secret-value" })
+    expect(completion).toEqual({
+      displayName: "Igor",
+      account: { email: "igor@example.test", name: "Igor" },
+      confirmationRequired: false,
+    })
+    expect(JSON.stringify(completion)).not.toContain("secret-value")
+  })
+
+  test("a reason under cause.body.data and a direct reason both resolve", () => {
+    expect(failureReason(failure("AccountError", { reason: "account_mismatch" }))).toBe("account_mismatch")
+    expect(failureReason({ reason: "sign_in_in_progress" })).toBe("sign_in_in_progress")
+    expect(failureReason(new Error("plain"))).toBeUndefined()
+  })
+})

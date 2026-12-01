@@ -1,0 +1,156 @@
+import { describe, expect, test } from "bun:test"
+import { createKiloClient } from "@kilocode/sdk/v2/client"
+import { cliReconnect, createReconnect, type ReconnectFlow } from "../../src/kilo-provider/handlers/reconnect"
+
+type Recorded = { method: string; pathname: string; query: URLSearchParams; body: unknown }
+
+const ACCOUNT = "igor@example.test"
+
+const PROJECTION = {
+  displayName: "Igor",
+  account: { id: "sub-1", email: ACCOUNT, name: "Igor" },
+  confirmationRequired: false,
+}
+
+/**
+ * The managed CLI routes the host drives: authorize, callback (which now
+ * carries the projection), and the explicit confirm for a held grant. Cancel is
+ * the exact-attempt DELETE.
+ */
+function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: boolean } = {}) {
+  const requests: Recorded[] = []
+  const callbackSeen = Promise.withResolvers<void>()
+  const releaseCallback = Promise.withResolvers<void>()
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url)
+      const body = request.method === "POST" ? await request.json().catch(() => undefined) : undefined
+      requests.push({ method: request.method, pathname: url.pathname, query: url.searchParams, body })
+      if (url.pathname === "/provider/kilo/oauth/authorize") {
+        return Response.json({
+          attemptID: "attempt-1",
+          url: "https://example.test/device",
+          method: "auto",
+          instructions: "Open URL and enter code: ABCD-1234",
+        })
+      }
+      if (url.pathname === "/provider/kilo/oauth/callback") {
+        callbackSeen.resolve()
+        if (options.holdCallback) await releaseCallback.promise
+        if (options.mismatch) {
+          return Response.json({ name: "BadRequest", data: { reason: "account_mismatch" } }, { status: 409 })
+        }
+        return Response.json(options.held ? { ...PROJECTION, confirmationRequired: true } : PROJECTION)
+      }
+      if (url.pathname === "/provider/kilo/oauth/confirm") return Response.json(PROJECTION)
+      if (url.pathname === "/provider/kilo/oauth" && request.method === "DELETE") return Response.json(true)
+      if (url.pathname === "/kilo/profile")
+        return Response.json({ profile: { email: ACCOUNT, name: "Igor" }, balance: null, kiloPass: null })
+      return new Response(null, { status: 404 })
+    },
+  })
+  return { server, requests, callbackSeen, releaseCallback }
+}
+
+function flowFor(origin: string) {
+  const client = createKiloClient({ baseUrl: origin })
+  const posted: unknown[] = []
+  const committed: string[] = []
+  const flow: ReconnectFlow = createReconnect(cliReconnect(client, () => "/workspace"), {
+    post: (message) => posted.push(message),
+    commit: async () => {
+      const { data } = await client.kilo.profile(undefined, { throwOnError: true })
+      committed.push(data.profile.email)
+    },
+  })
+  return { flow, posted, committed }
+}
+
+function types(posted: unknown[]) {
+  return posted.map((message) => (typeof message === "object" && message !== null && "type" in message ? message.type : ""))
+}
+
+describe("Reconnect Kilo drives the managed CLI routes", () => {
+  test("a verified prior account reconnects with attempt correlation and publishes the projection", async () => {
+    const site = standin()
+    try {
+      const { flow, posted, committed } = flowFor(site.server.url.origin)
+      await flow.start()
+
+      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual([
+        "POST /provider/kilo/oauth/authorize",
+        "POST /provider/kilo/oauth/callback",
+        "GET /kilo/profile",
+      ])
+      expect(site.requests[0].body).toEqual({ method: 0, flow: "device" })
+      expect(site.requests[0].query.get("directory")).toBe("/workspace")
+      expect(site.requests[1].body).toEqual({ method: 0, attemptID: "attempt-1" })
+      expect(committed).toEqual([ACCOUNT])
+      expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+    } finally {
+      site.server.stop(true)
+    }
+  })
+
+  test("an unknown prior account is held until the verified identity is approved", async () => {
+    const site = standin({ held: true })
+    try {
+      const { flow, posted, committed } = flowFor(site.server.url.origin)
+      await flow.start()
+
+      expect(types(posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired"])
+      expect(posted[1]).toMatchObject({ account: { email: ACCOUNT, name: "Igor" } })
+      expect(committed).toHaveLength(0)
+      expect(site.requests.some((request) => request.pathname === "/kilo/profile")).toBe(false)
+
+      await flow.confirm()
+
+      expect(site.requests.at(-2)?.pathname).toBe("/provider/kilo/oauth/confirm")
+      expect(site.requests.at(-2)?.body).toEqual({ method: 0, attemptID: "attempt-1" })
+      expect(committed).toEqual([ACCOUNT])
+      expect(types(posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthComplete"])
+    } finally {
+      site.server.stop(true)
+    }
+  })
+
+  test("a mismatched prior account stays failed and never reaches commit", async () => {
+    const site = standin({ mismatch: true })
+    try {
+      const { flow, posted, committed } = flowFor(site.server.url.origin)
+      await flow.start()
+
+      expect(committed).toHaveLength(0)
+      expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+      expect(posted[1]).toMatchObject({ reason: "account_mismatch" })
+      expect(site.requests.some((request) => request.pathname === "/kilo/profile")).toBe(false)
+    } finally {
+      site.server.stop(true)
+    }
+  })
+
+  test("cancel sends the exact attempt and a callback that lands later publishes nothing", async () => {
+    const site = standin({ holdCallback: true })
+    try {
+      const { flow, posted, committed } = flowFor(site.server.url.origin)
+      const running = flow.start()
+      await site.callbackSeen.promise
+
+      flow.cancel()
+      site.releaseCallback.resolve()
+      await running
+
+      const cancel = site.requests.find(
+        (request) => request.method === "DELETE" && request.pathname === "/provider/kilo/oauth",
+      )
+      expect(cancel?.query.get("attemptID")).toBe("attempt-1")
+      expect(committed).toHaveLength(0)
+      expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthCancelled"])
+      expect(site.requests.some((request) => request.pathname === "/kilo/profile")).toBe(false)
+    } finally {
+      site.server.stop(true)
+    }
+  })
+})

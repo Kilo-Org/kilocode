@@ -28,4 +28,6 @@ export interface DeviceAuthState {
   expiresIn?: number
   error?: string
   retryAfterSeconds?: number
+  /** This flow moves an existing account rather than signing in to a new one. */
+  kind?: "reconnect"
 }

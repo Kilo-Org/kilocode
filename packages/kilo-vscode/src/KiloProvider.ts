@@ -119,6 +119,12 @@ import {
 } from "./kilo-provider/handlers/migration"
 import type { MigrationSelections } from "./legacy-migration/legacy-types"
 import {
+  cliReconnect,
+  createReconnect,
+  type ReconnectFlow,
+  type ReconnectHost,
+} from "./kilo-provider/handlers/reconnect"
+import {
   handleLogin,
   handleLogout,
   handleSetOrganization,
@@ -456,6 +462,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private loginAttempt = 0
   /** The managed CLI enrollment attempt for the in-flight sign-in, if it named one. */
   private managedAttempt: string | undefined
+  /** The Reconnect Kilo flow and the CLI client it was built against. */
+  private reconnectFlow: ReconnectFlow | undefined
+  private reconnectFlowClient: KiloClient | null = null
   private isWebviewReady = false
   private readonly extensionVersion =
     vscode.extensions.getExtension("kilocode.kilo-code")?.packageJSON?.version ?? "unknown"
@@ -1486,9 +1495,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           const attemptID = this.managedAttempt
           this.managedAttempt = undefined
           void this.cancelManagedLogin(attemptID)
-          this.postMessage({ type: "deviceAuthCancelled" })
+          if (this.reconnectFlow) this.reconnectFlow.cancel()
+          else this.postMessage({ type: "deviceAuthCancelled" })
           break
         }
+        case "reconnectKilo":
+          await this.startReconnect()
+          break
+        case "confirmReconnect":
+          await this.reconnectFlowFor()?.confirm()
+          break
         case "logout":
           await handleLogout(this.authCtx)
           break
@@ -5361,6 +5377,38 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     await client.provider.oauth
       .cancelKilo(params, { throwOnError: true })
       .catch((error: unknown) => console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error))
+  }
+
+  /**
+   * Run the Reconnect Kilo flow: the CLI keeps the account it can verify and
+   * refuses a different one. Reused across clicks so an in-flight attempt and
+   * its exact cancel stay correlated.
+   */
+  private startReconnect(): Promise<void> {
+    const flow = this.reconnectFlowFor()
+    return flow ? flow.start() : Promise.resolve()
+  }
+
+  private reconnectFlowFor(): ReconnectFlow | undefined {
+    const client = this.client
+    if (!client) return undefined
+    if (!this.reconnectFlow || this.reconnectFlowClient !== client) {
+      // A flow built against the previous CLI cannot settle this one: silence it before replacing it.
+      this.reconnectFlow?.cancel()
+      const host: ReconnectHost = {
+        post: (message) => this.postMessage(message),
+        commit: async () => {
+          this.invalidateProviderUsage()
+          this.invalidateProviders()
+          await this.disposeGlobal()
+          const { data } = await client.kilo.profile(undefined, { throwOnError: true })
+          this.postMessage({ type: "profileData", data })
+        },
+      }
+      this.reconnectFlow = createReconnect(cliReconnect(client, () => this.getWorkspaceDirectory()), host)
+      this.reconnectFlowClient = client
+    }
+    return this.reconnectFlow
   }
 
   private invalidateProviderUsage(): void {

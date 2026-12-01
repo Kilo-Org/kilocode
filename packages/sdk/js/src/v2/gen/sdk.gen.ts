@@ -4321,6 +4321,49 @@ export class Oauth extends HeyApiClient {
       ...params,
     })
   }
+
+  /**
+   * Confirm a held managed reconnect
+   *
+   * Approve the grant the CLI verified for one exact managed attempt.
+   */
+  public confirmKilo<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      method: number
+      attemptID: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "method" },
+            { in: "body", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ProviderOauthConfirmKiloResponses,
+      ProviderOauthConfirmKiloErrors,
+      ThrowOnError
+    >({
+      url: "/provider/kilo/oauth/confirm",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
 }
 
 export class Provider extends HeyApiClient {

@@ -17,6 +17,10 @@ export interface ProfileViewProps {
   /** Why the latest profile read returned no profile: a rejected login, or a read that could not complete. */
   profileStatus?: "expired" | "unavailable"
   deviceAuth: DeviceAuthState
+  /** The CLI verified no prior account; the user must approve the account it shows. */
+  reconnectConfirm?: { account?: { email: string; name?: string }; displayName?: string }
+  onReconnect: () => void
+  onConfirmReconnect: () => void
   providerUsage?: ProviderUsageData
   providerUsageLoading?: boolean
   providerUsageError?: string
@@ -60,6 +64,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const vscode = useVSCode()
   const language = useLanguage()
   const [attempt, setAttempt] = createSignal<Attempt>({ kind: "idle" })
+  const [reconnectOpen, setReconnectOpen] = createSignal(false)
 
   const personal = createMemo(() => props.profileData?.profile.hasPersonalAccount !== false)
   const signed = createMemo(() => (props.deviceAuth.status === "idle" ? props.profileData : null))
@@ -185,7 +190,18 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   }
 
   const handleCancelLogin = () => {
+    setReconnectOpen(false)
     vscode.postMessage({ type: "cancelLogin" })
+  }
+
+  const reconnect = () => {
+    setReconnectOpen(false)
+    props.onReconnect()
+  }
+
+  const confirmReconnect = () => {
+    setReconnectOpen(false)
+    props.onConfirmReconnect()
   }
 
   const usage = () => (
@@ -234,6 +250,61 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
           "box-sizing": "border-box",
         }}
       >
+        <Show when={props.reconnectConfirm}>
+          {(confirm) => (
+            <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
+              <p
+                style={{
+                  "font-size": "var(--kilo-font-size-13)",
+                  "font-weight": "600",
+                  color: "var(--vscode-foreground)",
+                  margin: 0,
+                }}
+              >
+                {language.t("profile.reconnect.confirm.title")}
+              </p>
+              <p
+                style={{
+                  "font-size": "var(--kilo-font-size-12)",
+                  color: "var(--vscode-descriptionForeground)",
+                  margin: 0,
+                }}
+              >
+                {language.t("profile.reconnect.confirm.description")}
+              </p>
+              <p
+                style={{
+                  "font-size": "var(--kilo-font-size-13)",
+                  color: "var(--vscode-foreground)",
+                  margin: 0,
+                }}
+              >
+                {confirm().account?.name || confirm().account?.email || confirm().displayName}
+              </p>
+              <Show when={confirm().account?.name && confirm().account?.email}>
+                <p
+                  style={{
+                    "font-size": "var(--kilo-font-size-12)",
+                    color: "var(--vscode-descriptionForeground)",
+                    margin: 0,
+                  }}
+                >
+                  {confirm().account?.email}
+                </p>
+              </Show>
+              <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                <Button variant="primary" size="small" onClick={confirmReconnect}>
+                  {language.t("profile.reconnect.confirm.account", {
+                    account: confirm().account?.email ?? confirm().displayName ?? "",
+                  })}
+                </Button>
+                <Button variant="ghost" size="small" onClick={handleCancelLogin}>
+                  {language.t("profile.reconnect.cancel")}
+                </Button>
+              </div>
+            </Card>
+          )}
+        </Show>
         <Show
           when={signed()}
           fallback={
@@ -273,6 +344,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   expiresIn={props.deviceAuth.expiresIn}
                   error={props.deviceAuth.error}
                   retryAfterSeconds={props.deviceAuth.retryAfterSeconds}
+                  kind={props.deviceAuth.kind}
                   onCancel={handleCancelLogin}
                   onRetry={handleLogin}
                 />
@@ -314,6 +386,54 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 >
                   {data().profile.email}
                 </p>
+              </Card>
+
+              {/* Reconnect: move this account onto the managed sign-in without switching accounts. */}
+              <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
+                <p
+                  style={{
+                    "font-size": "var(--kilo-font-size-11)",
+                    "text-transform": "uppercase",
+                    "letter-spacing": "0.5px",
+                    color: "var(--vscode-descriptionForeground)",
+                    margin: 0,
+                  }}
+                >
+                  {language.t("profile.reconnect.title")}
+                </p>
+                <p
+                  style={{
+                    "font-size": "var(--kilo-font-size-12)",
+                    color: "var(--vscode-descriptionForeground)",
+                    margin: 0,
+                  }}
+                >
+                  {language.t("profile.reconnect.description")}
+                </p>
+                <Show
+                  when={reconnectOpen()}
+                  fallback={
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onClick={() => {
+                        setReconnectAccount(data().profile.email)
+                        setReconnectOpen(true)
+                      }}
+                    >
+                      {language.t("profile.reconnect.action")}
+                    </Button>
+                  }
+                >
+                  <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                    <Button variant="primary" size="small" onClick={reconnect}>
+                      {language.t("profile.reconnect.confirm", { account: data().profile.email })}
+                    </Button>
+                    <Button variant="ghost" size="small" onClick={() => setReconnectOpen(false)}>
+                      {language.t("profile.reconnect.cancel")}
+                    </Button>
+                  </div>
+                </Show>
               </Card>
 
               {/* Organization selector */}

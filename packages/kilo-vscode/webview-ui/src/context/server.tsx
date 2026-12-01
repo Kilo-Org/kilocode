@@ -31,6 +31,10 @@ interface ServerContextValue {
   requestProviderUsage: () => void
   refreshProviderUsage: () => void
   deviceAuth: Accessor<DeviceAuthState>
+  /** The CLI verified no prior account; the view must ask the user to approve the account it shows. */
+  reconnectConfirm: Accessor<{ account?: { email: string; name?: string }; displayName?: string } | undefined>
+  startReconnect: () => void
+  confirmReconnect: () => void
   startLogin: () => void
   goToLogin: () => void
   vscodeLanguage: Accessor<string | undefined>
@@ -75,6 +79,9 @@ export const ServerProvider: ParentComponent = (props) => {
   const [providerUsageLoading, setProviderUsageLoading] = createSignal(false)
   const [providerUsageError, setProviderUsageError] = createSignal<string>()
   const [deviceAuth, setDeviceAuth] = createSignal<DeviceAuthState>(initialDeviceAuth)
+  const [reconnectConfirm, setReconnectConfirm] = createSignal<
+    { account?: { email: string; name?: string }; displayName?: string } | undefined
+  >()
   const [vscodeLanguage, setVscodeLanguage] = createSignal<string | undefined>()
   const [languageOverride, setLanguageOverride] = createSignal<string | undefined>()
   const [workspaceDirectory, setWorkspaceDirectory] = createSignal<string>("")
@@ -179,17 +186,20 @@ export const ServerProvider: ParentComponent = (props) => {
             code: message.code,
             verificationUrl: message.verificationUrl,
             expiresIn: message.expiresIn,
+            kind: message.kind,
           })
           break
 
         case "deviceAuthComplete":
           console.log("[Kilo New] Device auth complete")
+          setReconnectConfirm(undefined)
           setDeviceAuth({ status: "success" })
           // Reset to idle after a short delay
           setTimeout(() => setDeviceAuth(initialDeviceAuth), 1500)
           break
 
         case "deviceAuthFailed":
+          setReconnectConfirm(undefined)
           if ("retryAfterSeconds" in message) {
             setDeviceAuth({ status: "error", retryAfterSeconds: message.retryAfterSeconds })
           } else {
@@ -200,7 +210,13 @@ export const ServerProvider: ParentComponent = (props) => {
 
         case "deviceAuthCancelled":
           console.log("[Kilo New] Device auth cancelled")
+          setReconnectConfirm(undefined)
           setDeviceAuth(initialDeviceAuth)
+          break
+
+        case "reconnectConfirmRequired":
+          // The CLI verified no prior identity and holds the grant; show that account for approval.
+          setReconnectConfirm({ account: message.account, displayName: message.displayName })
           break
       }
     })
@@ -243,6 +259,20 @@ export const ServerProvider: ParentComponent = (props) => {
     startLogin()
   }
 
+  const startReconnect = () => {
+    const status = deviceAuth().status
+    if (status === "initiating" || status === "pending") return
+    setReconnectConfirm(undefined)
+    setDeviceAuth({ status: "initiating", kind: "reconnect" })
+    vscode.postMessage({ type: "reconnectKilo" })
+  }
+
+  const confirmReconnect = () => {
+    setReconnectConfirm(undefined)
+    setDeviceAuth({ status: "initiating", kind: "reconnect" })
+    vscode.postMessage({ type: "confirmReconnect" })
+  }
+
   const requestProviderUsage = () => {
     setProviderUsageLoading(true)
     setProviderUsageError(undefined)
@@ -270,6 +300,9 @@ export const ServerProvider: ParentComponent = (props) => {
     requestProviderUsage,
     refreshProviderUsage,
     deviceAuth,
+    reconnectConfirm,
+    startReconnect,
+    confirmReconnect,
     startLogin,
     goToLogin,
     vscodeLanguage,

@@ -221,6 +221,15 @@ export interface CancelLoginRequest {
   type: "cancelLogin"
 }
 
+export interface ReconnectKiloRequest {
+  type: "reconnectKilo"
+}
+
+/** Approve the account the CLI verified for the held reconnect attempt. */
+export interface ConfirmReconnectRequest {
+  type: "confirmReconnect"
+}
+
 export interface SetOrganizationRequest {
   type: "setOrganization"
   organizationId: string | null
@@ -1816,6 +1825,8 @@ export type WebviewMessage =
   | OpenFileRequest
   | ValidateFilesRequest
   | CancelLoginRequest
+  | ReconnectKiloRequest
+  | ConfirmReconnectRequest
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
