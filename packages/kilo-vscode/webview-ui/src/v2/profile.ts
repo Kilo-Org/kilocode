@@ -61,7 +61,7 @@ export function reconnectReason(error: unknown): ReconnectReason {
   if ("reason" in error && typeof error.reason === "string") return error.reason
   for (const key of ["cause", "data", "body"] as const) {
     if (!(key in error)) continue
-    const nested = error[key]
+    const nested = Reflect.get(error, key)
     if (typeof nested !== "object" || nested === null) continue
     if ("reason" in nested && typeof nested.reason === "string") return nested.reason
     if ("data" in nested && typeof nested.data === "object" && nested.data !== null) {
@@ -69,38 +69,6 @@ export function reconnectReason(error: unknown): ReconnectReason {
     }
   }
   return undefined
-}
-
-/** A JSON body value, or the object itself, without trusting an untyped field. */
-function bodyOf(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) return undefined
-  if ("body" in value) return value.body
-  if ("data" in value) return value.data
-  return undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-/** A parsed object from an already parsed value or a JSON string. */
-function parsed(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value === "string") {
-    try {
-      const result: unknown = JSON.parse(value)
-      return isRecord(result) ? result : undefined
-    } catch {
-      return undefined
-    }
-  }
-  return isRecord(value) ? value : undefined
-}
-
-/** The numeric retryAfterSeconds field of an object, or undefined. */
-function retrySeconds(value: unknown): number | undefined {
-  if (typeof value !== "object" || value === null || !("retryAfterSeconds" in value)) return undefined
-  const seconds = value.retryAfterSeconds
-  return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : undefined
 }
 
 export function createProfile(v2: V2 = useV2()) {
