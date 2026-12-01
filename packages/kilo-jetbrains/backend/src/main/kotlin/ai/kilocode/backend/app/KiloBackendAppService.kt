@@ -145,9 +145,12 @@ class KiloBackendAppService private constructor(
     private var migrationForceRequested = false
     private val loadLock = Any()
     private val rev = AtomicLong()
-    // Under loadLock: order login steps by when they started, but supersede reads only on success.
-    private var loginSequence = 0L
-    private var accountRevision = 0L
+    private val accounts = AccountPublication()
+    private val logoutLock = Mutex()
+    private data class ManagedLogin(val id: String, val intent: AccountPublication.Login, var cancelRequested: Boolean = false)
+    private var managedLogin: ManagedLogin? = null
+    private var legacyLogin: AccountPublication.Login? = null
+    private var profileSignedOut = false
 
     private val _appState = MutableStateFlow<KiloAppState>(KiloAppState.Disconnected)
     val appState: StateFlow<KiloAppState> = _appState.asStateFlow()
@@ -449,18 +452,23 @@ class KiloBackendAppService private constructor(
                 val errors = CopyOnWriteArrayList<LoadError>()
                 var cfg: ConfigDto? = null
                 var prof: KiloProfile200Response? = null
+                var signedOut = false
                 var notifs: List<KiloNotifications200ResponseInner> = emptyList()
+                val accountRead = synchronized(loadLock) { accounts.revision }
 
                 try {
                     withTimeout(loadTimeoutMs) {
                         coroutineScope {
                         launch {
                             val result = fetchProfile()
+                            signedOut = result.signedOut
                             val held = profile
                             // A reload keeps the account it already holds whenever its own read did not
                             // produce one: a definitive signed-out answer alone may clear it.
+                            val current = synchronized(loadLock) { accounts.canPublish(accountRead) }
                             val keep = held != null && !result.signedOut
                             val status = when {
+                                !current -> if (held != null) ProfileResult.LOADED else ProfileResult.NOT_LOGGED_IN
                                 result.error != null && !keep -> {
                                     errors.add(result.error)
                                     throw LoadFailure(result.error)
@@ -510,8 +518,8 @@ class KiloBackendAppService private constructor(
                     }
 
                     ensureActive()
-                    profile = prof
-                    config = cfg
+                    val loadedConfig = checkNotNull(cfg)
+                    config = loadedConfig
                     notifications = notifs
                     models.start(connection.apiClient!!, connection.port)
                     sessions.start(connection.api!!, connection.apiClient!!, connection.port, connection.events)
@@ -525,16 +533,24 @@ class KiloBackendAppService private constructor(
                         "profileStatus" to if (prof != null) "loaded" else "not_logged_in",
                         "migrationRequired" to "false",
                     ))
-                    setAppReady(
-                        AppData(
-                            profile = prof,
-                            config = cfg!!,
+                    synchronized(loadLock) {
+                        if (accounts.canPublish(accountRead)) {
+                            profile = prof
+                            profileSignedOut = signedOut
+                            accounts.observeProfile(prof != null, signedOut)
+                        }
+                        setAppReady(AppData(
+                            profile = profile,
+                            config = loadedConfig,
                             notifications = notifs,
-                        )
-                    )
+                            managedAccount = managedAccount,
+                            managedReconnectEligible = managedReconnectEligible,
+                            profileSignedOut = profileSignedOut,
+                        ))
+                    }
                     log.info(
                         "Application snapshot: profile=${if (prof != null) "loaded" else "not_logged_in"} " +
-                            "notifications=${notifs.size} ${configSummary(cfg)}",
+                            "notifications=${notifs.size} ${configSummary(loadedConfig)}",
                     )
                     log.info("Application started — config, profile, notifications loaded")
                     // Off the critical path on purpose: this is an optional probe, and the generated
@@ -792,24 +808,32 @@ class KiloBackendAppService private constructor(
      * Reconnect affordance follows the CLI's real state instead of a client-side guess.
      */
     internal suspend fun refreshManagedAccount() =
-        refreshManagedAccount(synchronized(loadLock) { accountRevision })
+        refreshManagedAccount(synchronized(loadLock) { accounts.revision })
 
     private suspend fun refreshManagedAccount(revision: Long) {
+        if (!synchronized(loadLock) { accounts.canPublish(revision) }) return
         val status = fetchManagedAccount()
+        synchronized(loadLock) {
+            if (accounts.canPublish(revision)) publishManagedAccount(status)
+        }
+    }
+
+    private fun publishManagedAccount(status: ManagedAuthStatus?) {
+        updateManagedAccount(status)
+        val current = _appState.value
+        if (current is KiloAppState.Ready) {
+            setAppReady(current.data.copy(managedAccount = managedAccount, managedReconnectEligible = managedReconnectEligible))
+        }
+    }
+
+    private fun updateManagedAccount(status: ManagedAuthStatus?) {
         val fresh = status?.account
+        accounts.observeVersion(status?.version)
         // The CLI exposes legacy auth presence only; the host never inspects a credential.
-        val eligible = fresh != null &&
+        managedReconnectEligible = fresh != null &&
             (fresh.state == "signed_out" || fresh.state == "failed") &&
             status?.legacyAccount == true
-        synchronized(loadLock) {
-            if (revision != accountRevision) return
-            val current = _appState.value
-            if (current is KiloAppState.Ready) {
-                setAppReady(current.data.copy(managedAccount = fresh, managedReconnectEligible = eligible))
-            }
-            managedAccount = fresh
-            managedReconnectEligible = eligible
-        }
+        managedAccount = fresh
     }
 
     /**
@@ -878,15 +902,9 @@ class KiloBackendAppService private constructor(
         synchronized(loadLock) {
             val state = _appState.value as? KiloAppState.Ready ?: return
             if (connection.state.value != conn) return
-            // The telemetry probe and the managed-account probe update the snapshot independently
-            // of the global config read; neither may reject a configuration that did save.
+            // Only another config publication supersedes this write, not profile or telemetry.
             val data = state.data
-            val previous = data.copy(
-                config = data.config.copy(telemetry = before.config.telemetry),
-                managedAccount = before.managedAccount,
-                managedReconnectEligible = before.managedReconnectEligible,
-            )
-            if (previous != before) return
+            if (data.config.copy(telemetry = before.config.telemetry) != before.config) return
             val next = cfg.copy(telemetry = data.config.telemetry)
             config = next
             setAppReady(data.copy(config = next))
@@ -1066,11 +1084,19 @@ class KiloBackendAppService private constructor(
 
     private fun reset() {
         stopRuntime()
-        profile = null
+        synchronized(loadLock) {
+            accounts.reset()
+            managedLogin = null
+            legacyLogin = null
+            profileSignedOut = false
+            profile = null
+            managedAccount = null
+            managedReconnectEligible = false
+            _appState.value = KiloAppState.Disconnected
+        }
         config = null
         notifications = emptyList()
         _capabilities.value = false
-        _appState.value = KiloAppState.Disconnected
     }
 
     private fun stopRuntime() {
@@ -1083,10 +1109,17 @@ class KiloBackendAppService private constructor(
     }
 
     /** Publish against the latest snapshot under loadLock, preserving config and telemetry changes. */
-    private fun publishProfile(fresh: KiloProfile200Response?) {
+    private fun publishProfile(fresh: KiloProfile200Response?, signedOut: Boolean = false) {
+        accounts.observeProfile(fresh != null, signedOut)
+        profileSignedOut = signedOut
         val current = _appState.value
         if (current is KiloAppState.Ready) {
-            setAppReady(current.data.copy(profile = fresh))
+            setAppReady(current.data.copy(
+                profile = fresh,
+                profileSignedOut = signedOut,
+                managedAccount = managedAccount,
+                managedReconnectEligible = managedReconnectEligible,
+            ))
         }
         profile = fresh
     }
@@ -1096,10 +1129,10 @@ class KiloBackendAppService private constructor(
      * Returns the latest profile data, or null when not logged in.
      * Updates the current [KiloAppState.Ready] profile in-place if the app is ready.
      */
-    suspend fun refreshProfile(): KiloProfile200Response? {
-        val fresh = fetchProfile().value
-        synchronized(loadLock) { publishProfile(fresh) }
-        return fresh
+    suspend fun refreshProfile(): KiloProfile200Response? = try {
+        refreshProfile(synchronized(loadLock) { accounts.revision }, strict = false)
+    } catch (_: AccountSuperseded) {
+        null
     }
 
     /**
@@ -1110,15 +1143,20 @@ class KiloBackendAppService private constructor(
      * complete keeps the published account and reports the failure.
      */
     internal suspend fun refreshAccount(): KiloProfile200Response? =
-        refreshAccount(synchronized(loadLock) { accountRevision })
+        refreshProfile(synchronized(loadLock) { accounts.revision }, strict = true)
 
-    private suspend fun refreshAccount(revision: Long): KiloProfile200Response? {
-        val result = fetchProfile(strict = true)
+    private suspend fun refreshProfile(revision: Long, strict: Boolean): KiloProfile200Response? {
+        checkAccountRead(revision)
+        val result = fetchProfile(strict)
         return synchronized(loadLock) {
-            if (revision != accountRevision) return@synchronized null
-            result.error?.let { throw LoadFailure(it) }
-            result.value.also(::publishProfile)
+            checkAccountRead(revision)
+            if (strict) result.error?.let { throw LoadFailure(it) }
+            result.value.also { publishProfile(it, result.signedOut) }
         }
+    }
+
+    private fun checkAccountRead(revision: Long) {
+        if (!synchronized(loadLock) { accounts.canPublish(revision) }) throw AccountSuperseded()
     }
 
     /**
@@ -1129,6 +1167,7 @@ class KiloBackendAppService private constructor(
      * that attempt. The legacy flow has no attempt id and keeps its generated-client path.
      */
     suspend fun startLogin(directory: String?, reconnect: Boolean = false): DeviceAuthDto {
+        val login = synchronized(loadLock) { accounts.startLogin() }
         // Same request the generated client sends: the managed CLI answers it with an attempt id,
         // the legacy CLI with the historical authorization only.
         val raw = loopbackPost(
@@ -1143,10 +1182,19 @@ class KiloBackendAppService private constructor(
         val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: throw IllegalStateException("Kilo authorize returned no authorization")
         log.debug { "Kilo authorize fields=${obj.keys.sorted()}" }
+        val attempt = (obj["attemptID"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (reconnect && attempt == null) throw ManagedAccountWire.terminal("not_available_in_this_mode")
         val url = obj["url"]?.jsonPrimitive?.contentOrNull
             ?: throw IllegalStateException("Kilo authorize returned no verification URL")
         val instructions = obj["instructions"]?.jsonPrimitive?.contentOrNull
-        val attempt = obj["attemptID"]?.jsonPrimitive?.contentOrNull
+        synchronized(loadLock) {
+            if (!accounts.accepts(login)) throw ManagedAccountWire.terminal("cancelled")
+            if (attempt != null && (managedLogin?.intent?.order ?: 0) < login.order) {
+                managedLogin = ManagedLogin(attempt, login)
+            } else if (attempt == null && (legacyLogin?.order ?: 0) < login.order) {
+                legacyLogin = login
+            }
+        }
         val match = instructions?.let { Regex("""code:\s*(\S+)""", RegexOption.IGNORE_CASE).find(it) }
         return DeviceAuthDto(
             code = match?.groupValues?.get(1),
@@ -1166,20 +1214,31 @@ class KiloBackendAppService private constructor(
      * immediately.
      */
     internal suspend fun completeLogin(directory: String?, attemptID: String? = null): LoginCompletion {
-        val attempt = synchronized(loadLock) { ++loginSequence }
+        val attempt = loginFor(attemptID)
         if (attemptID != null) {
             // The managed callback is a long poll: it arms the attempt and returns only when the
             // user finishes. Use the unbounded API client, exactly like the legacy callback.
-            val body = loopbackPost(
-                "/provider/kilo/oauth/callback" + directoryQuery(directory),
-                JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attemptID))).toString(),
-                timeoutSeconds = null,
-            )
-            parseLoginConfirmation(body)?.takeIf { it.required }?.let { return LoginCompletion(profile = null, confirmation = it) }
+            val body = loginStep(attempt) {
+                loopbackPost(
+                    "/provider/kilo/oauth/callback" + directoryQuery(directory),
+                    JsonObject(mapOf("method" to JsonPrimitive(0), "attemptID" to JsonPrimitive(attemptID))).toString(),
+                    timeoutSeconds = null,
+                )
+            }
+            parseLoginConfirmation(body)?.takeIf { it.required }?.let {
+                val current = synchronized(loadLock) {
+                    managedLogin?.let { it.id == attemptID && !it.cancelRequested } == true &&
+                        accounts.signOut == null && !accounts.needsReconciliation(attempt)
+                }
+                if (!current) throw AccountSuperseded()
+                return LoginCompletion(profile = null, confirmation = it)
+            }
             return LoginCompletion(refreshAfterLogin(attempt))
         }
         val client = connection.api ?: throw IllegalStateException("Not connected")
-        client.providerOauthCallback(providerID = "kilo", directory = directory, providerOauthCallbackRequest = ProviderOauthCallbackRequest(method = 0.0))
+        loginStep(attempt) {
+            client.providerOauthCallback(providerID = "kilo", directory = directory, providerOauthCallbackRequest = ProviderOauthCallbackRequest(method = 0.0))
+        }
         return LoginCompletion(refreshAfterLogin(attempt))
     }
 
@@ -1190,22 +1249,63 @@ class KiloBackendAppService private constructor(
     suspend fun confirmLogin(attemptID: String?): KiloProfile200Response? {
         val attempt = attemptID?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Kilo confirm requires the attempt that was shown to the user")
-        val sequence = synchronized(loadLock) { ++loginSequence }
-        loopbackPost(
-            "/provider/kilo/oauth/confirm",
-            JsonObject(mapOf("attemptID" to JsonPrimitive(attempt))).toString(),
-            timeoutSeconds = null,
-        )
-        return refreshAfterLogin(sequence)
+        val login = loginFor(attempt)
+        loginStep(login) {
+            loopbackPost(
+                "/provider/kilo/oauth/confirm",
+                JsonObject(mapOf("attemptID" to JsonPrimitive(attempt))).toString(),
+                timeoutSeconds = null,
+            )
+        }
+        return refreshAfterLogin(login)
     }
 
-    private suspend fun refreshAfterLogin(attempt: Long): KiloProfile200Response? {
-        synchronized(loadLock) {
-            if (attempt <= accountRevision) return null
-            accountRevision = attempt
+    private fun loginFor(attemptID: String?): AccountPublication.Login = synchronized(loadLock) {
+        if (attemptID == null) legacyLogin ?: accounts.startLogin()
+        else {
+            val managed = managedLogin?.takeIf { it.id == attemptID } ?: throw AccountSuperseded()
+            if (managed.cancelRequested) throw ManagedAccountWire.terminal("cancelled")
+            managed.intent
         }
-        refreshManagedAccount(attempt)
-        return refreshAccount(attempt)
+    }
+
+    private suspend fun <T> loginStep(login: AccountPublication.Login, step: suspend () -> T): T = try {
+        step()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        awaitSignOut()
+        if (!synchronized(loadLock) { accounts.mayReportLoginFailure(login) }) throw AccountSuperseded()
+        throw e
+    }
+
+    private suspend fun awaitSignOut() {
+        while (true) {
+            val unsettled = synchronized(loadLock) { accounts.signOut } ?: return
+            unsettled.settled.await()
+        }
+    }
+
+    private suspend fun refreshAfterLogin(login: AccountPublication.Login): KiloProfile200Response? {
+        while (true) {
+            awaitSignOut()
+            val (captured, reconcile) = synchronized(loadLock) {
+                accounts.revision to accounts.needsReconciliation(login)
+            }
+            val reconciled = if (reconcile) fetchManagedAccount()?.version as? CliAccountVersion.Active else null
+            val revision = synchronized(loadLock) {
+                if (!accounts.canPublish(captured)) return@synchronized null
+                accounts.claim(login, reconciled) ?: throw AccountSuperseded()
+            } ?: continue
+            refreshManagedAccount(revision)
+            try {
+                return refreshProfile(revision, strict = true)
+            } catch (superseded: AccountSuperseded) {
+                // A refused removal invalidates the held read, not the surviving grant.
+                awaitSignOut()
+                if (!synchronized(loadLock) { accounts.mayRecoverClaim(login) }) throw superseded
+            }
+        }
     }
 
     /**
@@ -1214,9 +1314,21 @@ class KiloBackendAppService private constructor(
      */
     suspend fun cancelLogin(attemptID: String?): Boolean {
         val attempt = attemptID?.takeIf { it.isNotBlank() } ?: return false
-        return runCatching {
+        val (owned, revision) = synchronized(loadLock) {
+            val current = managedLogin?.takeIf { it.id == attempt }
+            current?.cancelRequested = true
+            current to accounts.revision
+        }
+        val cancelled = runCatching {
             loopbackDelete("/provider/kilo/oauth?attemptID=" + URLEncoder.encode(attempt, "UTF-8"))
         }.getOrDefault(false)
+        if (cancelled && owned != null) {
+            val fresh = fetchManagedAccount()
+            synchronized(loadLock) {
+                if (managedLogin === owned && accounts.canPublish(revision)) publishManagedAccount(fresh)
+            }
+        }
+        return cancelled
     }
 
     private fun directoryQuery(directory: String?): String =
@@ -1276,10 +1388,55 @@ class KiloBackendAppService private constructor(
      * retained owners — and asks the CLI to rebuild its global state, so the next sign-in starts
      * from an empty hosted manager. A refused removal changes nothing.
      */
-    suspend fun logout(): Boolean {
+    suspend fun logout(): Boolean = logoutLock.withLock {
         val client = connection.api ?: throw IllegalStateException("Not connected")
-        val result = client.authRemove(providerID = "kilo")
-        if (!result) return false
+        val request = synchronized(loadLock) { accounts.beginSignOut() }
+        var removalError: Exception? = null
+        val removed: Boolean
+        val gone: Boolean
+        val observed: ManagedAuthStatus?
+        try {
+            removed = try {
+                client.authRemove(providerID = "kilo")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                removalError = e
+                false
+            }
+            observed = fetchManagedAccount()
+            gone = when (observed?.phase) {
+                AccountPublication.Phase.SIGNED_OUT -> true
+                AccountPublication.Phase.SIGNED_IN -> false
+                else -> removed
+            }
+            synchronized(loadLock) {
+                if (accounts.signOut !== request) return@withLock false
+                if (gone) {
+                    updateManagedAccount(observed?.takeIf { it.phase == AccountPublication.Phase.SIGNED_OUT })
+                    publishProfile(null, signedOut = true)
+                } else if (observed?.phase == AccountPublication.Phase.SIGNED_IN) {
+                    publishManagedAccount(observed)
+                }
+                accounts.finishSignOut(request, gone, observed?.version)
+            }
+        } finally {
+            synchronized(loadLock) { accounts.finishSignOut(request, false, null) }
+        }
+        if (!gone) {
+            if (observed?.phase == AccountPublication.Phase.SIGNED_IN) {
+                val revision = synchronized(loadLock) { accounts.revision }
+                try {
+                    refreshProfile(revision, strict = true)
+                } catch (_: LoadFailure) {
+                    // The status found an active account, but its details could not be read.
+                } catch (_: AccountSuperseded) {
+                    // A concurrent login already owns publication.
+                }
+            }
+            removalError?.let { throw it }
+            return@withLock removed
+        }
         // Close before start: close() forgets retained owners, while start() on a started manager
         // only rebinds transports and would restore the previous credential's continuity.
         // Under the lifecycle mutex, so a concurrent CLI restart cannot swap the transport between
@@ -1305,21 +1462,10 @@ class KiloBackendAppService private constructor(
             log.info("Sign-out: lifecycle busy, dropping hosted state without rebinding")
             hosted.close()
         }
-        // Clear the snapshot first: the CLI rebuild is best-effort, while the credential
-        // removal above is already final.
-        synchronized(loadLock) {
-            accountRevision = ++loginSequence
-            val current = _appState.value
-            if (current is KiloAppState.Ready) {
-                profile = null
-                managedAccount = null
-                setAppReady(current.data.copy(profile = null, managedAccount = null))
-            }
-        }
         // After the credential removal: the CLI rebuilds global state without the account. Reads the
         // transport again, so a restart in between is rebuilt from as well.
         disposeGlobal(connection.apiClient, connection.port)
-        return result
+        true
     }
 
     /**
@@ -1356,6 +1502,7 @@ class KiloBackendAppService private constructor(
      */
     suspend fun setOrganization(organizationId: String?): KiloProfile200Response? {
         val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+        val revision = synchronized(loadLock) { accounts.revision }
         val body = JsonObject(
             mapOf("organizationId" to (organizationId?.let { JsonPrimitive(it) } ?: JsonNull)),
         ).toString()
@@ -1371,8 +1518,9 @@ class KiloBackendAppService private constructor(
                 }
             }
         }
+        checkAccountRead(revision)
         hosted.resetContext()
-        return refreshAccount()
+        return refreshProfile(revision, strict = true)
     }
 
     override fun dispose() {
@@ -1469,12 +1617,23 @@ private fun failureLogDetail(e: Exception): String {
 /** Thrown when a required data fetch exhausts all retries. */
 internal class LoadFailure(val error: LoadError) : Exception("Failed to load ${error.resource}")
 
+/** A newer CLI account transition owns the state stream now. */
+internal class AccountSuperseded : Exception()
+
 /** One `GET /kilo/auth-status` answer: the managed projection and legacy-presence flag. */
 internal data class ManagedAuthStatus(
     val account: ManagedAccountStateDto?,
     /** The CLI's presence-only marker for an existing legacy Kilo auth entry. */
     val legacyAccount: Boolean,
-)
+    val version: CliAccountVersion? = null,
+    val legacySignedIn: Boolean = false,
+) {
+    val phase: AccountPublication.Phase get() = when {
+        account?.state == "signed_in" || legacySignedIn -> AccountPublication.Phase.SIGNED_IN
+        account?.state == "signed_out" || version == CliAccountVersion.SignedOut -> AccountPublication.Phase.SIGNED_OUT
+        else -> AccountPublication.Phase.UNKNOWN
+    }
+}
 
 /**
  * Parses `GET /kilo/auth-status`.
@@ -1489,9 +1648,23 @@ internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
     val legacy = (obj["legacyAccount"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
         ?: (uts?.get("legacyAccount") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
         ?: false
-    if (uts == null) return ManagedAuthStatus(account = null, legacyAccount = legacy)
+    if (uts == null) return ManagedAuthStatus(
+        account = null,
+        legacyAccount = legacy,
+        // Older CLIs can report an active account without a version. A missing or false
+        // legacy answer cannot override a refused removal.
+        legacySignedIn = !obj.containsKey("uts") && obj["authenticated"] == JsonPrimitive(true),
+    )
     val state = (uts["state"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         ?: return ManagedAuthStatus(account = null, legacyAccount = legacy)
+    val rawVersion = uts["version"]
+    val version = when {
+        state == "signed_in" -> (rawVersion as? JsonPrimitive)?.takeIf { it.isString }
+            ?.contentOrNull?.takeIf { it.isNotBlank() }?.let { CliAccountVersion.Active(it) }
+        rawVersion === JsonNull && (state == "signed_out" || (state == "failed" && uts["reason"] == JsonPrimitive("inactive"))) ->
+            CliAccountVersion.SignedOut
+        else -> null
+    }
     return ManagedAuthStatus(
         account = ManagedAccountStateDto(
             state = state,
@@ -1500,6 +1673,7 @@ internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
             retryAfterSeconds = (uts["retryAfterSeconds"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
         ),
         legacyAccount = legacy,
+        version = version,
     )
 }
 

@@ -2,6 +2,7 @@
 
 package ai.kilocode.backend.rpc
 
+import ai.kilocode.backend.app.AccountSuperseded
 import ai.kilocode.backend.app.KiloAppState
 import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.backend.telemetry.KiloBackendTelemetry
@@ -265,6 +266,8 @@ class KiloAppRpcApiImpl internal constructor(
         )
     } catch (e: LoadFailure) {
         ProfileSyncDto(error = error(e.error))
+    } catch (_: AccountSuperseded) {
+        ProfileSyncDto(superseded = true)
     }
 
     override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto =
@@ -286,6 +289,8 @@ class KiloAppRpcApiImpl internal constructor(
         ProfileSyncDto(profile = step()?.let(::profileDto))
     } catch (e: LoadFailure) {
         ProfileSyncDto(error = error(e.error))
+    } catch (_: AccountSuperseded) {
+        ProfileSyncDto(superseded = true)
     }
 
     override suspend fun captureTelemetry(capture: TelemetryCaptureDto) {
@@ -322,6 +327,7 @@ internal fun appStateDto(state: KiloAppState, backgroundSubagents: Boolean = fal
             ),
             config = state.data.config,
             profile = state.data.profile?.let(::profileDto),
+            profileSignedOut = state.data.profileSignedOut,
             managedAccount = state.data.managedAccount,
             managedReconnectEligible = state.data.managedReconnectEligible,
             backgroundSubagents = backgroundSubagents,

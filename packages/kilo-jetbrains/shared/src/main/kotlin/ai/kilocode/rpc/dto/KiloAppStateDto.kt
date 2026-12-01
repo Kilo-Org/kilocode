@@ -247,6 +247,7 @@ data class ProfileDto(
  * [profile] is the account, or null when the CLI reports that nobody is signed in.
  * [error] is set when the profile could not be read; [profile] is then null and the caller must
  * keep its current account state, because the step itself already succeeded.
+ * [superseded] means the backend discarded the response; it is not a signed-out answer.
  */
 @Serializable
 data class ProfileSyncDto(
@@ -262,6 +263,7 @@ data class ProfileSyncDto(
     val accountEmail: String? = null,
     /** Display name for the confirmation, falling back to the verified email. */
     val accountName: String? = null,
+    val superseded: Boolean = false,
 )
 
 @Serializable
@@ -300,6 +302,8 @@ data class KiloAppStateDto(
     val downloadPlatform: String? = null,
     val config: ConfigDto? = null,
     val profile: ProfileDto? = null,
+    /** The CLI confirmed no account, rather than failing to load its details. */
+    val profileSignedOut: Boolean = false,
     /** Managed-mode account projection; null when the CLI keeps the legacy credential store. */
     val managedAccount: ManagedAccountStateDto? = null,
     /**

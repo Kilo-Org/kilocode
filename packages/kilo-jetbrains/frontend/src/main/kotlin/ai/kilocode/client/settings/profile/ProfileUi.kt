@@ -13,7 +13,6 @@ import ai.kilocode.rpc.dto.ManagedAccountWire
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileStatusDto
-import ai.kilocode.rpc.dto.ProfileSyncDto
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -142,12 +141,8 @@ internal class ProfileUi(
      * a read completed, so it ends the notice. A reload that republishes the held account changed
      * nothing: its own read did not produce a new account, so the notice stays.
      *
-     * While the notice is up, an emission that carries no account keeps the account and the notice.
-     * The tolerant background refresh publishes no account for a read that could not complete and
-     * marks it [ProfileStatusDto.NOT_LOGGED_IN], the same state a definitive sign-out produces, so
-     * this emission cannot tell an outage from a sign-out. Dropping the account here would hide the
-     * failure the notice reports. The notice's own retry reports its read, and that answer decides.
-     * A logout clears both explicitly instead of going through this branch.
+     * A routine refresh may publish a null profile without a definitive signed-out answer. While
+     * the notice is up, only an authoritative sign-out or a completed retry drops the held account.
      */
     @RequiresEdt
     fun update(state: KiloAppStateDto) {
@@ -156,15 +151,13 @@ internal class ProfileUi(
         this.managed = state.managedAccount
         this.eligible = state.managedReconnectEligible
         val fresh = state.profile
+        if (state.profileSignedOut) clearUnavailable()
         if (fresh != null && prof != null && fresh != prof) notice = null
         if (fresh != null && unavailable && fresh != held) clearUnavailable()
         val transient = fresh == null && state.progress?.profile == ProfileStatusDto.PENDING
         val keep = unavailable && fresh == null && !transient
         when {
-            fresh != null -> {
-                prof = fresh
-                login = LoginState.Idle
-            }
+            fresh != null -> prof = fresh
             transient -> { /* keep existing prof and account UI untouched */ }
             keep -> { /* the notice owns the account until its own retry answers */ }
             else -> prof = null
@@ -272,6 +265,9 @@ internal class ProfileUi(
             var attemptID: String? = null
             try {
                 val next = app.startLogin(reconnect = reconnect)
+                if (reconnect && next.attemptID.isNullOrBlank()) {
+                    throw ManagedAccountWire.terminal("not_available_in_this_mode")
+                }
                 attemptID = next.attemptID
                 val current = withContext(edt) {
                     if (id != attempt) return@withContext false
@@ -313,21 +309,23 @@ internal class ProfileUi(
                     }
                     result = app.confirmLogin(next.attemptID)
                 }
-                val error = result.error
-                if (error == null) {
-                    telemetry("Account Connect Success", mapOf("surface" to "settings", "hasOrganizations" to ((result.profile?.organizations?.isNotEmpty()) == true).toString()))
-                } else {
-                    telemetry("Account Connect Failed", mapOf("stage" to "profile", "errorClass" to accountErrorToken(error)))
-                    LOG.warn("account profile read failed resource=${error.resource} status=${error.status}")
-                }
-                val state = app.state.value
                 withContext(edt) {
                     if (id != attempt) return@withContext
                     login = LoginState.Idle
-                    if (error != null) showUnavailable(state.profile, state.status)
-                    else {
-                        clearUnavailable()
-                        update(result.profile ?: state.profile, state.status)
+                    val state = app.state.value
+                    val error = result.error
+                    when {
+                        result.superseded -> applyState()
+                        error != null -> {
+                            telemetry("Account Connect Failed", mapOf("stage" to "profile", "errorClass" to accountErrorToken(error)))
+                            LOG.warn("account profile read failed resource=${error.resource} status=${error.status}")
+                            showUnavailable(state.profile, state.status)
+                        }
+                        else -> {
+                            telemetry("Account Connect Success", mapOf("surface" to "settings", "hasOrganizations" to ((result.profile?.organizations?.isNotEmpty()) == true).toString()))
+                            clearUnavailable()
+                            applyState()
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -386,12 +384,7 @@ internal class ProfileUi(
                 telemetry("Account Logout Success", mapOf("surface" to "settings"))
                 withContext(edt) {
                     login = LoginState.Idle
-                    // A logout is definitive and user-initiated, so it clears the account and the
-                    // notice outright. Relying on the next state emission would not do it: while the
-                    // notice is up, an account-less emission deliberately keeps the held account.
-                    clearUnavailable()
-                    notice = null
-                    prof = null
+                    // Only the backend snapshot decides whether sign-out removed the active account.
                     applyState()
                 }
             } catch (e: CancellationException) {
@@ -408,6 +401,7 @@ internal class ProfileUi(
         cs.launch {
             try {
                 val result = app.setOrganization(org)
+                if (result.superseded) return@launch
                 if (result.error != null) {
                     val state = app.state.value
                     withContext(edt) {
@@ -418,10 +412,9 @@ internal class ProfileUi(
                     return@launch
                 }
                 telemetry("Organization Switched", mapOf("target" to if (org == null) "personal" else "organization"))
-                val state = app.state.value
                 withContext(edt) {
                     clearUnavailable()
-                    update(result.profile ?: state.profile, state.status)
+                    applyState()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -483,13 +476,16 @@ internal class ProfileUi(
                 // `unavailable` is written only on the EDT, while this coroutine runs on
                 // Dispatchers.Default. Read it on the EDT so the retry reliably takes the strict read.
                 val strict = withContext(edt) { unavailable }
-                val result = if (strict) app.refreshAccount() else ProfileSyncDto(app.refreshProfile())
+                val successful = if (strict) {
+                    val result = app.refreshAccount()
+                    result.error == null && !result.superseded
+                } else {
+                    app.refreshProfile()
+                    false
+                }
                 withContext(edt) {
-                    if (result.error != null) applyState()
-                    else {
-                        clearUnavailable()
-                        applyState()
-                    }
+                    if (successful) clearUnavailable()
+                    applyState()
                     account.setRefreshing(false)
                 }
             } catch (e: CancellationException) {

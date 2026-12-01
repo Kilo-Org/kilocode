@@ -3,6 +3,7 @@ package ai.kilocode.client.settings
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.settings.profile.ProfileUi
+import ai.kilocode.client.settings.profile.edt as profileEdt
 import ai.kilocode.client.settings.profile.formatResetDate
 import ai.kilocode.client.settings.profile.formatShortBalance
 import ai.kilocode.client.testing.FakeAppRpcApi
@@ -73,6 +74,8 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         coroutines = TestCoroutines()
         rpc = FakeAppRpcApi()
         app = KiloAppService(coroutines.scope, rpc)
+        rpc.publishAccountState = true
+        rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY)
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY)
         edt {
             panel = ProfileUi(
@@ -83,6 +86,11 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
                 browse = { urls.add(it) },
             )
         }
+        app.connect()
+        coroutines.scope.launch {
+            app.state.collect { state -> withContext(profileEdt) { panel.update(state) } }
+        }
+        flush()
     }
 
     override fun tearDown() {
@@ -659,7 +667,8 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             assertTrue(buttons(panel).any { it.text == "Login with Kilo Code" })
         }
 
-        // Now complete the gate — the stale result should be ignored
+        // A delayed RPC reply is not a new backend state publication.
+        rpc.publishAccountState = false
         rpc.fakeProfile = ProfileDto(email = "stale@test.com", name = "Stale")
         edt { rpc.completeGate!!.complete(Unit) }
         flush()
@@ -691,6 +700,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             managedReconnectEligible = true,
         )
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
+        rpc.fakeDeviceAuth = rpc.fakeDeviceAuth.copy(attemptID = "guided-attempt")
 
         edt { panel.update(app._state.value) }
         edt {
@@ -914,7 +924,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         )
         rpc.completeResult = ProfileSyncDto(confirmationRequired = true, accountEmail = "alice@test.com")
         rpc.confirmGate = CompletableDeferred()
-        rpc.confirmResult = ProfileSyncDto(profile = ProfileDto(email = "late@example.com"))
+        rpc.confirmResult = ProfileSyncDto(superseded = true)
 
         edt { buttons(panel).first { it.text == "Reconnect Kilo" }.doClick() }
         flushUntil { rpc.confirmAttempts.isNotEmpty() }
@@ -931,6 +941,40 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test guided reconnect without an attempt never opens the browser or completes ordinary sign in`() {
+        val managed = KiloAppStateDto(
+            KiloAppStatusDto.READY,
+            managedAccount = ManagedAccountStateDto("signed_out"),
+            managedReconnectEligible = true,
+        )
+        edt { panel.update(managed) }
+        for (attemptID in listOf(null, "  ")) {
+            rpc.fakeDeviceAuth = DeviceAuthDto("TEST-1234", "http://127.0.0.1:9/device", attemptID = attemptID)
+            edt { buttons(panel).first { it.text == if (attemptID == null) "Reconnect Kilo" else "Try Again" }.doClick() }
+            flush()
+            assertTrue(urls.isEmpty())
+            assertTrue(rpc.completeAttempts.isEmpty())
+        }
+        assertEquals(listOf(true, true), rpc.startReconnects)
+    }
+
+    fun `test superseded completion settles the card from the newer app state`() {
+        val gate = CompletableDeferred<Unit>()
+        rpc.completeReplyGate = gate
+        rpc.completeResult = ProfileSyncDto(superseded = true)
+        edt { buttons(panel).first { it.text == "Login with Kilo Code" }.doClick() }
+        try {
+            flushUntil { text(panel).contains("Sign in to Kilo Code") }
+            val newer = ProfileDto(email = "newer@test.com", name = "Newer")
+            rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = newer)
+            flushUntil { app.state.value.profile == newer }
+        } finally {
+            gate.complete(Unit)
+        }
+        flushUntil { text(panel).contains("newer@test.com") }
+        edt { assertTrue(buttons(panel).any { it.text == "Log Out" }) }
+    }
+
     fun `test a failed guided reconnect retries as a reconnect`() {
         app._state.value = KiloAppStateDto(
             KiloAppStatusDto.READY,
@@ -944,6 +988,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         flushUntil { text(panel).contains("boom") }
 
         rpc.startError = null
+        rpc.fakeDeviceAuth = rpc.fakeDeviceAuth.copy(attemptID = "retry-attempt")
         rpc.fakeProfile = ProfileDto(email = "alice@test.com", name = "Alice")
         edt { buttons(panel).first { it.text == "Try Again" }.doClick() }
         flushUntil { rpc.starts == 2 }

@@ -4,6 +4,7 @@ import ai.kilocode.backend.app.KiloAppState
 import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.backend.cli.CliServer
 import ai.kilocode.backend.cli.CliDownload
+import ai.kilocode.backend.rpc.KiloAppRpcApiImpl
 import ai.kilocode.backend.rpc.appStateDto
 import ai.kilocode.backend.testing.FakeCliServer
 import ai.kilocode.backend.testing.MockCliServer
@@ -1139,6 +1140,21 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `guided authorize requires a nonblank attempt id`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+
+        for (attemptField in listOf("", ",\"attemptID\":\"  \"")) {
+            mock.authorizeResponse = """{"url":"http://127.0.0.1:9/device","method":"auto"$attemptField}"""
+            val failure = assertFailsWith<IllegalStateException> { svc.startLogin(null, reconnect = true) }
+            assertEquals("not_available_in_this_mode", ManagedAccountWire.terminalOf(failure.message)?.reason)
+        }
+        assertNull(mock.lastCallbackBody)
+        assertNull(svc.startLogin(null).attemptID, "ordinary sign-in must still accept a legacy authorization")
+    }
+
+    @Test
     fun `managed callback maps a bounded rate limit`() = runBlocking<Unit> {
         mock.authorizeResponse =
             """{"attemptID":"a1","url":"https://auth.kilo.ai/device","method":"auto","instructions":"Open URL and enter code: TEST-1234"}"""
@@ -1314,6 +1330,7 @@ class KiloBackendAppServiceTest {
 
         mock.profileStatus = 200
         mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":null}"""
+        startManagedLogin(svc, "a-confirm")
         val profile = confirmWithProfileHeld(svc) {
             svc.updateConfig(ConfigPatchDto(snapshot = false))
         }
@@ -1332,7 +1349,9 @@ class KiloBackendAppServiceTest {
         ready(svc)
         assertNotNull(appStateDto(svc.appState.value).profile)
 
-        val result = confirmWithProfileHeld(svc) {
+        val rpc = KiloAppRpcApiImpl(svc)
+        startManagedLogin(svc, "a-confirm")
+        val result = withProfileHeld({ rpc.confirmLogin("a-confirm") }) {
             mock.profileStatus = 401
             assertTrue(svc.logout())
             assertEquals("/auth/kilo", mock.lastAuthDeletePath)
@@ -1342,7 +1361,8 @@ class KiloBackendAppServiceTest {
 
         assertNull(appStateDto(svc.appState.value).profile, "the delayed confirm republished the signed-out profile")
         assertNull(svc.profile)
-        assertNull(result, "the delayed confirm returned the signed-out profile")
+        assertTrue(result.superseded)
+        assertNull(result.profile)
     }
 
     @Test
@@ -1351,32 +1371,145 @@ class KiloBackendAppServiceTest {
         svc.connect()
         ready(svc)
 
-        val result = confirmWithProfileHeld(svc) {
+        val rpc = KiloAppRpcApiImpl(svc)
+        startManagedLogin(svc, "a-confirm")
+        val result = withProfileHeld({ rpc.confirmLogin("a-confirm") }) {
             mock.profile = """{"profile":{"email":"bob@test.com","name":"Bob"},"balance":null,"currentOrgId":null}"""
+            startManagedLogin(svc, "a-newer")
             assertEquals("bob@test.com", svc.completeLogin(null, "a-newer").profile?.profile?.email)
             assertEquals("bob@test.com", appStateDto(svc.appState.value).profile?.email)
         }
 
         assertEquals("bob@test.com", appStateDto(svc.appState.value).profile?.email)
         assertEquals("bob@test.com", svc.profile?.profile?.email)
-        assertNull(result)
+        assertTrue(result.superseded)
     }
 
-    private suspend fun confirmWithProfileHeld(svc: KiloBackendAppService, whileHeld: suspend () -> Unit) = coroutineScope {
+    @Test
+    fun `a refused sign out replaces the held login read with a fresh read`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        startManagedLogin(svc, "a-confirm")
+
+        val result = confirmWithProfileHeld(svc) {
+            mock.authRemoveBody = "false"
+            mock.authStatus = """{"authenticated":false,"uts":{"state":"failed","reason":"revocation_pending","version":null}}"""
+            assertFalse(svc.logout())
+            assertNotNull(appStateDto(svc.appState.value).profile)
+            mock.profile = """{"profile":{"email":"fresh@test.com","name":"Fresh"},"balance":null,"currentOrgId":null}"""
+        }
+        assertEquals("fresh@test.com", result?.profile?.email)
+        assertEquals("fresh@test.com", appStateDto(svc.appState.value).profile?.email)
+    }
+
+    @Test
+    fun `ordinary refresh cannot restore an account after logout and a fresh 401 still publishes signed out`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        assertNotNull(appStateDto(svc.appState.value).profile)
+
+        val delayed = withProfileHeld(svc::refreshProfile) {
+            mock.profileStatus = 401
+            assertTrue(svc.logout())
+            assertEquals("/auth/kilo", mock.lastAuthDeletePath)
+            assertEquals(1, mock.requestCount("/global/dispose"))
+            svc.updateConfig(ConfigPatchDto(snapshot = false))
+        }
+        assertNull(delayed)
+        val signedOut = appStateDto(svc.appState.value)
+        assertNull(signedOut.profile)
+        assertTrue(signedOut.profileSignedOut)
+        assertEquals(false, signedOut.config?.snapshot)
+
+        mock.profileStatus = 200
+        assertNotNull(svc.refreshProfile())
+        mock.profileStatus = 401
+        assertNull(svc.refreshProfile())
+        assertTrue(appStateDto(svc.appState.value).profileSignedOut)
+    }
+
+    @Test
+    fun `a late removal response publishes the current versioned CLI account`() = runBlocking {
+        reconcileLateRemoval("""{"authenticated":true,"uts":{"state":"signed_in","version":"newer"}}""")
+    }
+
+    @Test
+    fun `a late removal response publishes the current older CLI account without a version`() = runBlocking {
+        reconcileLateRemoval("""{"authenticated":true,"type":"oauth"}""")
+    }
+
+    private suspend fun reconcileLateRemoval(status: String) = coroutineScope {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.authRemoveEntered = entered
+        mock.authRemoveRelease = release
+        val logout = async(Dispatchers.IO) { svc.logout() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            mock.authStatus = status
+            mock.profile = """{"profile":{"email":"newer@test.com","name":"Newer"},"balance":null,"currentOrgId":null}"""
+        } finally {
+            release.countDown()
+        }
+        assertTrue(logout.await())
+        val state = appStateDto(svc.appState.value)
+        assertEquals("newer@test.com", state.profile?.email)
+        assertFalse(state.profileSignedOut)
+    }
+
+    @Test
+    fun `an exact cancel completing late cannot replace another attempt projection`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        startManagedLogin(svc, "a-old")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.cancelEntered = entered
+        mock.cancelRelease = release
+        val cancel = async(Dispatchers.IO) { svc.cancelLogin("a-old") }
+        try {
+            assertTrue(entered.await(4, TimeUnit.SECONDS))
+            startManagedLogin(svc, "a-new")
+            mock.authStatus = """{"authenticated":false,"uts":{"state":"pending"}}"""
+            svc.refreshManagedAccount()
+            mock.authStatus = """{"authenticated":false,"uts":{"state":"failed","reason":"cancelled"}}"""
+        } finally {
+            release.countDown()
+        }
+        assertTrue(cancel.await())
+        assertContains(mock.lastCancelPath.orEmpty(), "attemptID=a-old")
+        assertEquals("pending", appStateDto(svc.appState.value).managedAccount?.state)
+    }
+
+    private suspend fun startManagedLogin(svc: KiloBackendAppService, id: String) {
+        mock.authorizeResponse = """{"attemptID":"$id","url":"http://127.0.0.1:9/device","method":"auto"}"""
+        assertEquals(id, svc.startLogin(null).attemptID)
+    }
+
+    private suspend fun confirmWithProfileHeld(svc: KiloBackendAppService, whileHeld: suspend () -> Unit) =
+        withProfileHeld({ svc.confirmLogin("a-confirm") }, whileHeld)
+
+    private suspend fun <T> withProfileHeld(read: suspend () -> T, whileHeld: suspend () -> Unit) = coroutineScope {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         mock.profileEntered = entered
         mock.profileRelease = release
-        val confirm = async(Dispatchers.IO) { svc.confirmLogin("a-confirm") }
+        val answer = async(Dispatchers.IO) { read() }
         try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS), "the confirm never reached its profile read")
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the action never reached its profile read")
             // The server has captured this response; further profile requests are not held.
             mock.profileRelease = null
             whileHeld()
         } finally {
             release.countDown()
         }
-        confirm.await()
+        answer.await()
     }
 
     @Test

@@ -93,6 +93,8 @@ class MockCliServer : AutoCloseable {
     @Volatile var lastCancelPath: String? = null
     @Volatile var cancelStatus = 200
     @Volatile var cancelBody = "true"
+    @Volatile var cancelEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var cancelRelease: java.util.concurrent.CountDownLatch? = null
 
     /** Last confirmation (`POST /provider/kilo/oauth/confirm`) and its status. */
     @Volatile var lastConfirmBody: String? = null
@@ -102,6 +104,8 @@ class MockCliServer : AutoCloseable {
 
     /** Response body of `DELETE /auth/{id}`; `false` models a CLI that refused the removal. */
     @Volatile var authRemoveBody = "true"
+    @Volatile var authRemoveEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var authRemoveRelease: java.util.concurrent.CountDownLatch? = null
     @Volatile var authPutStatus = 200
     @Volatile var disposeStatus = 200
     @Volatile var organizationSetStatus = 200
@@ -663,6 +667,8 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/provider/kilo/oauth" && method == "DELETE" -> {
                     lastCancelPath = path
+                    cancelEntered?.countDown()
+                    cancelRelease?.await()
                     respond(output, cancelStatus, cancelBody)
                 }
                 bare == "/provider/kilo/oauth/confirm" && method == "POST" -> {
@@ -671,6 +677,8 @@ class MockCliServer : AutoCloseable {
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "DELETE" -> {
                     lastAuthDeletePath = bare
+                    authRemoveEntered?.countDown()
+                    authRemoveRelease?.await()
                     respond(output, authRemoveStatus, authRemoveBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "PUT" -> {

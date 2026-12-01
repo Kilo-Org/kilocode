@@ -62,4 +62,5 @@ data class AppData(
     val managedAccount: ManagedAccountStateDto? = null,
     /** Host-derived eligibility for the guided Reconnect action. */
     val managedReconnectEligible: Boolean = false,
+    val profileSignedOut: Boolean = false,
 )

@@ -436,6 +436,9 @@ class FakeAppRpcApi : KiloAppRpcApi {
 
     /** When set, [completeLogin] returns this result instead of the profile-derived one. */
     var completeResult: ProfileSyncDto? = null
+    var completeReplyGate: CompletableDeferred<Unit>? = null
+    var completeReplyEntered: CompletableDeferred<Unit>? = null
+    var publishAccountState = false
 
     /** When set, [refreshAccount] returns this result instead of the profile-derived one. */
     var refreshAccountResult: ProfileSyncDto? = null
@@ -458,18 +461,14 @@ class FakeAppRpcApi : KiloAppRpcApi {
         assertNotEdt("refreshProfile")
         profileReads++
         refreshError?.let { throw it }
-        return fakeProfile
+        return fakeProfile.also { publishProfile(it, signedOut = false) }
     }
 
     override suspend fun refreshAccount(): ProfileSyncDto {
         assertNotEdt("refreshAccount")
         accountReads++
         refreshAccountError?.let { throw it }
-        refreshAccountResult?.let { result ->
-            result.profile?.let { p -> fakeProfile = p }
-            return result
-        }
-        return ProfileSyncDto(profile = fakeProfile)
+        return publishResult(refreshAccountResult ?: ProfileSyncDto(profile = fakeProfile))
     }
 
     /** The `reconnect` flag of every [startLogin] call, in order. */
@@ -494,11 +493,10 @@ class FakeAppRpcApi : KiloAppRpcApi {
         completeAttempts.add(attemptID)
         completeGate?.await()
         completeError?.let { throw it }
-        completeResult?.let { result ->
-            result.profile?.let { p -> fakeProfile = p }
-            return result
-        }
-        return ProfileSyncDto(profile = fakeProfile)
+        val result = publishResult(completeResult ?: ProfileSyncDto(profile = fakeProfile))
+        completeReplyEntered?.complete(Unit)
+        completeReplyGate?.await()
+        return result
     }
 
     /** Attempt ids passed to [cancelLogin] in order. */
@@ -521,11 +519,7 @@ class FakeAppRpcApi : KiloAppRpcApi {
         confirmAttempts.add(attemptID)
         confirmGate?.await()
         confirmError?.let { throw it }
-        confirmResult?.let { result ->
-            result.profile?.let { p -> fakeProfile = p }
-            return result
-        }
-        return ProfileSyncDto(profile = fakeProfile)
+        return publishResult(confirmResult ?: ProfileSyncDto(profile = fakeProfile))
     }
 
     /** When set, [cancelLogin] returns this result. */
@@ -540,7 +534,10 @@ class FakeAppRpcApi : KiloAppRpcApi {
     override suspend fun logout(): Boolean {
         assertNotEdt("logout")
         logoutError?.let { throw it }
-        if (logoutResult) fakeProfile = null
+        if (logoutResult) {
+            fakeProfile = null
+            publishProfile(null, signedOut = true)
+        }
         return logoutResult
     }
 
@@ -548,9 +545,22 @@ class FakeAppRpcApi : KiloAppRpcApi {
         assertNotEdt("setOrganization")
         organizationError?.let { throw it }
         orgSelections.add(organizationId)
-        organizationResult?.let { return it }
+        organizationResult?.let { return publishResult(it) }
         if (orgProfiles.containsKey(organizationId)) fakeProfile = orgProfiles[organizationId]
-        return ProfileSyncDto(profile = fakeProfile)
+        return publishResult(ProfileSyncDto(profile = fakeProfile))
+    }
+
+    private fun publishResult(result: ProfileSyncDto): ProfileSyncDto {
+        if (!result.superseded && !result.confirmationRequired && result.error == null) {
+            fakeProfile = result.profile
+            publishProfile(result.profile, signedOut = result.profile == null)
+        }
+        return result
+    }
+
+    private fun publishProfile(profile: ProfileDto?, signedOut: Boolean) {
+        if (!publishAccountState) return
+        state.value = state.value.copy(status = KiloAppStatusDto.READY, profile = profile, profileSignedOut = signedOut)
     }
 
     override suspend fun captureTelemetry(capture: TelemetryCaptureDto) {
