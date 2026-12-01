@@ -988,8 +988,8 @@ const layer = Layer.effect(
               return [match, current]
             return [match, new Map(current).set(input.attemptID, { ...match, completing: true })]
           })
-          if (!attempt) return yield* new AttemptNotFoundError(input)
-          if (attempt.status !== "pending" || !attempt.confirmation)
+          if (!attempt || attempt.status !== "pending") return yield* new AttemptNotFoundError(input)
+          if (!attempt.confirmation)
             return yield* new AuthorizationError({
               cause: new ManagedFailure({ cause: new Error("OAuth attempt is not a held managed attempt") }),
             })
