@@ -25,6 +25,50 @@ export type DeviceAuthState = {
   error?: string
   /** A managed issuer throttle: render the localized "try again in N seconds" copy instead of `error`. */
   rateLimitedSeconds?: number
+  /** This flow moves an existing account rather than signing in to a new one. */
+  kind?: "reconnect"
+  /** The server verified no prior account and holds the grant until this account is approved. */
+  confirmRequired?: { email?: string; name?: string; displayName?: string }
+}
+
+/** Terminal reconnect reasons the managed layer can report. */
+export type ReconnectReason = "account_choice_required" | "account_mismatch" | string | undefined
+
+const MISMATCH =
+  "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first."
+
+/** A held reconnect projection from an attempt status, when this server reports one. */
+export function reconnectProjection(value: unknown):
+  | { confirmationRequired: boolean; email?: string; name?: string; displayName?: string }
+  | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  if (!("confirmationRequired" in value) || typeof value.confirmationRequired !== "boolean") return undefined
+  const account = "account" in value && typeof value.account === "object" && value.account !== null ? value.account : undefined
+  const email = account && "email" in account && typeof account.email === "string" ? account.email : undefined
+  const name = account && "name" in account && typeof account.name === "string" ? account.name : undefined
+  const displayName = "displayName" in value && typeof value.displayName === "string" ? value.displayName : undefined
+  return {
+    confirmationRequired: value.confirmationRequired,
+    ...(email === undefined ? {} : { email }),
+    ...(name === undefined ? {} : { name }),
+    ...(displayName === undefined ? {} : { displayName }),
+  }
+}
+
+/** The reason a managed connect or completion refused, from whichever error shape carried it. */
+export function reconnectReason(error: unknown): ReconnectReason {
+  if (typeof error !== "object" || error === null) return undefined
+  if ("reason" in error && typeof error.reason === "string") return error.reason
+  for (const key of ["cause", "data", "body"] as const) {
+    if (!(key in error)) continue
+    const nested = error[key]
+    if (typeof nested !== "object" || nested === null) continue
+    if ("reason" in nested && typeof nested.reason === "string") return nested.reason
+    if ("data" in nested && typeof nested.data === "object" && nested.data !== null) {
+      if ("reason" in nested.data && typeof nested.data.reason === "string") return nested.data.reason
+    }
+  }
+  return undefined
 }
 
 /** A JSON body value, or the object itself, without trusting an untyped field. */
@@ -155,12 +199,27 @@ export function createProfile(v2: V2 = useV2()) {
       .then((result) => {
         if (state.attempt !== attempt) return
         if (result.data.status === "pending") {
+          const projection = reconnectProjection(result.data)
+          if (projection?.confirmationRequired) {
+            // The server holds the grant until this account is approved; keep the attempt for confirm/cancel.
+            setAuth({
+              status: "pending",
+              kind: "reconnect",
+              confirmRequired: {
+                ...(projection.email === undefined ? {} : { email: projection.email }),
+                ...(projection.name === undefined ? {} : { name: projection.name }),
+                ...(projection.displayName === undefined ? {} : { displayName: projection.displayName }),
+              },
+            })
+            return
+          }
           state.timer = setTimeout(() => poll(attempt), POLL)
           return
         }
         if (result.data.status !== "complete") {
           state.attempt = undefined
-          const error = result.data.status === "failed" ? result.data.message : "Authorization expired"
+          const mismatch = reconnectReason(result.data) === "account_mismatch"
+          const error = result.data.status === "failed" ? (mismatch ? MISMATCH : result.data.message) : "Authorization expired"
           return void setAuth({ status: "error", error })
         }
         setAuth({ status: "success" })
@@ -212,6 +271,79 @@ export function createProfile(v2: V2 = useV2()) {
   }
   onCleanup(cancel)
 
+  /** One sign-in or reconnect enrollment. Cancel or a newer flow supersedes every late answer. */
+  const begin = (request: { mode: "login" | "reconnect" }) => {
+    cancel()
+    const flow = state.flow
+    // Drop any stale signed-in profile (and supersede an in-flight mount refresh) so DeviceAuthCard shows immediately.
+    ++state.profile
+    setData(null)
+    state.pending = true
+    setAuth(request.mode === "reconnect" ? { status: "initiating", kind: "reconnect" } : { status: "initiating" })
+    void (async () => {
+      await v2.data.location.integration.sync()
+      if (flow !== state.flow) return
+      // A cancel still on the wire refuses a new enrollment as `sign_in_in_progress`; a retry queues behind it.
+      await state.settling
+      if (flow !== state.flow) return
+      const method = v2.data.location.integration
+        .list()
+        ?.find((item) => item.id === KILO)
+        ?.methods.find((item) => item.type === "oauth")
+      if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
+      const result = await v2.api.integration.oauth.connect({
+        integrationID: KILO,
+        location,
+        methodID: method.id,
+      })
+      // Cancel or disposal that landed while connect was in flight owns this exact attempt: end it and
+      // publish nothing, so a late approval cannot reach the UI.
+      if (flow !== state.flow) {
+        void settle(result.data.attemptID)
+        return
+      }
+      state.pending = false
+      state.attempt = result.data.attemptID
+      setAuth({
+        status: "pending",
+        code: userCode(result.data.url, result.data.instructions),
+        verificationUrl: result.data.url,
+        expiresIn: Math.max(0, Math.round((result.data.time.expires - Date.now()) / 1000)),
+        ...(request.mode === "reconnect" ? { kind: "reconnect" as const } : {}),
+      })
+      poll(result.data.attemptID)
+    })().catch(async (error: unknown) => {
+      if (flow !== state.flow) return
+      if (request.mode === "reconnect") {
+        const reason = reconnectReason(error)
+        if (reason === "account_mismatch") {
+          state.pending = false
+          setAuth({ status: "error", error: MISMATCH, kind: "reconnect" })
+          return
+        }
+      }
+      const seconds = throttleCause(error)
+      if (seconds !== undefined) {
+        if (flow !== state.flow) return
+        state.pending = false
+        setAuth({ status: "error", error: "", rateLimitedSeconds: seconds })
+        return
+      }
+      // A committed sign-in refuses a new enrollment as "already signed in": show the account that is there
+      // instead of an error the user can only repeat. `pending` stays set, so a Cancel during this read still
+      // owns the card and leaves the cancelled state.
+      const signedIn = await refresh(() => flow === state.flow).catch(() => false)
+      if (flow !== state.flow) return
+      state.pending = false
+      if (signedIn) {
+        // The committed account owns the card now, even though its enrollment request reported a failure.
+        setAuth({ status: "idle" })
+        return
+      }
+      setAuth({ status: "error", error: text(error), ...(request.mode === "reconnect" ? { kind: "reconnect" as const } : {}) })
+    })
+  }
+
   return {
     data,
     status: profileStatus,
@@ -223,61 +355,40 @@ export function createProfile(v2: V2 = useV2()) {
     requestUsage: () => loadUsage(false),
     refreshUsage: () => loadUsage(true),
     login() {
-      cancel()
+      begin({ mode: "login" })
+    },
+    /** Reconnect the existing Kilo account. */
+    reconnect() {
+      begin({ mode: "reconnect" })
+    },
+    /** Approve the account the server verified for the held reconnect attempt. */
+    confirm() {
+      const attempt = stop()
+      const held = auth().confirmRequired
+      if (!attempt || !held) return
       const flow = state.flow
-      // Drop any stale signed-in profile (and supersede an in-flight mount refresh) so DeviceAuthCard shows immediately.
-      ++state.profile
-      setData(null)
-      state.pending = true
-      setAuth({ status: "initiating" })
-      void (async () => {
-        await v2.data.location.integration.sync()
-        if (flow !== state.flow) return
-        // A cancel still on the wire refuses a new enrollment as `sign_in_in_progress`; a retry queues behind it.
-        await state.settling
-        if (flow !== state.flow) return
-        const method = v2.data.location.integration
-          .list()
-          ?.find((item) => item.id === KILO)
-          ?.methods.find((item) => item.type === "oauth")
-        if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
-        const result = await v2.api.integration.oauth.connect({ integrationID: KILO, location, methodID: method.id })
-        // Cancel or disposal that landed while connect was in flight owns this exact attempt: end it and
-        // publish nothing, so a late approval cannot reach the UI.
-        if (flow !== state.flow) {
-          void settle(result.data.attemptID)
-          return
-        }
-        state.pending = false
-        state.attempt = result.data.attemptID
-        setAuth({
-          status: "pending",
-          code: userCode(result.data.url, result.data.instructions),
-          verificationUrl: result.data.url,
-          expiresIn: Math.max(0, Math.round((result.data.time.expires - Date.now()) / 1000)),
-        })
-        poll(result.data.attemptID)
-      })().catch(async (error: unknown) => {
-        const seconds = throttleCause(error)
-        if (seconds !== undefined) {
+      const oauth = v2.api.integration.oauth as {
+        confirm?: (input: { integrationID: string; attemptID: string; location: unknown }) => Promise<unknown>
+      }
+      if (typeof oauth.confirm !== "function") {
+        setAuth({ status: "error", kind: "reconnect", error: "This Kilo server cannot confirm a reconnect yet." })
+        return
+      }
+      setAuth({ status: "pending", kind: "reconnect", confirmRequired: held })
+      void oauth
+        .confirm({ integrationID: KILO, attemptID: attempt, location })
+        .then(() => {
           if (flow !== state.flow) return
-          state.pending = false
-          setAuth({ status: "error", error: "", rateLimitedSeconds: seconds })
-          return
-        }
-        // A committed sign-in refuses a new enrollment as "already signed in": show the account that is there
-        // instead of an error the user can only repeat. `pending` stays set, so a Cancel during this read still
-        // owns the card and leaves the cancelled state.
-        const signedIn = await refresh(() => flow === state.flow).catch(() => false)
-        if (flow !== state.flow) return
-        state.pending = false
-        if (signedIn) {
-          // The committed account owns the card now, even though its enrollment request reported a failure.
-          setAuth({ status: "idle" })
-          return
-        }
-        setAuth({ status: "error", error: text(error) })
-      })
+          state.attempt = undefined
+          loadUsage(true)
+          return refresh()
+        })
+        .catch((error: unknown) => {
+          if (flow !== state.flow) return
+          state.attempt = undefined
+          const mismatch = reconnectReason(error) === "account_mismatch"
+          setAuth({ status: "error", kind: "reconnect", error: mismatch ? MISMATCH : text(error) })
+        })
     },
     cancel,
     logout() {
