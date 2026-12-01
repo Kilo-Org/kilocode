@@ -66,13 +66,15 @@ async function start(action: string, id: string, handle: string) {
   reader.releaseLock()
   expect(ready.trim()).toBe("ready")
   return (input = "go") => {
-    child.stdin.end(input)
+    child.stdin.write(input)
+    child.stdin.end()
     return child.exited
   }
 }
 
 test.if(proof)("native custody serializes two processes and reopens and deletes OS objects", async () => {
-  expect(process.arch).toBe(process.env.KILO_NATIVE_EXPECT_ARCH ?? process.arch)
+  const arch = process.env.KILO_NATIVE_EXPECT_ARCH
+  if (arch && process.arch !== arch) throw new Error("Native custody proof is running on the wrong architecture")
   const { keys, vault } = await proofCustody()
   const ref = keys.reserve()
   const handle = randomUUID()
