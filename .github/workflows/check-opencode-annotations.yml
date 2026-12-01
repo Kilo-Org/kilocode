@@ -80,6 +80,10 @@ jobs:
       - name: Check workflow allowlist
         run: bun run script/check-workflows.ts
 
+      - name: Test the Kilo code review workflow's GitHub integration
+        working-directory: .github/kilo-review
+        run: node --test review.test.mjs
+
       - name: Check workflow runner and checkout policy
         working-directory: script/kilocode
         run: bun test ./workflow-policy.test.ts

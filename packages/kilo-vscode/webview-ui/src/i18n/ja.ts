@@ -680,6 +680,7 @@ export const dict = {
   "deviceAuth.status.waiting": "認証を待っています...",
   "deviceAuth.status.success": "ログイン成功！",
   "deviceAuth.status.failed": "ログイン失敗",
+  "deviceAuth.error.rateLimited": "ログインの試行回数が多すぎます。{{delay}}後にもう一度お試しください。",
   "deviceAuth.error.detailsTitle": "ログインエラーの詳細",
   "deviceAuth.status.cancelled": "ログインがキャンセルされました",
   "deviceAuth.action.tryAgain": "再試行",

@@ -37,12 +37,14 @@ export function isLocalAccountRoute(method: string, pathname: string, matched?: 
   // The registered cancel route is literal `/provider/kilo/oauth`, while the
   // enrollment routes carry `:providerID`, so matched input must accept both.
   const oauth = matched
-    ? /^\/provider\/(?::providerID|([^/]+))\/oauth(?:\/(authorize|callback))?$/.exec(path)
-    : /^\/provider\/([^/]+)\/oauth(?:\/(authorize|callback))?$/.exec(path)
+    ? /^\/provider\/(?::providerID|([^/]+))\/oauth(?:\/(authorize|callback|confirm))?$/.exec(path)
+    : /^\/provider\/([^/]+)\/oauth(?:\/(authorize|callback|confirm))?$/.exec(path)
   if (oauth) {
     const provider = matched ? (oauth[1] ?? matched.params.providerID) : oauth[1]
     if (isKiloAuthKey(provider ?? "")) {
+      // The bare route is the cancel call; the confirm route exists only in managed mode but its 404 stays local.
       if (!oauth[2]) return verb === "DELETE"
+      if (oauth[2] === "confirm") return verb === "POST"
       return usesManagedKiloAccount() && verb === "POST"
     }
   }

@@ -75,7 +75,10 @@ export async function runAccount(args: string[], binary: string): Promise<number
             return launched.promise
           },
           signal,
-          async () => {},
+          async (grant) => {
+            await oauth.profile(grant, signal)
+            return { result: undefined, subject: grant.sub }
+          },
           true,
         )
         console.log("Signed in to the Kilo personal account")

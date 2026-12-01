@@ -6,6 +6,7 @@ import { OpenApi } from "effect/unstable/httpapi"
 
 const media = "application/json"
 const authStatus = "/kilo/auth-status"
+const profile = "/kilo/profile"
 const cancel = "/provider/kilo/oauth"
 const authorize = "/provider/{providerID}/oauth/authorize"
 const callback = "/provider/{providerID}/oauth/callback"
@@ -40,10 +41,26 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   const payload = ["post", "requestBody", "content", media, "schema", "properties"]
   expect(old.paths[authStatus]).toHaveProperty([...schema, "authenticated", "type"], "boolean")
   expect(old.paths[authStatus]).not.toHaveProperty([...schema, "uts"])
+  expect(old.paths[authStatus]).not.toHaveProperty([...schema, "legacyAccount"])
+  expect(uts.paths[authStatus]).toHaveProperty([...schema, "legacyAccount", "type"], "boolean")
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf"])
+  expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 1, "properties", "version", "type"], "string")
+  expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 2, "properties", "version", "type"], "null")
+  expect(uts.paths[profile]).toHaveProperty([...schema, "accountVersion", "anyOf"])
+  expect(uts.paths[authStatus]).not.toHaveProperty(
+    [...schema, "uts", "anyOf", 1, "required"],
+    expect.arrayContaining(["version"]),
+  )
+  expect(uts.paths[profile]).not.toHaveProperty(
+    [...schema.slice(0, -1), "required"],
+    expect.arrayContaining(["accountVersion"]),
+  )
+  expect(old.paths[profile]).not.toHaveProperty([...schema, "accountVersion"])
   expect(old.paths[authorize]).toHaveProperty([...payload, "method", "type"], "number")
   expect(old.paths[authorize]).not.toHaveProperty([...payload, "flow"])
   expect(uts.paths[authorize]).toHaveProperty([...payload, "flow", "enum"], ["device", "loopback"])
+  expect(uts.paths[authorize]).toHaveProperty([...payload, "reconnect", "type"], "boolean")
+  expect(old.paths[authorize]).not.toHaveProperty([...payload, "reconnect"])
   expect(old.paths[authorize]?.post?.responses[429]).toBeUndefined()
   expect(old.components.schemas.KiloAuthorizeRateLimited).toBeUndefined()
   expect(uts.paths[authorize]?.post?.responses[429]?.content?.[media]?.schema.$ref).toBe(
@@ -63,6 +80,17 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   expect(old.components.schemas.ProviderAuthAuthorization).not.toHaveProperty(["properties", "attemptID"])
   expect(uts.components.schemas.ProviderAuthAuthorization).toHaveProperty(["properties", "attemptID", "type"], "string")
   expect(old.paths[cancel]).toBeUndefined()
+  expect(old.paths["/provider/kilo/oauth/confirm"]).toBeUndefined()
+  expect(old.paths[callback]?.post?.responses[200]?.content?.[media]?.schema).toEqual({ type: "boolean" })
+  expect(uts.paths["/provider/kilo/oauth/confirm"]?.post?.responses[200]?.content?.[media]?.schema).toHaveProperty(
+    ["properties", "confirmationRequired", "type"],
+    "boolean",
+  )
+  expect(uts.paths["/provider/kilo/oauth/confirm"]?.post?.requestBody?.content?.[media]?.schema).toHaveProperty(
+    ["properties", "attemptID", "type"],
+    "string",
+  )
+  expect(uts.paths[callback]?.post?.responses[200]?.content?.[media]?.schema).toHaveProperty("anyOf")
   expect(uts.paths[cancel]?.delete?.parameters).toContainEqual(
     expect.objectContaining({ name: "attemptID", in: "query" }),
   )

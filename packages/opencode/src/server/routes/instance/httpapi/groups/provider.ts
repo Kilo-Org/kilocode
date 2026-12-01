@@ -8,12 +8,13 @@ import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery, WorkspaceRoutingQueryFields } from "../middleware/workspace-routing" // kilocode_change
 import { described } from "./metadata"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { AccountFailureReason, ManagedAccountApiError, RetryAfterSeconds } from "@/kilocode/account/wire" // kilocode_change
+import { AccountFailureReason, ManagedAccountApiError, ReconnectCompletion, RetryAfterSeconds } from "@/kilocode/account/wire" // kilocode_change
 
 // kilocode_change start
 export const OAuthAuthorizeInput = Schema.Struct({
   ...ProviderAuth.AuthorizeInput.fields,
   flow: Schema.optional(Schema.Literals(["device", "loopback"])),
+  reconnect: Schema.optional(Schema.Boolean), // kilocode_change - explicit managed reconnect selector
 })
 export const OAuthCallbackInput = Schema.Struct({
   ...ProviderAuth.CallbackInput.fields,
@@ -101,7 +102,7 @@ export const ProviderApi = HttpApi.make("provider")
           params: { providerID: ProviderV2.ID },
           query: WorkspaceRoutingQuery,
           payload: OAuthCallbackInput, // kilocode_change
-          success: described(Schema.Boolean, "OAuth callback processed successfully"),
+          success: described(Schema.Union([Schema.Boolean, ReconnectCompletion]), "OAuth callback processed successfully"), // kilocode_change
           error: ProviderAuthApiError,
         }).annotateMerge(
           OpenApi.annotations({
@@ -114,12 +115,23 @@ export const ProviderApi = HttpApi.make("provider")
         HttpApiEndpoint.delete("cancelKiloOAuth", `${root}/kilo/oauth`, {
           query: Schema.Struct({ ...WorkspaceRoutingQueryFields, attemptID: Schema.optional(Schema.String) }),
           success: described(Schema.Boolean, "Pending managed enrollment canceled"),
-          error: [HttpApiError.NotFound, ManagedAccountApiError],
+          error: [HttpApiError.NotFound, HttpApiError.Forbidden, ManagedAccountApiError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "provider.oauth.cancelKilo",
             summary: "Cancel pending Kilo OAuth authorization",
             description: "Cancel managed enrollment without signing out an active Kilo account.",
+          }),
+        ),
+        HttpApiEndpoint.post("confirmKiloOAuth", `${root}/kilo/oauth/confirm`, {
+          payload: Schema.Struct({ attemptID: Schema.String }),
+          success: described(ReconnectCompletion, "Managed reconnect confirmed"),
+          error: [HttpApiError.NotFound, HttpApiError.Forbidden, ManagedAccountApiError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "provider.oauth.confirmKilo",
+            summary: "Confirm a held Kilo reconnect",
+            description: "Publish the issuer-verified account of one held reconnect attempt.",
           }),
         ),
         // kilocode_change end

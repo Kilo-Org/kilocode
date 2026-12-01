@@ -517,6 +517,7 @@ export const dict = {
   "deviceAuth.status.waiting": "In attesa di autorizzazione...",
   "deviceAuth.status.success": "Accesso riuscito!",
   "deviceAuth.status.failed": "Accesso non riuscito",
+  "deviceAuth.error.rateLimited": "Troppi tentativi di accesso. Riprova tra {{delay}}.",
   "deviceAuth.status.cancelled": "Accesso annullato",
   "deviceAuth.action.copyError": "Copia errore",
   "deviceAuth.action.showDetails": "Visualizza dettagli",

@@ -1,27 +1,39 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { randomBytes, randomUUID } from "node:crypto"
+import { chmodSync } from "node:fs"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { managedAccount } from "../../src/kilocode/account/serve"
-import { accountStoreVersion, withAccountStore, type AccountStore } from "../../src/kilocode/account/store"
+import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
 
 const sid = randomUUID()
 const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
 const grant = { sub: "fixture-subject", sid, refresh, key: "fixture-key" }
 const profile = { email: "fixture@example.invalid", name: "Fixture" }
-const signedIn = { state: "signed_in", displayName: "Fixture" } as const
+const signedIn = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
 
-function fixture() {
+function fixture(timeout?: number) {
   const issued = Promise.withResolvers<typeof grant>()
   const events: string[] = []
   const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false, fence: false }
   const counts = { read: 0, status: 0, profile: 0, balance: 0 }
   const clock = { now: 0 }
-  const storeState = { held: false, record: undefined as Awaited<ReturnType<AccountStore["read"]>>, version: null as string | null }
+  const storeState = {
+    held: false,
+    record: undefined as AccountRecord | undefined,
+    version: null as string | null,
+    subject: null as string | null,
+    pending: null as string | null,
+  }
   const store: AccountStore = {
     version: () => storeState.version,
+    verifiedSubject: () => storeState.subject,
+    verify(subject) {
+      storeState.pending = subject
+    },
     async read() { counts.read++; return storeState.record },
     async write(value, signal) {
       signal?.throwIfAborted()
@@ -29,6 +41,11 @@ function fixture() {
       events.push(value.phase)
       storeState.record = value
       storeState.version = randomUUID()
+      // Mirror the real store: the explicit verified publish names the subject; clearing the record keeps it.
+      if (value.phase === "active") {
+        storeState.subject = storeState.pending
+        storeState.pending = null
+      }
     },
     fenceRevocation() {
       if (faults.fence) throw new AccountError("private metadata diagnostic", "store_unavailable")
@@ -63,7 +80,7 @@ function fixture() {
     if (faults.locked || storeState.held) throw new AccountError("private lock location", "account_busy")
     storeState.held = true
     try { return await run(store, issuer) } finally { storeState.held = false }
-  }, store.version, () => clock.now)
+  }, store.version, () => clock.now, timeout)
   return { account: create(), create, issued, events, faults, store, storeState, issuer, counts, clock }
 }
 
@@ -239,6 +256,69 @@ test("hot status skips keyring and issuer until expiry or another process change
   await create().logout()
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
   await expect(account.complete(challenge.attemptID)).rejects.toMatchObject({ reason: "cancelled" })
+})
+
+test("ties the public version to the active record, not the account identity or profile cache", async () => {
+  const { account, store, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const first = await account.read()
+  if (!("profile" in first)) throw new Error("Expected a signed-in account")
+  expect(first.state.version).toEqual(expect.any(String))
+  expect(first.state.version).not.toBe(store.version())
+  expect(await account.read(true)).toEqual({ ...first, balance: 17 })
+  clock.now = 100
+  expect(await account.read()).toEqual(first)
+
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const next = await account.read(true)
+  if (!("profile" in next)) throw new Error("Expected a signed-in account")
+  expect(next.profile).toEqual(first.profile)
+  expect(next.state.version).not.toBe(first.state.version)
+  expect((await account.read()).state).toEqual(next.state)
+})
+
+test.each(["profile", "balance"] as const)("retries an inactive %s read after another account is published", async (operation) => {
+  const { account, create, store, issuer, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const first = await account.read()
+  if (!("profile" in first)) throw new Error("Expected the original account")
+
+  const replacement = { ...grant, sub: "replacement-subject" }
+  const nextProfile = { email: "replacement@example.invalid", name: "Replacement" }
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  async function inactive(): Promise<never> {
+    entered.resolve()
+    await release.promise
+    throw new AccountError("Fixture grant became inactive", "inactive")
+  }
+  issuer.profile = async (current) => current.sub === grant.sub
+    ? inactive()
+    : { profile: nextProfile, expiresAt: clock.now + 100 }
+  issuer.balance = async (current) => current.sub === grant.sub ? inactive() : { balance: 23, isDepleted: false }
+  if (operation === "profile") clock.now = 100
+
+  const reading = account.read(operation === "balance")
+  try {
+    await entered.promise
+    store.verify(replacement.sub)
+    await store.write({ phase: "active", grant: replacement })
+    const expected = await create().read(true)
+    if (!("profile" in expected)) throw new Error("Expected the replacement account")
+    expect(expected.state.version).not.toBe(first.state.version)
+    expect(expected.profile).toEqual(nextProfile)
+    expect(expected.balance).toBe(23)
+
+    release.resolve()
+    expect(await reading).toEqual(operation === "balance" ? expected : { state: expected.state, profile: nextProfile })
+    expect(await account.read(true)).toEqual(expected)
+  } finally {
+    release.resolve()
+    await reading
+  }
 })
 
 test("held balance cannot delay logout or return a stale profile after it", async () => {
@@ -425,6 +505,266 @@ test.each(["native-first", "issuer-first"] as const)("late cancel fences double 
     expect(values.size).toBe(0)
   } finally {
     held.resolve()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("reconnects the previously verified account without asking again", async () => {
+  const { account, create, issued, events, storeState } = fixture()
+  storeState.subject = "fixture-subject"
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  const done = await account.complete(started.attemptID)
+  expect(done).toMatchObject({
+    confirmationRequired: false,
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+  })
+  expect(await account.read()).toMatchObject({ state: signedIn })
+  expect(events).toEqual(["enrolling", "device", "verifying", "active"])
+  await account.logout()
+  expect(await create().read()).toEqual({ state: { state: "signed_out" } })
+  expect(storeState.subject).toBe("fixture-subject")
+})
+
+test("refuses a different issuer account and revokes it without replacing the current state", async () => {
+  const { account, events, issued, storeState } = fixture()
+  storeState.subject = "fixture-subject"
+  const started = await account.reconnect("device")
+  issued.resolve({ ...grant, sub: "other-subject" })
+  await expect(account.complete(started.attemptID)).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "account_mismatch" } })
+  expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
+  expect(storeState.subject).toBe("fixture-subject")
+  await expect(account.complete(started.attemptID)).rejects.toMatchObject({ reason: "account_mismatch" })
+})
+
+test("holds an unknown account non-active until the user confirms the verified identity", async () => {
+  const { account, issued, store, storeState } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  const held = await account.complete(started.attemptID)
+  expect(held).toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: true,
+  })
+  expect(await store.read()).toEqual({ phase: "verifying", grant })
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  expect(storeState.subject).toBeNull()
+  const published = await account.confirm(started.attemptID)
+  expect(published).toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+  expect(await account.read()).toMatchObject({ state: signedIn })
+  expect(storeState.subject).toBe("fixture-subject")
+})
+
+test("an expired reconnect refuses exact callback and confirm while revocation is held", async () => {
+  const { account, events, issued, issuer, store, storeState } = fixture(1_000)
+  const revoking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const cleared = Promise.withResolvers<void>()
+  const revoke = issuer.revoke
+  const clear = store.clear
+  issuer.revoke = async (value, signal) => {
+    revoking.resolve()
+    await release.promise
+    await revoke(value, signal)
+  }
+  store.clear = async (signal) => {
+    await clear(signal)
+    cleared.resolve()
+  }
+  const { attemptID } = await account.reconnect("device")
+  issued.resolve(grant)
+  try {
+    await expect(account.complete(attemptID)).resolves.toMatchObject({ confirmationRequired: true })
+    await revoking.promise
+    expect((await store.read())?.phase).toBe("revoking")
+    await expect(account.complete(attemptID)).rejects.toMatchObject({ reason: "expired" })
+    await expect(account.confirm(attemptID)).rejects.toMatchObject({ reason: "expired" })
+    await expect(account.confirm(randomUUID())).rejects.toMatchObject({ reason: "account_busy" })
+  } finally {
+    release.resolve()
+  }
+  await cleared.promise
+  await expect(account.complete(attemptID)).rejects.toMatchObject({ reason: "expired" })
+  await expect(account.confirm(attemptID)).rejects.toMatchObject({ reason: "expired" })
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "expired" } })
+  expect(await store.read()).toBeUndefined()
+  expect(storeState.subject).toBeNull()
+  expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
+})
+
+test("a stale confirmation after cancel publishes nothing", async () => {
+  const { account, events, issued, store, storeState } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  const held = await account.complete(started.attemptID)
+  expect(held).toMatchObject({ account: { email: "fixture@example.invalid" } })
+  expect((await store.read())?.phase).toBe("verifying")
+  await account.cancelEnrollment(started.attemptID)
+  await expect(account.confirm(started.attemptID)).rejects.toMatchObject({ reason: "account_busy" })
+  expect(await store.read()).toBeUndefined()
+  expect(storeState.subject).toBeNull()
+  expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
+})
+
+test("confirming without a held attempt is refused", async () => {
+  const { account } = fixture()
+  await expect(account.confirm(randomUUID())).rejects.toMatchObject({ reason: "account_busy" })
+})
+
+test("confirming an already published reconnect is refused", async () => {
+  const { account, issued } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  await account.confirm(started.attemptID)
+  await expect(account.confirm(started.attemptID)).rejects.toMatchObject({ reason: "account_busy" })
+})
+
+test("a callback retry after confirmation returns the published projection", async () => {
+  const { account, issued } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  await account.confirm(started.attemptID)
+  const retried = await account.complete(started.attemptID)
+  expect(retried).toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+})
+
+test("a callback during the gated publish joins the terminal result", async () => {
+  const { account, issued, store } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const write = store.write
+  store.write = async (value, signal) => {
+    if (value.phase === "active") {
+      entered.resolve()
+      await release.promise
+    }
+    return write(value, signal)
+  }
+  const confirming = account.confirm(started.attemptID)
+  await entered.promise
+  const callback = account.complete(started.attemptID)
+  expect(await Promise.race([callback.then(() => "settled" as const), Promise.resolve("pending" as const)])).toBe(
+    "pending",
+  )
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  release.resolve()
+  await expect(confirming).resolves.toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+  await expect(callback).resolves.toEqual({
+    displayName: "Fixture",
+    account: { email: "fixture@example.invalid", name: "Fixture" },
+    confirmationRequired: false,
+  })
+  expect(await account.read()).toMatchObject({ state: signedIn })
+})
+
+test("cancelling a held reconnect revokes the fresh grant and leaves the current state intact", async () => {
+  const { account, events, issued, store } = fixture()
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  await account.cancelEnrollment(started.attemptID)
+  expect(await store.read()).toBeUndefined()
+  expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
+})
+
+test("publishes the verified subject with the active grant and keeps it across sign-out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-subject-"))
+  const values = new Map<string, string>()
+  const native = (_env: string, handle: string) => ({
+    async read() {
+      return values.get(handle)
+    },
+    async write(value: string) {
+      values.set(handle, value)
+    },
+    async clear() {
+      return values.delete(handle)
+    },
+  })
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect(store.verifiedSubject()).toBeNull()
+        await store.write({ phase: "verifying", grant })
+        await expect(store.write({ phase: "active", grant })).rejects.toMatchObject({ reason: "store_unavailable" })
+        expect(store.verifiedSubject()).toBeNull()
+        store.verify(grant.sub)
+        await store.write({ phase: "active", grant })
+        expect(store.verifiedSubject()).toBe(grant.sub)
+      },
+      native,
+    )
+    expect(accountStoreVersion(dir, "development")).not.toBeNull()
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect(store.verifiedSubject()).toBe(grant.sub)
+        await store.clear()
+        expect(store.verifiedSubject()).toBe(grant.sub)
+      },
+      native,
+    )
+    expect(accountStoreVersion(dir, "development")).toBeNull()
+    expect(values.size).toBe(0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("adds the verified subject to an older account metadata file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-subject-migration-"))
+  const file = join(dir, "development.keyring.sqlite")
+  try {
+    using legacy = new Database(file)
+    legacy.exec(
+      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0) STRICT;" +
+        "INSERT INTO account (id) VALUES (1);",
+    )
+    chmodSync(file, 0o600)
+    const native = () => ({
+      async read() {
+        return undefined
+      },
+      async write() {},
+      async clear() {
+        return false
+      },
+    })
+    await withAccountStore(dir, "development", async (store) => expect(store.verifiedSubject()).toBeNull(), native)
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect(store.verifiedSubject()).toBeNull()
+        store.verify(grant.sub)
+        await store.write({ phase: "active", grant })
+        expect(store.verifiedSubject()).toBe(grant.sub)
+      },
+      native,
+    )
+  } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })

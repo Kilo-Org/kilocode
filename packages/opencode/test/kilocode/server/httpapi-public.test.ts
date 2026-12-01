@@ -631,6 +631,7 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       authenticated: { type: "boolean" },
       type: { type: "string", enum: ["api", "oauth"] },
       organizationId: { type: "string" },
+      legacyAccount: { type: "boolean" }, // kilocode_change - Kilo auth entry presence only
     })
     expect(auth?.required).toEqual(["authenticated"])
     expect(uts?.anyOf?.map((variant) => variant.properties?.state?.enum?.[0])).toEqual([

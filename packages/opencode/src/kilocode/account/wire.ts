@@ -3,6 +3,7 @@ import { Schema } from "effect"
 export const AccountFailureReason = Schema.Literals([
   "already_signed_in",
   "account_busy",
+  "account_mismatch",
   "cancelled",
   "denied",
   "expired",
@@ -22,9 +23,18 @@ export const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1,
 
 export const AccountState = Schema.Union([
   Schema.Struct({ state: Schema.Literal("pending") }),
-  Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("signed_out") }),
-  Schema.Struct({ state: Schema.Literal("failed"), reason: AccountFailureReason, retryAfterSeconds: Schema.optional(RetryAfterSeconds) }),
+  Schema.Struct({
+    state: Schema.Literal("signed_in"),
+    displayName: Schema.String,
+    version: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ state: Schema.Literal("signed_out"), version: Schema.optionalKey(Schema.Null) }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    reason: AccountFailureReason,
+    retryAfterSeconds: Schema.optional(RetryAfterSeconds),
+    version: Schema.optionalKey(Schema.Null),
+  }),
 ])
 export type AccountState = typeof AccountState.Type
 
@@ -40,3 +50,14 @@ export class ManagedAccountApiError extends Schema.ErrorClass<ManagedAccountApiE
   },
   { httpApiStatus: 409 },
 ) {}
+
+/**
+ * The host-facing reconnect projection. It carries only what the user recognizes (email and display name); the
+ * issuer subject stays private to the managed account store.
+ */
+export const ReconnectCompletion = Schema.Struct({
+  displayName: Schema.String,
+  account: Schema.Struct({ email: Schema.String, name: Schema.NullOr(Schema.String) }),
+  confirmationRequired: Schema.Boolean,
+})
+export type ReconnectCompletion = typeof ReconnectCompletion.Type
