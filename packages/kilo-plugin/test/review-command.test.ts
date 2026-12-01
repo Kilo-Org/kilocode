@@ -226,10 +226,15 @@ describe("review command registration", () => {
       const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
       const commit = (message: string) => {
         git("add", ".")
-        git("-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", message)
+        git("commit", "--allow-empty", "-m", message)
       }
       const file = (name: string, text: string) => writeFileSync(path.join(repo, name), text)
       git("init", "-b", "main")
+      // CI runners have no global git identity, so give the temp repo one for every commit it makes.
+      git("config", "user.name", "Test")
+      git("config", "user.email", "test@example.test")
+      git("config", "commit.gpgsign", "false")
+      git("config", "core.hooksPath", "/dev/null")
       file("initial.txt", "initial\n")
       commit("initial")
       git("checkout", "-b", "release/2")
