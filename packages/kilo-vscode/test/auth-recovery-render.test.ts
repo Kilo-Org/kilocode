@@ -8,7 +8,7 @@ const root = path.resolve(import.meta.dir, "..")
 const webview = path.join(root, "webview-ui")
 
 describe("auth recovery render", () => {
-  test("ErrorCard and ModelSelectorBase offer Sign in on auth failures and post openProfile", async () => {
+  test("recovers from auth failures and preserves valid model selections across reloads and new drafts", async () => {
     const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
     const aliases: Record<string, string> = {
       "solid-js": path.join(solid, "dist/solid.js"),
