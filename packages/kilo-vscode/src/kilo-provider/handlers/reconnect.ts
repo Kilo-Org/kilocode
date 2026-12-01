@@ -137,7 +137,8 @@ export function readCompletion(value: unknown): CompletionRead {
   const email = account && typeof account.email === "string" ? account.email : undefined
   const name = account && typeof account.name === "string" ? account.name : undefined
   const confirmationRequired = body.confirmationRequired === true
-  if (confirmationRequired && email === undefined && displayName === undefined) return { kind: "unreadable" }
+  // A held confirmation must carry the account it asks the user to approve.
+  if (confirmationRequired && email === undefined) return { kind: "unreadable" }
   if (email === undefined && displayName === undefined) return { kind: "unreadable" }
   return {
     kind: "projection",
