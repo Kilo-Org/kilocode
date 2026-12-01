@@ -320,6 +320,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Fjern fra tillatt-listen",
   "ui.permission.rule.addToDenied": "Legg til i blokkert-listen",
   "ui.permission.rule.removeFromDenied": "Fjern fra blokkert-listen",
+  "ui.permission.rule.fromConfig": "Styrt av en konfigurasjonsfil",
   "ui.permission.toolLabel.read": "Les",
   "ui.permission.toolLabel.edit": "Rediger",
   "ui.permission.toolLabel.write": "Skriv",
@@ -659,6 +660,9 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Ikke pålogget",
+  "profile.expired": "Kilo-påloggingen din har utløpt eller blitt tilbakekalt. Logg på igjen for å fortsette.",
+  "profile.unavailable": "Kunne ikke laste inn Kilo-profilen din. Kilo er kanskje ikke tilgjengelig akkurat nå.",
+  "profile.stale": "Kunne ikke oppdatere profilen din. Viser de sist innlastede opplysningene.",
   "profile.action.login": "Logg inn med Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Oppdater saldo",
@@ -779,6 +783,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Ingen leverandører",
   "dialog.model.unavailable": "Kilo-modeller er utilgjengelige",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) er utilgjengelig. Koble til leverandøren på nytt, eller velg en annen modell.",
+  "dialog.model.loadFailed": "Kunne ikke laste inn leverandører for dette prosjektet.",
 
   "prompt.placeholder.connecting": "Kobler til server...",
   "prompt.placeholder.error": "Tilkobling mislyktes. Sjekk utdatapanelet eller start utvidelsen på nytt.",
@@ -1334,6 +1341,8 @@ export const dict = {
   "dialog.model.notSet": "Ikke angitt",
   "profile.personalAccount": "Personlig konto",
   "profile.switchingAccount": "Bytter konto…",
+  "profile.unavailableAccount": "Utilgjengelig konto",
+  "profile.switchFailed": "Kunne ikke bekrefte kontobytte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/no.ts
 
   "question.summary": "{{n}} av {{total}} spørsmål",
@@ -1416,6 +1425,9 @@ export const dict = {
   "settings.saveBar.cancel": "Avbryt",
   "settings.saveBar.saving": "Lagrer…",
   "settings.saveBar.saveFailed": "Kunne ikke lagre innstillinger",
+  "settings.saveBar.dismissError": "Avvis",
+  "settings.saveBar.unconfirmedWrite": "«{{name}}» ble ikke bekreftet av utvidelsesverten.",
+  "settings.saveBar.unconfirmedSave": "Lagringen ble ikke bekreftet av utvidelsesverten. Prøv igjen.",
   "notifications.action.next": "Neste",
   "notifications.action.close": "Lukk",
   "notifications.action.tryModel": "Prøv {{model}}",

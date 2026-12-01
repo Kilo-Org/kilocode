@@ -314,6 +314,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "許可リストから削除",
   "ui.permission.rule.addToDenied": "拒否リストに追加",
   "ui.permission.rule.removeFromDenied": "拒否リストから削除",
+  "ui.permission.rule.fromConfig": "構成ファイルで管理されています",
   "ui.permission.toolLabel.read": "読み取り",
   "ui.permission.toolLabel.edit": "編集",
   "ui.permission.toolLabel.write": "書き込み",
@@ -692,6 +693,9 @@ export const dict = {
 
   "profile.title": "プロフィール",
   "profile.notLoggedIn": "ログインしていません",
+  "profile.expired": "Kilo のログインの有効期限が切れたか、取り消されました。続行するには再度サインインしてください。",
+  "profile.unavailable": "Kilo プロフィールを読み込めませんでした。現在 Kilo に接続できない可能性があります。",
+  "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
   "profile.action.login": "Kilo Codeでログイン",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
@@ -812,6 +816,9 @@ export const dict = {
 
   "dialog.model.noProviders": "プロバイダーなし",
   "dialog.model.unavailable": "Kilo モデルを利用できません",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) を利用できません。プロバイダーに再接続するか、別のモデルを選択してください。",
+  "dialog.model.loadFailed": "このプロジェクトのプロバイダーを読み込めませんでした。",
 
   "prompt.placeholder.connecting": "サーバーに接続中...",
   "prompt.placeholder.error": "接続に失敗しました。出力パネルを確認するか、拡張機能を再起動してください。",
@@ -1328,6 +1335,8 @@ export const dict = {
   "dialog.model.notSet": "未設定",
   "profile.personalAccount": "個人アカウント",
   "profile.switchingAccount": "アカウントを切り替え中…",
+  "profile.unavailableAccount": "利用できないアカウント",
+  "profile.switchFailed": "アカウントの切り替えを確認できませんでした。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ja.ts
 
   "question.summary": "{{total}} 問中 {{n}} 問目",
@@ -1412,6 +1421,9 @@ export const dict = {
   "settings.saveBar.cancel": "キャンセル",
   "settings.saveBar.saving": "保存中…",
   "settings.saveBar.saveFailed": "設定を保存できませんでした",
+  "settings.saveBar.dismissError": "閉じる",
+  "settings.saveBar.unconfirmedWrite": "「{{name}}」 は拡張機能ホストによって確認されませんでした。",
+  "settings.saveBar.unconfirmedSave": "保存は拡張機能ホストによって確認されませんでした。もう一度お試しください。",
   "notifications.action.next": "次へ",
   "notifications.action.close": "閉じる",
   "notifications.action.tryModel": "{{model}}を試す",

@@ -298,6 +298,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "从允许列表移除",
   "ui.permission.rule.addToDenied": "添加到拒绝列表",
   "ui.permission.rule.removeFromDenied": "从拒绝列表移除",
+  "ui.permission.rule.fromConfig": "由配置文件管理",
   "ui.permission.toolLabel.read": "读取",
   "ui.permission.toolLabel.edit": "编辑",
   "ui.permission.toolLabel.write": "写入",
@@ -669,6 +670,9 @@ export const dict = {
 
   "profile.title": "个人资料",
   "profile.notLoggedIn": "未登录",
+  "profile.expired": "你的 Kilo 登录已过期或已被撤销。请重新登录以继续。",
+  "profile.unavailable": "无法加载你的 Kilo 个人资料。Kilo 目前可能无法访问。",
+  "profile.stale": "无法刷新你的个人资料。正在显示上次加载的信息。",
   "profile.action.login": "使用 Kilo Code 登录",
   "profile.balance.title": "余额",
   "profile.balance.refresh": "刷新余额",
@@ -786,6 +790,8 @@ export const dict = {
 
   "dialog.model.noProviders": "无供应商",
   "dialog.model.unavailable": "Kilo 模型不可用",
+  "dialog.model.selectedUnavailable": "{{model}}（{{provider}}）不可用。请重新连接供应商或选择其他模型。",
+  "dialog.model.loadFailed": "无法加载此项目的供应商。",
 
   "prompt.placeholder.connecting": "正在连接服务器...",
   "prompt.placeholder.error": "连接失败。请检查输出面板或重启扩展。",
@@ -1257,6 +1263,8 @@ export const dict = {
   "dialog.model.notSet": "未设置",
   "profile.personalAccount": "个人账户",
   "profile.switchingAccount": "正在切换账户…",
+  "profile.unavailableAccount": "不可用的账户",
+  "profile.switchFailed": "无法确认账户切换。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/zh.ts
 
   "question.summary": "第 {{n}} / {{total}} 个问题",
@@ -1339,6 +1347,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "仍然保存",
   "settings.saveBar.saving": "保存中…",
   "settings.saveBar.saveFailed": "无法保存设置",
+  "settings.saveBar.dismissError": "忽略",
+  "settings.saveBar.unconfirmedWrite": "扩展宿主未确认「{{name}}」。",
+  "settings.saveBar.unconfirmedSave": "扩展宿主未确认保存。请重试。",
   "settings.saveBar.cancel": "取消",
   "notifications.action.next": "下一个",
   "notifications.action.close": "关闭",

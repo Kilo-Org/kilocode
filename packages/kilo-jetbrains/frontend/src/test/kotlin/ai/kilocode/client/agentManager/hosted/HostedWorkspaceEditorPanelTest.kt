@@ -12,7 +12,6 @@ import ai.kilocode.client.session.history.HistorySection
 import ai.kilocode.client.session.history.HistoryTime
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.testing.FakeAppRpcApi
-import ai.kilocode.client.testing.FakeAgentManagerFacade
 import ai.kilocode.client.testing.FakeSessionRpcApi
 import ai.kilocode.client.testing.FakeWorkspaceRpcApi
 import ai.kilocode.client.testing.installBrowser
@@ -109,7 +108,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import java.awt.Component
 import java.awt.Container
-import java.awt.Cursor
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
@@ -666,7 +664,6 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
     fun testHeaderUsesSharedChangesAndClickableStatusWithoutCloudSpecificControls() {
         val browser = installBrowser()
         val cell = edtWait { descendants(panel).filterIsInstance<ActiveBadgeCell>().single { it.cellId == "cloud-compute" } }
-        val initial = edtWait { badge() }
         val header = edtWait { descendants(panel).filterIsInstance<WorkspaceSessionHeader>().single() }
         val changes = edtWait { descendants(header).filterIsInstance<ChangesPanel>().single() }
         assertTrue(coroutines.pumpUntil { edtWait {
@@ -676,12 +673,9 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
         } })
         val count = edtWait { descendants(header).size }
         edtWait {
-            val row = hostedWorkspaceRow(
-                HostedWorkspaceRowData(HostedWorkspaceDto(ref), hosted.state.value.presentation(ref)),
-                FakeAgentManagerFacade(),
-            )
-            assertEquals(row.badges.single().text, initial.segments.single().text)
-            assertSame(row.badges.single().style, initial.segments.single().style)
+            val status = badge().segments.single()
+            assertEquals("Sleeping", status.text)
+            assertSame(HostedWorkspaceStatus.SLEEPING.badge().style, status.style)
             assertTrue(descendants(header).filterIsInstance<JBLabel>().none { it.text.orEmpty().endsWith("/h") })
             assertTrue(descendants(header).filterIsInstance<JButton>().none { it.text == "Open" || it.text.contains("Build/Run") })
         }
@@ -779,23 +773,26 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
         } })
     }
 
-    fun testUnavailableSavedSnapshotKeepsBothDirectDiffControls() {
-        val before = rpc.workspaceChangesCalls
-        rpc.changes = HostedWorkspaceChangesDto(ref, "not_captured", null, null, false, null)
-        edtWait { hosted.refresh("/empty") }
-        assertTrue(coroutines.pumpUntil { rpc.workspaceChangesCalls > before })
-        edtWait {
+    fun testHeaderHidesBothDiffControlsWithoutSavedChanges() {
+        val changes = edtWait {
             val header = descendants(panel).filterIsInstance<WorkspaceSessionHeader>().single()
-            val changes = descendants(header).filterIsInstance<ChangesPanel>().single()
-            assertTrue(changes.isVisible)
-            assertEquals(listOf("Unknown", "Unknown"), descendants(changes).filterIsInstance<JBLabel>()
-                .filter { it.isVisible }.mapNotNull { it.text })
-            val tooltip = KiloBundle.message("diff.editor.hosted.notCaptured")
-            assertTrue(descendants(changes).filterIsInstance<JComponent>().filter { it.isVisible }
-                .all { it.toolTipText == null || it.toolTipText.contains(tooltip) })
-            assertEquals(2, descendants(changes).filterIsInstance<JComponent>()
-                .count { it.isVisible && it.isFocusable && it.cursor.type == Cursor.HAND_CURSOR })
+            descendants(header).filterIsInstance<ChangesPanel>().single()
         }
+        val saved = rpc.changes
+        for (snapshot in listOf(
+            HostedWorkspaceChangesDto(ref, "not_captured", null, null, false, null),
+            saved.copy(comparisons = emptyList()),
+        )) {
+            assertTrue(coroutines.pumpUntil { edtWait { changes.isVisible } })
+            rpc.changes = snapshot
+            edtWait { hosted.refresh("/empty") }
+            assertTrue(coroutines.pumpUntil { edtWait {
+                !changes.isVisible && descendants(changes).filterIsInstance<JComponent>().none { it.isFocusable }
+            } })
+            rpc.changes = saved
+            edtWait { hosted.refresh("/saved") }
+        }
+        assertTrue(coroutines.pumpUntil { edtWait { changes.isVisible } })
         assertEquals(0, rpc.refreshWorkspaceChangesCalls)
         assertEquals(0, rpc.starts)
     }
@@ -899,6 +896,17 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
     }
 
     fun testCurrentSessionIsReobservedAfterSignInRestoresTheGate() {
+        // The signed-out wait below treats `active == 0` as proof that the gate reset cancelled the
+        // session's feed. That reading only holds if a feed existed: on a loaded runner setUp's
+        // session panel can mount before its load-then-observe chain finishes, and then the
+        // signed-out refresh would race the still-running sign-in path instead of following it.
+        // Wait for the feed the sign-in path leaves behind before reading the reset.
+        val mounted = coroutines.pumpUntil { rpc.collectors == 1 && rpc.active == 1 }
+
+        assertTrue(
+            "setUp must leave exactly one live system-events feed; collectors=${rpc.collectors} active=${rpc.active}",
+            mounted,
+        )
         val initial = rpc.collectors
         rpc.list = HostedWorkspaceListDto(signedOut = true)
         hosted.refresh("/signed-out")
@@ -910,7 +918,7 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
             assertNull(status.action)
             val changes = descendants(descendants(panel).filterIsInstance<WorkspaceSessionHeader>().single())
                 .filterIsInstance<ChangesPanel>().single()
-            changes.isVisible && descendants(changes).filterIsInstance<JComponent>().none { it.isFocusable }
+            !changes.isVisible && descendants(changes).filterIsInstance<JComponent>().none { it.isFocusable }
         } })
 
         rpc.list = HostedWorkspaceListDto(items = listOf(HostedWorkspaceDto(ref)))
@@ -1103,8 +1111,8 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
     }
 
     private class FakeHosted(private val ref: HostedWorkspaceRefDto) : KiloHostedRpcApi {
-        var workspaceChangesCalls = 0
-        var refreshWorkspaceChangesCalls = 0
+        @Volatile var workspaceChangesCalls = 0
+        @Volatile var refreshWorkspaceChangesCalls = 0
         var changes = HostedWorkspaceChangesDto(ref, "captured", 1, "2026-11-18T00:00:00Z", false, listOf(
             HostedWorkspaceChangeComparisonDto(null, HostedWorkspaceComparisonDto("origin/main", "a".repeat(40), "b".repeat(40)), false,
                 listOf(change("base-a.kt", "against-base-branch", 4, 1),
@@ -1125,11 +1133,14 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
         override suspend fun refreshWorkspacePullRequest(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
 
         val events = MutableSharedFlow<HostedSystemEventDto>(replay = 16)
-        var collectors = 0
-        var active = 0
-        var workspaceCalls = 0
-        var statusCalls = 0
-        var starts = 0
+        // Written by the collecting coroutine and read by the test thread's waits and assertions, so
+        // they must be volatile: a plain field may legally be cached by the waiting loop's JIT-compiled
+        // predicate.
+        @Volatile var collectors = 0
+        @Volatile var active = 0
+        @Volatile var workspaceCalls = 0
+        @Volatile var statusCalls = 0
+        @Volatile var starts = 0
         var gate: CompletableDeferred<Unit>? = null
         var name: String? = null
         var deletionState = "active"

@@ -25,7 +25,7 @@
     "e2e:demo": "bun run --cwd packages/kilo-e2e demo",
     "dev-setup": "bun run --cwd packages/opencode --conditions=browser src/index.ts dev-setup",
     "dev:local": "bun run packages/opencode/script/dev-local.ts",
-    "test:script:ci": "mkdir -p .artifacts/unit && bun test ./script --timeout 30000 --reporter=junit --reporter-outfile=.artifacts/unit/junit.xml"
+    "test:script:ci": "mkdir -p .artifacts/unit && bun test ./script --timeout 30000 --reporter=junit --reporter-outfile=.artifacts/unit/junit.xml && node --test script/github-secrets-export.test.mjs script/infisical-writer.test.mjs script/workflow-scopes.test.mjs"
   },
   "workspaces": {
     "packages": [
@@ -330,6 +330,6 @@
     "@ai-sdk/groq@3.0.45": "patches/@ai-sdk%2Fgroq@3.0.45.patch",
     "babel-plugin-module-resolver@5.0.2": "patches/babel-plugin-module-resolver@5.0.2.patch"
   },
-  "version": "7.8.31",
+  "version": "7.8.40",
   "peerDependencies": {}
 }

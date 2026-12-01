@@ -361,6 +361,8 @@ import type {
   ProviderOauthAuthorizeResponses,
   ProviderOauthCallbackErrors,
   ProviderOauthCallbackResponses,
+  ProviderOauthCancelKiloErrors,
+  ProviderOauthCancelKiloResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
@@ -449,6 +451,10 @@ import type {
   SessionHostListResponses,
   SessionHostListWorkspaceProfilesErrors,
   SessionHostListWorkspaceProfilesResponses,
+  SessionHostListWorkspaceRepositoriesErrors,
+  SessionHostListWorkspaceRepositoriesResponses,
+  SessionHostListWorkspaceRepositoryCatalogErrors,
+  SessionHostListWorkspaceRepositoryCatalogResponses,
   SessionHostListWorkspacesErrors,
   SessionHostListWorkspaceSessionsErrors,
   SessionHostListWorkspaceSessionsResponses,
@@ -4082,7 +4088,7 @@ export class Permission extends HeyApiClient {
   /**
    * Save always-allow/deny permission rules
    *
-   * Save approved/denied always-rules for a pending permission request.
+   * Save approved/denied always-rules for a pending permission request, and delete the rules named in removedAlways.
    */
   public saveAlwaysRules<ThrowOnError extends boolean = false>(
     parameters: {
@@ -4091,6 +4097,7 @@ export class Permission extends HeyApiClient {
       workspace?: string
       approvedAlways?: Array<string>
       deniedAlways?: Array<string>
+      removedAlways?: Array<string>
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4104,6 +4111,7 @@ export class Permission extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "approvedAlways" },
             { in: "body", key: "deniedAlways" },
+            { in: "body", key: "removedAlways" },
           ],
         },
       ],
@@ -4228,6 +4236,7 @@ export class Oauth extends HeyApiClient {
       inputs?: {
         [key: string]: string
       }
+      flow?: "device" | "loopback"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4241,6 +4250,7 @@ export class Oauth extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "method" },
             { in: "body", key: "inputs" },
+            { in: "body", key: "flow" },
           ],
         },
       ],
@@ -4273,6 +4283,7 @@ export class Oauth extends HeyApiClient {
       workspace?: string
       method: number
       code?: string
+      attemptID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4286,6 +4297,7 @@ export class Oauth extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "method" },
             { in: "body", key: "code" },
+            { in: "body", key: "attemptID" },
           ],
         },
       ],
@@ -4303,6 +4315,42 @@ export class Oauth extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Cancel pending Kilo OAuth authorization
+   *
+   * Cancel managed enrollment without signing out an active Kilo account.
+   */
+  public cancelKilo<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      attemptID?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      ProviderOauthCancelKiloResponses,
+      ProviderOauthCancelKiloErrors,
+      ThrowOnError
+    >({
+      url: "/provider/kilo/oauth",
+      ...options,
+      ...params,
     })
   }
 }
@@ -9770,7 +9818,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * List hosted workspaces
    *
-   * List workspaces from the authenticated default session host provider. A workspace is the shared compute and repository identity that groups root sessions.
+   * List workspaces from the authenticated default session host provider. Use personal=true without organizationID to list only Personal workspaces; their organizationID is null. Continue with the returned cursor even when a page is empty.
    */
   public listWorkspaces<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -9779,6 +9827,7 @@ export class SessionHost extends HeyApiClient {
       cursor?: string
       repositoryUrl?: string
       organizationID?: SessionHostOrganizationId
+      personal?: "true"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -9792,6 +9841,7 @@ export class SessionHost extends HeyApiClient {
             { in: "query", key: "cursor" },
             { in: "query", key: "repositoryUrl" },
             { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
           ],
         },
       ],
@@ -9810,7 +9860,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Create a hosted workspace
    *
-   * Create a hosted workspace and, optionally, its root initial turn and explicit profile. Omit prompt and messageID to create an empty workspace; Cloud applies the effective default profile when profile is omitted. Reuse the same operation key and message ID to retry safely.
+   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
    */
   public createWorkspace<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -9887,6 +9937,78 @@ export class SessionHost extends HeyApiClient {
       ThrowOnError
     >({
       url: "/kilocode/session-host/workspace/profiles",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * List eligible additional workspace repositories
+   *
+   * Passively list authorized repositories for a GitHub primary in the selected organization. Preserve the returned integrationID for subsequent pages and create. Only a successful supported catalog response enables additional repositories.
+   */
+  public listWorkspaceRepositories<ThrowOnError extends boolean = false>(
+    parameters: {
+      organizationID: string
+      primaryRepo: string
+      integrationID?: string
+      page?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "primaryRepo" },
+            { in: "query", key: "integrationID" },
+            { in: "query", key: "page" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionHostListWorkspaceRepositoriesResponses,
+      SessionHostListWorkspaceRepositoriesErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-host/workspace/repositories",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * List GitHub repositories for workspace creation
+   *
+   * List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.
+   */
+  public listWorkspaceRepositoryCatalog<ThrowOnError extends boolean = false>(
+    parameters?: {
+      organizationID?: string
+      personal?: "true"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionHostListWorkspaceRepositoryCatalogResponses,
+      SessionHostListWorkspaceRepositoryCatalogErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-host/workspace/repositories/catalog",
       ...options,
       ...params,
     })
@@ -10374,7 +10496,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Start a session in a hosted workspace
    *
-   * Add a root session to an existing hosted workspace. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.
+   * Add a root session to an existing hosted workspace. Use personal: true without organizationID for a Personal workspace, even if a default organization is configured. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.
    */
   public startWorkspaceSession<ThrowOnError extends boolean = false>(
     parameters: {

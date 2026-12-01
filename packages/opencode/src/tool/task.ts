@@ -146,8 +146,10 @@ export const TaskTool = Tool.define(
         always: ["*"],
         metadata: { description: params.description, subagent_type: params.subagent_type },
       }
-      if (!ctx.extra?.bypassAgentCheck) yield* ctx.ask(request)
-      if (ctx.extra?.bypassAgentCheck && ctx.checkManaged) yield* ctx.checkManaged(request)
+      const named = ctx.extra?.namedAgentTypes
+      const explicit = Array.isArray(named) && named.includes(params.subagent_type)
+      if (!explicit) yield* ctx.ask(request)
+      if (explicit && ctx.checkManaged) yield* ctx.checkManaged(request)
       // kilocode_change end
 
       const next = yield* agent.get(params.subagent_type)

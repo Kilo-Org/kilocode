@@ -402,14 +402,11 @@ export async function activate(context: vscode.ExtensionContext) {
   const autoApprove = registerToggleAutoApprove(
     context,
     connectionService,
-    (sessionId) => {
-      if (sessionId) {
-        const dir =
-          provider.getSessionDirectories().get(sessionId) ?? agentManagerProvider.getSessionDirectories().get(sessionId)
-        if (dir) return dir
-      }
-      return defaultDir()
-    },
+    (sessionId) =>
+      sessionId
+        ? (provider.getSessionDirectories().get(sessionId) ??
+          agentManagerProvider.getSessionDirectories().get(sessionId))
+        : undefined,
     () => {
       const dirs = new Set([defaultDir()])
       for (const dir of provider.getSessionDirectories().values()) dirs.add(dir)
@@ -689,8 +686,14 @@ export async function activate(context: vscode.ExtensionContext) {
       else provider.postMessage({ type: "action", action: "cyclePreviousAgentMode" })
       agentManagerProvider.postMessage({ type: "action", action: "cyclePreviousAgentMode" })
     }),
-    vscode.commands.registerCommand("kilo-code.new.profileButtonClicked", () => {
-      settingsEditorProvider.openPanel("profile")
+    vscode.commands.registerCommand("kilo-code.new.profileButtonClicked", (opts?: { login?: boolean }) => {
+      settingsEditorProvider.openPanel(
+        "profile",
+        undefined,
+        undefined,
+        undefined,
+        opts?.login === true ? "login" : undefined,
+      )
     }),
     vscode.commands.registerCommand("kilo-code.new.settingsButtonClicked", (tab?: string, projectId?: string) => {
       settingsEditorProvider.openPanel("settings", tab, projectId)

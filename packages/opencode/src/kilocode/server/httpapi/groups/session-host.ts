@@ -25,11 +25,16 @@ import {
   WorkspaceChangeScope,
   WorkspaceChanges,
   WorkspaceChangesRefresh,
+  WorkspaceListInput,
   WorkspacePullRequestDiff,
   WorkspacePullRequestDiffFileResult,
   WorkspaceProfileDefaultInput,
   WorkspaceProfileDefaultResult,
   WorkspaceProfilePage,
+  WorkspaceRepositoryCatalog,
+  WorkspaceRepositoryCatalogInput,
+  WorkspaceRepositoryListInput,
+  WorkspaceRepositoryPage,
   WorkspacePullRequestResult,
   WorkspaceSessionStartBody,
   WorkspaceSessionStartResult,
@@ -38,13 +43,14 @@ import { described } from "@/server/routes/instance/httpapi/groups/metadata"
 import {
   ApiNotFoundError,
   ConflictError,
+  ForbiddenError,
   InvalidRequestError,
   ServiceUnavailableError,
   UnauthorizedError,
   UpstreamError,
 } from "@/server/routes/instance/httpapi/errors"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
-import { Schema } from "effect"
+import { Schema, SchemaGetter } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 
 const root = "/kilocode/session-host"
@@ -59,6 +65,8 @@ export const SessionHostPaths = {
   workspace: `${root}/workspace`,
   workspaceContinue: `${root}/workspace/continue`,
   workspaceProfiles: `${root}/workspace/profiles`,
+  workspaceRepositories: `${root}/workspace/repositories`,
+  workspaceRepositoryCatalog: `${root}/workspace/repositories/catalog`,
   workspaceProfilePersonalDefault: `${root}/workspace/profiles/personal-default`,
   workspaceProfilePersonalDefaultDetail: `${root}/workspace/profiles/personal-default/:profileID`,
   workspaceDetail: `${root}/workspace/:providerID/:workspaceID`,
@@ -80,6 +88,17 @@ export class SessionHostPaymentRequiredError extends Schema.ErrorClass<SessionHo
 export class SessionHostGoneError extends Schema.ErrorClass<SessionHostGoneError>("SessionHostGoneError")(
   { code: Schema.String, message: Schema.String },
   { httpApiStatus: 410 },
+) {}
+
+export class SessionHostCreateConflictError extends Schema.ErrorClass<SessionHostCreateConflictError>(
+  "SessionHostCreateConflictError",
+)(
+  {
+    code: Schema.Literals(["creation_in_progress", "operation_key_reuse_mismatch", "session_create_intent_conflict"]),
+    message: Schema.String,
+    retryable: Schema.Boolean,
+  },
+  { httpApiStatus: 409 },
 ) {}
 
 /**
@@ -139,15 +158,29 @@ const TranscriptQuery = Schema.Struct({
 
 const AttachQuery = Schema.Struct({ organizationID: Schema.optional(OrganizationID) })
 
-const WorkspaceListQuery = Schema.Struct({
-  limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 50 }))),
-  sessionLimit: Schema.optional(
-    Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 })),
-  ),
-  cursor: Schema.optional(Schema.String),
-  repositoryUrl: Schema.optional(Schema.String),
-  organizationID: Schema.optional(OrganizationID),
-})
+const PersonalQuery = Schema.Literal("true").pipe(
+  Schema.decodeTo(Schema.Literal(true), {
+    decode: SchemaGetter.transform(() => true as const),
+    encode: SchemaGetter.transform(() => "true" as const),
+  }),
+  Schema.optional,
+)
+
+const WorkspaceListQuery = WorkspaceListInput.mapFields(
+  (fields) => ({
+    ...fields,
+    limit: Schema.optional(
+      Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 50 })),
+    ),
+    sessionLimit: Schema.optional(
+      Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 })),
+    ),
+    cursor: Schema.optional(Schema.String),
+    repositoryUrl: Schema.optional(Schema.String),
+    personal: PersonalQuery,
+  }),
+  { unsafePreserveChecks: true },
+)
 
 const WorkspaceGetQuery = Schema.Struct({
   sessionLimit: Schema.optional(
@@ -158,6 +191,16 @@ const WorkspaceGetQuery = Schema.Struct({
 })
 
 const WorkspaceProfilesQuery = Schema.Struct({ organizationID: Schema.optional(OrganizationID) })
+
+const WorkspaceRepositoriesQuery = WorkspaceRepositoryListInput.mapFields((fields) => ({
+  ...fields,
+  page: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 }))),
+}))
+
+const WorkspaceRepositoryCatalogQuery = WorkspaceRepositoryCatalogInput.mapFields(
+  (fields) => ({ ...fields, personal: PersonalQuery }),
+  { unsafePreserveChecks: true },
+)
 
 const WorkspaceStatusQuery = Schema.Struct({ organizationID: Schema.optional(OrganizationID) })
 
@@ -295,19 +338,19 @@ export const SessionHostApi = HttpApi.make("session-host")
             identifier: "sessionHost.listWorkspaces",
             summary: "List hosted workspaces",
             description:
-              "List workspaces from the authenticated default session host provider. A workspace is the shared compute and repository identity that groups root sessions.",
+              "List workspaces from the authenticated default session host provider. Use personal=true without organizationID to list only Personal workspaces; their organizationID is null. Continue with the returned cursor even when a page is empty.",
           }),
         ),
         HttpApiEndpoint.post("createWorkspace", SessionHostPaths.workspace, {
           payload: CreateWorkspaceInput,
           success: described(CreateWorkspaceResult, "Hosted workspace created"),
-          error: SessionErrors,
+          error: [...SessionErrors, ForbiddenError, SessionHostCreateConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "sessionHost.createWorkspace",
             summary: "Create a hosted workspace",
             description:
-              "Create a hosted workspace and, optionally, its root initial turn and explicit profile. Omit prompt and messageID to create an empty workspace; Cloud applies the effective default profile when profile is omitted. Reuse the same operation key and message ID to retry safely.",
+              "Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.",
           }),
         ),
         HttpApiEndpoint.post("continueWorkspace", SessionHostPaths.workspaceContinue, {
@@ -332,6 +375,30 @@ export const SessionHostApi = HttpApi.make("session-host")
             summary: "List workspace creation profiles",
             description:
               "List personal and organization profile summaries for workspace creation with their default flags. Secret and environment values are never returned.",
+          }),
+        ),
+        HttpApiEndpoint.get("listWorkspaceRepositories", SessionHostPaths.workspaceRepositories, {
+          query: WorkspaceRepositoriesQuery,
+          success: described(WorkspaceRepositoryPage, "Eligible additional repositories"),
+          error: [...SessionErrors, ForbiddenError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "sessionHost.listWorkspaceRepositories",
+            summary: "List eligible additional workspace repositories",
+            description:
+              "Passively list authorized repositories for a GitHub primary in the selected organization. Preserve the returned integrationID for subsequent pages and create. Only a successful supported catalog response enables additional repositories.",
+          }),
+        ),
+        HttpApiEndpoint.get("listWorkspaceRepositoryCatalog", SessionHostPaths.workspaceRepositoryCatalog, {
+          query: WorkspaceRepositoryCatalogQuery,
+          success: described(WorkspaceRepositoryCatalog, "GitHub repositories in the resolved scope"),
+          error: [...SessionErrors, ForbiddenError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "sessionHost.listWorkspaceRepositoryCatalog",
+            summary: "List GitHub repositories for workspace creation",
+            description:
+              "List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.",
           }),
         ),
         HttpApiEndpoint.post("setWorkspacePersonalDefaultProfile", SessionHostPaths.workspaceProfilePersonalDefault, {
@@ -513,7 +580,7 @@ export const SessionHostApi = HttpApi.make("session-host")
             identifier: "sessionHost.startWorkspaceSession",
             summary: "Start a session in a hosted workspace",
             description:
-              "Add a root session to an existing hosted workspace. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.",
+              "Add a root session to an existing hosted workspace. Use personal: true without organizationID for a Personal workspace, even if a default organization is configured. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.",
           }),
         ),
       )
