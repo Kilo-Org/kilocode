@@ -1506,25 +1506,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         case "requestSessionModelUsage":
           void this.fetchAndSendSessionModelUsage(message.sessionID, message.requestID)
           break
-        case "login": {
-          const attempt = ++this.loginAttempt
-          // A retry clicked the moment the card reset must not reach authorize before the Cancel it replaces
-          // settled at the CLI, or the CLI refuses it as a second enrollment still in progress.
-          await this.loginCancel
-          await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
-          break
-        }
+        case "login":
         case "cancelLogin":
-          this.cancelLogin()
-          break
         case "reconnectKilo":
-          await this.startReconnect()
-          break
         case "confirmReconnect":
-          await this.reconnectFlowFor()?.confirm()
-          break
         case "requestReconnectAvailability":
-          void this.sendReconnectAvailability()
+          await this.handleAccountAction(message.type)
           break
         case "logout":
           await this.handleSignOut()
@@ -5372,6 +5359,32 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   // Auth handlers extracted to kilo-provider/handlers/auth.ts
+  /** The account actions, dispatched from the message router as one arm so it stays within the lint complexity budget. */
+  private async handleAccountAction(type: string): Promise<void> {
+    switch (type) {
+      case "login": {
+        const attempt = ++this.loginAttempt
+        // A retry clicked the moment the card reset must not reach authorize before the Cancel it replaces
+        // settled at the CLI, or the CLI refuses it as a second enrollment still in progress.
+        await this.loginCancel
+        await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
+        return
+      }
+      case "cancelLogin":
+        this.cancelLogin()
+        return
+      case "reconnectKilo":
+        await this.startReconnect()
+        return
+      case "confirmReconnect":
+        await this.reconnectFlowFor()?.confirm()
+        return
+      case "requestReconnectAvailability":
+        void this.sendReconnectAvailability()
+        return
+    }
+  }
+
   /** Cancel the current sign-in card and queue its exact CLI attempt behind any cancellation still settling. */
   private cancelLogin(): void {
     this.loginAttempt++

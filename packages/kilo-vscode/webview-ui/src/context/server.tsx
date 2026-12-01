@@ -143,26 +143,30 @@ export const ServerProvider: ParentComponent = (props) => {
     if (message.type === "profileStatus") setProfileStatus(message.status)
   }
 
+  const ready = (message: Extract<ExtensionMessage, { type: "ready" }>) => {
+    console.log("[Kilo New] Server ready:", message.serverInfo)
+    setServerInfo(message.serverInfo)
+    if (message.extensionVersion) setExtensionVersion(message.extensionVersion)
+    setConnectionState("connected")
+    setErrorMessage(undefined)
+    setErrorDetails(undefined)
+    if (message.vscodeLanguage) {
+      setVscodeLanguage(message.vscodeLanguage)
+    }
+    if (message.languageOverride) {
+      setLanguageOverride(message.languageOverride)
+    }
+    if (message.workspaceDirectory) {
+      setWorkspaceDirectory(message.workspaceDirectory)
+    }
+  }
+
   onMount(() => {
     const unsubscribe = vscode.onMessage((message: ExtensionMessage) => {
       profile(message)
       switch (message.type) {
         case "ready":
-          console.log("[Kilo New] Server ready:", message.serverInfo)
-          setServerInfo(message.serverInfo)
-          if (message.extensionVersion) setExtensionVersion(message.extensionVersion)
-          setConnectionState("connected")
-          setErrorMessage(undefined)
-          setErrorDetails(undefined)
-          if (message.vscodeLanguage) {
-            setVscodeLanguage(message.vscodeLanguage)
-          }
-          if (message.languageOverride) {
-            setLanguageOverride(message.languageOverride)
-          }
-          if (message.workspaceDirectory) {
-            setWorkspaceDirectory(message.workspaceDirectory)
-          }
+          ready(message)
           break
 
         case "workspaceDirectoryChanged":
