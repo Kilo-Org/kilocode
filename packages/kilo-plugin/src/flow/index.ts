@@ -1137,7 +1137,7 @@ export function list(
         ? [
             {
               source: "native-schedule",
-              message: `Couldn't list native schedules: ${Cause.pretty(nativeResult.failure)}`,
+              message: `Couldn't list native schedules: ${nativeResult.failure.message}`,
             },
           ]
         : []

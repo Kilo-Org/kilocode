@@ -29,6 +29,9 @@ const models = [
   model("kilo", "anthropic/claude-sonnet-4.5", "Anthropic: Claude Sonnet 4.5", { family: "claude" }),
   model("opencode", "claude-sonnet-4", "Zen Sonnet"),
   model("kilo", "openai/gpt-5", "OpenAI: GPT-5"),
+  model("kilo", "openai/gpt-5-fast", "Fast service tier", {
+    experimental: { speed: { base: "openai/gpt-5", id: "fast", faster: true } },
+  }),
   model("kilo", "x-ai/grok-code-fast", "xAI: Grok Code Fast", {
     family: "grok",
     cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
@@ -88,6 +91,7 @@ test("connected picker shows Gateway sections, labels and the info panel", async
   await using _ = setup
   const frame = await setup.waitForFrame((frame) => frame.includes("Recommended") && frame.includes("May train"))
   expect(rpc).toEqual(["POST"])
+  expect(frame).not.toContain("Fast service tier")
   const lines = frame.split("\n")
   const row = (text: string) => lines.findIndex((line) => line.split("│")[0]!.includes(text))
   // Recommended, then Kilo Gateway (free first), then the other providers.
