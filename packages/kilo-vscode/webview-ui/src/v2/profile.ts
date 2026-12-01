@@ -241,7 +241,9 @@ export function createProfile(v2: V2 = useV2()) {
     refreshUsage: () => loadUsage(true),
     login() {
       cancel()
-      const flow = state.flow
+      // The retry owns a new generation: an idle cancel no longer advances the flow, and a reconciliation the
+      // previous cancel scheduled must not land in the retry that follows it.
+      const flow = ++state.flow
       // Drop any stale signed-in profile (and supersede an in-flight mount refresh) so DeviceAuthCard shows immediately.
       ++state.profile
       setData(null)
