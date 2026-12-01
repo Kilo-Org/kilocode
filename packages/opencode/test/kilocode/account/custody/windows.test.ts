@@ -11,9 +11,12 @@ const NAME = "kilo.uts.ci.key.00000000-0000-4000-8000-000000000001"
 const TARGET = "kilo.uts.ci.refresh.00000000-0000-4000-8000-000000000001"
 const PROVIDER = 0x100000001n
 const KEY = 0x100000002n
+const MUTEX = 0x100000003n
 const ADDRESS = 0x1_0000_0000n
 const ABSENT = 0x80090016 | 0
 const DENIED = 0x80090010 | 0
+const ACQUIRE = ["create mutex", "wait mutex"]
+const RELEASE = ["release mutex", "close mutex"]
 
 function bytes(arg: unknown) {
   if (!ArrayBuffer.isView(arg)) throw new Error("Expected a buffer argument")
@@ -26,7 +29,7 @@ function wide(arg: unknown) {
   return buf.toString("utf16le", 0, buf.length - 2)
 }
 
-function fake() {
+function fake(targetName = TARGET) {
   const state = {
     open: 0,
     finalize: 0,
@@ -36,7 +39,11 @@ function fake() {
     algorithm: "ECDSA_P256",
     publicMagic: 0x31534345,
     sigSize: 64,
-    credError: 1168,
+    lastError: 1168,
+    mutexHandle: MUTEX,
+    wait: () => 0,
+    releaseOk: 1,
+    closeOk: 1,
     writeOk: 1,
     refresh: undefined as Buffer | undefined,
     written: undefined as Buffer | undefined,
@@ -44,6 +51,7 @@ function fake() {
     cleared: false,
   }
   const events: string[] = []
+  const mutexNames: string[] = []
   const freed: (number | bigint)[] = []
   const windows: WindowsBindings = {
     cng: {
@@ -123,7 +131,7 @@ function fake() {
     },
     cred: {
       CredReadW(name, type, flags, out) {
-        expect([wide(name), type, flags]).toEqual([TARGET, 1, 0])
+        expect([wide(name), type, flags]).toEqual([targetName, 1, 0])
         events.push("read credential")
         if (!state.refresh) return 0
         bytes(out).writeBigUInt64LE(ADDRESS)
@@ -136,19 +144,21 @@ function fake() {
         const size = buf.readUInt32LE(32)
         expect([flags, buf.readUInt32LE(0), buf.readUInt32LE(4), buf.readUInt32LE(48)]).toEqual([0, 0, 1, 2])
         expect(target).toBe(80)
-        expect(wide(buf.subarray(target, start))).toBe(TARGET)
+        expect(wide(buf.subarray(target, start))).toBe(targetName)
         expect(start + size).toBe(buf.length)
         expect(buf.subarray(52, 80)).toEqual(Buffer.alloc(28))
         events.push("write credential")
         state.written = buf.subarray(start)
         state.writtenText = state.written.toString("utf8")
-        if (state.writeOk === 0) state.credError = 5
+        if (state.writeOk === 0) state.lastError = 5
         return state.writeOk
       },
       CredDeleteW(name, type, flags) {
-        expect([wide(name), type, flags]).toEqual([TARGET, 1, 0])
+        expect([wide(name), type, flags]).toEqual([targetName, 1, 0])
         events.push("delete credential")
-        return 0
+        if (!state.refresh) return 0
+        state.refresh = undefined
+        return 1
       },
       CredFree(pointer) {
         expect(pointer).toBe(ADDRESS)
@@ -157,9 +167,34 @@ function fake() {
         return undefined
       },
     },
+    mutex: {
+      CreateMutexExW(attributes, name, flags, access) {
+        expect([attributes, flags, access]).toEqual([null, 0, 0x00100000])
+        mutexNames.push(wide(name))
+        events.push("create mutex")
+        return state.mutexHandle
+      },
+      WaitForSingleObject(handle, timeout) {
+        expect([handle, timeout]).toEqual([MUTEX, 5_000])
+        events.push("wait mutex")
+        return state.wait()
+      },
+      ReleaseMutex(handle) {
+        expect(handle).toBe(MUTEX)
+        events.push("release mutex")
+        if (state.releaseOk === 0) state.lastError = 288
+        return state.releaseOk
+      },
+      CloseHandle(handle) {
+        expect(handle).toBe(MUTEX)
+        events.push("close mutex")
+        if (state.closeOk === 0) state.lastError = 6
+        return state.closeOk
+      },
+    },
     error() {
       events.push("last error")
-      return state.credError
+      return state.lastError
     },
     ptr: () => Number(ADDRESS),
     view(ptr, size) {
@@ -169,7 +204,7 @@ function fake() {
       return state.refresh.subarray(start, start + size)
     },
   }
-  return { state, events, freed, backend: windowsBackendFrom(windows) }
+  return { state, events, freed, mutexNames, backend: windowsBackendFrom(windows) }
 }
 
 function record(blob: Uint8Array) {
@@ -200,9 +235,10 @@ describe("Windows custody bindings", () => {
     }
   })
 
-  test.skipIf(process.platform === "win32" && process.arch === "x64")("fails closed outside Windows x64", () => {
-    expect(windowsBackend).toThrow("requires the Windows x64 Bun runtime")
-  })
+  test.skipIf(process.platform === "win32" && (process.arch === "x64" || process.arch === "arm64"))(
+    "fails closed outside supported Windows architectures",
+    () => expect(windowsBackend).toThrow("requires the Windows x64 or ARM64 Bun runtime"),
+  )
 
   test("sets persisted signing-only and non-exportable policy before finalizing", () => {
     const { backend, events, freed } = fake()
@@ -281,27 +317,126 @@ describe("Windows custody bindings", () => {
     const { backend, state, events } = fake()
     const token = "fake\u{1d11e}"
     backend.writeRefresh(TARGET, token)
-    expect(events).toEqual(["read credential", "last error", "write credential"])
+    expect(events).toEqual([...ACQUIRE, "read credential", "last error", "write credential", ...RELEASE])
     expect(state.writtenText).toBe(token)
     expect(state.written).toEqual(Buffer.alloc(8))
 
-    state.credError = 5
+    events.length = 0
+    state.lastError = 5
     expect(() => backend.writeRefresh(TARGET, "fake")).toThrow("CredReadW failed with Windows status 0x5")
-    expect(events.filter((item) => item === "write credential")).toHaveLength(1)
+    expect(events).toEqual([...ACQUIRE, "read credential", "last error", ...RELEASE])
   })
 
   test("does not overwrite a credential and never decodes its blob while checking for duplicates", () => {
     const { backend, state, events } = fake()
     state.refresh = record(Buffer.from("fake existing token"))
     expect(() => backend.writeRefresh(TARGET, "fake replacement")).toThrow("already contains this refresh credential")
-    expect(events).toEqual(["read credential", "free credential"])
+    expect(events).toEqual([...ACQUIRE, "read credential", "free credential", ...RELEASE])
   })
 
   test("wipes the write buffer after a CredWriteW failure", () => {
-    const { backend, state } = fake()
+    const { backend, state, events } = fake()
     state.writeOk = 0
     expect(() => backend.writeRefresh(TARGET, "fake")).toThrow("CredWriteW failed with Windows status 0x5")
     expect(state.written).toEqual(Buffer.alloc(4))
+    expect(events).toEqual([...ACQUIRE, "read credential", "last error", "write credential", "last error", ...RELEASE])
+  })
+
+  test("uses one stable Global mutex for writes and deletes of a case-insensitive target", () => {
+    const writer = fake()
+    const sameTarget = TARGET.toUpperCase()
+    const deleter = fake(sameTarget)
+    const otherTarget = `${TARGET.slice(0, -1)}2`
+    const other = fake(otherTarget)
+
+    writer.backend.writeRefresh(TARGET, "fake")
+    deleter.backend.deleteRefresh(sameTarget)
+    other.backend.deleteRefresh(otherTarget)
+
+    expect(writer.mutexNames).toEqual([
+      "Global\\ai.kilo.cli.uts.windows.refresh-mutex.698c055c36e4eb3aba400703afc5e430413cd04856e18866d2a014ed3b8ad9af",
+    ])
+    expect(deleter.mutexNames).toEqual(writer.mutexNames)
+    expect(other.mutexNames).toEqual([
+      "Global\\ai.kilo.cli.uts.windows.refresh-mutex.1a9aed5525ff264c40e9aa9a5677a6c3bcb380146dce30b529036f188f5c19c2",
+    ])
+  })
+
+  test("checks for a competing writer's credential after acquiring the mutex", () => {
+    const { backend, state, events } = fake()
+    state.wait = () => {
+      state.refresh = record(Buffer.from("fake competing credential"))
+      return 0
+    }
+    expect(() => backend.writeRefresh(TARGET, "fake replacement")).toThrow("already contains this refresh credential")
+    expect(events).toEqual([...ACQUIRE, "read credential", "free credential", ...RELEASE])
+  })
+
+  test("acquires an abandoned mutex and checks the credential before any write", () => {
+    const { backend, state, events } = fake()
+    state.wait = () => 0x80
+    state.refresh = record(Buffer.from("fake credential written before abandonment"))
+    expect(() => backend.writeRefresh(TARGET, "fake replacement")).toThrow("already contains this refresh credential")
+    backend.deleteRefresh(TARGET)
+    backend.writeRefresh(TARGET, "fake new credential")
+    expect(events).toEqual([
+      ...ACQUIRE,
+      "read credential",
+      "free credential",
+      ...RELEASE,
+      ...ACQUIRE,
+      "delete credential",
+      ...RELEASE,
+      ...ACQUIRE,
+      "read credential",
+      "last error",
+      "write credential",
+      ...RELEASE,
+    ])
+  })
+
+  test("on timeout closes without releasing ownership or touching Credential Manager", () => {
+    const { backend, state, events } = fake()
+    state.wait = () => 0x102
+    const timeout = "timed out waiting for the refresh credential mutex"
+    expect(() => backend.writeRefresh(TARGET, "fake")).toThrow(timeout)
+    expect(() => backend.deleteRefresh(TARGET)).toThrow(timeout)
+    expect(events).toEqual([...ACQUIRE, "close mutex", ...ACQUIRE, "close mutex"])
+  })
+
+  test("fails closed on mutex creation or wait errors", () => {
+    const { backend, state, events } = fake()
+    state.lastError = 5
+    state.mutexHandle = 0n
+    expect(() => backend.writeRefresh(TARGET, "fake")).toThrow("CreateMutexExW failed with Windows status 0x5")
+    expect(events).toEqual(["create mutex", "last error"])
+
+    events.length = 0
+    state.mutexHandle = MUTEX
+    state.wait = () => 0xffffffff
+    expect(() => backend.deleteRefresh(TARGET)).toThrow("WaitForSingleObject failed with Windows status 0x5")
+    expect(events).toEqual([...ACQUIRE, "last error", "close mutex"])
+  })
+
+  test("attempts to close even if releasing fails and reports close errors", () => {
+    const { backend, state, events } = fake()
+    state.releaseOk = 0
+    expect(() => backend.deleteRefresh(TARGET)).toThrow("ReleaseMutex failed with Windows status 0x120")
+    expect(events).toEqual([
+      ...ACQUIRE,
+      "delete credential",
+      "last error",
+      "release mutex",
+      "last error",
+      "close mutex",
+    ])
+
+    events.length = 0
+    state.lastError = 1168
+    state.releaseOk = 1
+    state.closeOk = 0
+    expect(() => backend.deleteRefresh(TARGET)).toThrow("CloseHandle failed with Windows status 0x6")
+    expect(events).toEqual([...ACQUIRE, "delete credential", "last error", ...RELEASE, "last error"])
   })
 
   test("reads length-delimited UTF-8 and wipes the native copy before freeing it", () => {
@@ -333,12 +468,17 @@ describe("Windows custody bindings", () => {
   test("distinguishes missing credentials from permission errors and rejects oversized writes", () => {
     const { backend, state, events } = fake()
     expect(backend.readRefresh(TARGET)).toBeUndefined()
+    events.length = 0
     expect(() => backend.deleteRefresh(TARGET)).not.toThrow()
-    state.credError = 5
+    expect(events).toEqual([...ACQUIRE, "delete credential", "last error", ...RELEASE])
+    state.lastError = 5
     expect(() => backend.readRefresh(TARGET)).toThrow("CredReadW failed with Windows status 0x5")
+    events.length = 0
     expect(() => backend.deleteRefresh(TARGET)).toThrow("CredDeleteW failed with Windows status 0x5")
+    expect(events).toEqual([...ACQUIRE, "delete credential", "last error", ...RELEASE])
+    events.length = 0
     expect(() => backend.writeRefresh(TARGET, "\u{1d11e}".repeat(641))).toThrow("1–2560 bytes")
-    expect(events).not.toContain("write credential")
+    expect(events).toEqual([])
   })
 })
 
