@@ -122,6 +122,7 @@ import type { MigrationSelections } from "./legacy-migration/legacy-types"
 import {
   cliReconnect,
   createReconnect,
+  reconnectRefusal,
   type ReconnectFlow,
   type ReconnectHost,
 } from "./kilo-provider/handlers/reconnect"
@@ -5390,9 +5391,22 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * refuses a different one. Reused across clicks so an in-flight attempt and
    * its exact cancel stay correlated.
    */
-  private startReconnect(): Promise<void> {
+  private async startReconnect(): Promise<void> {
+    const client = this.client
+    if (!client) return
+    // A reconnect is only for moving a legacy account onto the managed sign-in. A CLI without the managed
+    // surface would fall back to ordinary sign-in, and a healthy managed account is already where it belongs,
+    // so both refuse here instead of issuing a misleading enrollment.
+    const { data: status } = await client.kilo
+      .authStatus(undefined, { throwOnError: true })
+      .catch(() => ({ data: undefined as unknown }))
+    const refusal = reconnectRefusal(status)
+    if (refusal !== undefined) {
+      this.postMessage({ type: "deviceAuthFailed", error: refusal })
+      return
+    }
     const flow = this.reconnectFlowFor()
-    return flow ? flow.start() : Promise.resolve()
+    if (flow) await flow.start()
   }
 
   private reconnectFlowFor(): ReconnectFlow | undefined {

@@ -3,6 +3,7 @@ import {
   createReconnect,
   failureReason,
   reconnectCompletion,
+  reconnectRefusal,
   type ReconnectChallenge,
   type ReconnectFlow,
   type ReconnectTransport,
@@ -210,6 +211,23 @@ describe("Reconnect Kilo keeps the same account", () => {
     await site.flow.start()
 
     expect(site.posted[1]).toEqual({ type: "deviceAuthFailed", retryAfterSeconds: 42, reason: "rate_limited" })
+  })
+})
+
+describe("a reconnect is refused where the CLI cannot honour it", () => {
+  test("a legacy CLI without the managed surface is refused instead of falling back to sign-in", () => {
+    expect(reconnectRefusal({ authenticated: true, type: "oauth" })).toContain("Update Kilo")
+  })
+
+  test("a healthy managed account is refused as already migrated", () => {
+    expect(reconnectRefusal({ authenticated: true, uts: { state: "signed_in", displayName: "Igor" } })).toContain(
+      "already on the new Kilo sign-in",
+    )
+  })
+
+  test("a managed CLI whose legacy account is not yet migrated is allowed", () => {
+    expect(reconnectRefusal({ authenticated: true, type: "oauth", uts: { state: "signed_out" } })).toBeUndefined()
+    expect(reconnectRefusal({ authenticated: false, uts: { state: "failed", reason: "sign_in_in_progress" } })).toBeUndefined()
   })
 })
 

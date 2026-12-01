@@ -160,6 +160,22 @@ export function retryAfter(error: unknown): number | undefined {
     : undefined
 }
 
+/**
+ * Why this CLI/account must not start a reconnect, or `undefined` when it may.
+ * A CLI without the managed surface would fall back to an ordinary sign-in, and
+ * an already-managed account is where it belongs.
+ */
+export function reconnectRefusal(status: unknown): string | undefined {
+  const uts = status !== null && typeof status === "object" && "uts" in status ? status.uts : undefined
+  if (uts === undefined) {
+    return "This Kilo version cannot move an account to the new sign-in. Update Kilo and try again."
+  }
+  if (typeof uts === "object" && uts !== null && "state" in uts && uts.state === "signed_in") {
+    return "This account is already on the new Kilo sign-in. Nothing to reconnect."
+  }
+  return undefined
+}
+
 const MISMATCH =
   "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first."
 
