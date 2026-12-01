@@ -82,7 +82,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         return 0
       }
       const record = await store.read(signal)
-      if (record?.phase === "revoking")
+      if (record?.phase === "revoking" || record?.phase === "verifying")
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again", "revocation_pending")
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
@@ -92,7 +92,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         console.log("Signed in to the Kilo personal account")
         return 0
       }
-      const payload = JSON.stringify(await oauth.profile(grant, signal))
+      const payload = JSON.stringify((await oauth.profile(grant, signal)).profile)
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
       await written.promise

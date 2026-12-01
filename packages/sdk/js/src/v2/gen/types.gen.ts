@@ -288,6 +288,8 @@ export type KiloManagedAccountError = {
     | "revocation_pending"
     | "store_unavailable"
     | "unavailable"
+    | "sign_in_in_progress"
+    | "not_available_in_this_mode"
     | "pending"
 }
 
@@ -3333,6 +3335,7 @@ export type ProviderAuthAuthorization = {
   url: string
   method: "auto" | "code"
   instructions: string
+  attemptID?: string
 }
 
 export type ProviderAuthError1 = {
@@ -3358,6 +3361,8 @@ export type ProviderAuthError1 = {
       | "revocation_pending"
       | "store_unavailable"
       | "unavailable"
+      | "sign_in_in_progress"
+      | "not_available_in_this_mode"
   }
 }
 
@@ -14285,6 +14290,7 @@ export type ProviderOauthCallbackData = {
      */
     method: number
     code?: string
+    attemptID?: string
   }
   path: {
     providerID: string
@@ -14320,6 +14326,7 @@ export type ProviderOauthCancelKiloData = {
   query?: {
     directory?: string
     workspace?: string
+    attemptID?: string
   }
   url: "/provider/kilo/oauth"
 }
@@ -17279,6 +17286,10 @@ export type KiloProfileErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
+  /**
    * KiloManagedAccountError
    */
   409: KiloManagedAccountError
@@ -17368,6 +17379,8 @@ export type KiloAuthStatusResponses = {
             | "revocation_pending"
             | "store_unavailable"
             | "unavailable"
+            | "sign_in_in_progress"
+            | "not_available_in_this_mode"
         }
   }
 }
@@ -17614,6 +17627,10 @@ export type KiloNotificationsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloNotificationsError = KiloNotificationsErrors[keyof KiloNotificationsErrors]

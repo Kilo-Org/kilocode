@@ -2,18 +2,28 @@ import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { AccountError, client, environment, type AccountClient, type Display, type Grant } from "./uts"
-import { withAccountStore, type AccountStore } from "./store"
+import { accountStoreVersion, withAccountStore, type AccountStore } from "./store"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 
-export const localAccount: LocalAccount = async (run) => {
+function accountLocation() {
   if (process.platform !== "linux") {
     throw new AccountError("Kilo UTS requires Linux with Secret Service, gdbus, and secret-tool", "store_unavailable")
   }
   const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
   const xdg = process.env.XDG_DATA_HOME
   const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
+  return { dir, env }
+}
+
+export const localAccount: LocalAccount = (run) => {
+  const { dir, env } = accountLocation()
   return withAccountStore(dir, env, (store) => run(store, client(env)))
+}
+
+export function localAccountVersion() {
+  const { dir, env } = accountLocation()
+  return accountStoreVersion(dir, env)
 }
 
 export async function enroll<T>(
@@ -27,7 +37,7 @@ export async function enroll<T>(
   browserFallback: boolean,
 ) {
   const record = await store.read(signal)
-  if (record?.phase === "revoking") {
+  if (record?.phase === "revoking" || record?.phase === "verifying") {
     throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
   }
   if (record?.phase === "active") {
@@ -38,8 +48,11 @@ export async function enroll<T>(
     .toString("base64url")
   await store.write({ phase: "enrolling", key }, signal)
   let grant: Grant | undefined
+  let durable = false
   try {
     grant = await oauth.acquire(flow, key, display, open, signal, browserFallback)
+    await store.write({ phase: "verifying", grant })
+    durable = true
     signal.throwIfAborted()
     const result = await beforePublish(grant)
     signal.throwIfAborted()
@@ -47,29 +60,47 @@ export async function enroll<T>(
     signal.throwIfAborted()
     return result
   } catch (error) {
-    if (grant) {
-      await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
-      try {
-        await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
-      } catch {
-        throw new AccountError("Kilo could not finish revoking the unsaved grant", "revocation_pending")
-      }
-    }
-    await store.clear()
+    if (grant) await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), { allowEmergency: !durable })
+    else await store.clear()
     throw error
   }
+}
+
+async function revokeGrant(
+  store: AccountStore,
+  oauth: AccountClient,
+  refresh: string,
+  signal: AbortSignal,
+  options: { allowEmergency?: boolean; revoking?: boolean },
+) {
+  let persistence: { cause: unknown } | undefined
+  try {
+    if (!options.revoking) await store.write({ phase: "revoking", refresh }, signal)
+  } catch (cause) {
+    if (!options.allowEmergency) throw cause
+    persistence = { cause }
+  }
+  try {
+    await oauth.revoke(refresh, signal)
+  } catch {
+    if (persistence) throw new AccountError("Kilo could not persist the pending revocation", "store_unavailable")
+    throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
+  }
+  try {
+    await store.clear(signal)
+  } catch {
+    throw new AccountError("Kilo sign-out cleanup is pending; run account logout again", "revocation_pending")
+  }
+  if (persistence) throw persistence.cause
 }
 
 export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
   const record = await store.read(signal)
   if (record && record.phase !== "enrolling") {
-    const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
-    if (record.phase === "active") await store.write({ phase: "revoking", refresh }, signal)
-    try {
-      await oauth.revoke(refresh, signal)
-    } catch {
-      throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
-    }
+    await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, {
+      revoking: record.phase === "revoking",
+    })
+  } else {
+    await store.clear(signal)
   }
-  await store.clear(signal)
 }

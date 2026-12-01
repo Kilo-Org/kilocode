@@ -191,6 +191,7 @@ async function retryUnavailable<T>(run: () => Promise<T>, deadline: number, sign
 }
 
 export type PersonalProfile = { email: string; name: string | null }
+export type ValidatedProfile = { profile: PersonalProfile; expiresAt: number }
 export type AccountClient = {
   acquire: (
     kind: "browser" | "device",
@@ -201,8 +202,8 @@ export type AccountClient = {
     browserFallback?: boolean,
   ) => Promise<Grant>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
-  profile: (grant: Grant, signal: AbortSignal) => Promise<PersonalProfile>
-  balance: (grant: Grant, signal: AbortSignal) => Promise<{ balance: number; isDepleted: boolean }>
+  profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
+  balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
 }
 
@@ -213,6 +214,9 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = locations[env]
+  type Destination = "profile" | "balance"
+  type ScopedToken = { grant: Grant; access: string; expiresAt: number }
+  const scoped = new Map<Destination, ScopedToken>()
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
@@ -235,6 +239,7 @@ export function client(
   }
 
   async function tokens(params: URLSearchParams, device: ReturnType<typeof signer>, signal: AbortSignal) {
+    const requestedAt = Date.now()
     const answer = checked(TokenResponse, await json(await post("/token", params, signal, device)))
     const [issued] = answer.issued_tokens
     if (issued.access_token !== answer.access_token || issued.expires_in !== answer.expires_in) {
@@ -248,7 +253,12 @@ export function client(
     if (claims.iss !== where.issuer || claims.env !== env || claims.exp <= Date.now() / 1000) {
       throw new AccountError("Unexpected Kilo token binding")
     }
-    return { answer, sub: claims.sub, sid: claims.sid }
+    return {
+      answer,
+      sub: claims.sub,
+      sid: claims.sid,
+      expiresAt: Math.min(claims.exp * 1000, requestedAt + answer.expires_in * 1000),
+    }
   }
 
   async function acquire(
@@ -309,7 +319,7 @@ export function client(
         await wait(delay, pollSignal)
         return await complete(params, pollSignal)
       } catch (error) {
-        if (signal.aborted) throw error
+        signal.throwIfAborted()
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
         if (error instanceof OAuthError) {
           if (error.status === 400 && error.code === "access_denied")
@@ -352,9 +362,12 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function personalReceiver(grant: Grant, destination: "profile" | "balance", signal: AbortSignal) {
+  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+    signal.throwIfAborted()
+    const cached = scoped.get(destination)
+    if (cached?.grant === grant && cached.expiresAt > Date.now() + 1_000) return cached
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
-    const { answer, sub, sid } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
+    const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
       if (error instanceof OAuthError && error.code === "invalid_grant")
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
       throw error
@@ -367,23 +380,47 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo grant binding")
     }
+    signal.throwIfAborted()
+    const token = { grant, access: answer.access_token, expiresAt }
+    scoped.set(destination, token)
+    return token
+  }
+
+  async function personalReceiver(grant: Grant, destination: Destination, signal: AbortSignal, check?: () => void) {
+    const token = await scopedToken(grant, destination, signal)
+    signal.throwIfAborted()
+    check?.()
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
-      headers: { Authorization: "Bearer " + answer.access_token },
+      headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
-    if (!response.ok) throw new AccountError("Kilo personal receiver request failed")
-    return json(response)
+    if (!response.ok) {
+      if (scoped.get(destination) === token) scoped.delete(destination)
+      const challenge = response.headers.get("WWW-Authenticate")
+      if (
+        response.status === 404 ||
+        (response.status === 401 && challenge === 'Bearer error="invalid_token"') ||
+        (response.status === 403 && challenge?.startsWith('Bearer error="insufficient_scope"'))
+      ) {
+        throw new AccountError("Kilo personal receiver does not accept this account mode", "not_available_in_this_mode")
+      }
+      if (response.status === 401 && !(await status(grant, signal)))
+        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+      throw new AccountError("Kilo personal receiver request failed")
+    }
+    return { value: await json(response), expiresAt: token.expiresAt }
   }
 
-  async function profile(grant: Grant, signal: AbortSignal) {
-    const { id, email, name } = checked(Profile, await personalReceiver(grant, "profile", signal)).user
+  async function profile(grant: Grant, signal: AbortSignal, check?: () => void) {
+    const { value, expiresAt } = await personalReceiver(grant, "profile", signal, check)
+    const { id, email, name } = checked(Profile, value).user
     if (id !== grant.sub) throw new AccountError("Unexpected Kilo profile identity")
-    return { email, name }
+    return { profile: { email, name }, expiresAt }
   }
 
-  async function balance(grant: Grant, signal: AbortSignal) {
-    return checked(Balance, await personalReceiver(grant, "balance", signal))
+  async function balance(grant: Grant, signal: AbortSignal, check?: () => void) {
+    return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
   return { acquire, status, revoke, profile, balance }
@@ -458,12 +495,9 @@ async function loopback(
     const url = issuer + "/authorize?" + params.toString()
     display({ kind: "browser", url })
     const ready = Promise.withResolvers<Callback | undefined>()
-    const abort = () =>
-      ready.reject(
-        signal.aborted
-          ? new AccountError("Kilo sign-in cancelled")
-          : new AccountError("Kilo browser sign-in expired", "expired"),
-      )
+    const abort = () => ready.reject(
+      signal.aborted ? signal.reason : new AccountError("Kilo browser sign-in expired", "expired"),
+    )
     if (deadline.aborted) abort()
     else {
       deadline.addEventListener("abort", abort, { once: true })

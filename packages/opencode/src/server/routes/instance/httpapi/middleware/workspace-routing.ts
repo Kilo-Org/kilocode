@@ -8,6 +8,7 @@ import * as Fence from "@/server/shared/fence"
 import { getWorkspaceRouteSessionID, isLocalWorkspaceRoute, workspaceProxyURL } from "@/server/shared/workspace-routing"
 import { forkTargetDirectory } from "@/kilocode/server/routes/fork-routing" // kilocode_change - fork honors explicit target directory
 import { HostedRouting, type Routed } from "@/kilocode/server/routes/hosted-routing" // kilocode_change - opaque hosted attachments
+import { isManagedLocalAccountRoute } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
 import { NotFoundError } from "@/storage/storage"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Context, Data, Effect, Layer, Option, Schema } from "effect"
@@ -171,6 +172,14 @@ function planRequest(
 ): Effect.Effect<RequestPlan, never, Workspace.Service> {
   return Effect.gen(function* () {
     const url = requestURL(request)
+    // kilocode_change start - managed account routes resolve against the local CLI before hosted attachment precedence, workspace lookup and remote forwarding
+    if (isManagedLocalAccountRoute(request.method, url.pathname)) {
+      return RequestPlan.Local({
+        directory: defaultDirectory(request, url),
+        workspaceID: configuredWorkspaceID(),
+      })
+    }
+    // kilocode_change end
     // kilocode_change start - an opaque hosted attachment takes precedence over Workspace lookup and local/forward classification
     const hosted = yield* HostedRouting.resolve(request, url)
     if (hosted) {

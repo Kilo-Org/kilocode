@@ -85,12 +85,15 @@ test.skipIf(process.platform !== "linux")("managed serve fences stored, configur
       ["/kilo/models/images", "GET"],
       ["/indexing/models", "GET"],
       ["/kilo/cloud-sessions", "GET"],
+      ["/kilo/notifications", "GET"],
     ] as const) {
       const response = await request(path, method, payload)
       expect(response.status, path).toBe(403)
       expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
     }
-    expect(await (await request("/provider/kilo/oauth", "DELETE")).json()).toBe(true)
+    const cancel = await request("/provider/kilo/oauth", "DELETE")
+    expect(cancel.status).toBe(409)
+    expect(await cancel.json()).toEqual({ error: "invalid_request" })
     expect(await (await request("/auth/kilo", "DELETE")).json()).toBe(true)
     expect(await (await request("/config")).text()).not.toMatch(/test-(config|indexing)-canary/)
     const overlay = await request("/config/overlay?scope=global")

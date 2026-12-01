@@ -227,7 +227,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("profile", KiloGatewayPaths.profile, {
           query: WorkspaceRoutingQuery,
           success: described(ProfileWithBalance, "Profile data"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, ManagedAccountApiError],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, ManagedAccountApiError, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.profile",
@@ -306,7 +306,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
         HttpApiEndpoint.get("notifications", KiloGatewayPaths.notifications, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Array(Notification), "Notifications list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.notifications",

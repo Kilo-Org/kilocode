@@ -18,11 +18,12 @@ import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" //
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
 import { isKiloAuthKey, usesManagedKiloAccount } from "@/kilocode/account/mode" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
+import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
 import { InstanceHttpApi } from "../api"
-import { OAuthAuthorizeInput, ProviderAuthApiError } from "../groups/provider" // kilocode_change
+import { OAuthAuthorizeInput, OAuthCallbackInput, ProviderAuthApiError } from "../groups/provider" // kilocode_change
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
@@ -192,14 +193,15 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
 
     const callback = Effect.fn("ProviderHttpApi.callback")(function* (ctx: {
       params: { providerID: ProviderV2.ID }
-      payload: ProviderAuth.CallbackInput
+      payload: typeof OAuthCallbackInput.Type // kilocode_change
     }) {
       // kilocode_change start
       if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
-        if (ctx.payload.method !== 0 || ctx.payload.code !== undefined) {
+        if (ctx.payload.method !== 0 || ctx.payload.code !== undefined || !ctx.payload.attemptID) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        yield* managedAccountOperation((account) => account.complete()).pipe(
+        const { attemptID } = ctx.payload
+        yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
           Effect.mapError((error) => new ProviderAuthApiError({
             name: "ProviderAuthOauthCallbackFailed",
             data: { reason: error.error === "pending" ? "unavailable" : error.error },
@@ -223,9 +225,13 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     })
 
     // kilocode_change start
-    const cancelKiloOAuth = Effect.fn("ProviderHttpApi.cancelKiloOAuth")(function* () {
+    const cancelKiloOAuth = Effect.fn("ProviderHttpApi.cancelKiloOAuth")(function* (ctx: {
+      query: { attemptID?: string }
+    }) {
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
-      yield* managedAccountOperation((account) => account.cancelEnrollment())
+      const { attemptID } = ctx.query
+      if (!attemptID) return yield* new ManagedAccountApiError({ error: "invalid_request" })
+      yield* managedAccountOperation((account) => account.cancelEnrollment(attemptID))
       return true
     })
     // kilocode_change end

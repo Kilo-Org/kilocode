@@ -11,6 +11,8 @@ export const AccountFailureReason = Schema.Literals([
   "revocation_pending",
   "store_unavailable",
   "unavailable",
+  "sign_in_in_progress",
+  "not_available_in_this_mode",
 ])
 export type AccountFailureReason = typeof AccountFailureReason.Type
 

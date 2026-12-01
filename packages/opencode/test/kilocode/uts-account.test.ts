@@ -260,7 +260,7 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
       return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
     }),
   )
-  expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
+  expect((await oauth.profile(grant, signal)).profile).toEqual({ email: "fixture@example.invalid", name: null })
   expect(await oauth.status(grant, signal)).toBe(false)
 })
 
@@ -291,6 +291,59 @@ test("mints separately for pinned balance and rejects a different receiver subje
     issuer + "/token", "http://localhost:3000/api/profile",
     issuer + "/token", "http://localhost:3000/api/profile/balance",
   ])
+})
+
+test("caches each exact-scope token separately and never falls back when the receiver is closed", async () => {
+  let mints = 0
+  let responseStatus = 200
+  const paths: string[] = []
+  const oauth = client("development", transport((request) => {
+    const path = new URL(request.url).pathname
+    paths.push(path)
+    if (path === "/token") { mints++; return tokens() }
+    if (responseStatus !== 200) return new Response("private receiver diagnostic", {
+      status: responseStatus,
+      headers: responseStatus === 401 ? { "WWW-Authenticate": 'Bearer error="invalid_token"' } : {},
+    })
+    return path.endsWith("/balance") ? Response.json({ balance: 12, isDepleted: false })
+      : Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+  }))
+  await oauth.profile(grant, signal)
+  await oauth.profile(grant, signal)
+  await oauth.balance(grant, signal)
+  await oauth.balance(grant, signal)
+  expect(mints).toBe(2)
+  responseStatus = 401
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  responseStatus = 503
+  await expect(oauth.balance(grant, signal)).rejects.toMatchObject({ reason: "unavailable" })
+  expect(paths).toEqual([
+    "/token", "/api/profile", "/api/profile", "/token", "/api/profile/balance", "/api/profile/balance",
+    "/api/profile", "/api/profile/balance",
+  ])
+})
+
+test("fences the pinned receiver after an in-flight access mint loses its account generation", async () => {
+  const mint = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<void>()
+  let current = true
+  let receiverRequests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") {
+      entered.resolve()
+      return mint.promise
+    }
+    receiverRequests++
+    return Response.json({ balance: 12, isDepleted: false })
+  }))
+  const reading = oauth.balance(grant, signal, () => {
+    if (!current) throw new Error("account generation changed")
+  }).catch((error: unknown) => error)
+  await entered.promise
+  current = false
+  mint.resolve(tokens())
+  expect(await reading).toMatchObject({ message: "account generation changed" })
+  expect(receiverRequests).toBe(0)
 })
 
 test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }])(

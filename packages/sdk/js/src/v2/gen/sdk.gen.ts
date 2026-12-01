@@ -4249,6 +4249,7 @@ export class Oauth extends HeyApiClient {
       workspace?: string
       method: number
       code?: string
+      attemptID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4262,6 +4263,7 @@ export class Oauth extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "method" },
             { in: "body", key: "code" },
+            { in: "body", key: "attemptID" },
           ],
         },
       ],
@@ -4291,6 +4293,7 @@ export class Oauth extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
+      attemptID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4301,6 +4304,7 @@ export class Oauth extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "attemptID" },
           ],
         },
       ],

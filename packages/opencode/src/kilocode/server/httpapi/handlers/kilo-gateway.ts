@@ -41,7 +41,7 @@ import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
 import { usesManagedKiloAccount } from "@/kilocode/account/mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
-import { ManagedAccountApiError } from "@/kilocode/account/wire"
+import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
 const FIM_TIMEOUT_MS = 30_000
 const log = Log.create({ service: "kilo-gateway" })
@@ -66,10 +66,18 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
 
     const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* () {
       if (usesManagedKiloAccount()) {
-        const result = yield* managedAccountOperation((account) => account.read(true))
+        const result = yield* managedAccountOperation((account) => account.read(true)).pipe(
+          Effect.mapError((error) =>
+            error.error === "not_available_in_this_mode"
+              ? new AccountUnavailable({ error: error.error })
+              : error,
+          ),
+        )
         if (!("profile" in result)) {
           if (result.state.state === "signed_out" || (result.state.state === "failed" && result.state.reason === "inactive"))
             return yield* new HttpApiError.Unauthorized({})
+          if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
+            return yield* new AccountUnavailable({ error: result.state.reason })
           return yield* new ManagedAccountApiError({ error: result.state.state === "pending" ? "pending" : result.state.reason })
         }
         return {
@@ -245,6 +253,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
+      yield* denyUnsupportedKiloOperation
       // Locally-detected notice about leftover opencode config; appended so it reuses each client's dismissal path.
       const notice = KilocodeConfig.opencodeConfigNotification({
         directory: Instance.directory,
@@ -253,7 +262,6 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       })
       const claude = yield* Effect.promise(() => ClaudeMigration.notification())
       const append = <T>(list: T[]) => [...list, ...(notice ? [notice] : []), ...(claude ? [claude] : [])]
-      if (usesManagedKiloAccount()) return append([])
 
       const info = yield* auth.get("kilo").pipe(Effect.catch(() => Effect.succeed(undefined)))
       const token = getToken(info)

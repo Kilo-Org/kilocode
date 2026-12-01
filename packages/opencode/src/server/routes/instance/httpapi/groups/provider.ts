@@ -5,7 +5,7 @@ import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi" // kilocode_change
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
-import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
+import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery, WorkspaceRoutingQueryFields } from "../middleware/workspace-routing" // kilocode_change
 import { described } from "./metadata"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { AccountFailureReason, ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
@@ -15,6 +15,14 @@ export const OAuthAuthorizeInput = Schema.Struct({
   ...ProviderAuth.AuthorizeInput.fields,
   flow: Schema.optional(Schema.Literals(["device", "loopback"])),
 })
+export const OAuthCallbackInput = Schema.Struct({
+  ...ProviderAuth.CallbackInput.fields,
+  attemptID: Schema.optional(Schema.String),
+})
+const OAuthAuthorization = Schema.Struct({
+  ...ProviderAuth.Authorization.fields,
+  attemptID: Schema.optional(Schema.String),
+}).annotate({ identifier: "ProviderAuthAuthorization" })
 // kilocode_change end
 
 const root = "/provider"
@@ -68,7 +76,7 @@ export const ProviderApi = HttpApi.make("provider")
           params: { providerID: ProviderV2.ID },
           query: WorkspaceRoutingQuery,
           payload: OAuthAuthorizeInput, // kilocode_change
-          success: described(Schema.UndefinedOr(ProviderAuth.Authorization), "Authorization URL and method"),
+          success: described(Schema.UndefinedOr(OAuthAuthorization), "Authorization URL and method"), // kilocode_change
           error: ProviderAuthApiError,
         }).annotateMerge(
           OpenApi.annotations({
@@ -80,7 +88,7 @@ export const ProviderApi = HttpApi.make("provider")
         HttpApiEndpoint.post("callback", `${root}/:providerID/oauth/callback`, {
           params: { providerID: ProviderV2.ID },
           query: WorkspaceRoutingQuery,
-          payload: ProviderAuth.CallbackInput,
+          payload: OAuthCallbackInput, // kilocode_change
           success: described(Schema.Boolean, "OAuth callback processed successfully"),
           error: ProviderAuthApiError,
         }).annotateMerge(
@@ -92,7 +100,7 @@ export const ProviderApi = HttpApi.make("provider")
         ),
         // kilocode_change start
         HttpApiEndpoint.delete("cancelKiloOAuth", `${root}/kilo/oauth`, {
-          query: WorkspaceRoutingQuery,
+          query: Schema.Struct({ ...WorkspaceRoutingQueryFields, attemptID: Schema.optional(Schema.String) }),
           success: described(Schema.Boolean, "Pending managed enrollment canceled"),
           error: [HttpApiError.NotFound, ManagedAccountApiError],
         }).annotateMerge(
