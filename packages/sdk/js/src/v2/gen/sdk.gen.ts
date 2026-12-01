@@ -361,6 +361,8 @@ import type {
   ProviderOauthCallbackResponses,
   ProviderOauthCancelKiloErrors,
   ProviderOauthCancelKiloResponses,
+  ProviderOauthConfirmKiloErrors,
+  ProviderOauthConfirmKiloResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
