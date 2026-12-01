@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { SessionStatus } from "@kilocode/sdk/v2/client"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
+import { restoreAccount } from "../../src/kilo-provider/account-generation"
 import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 // vscode mock is provided by the shared preload (tests/setup/vscode-mock.ts)
@@ -71,6 +72,8 @@ function createFixture(options?: {
   profile?: () => Promise<{ data: unknown }>
   authorize?: () => Promise<{ data: unknown }>
 }) {
+  // The account generation is process-wide, so a sign-out left by another test must not hide this fixture's account.
+  restoreAccount()
   const root = options?.root ?? "/repo"
   const worktrees = options?.worktrees ?? []
   const known = options?.dirs ?? [root, ...worktrees]

@@ -6,8 +6,6 @@
  * still holding, and the reverse.
  */
 let generation = 0
-/** Bumped by every sign-out, so a sign-in that was in flight cannot reclaim an account someone signed out of. */
-let signOuts = 0
 /** Whether the account's last transition was a sign-out rather than a commit. */
 let signedOut = false
 
@@ -25,13 +23,13 @@ export function claimAccount() {
 /** End the current claim: a sign-out supersedes every publication that started before it. */
 export function supersedeAccount() {
   generation++
-  signOuts++
   signedOut = true
 }
 
-/** The sign-out count a sign-in must outlive: a sign-out during its enrollment owns the account. */
-export function signOutToken() {
-  return signOuts
+/** Reconcile a sign-out that failed: the account is still there, but every older publication stays superseded. */
+export function restoreAccount() {
+  generation++
+  signedOut = false
 }
 
 /** True when the account's last transition was a sign-out, not a commit. */

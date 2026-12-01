@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
+import { handleLogin, handleLogout, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
 
@@ -132,6 +132,122 @@ describe("managed sign-in cancellation races", () => {
     expect(site.store.committed).toBe(false)
     expect(stopped(site.posted, "profileData")).toBe(false)
     expect(stopped(site.posted, "deviceAuthComplete")).toBe(false)
+  })
+
+  test("a failed sign-out keeps the committed account publishable", async () => {
+    const posted: unknown[] = []
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => {
+            throw new Error("A Kilo grant already exists; run account logout before signing in again")
+          },
+          callback: () => Promise.resolve({ data: true }),
+        },
+      },
+      kilo: { profile: () => Promise.resolve({ data: { profile: { email: "held@example.test" } } }) },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const account = { generation: 0, signedOut: false }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => account.generation,
+      claimAccount: () => {
+        account.signedOut = false
+        return ++account.generation
+      },
+      accountCurrent: (value: number) => value === account.generation,
+      accountSignedOut: () => account.signedOut,
+    } as unknown as AuthContext
+
+    // The sign-out was recorded, then failed: the grant is still there and must not be hidden as signed out.
+    account.generation++
+    account.signedOut = true
+    account.generation++
+    account.signedOut = false
+    await handleLogin(ctx, 1, () => 1)
+
+    expect(stopped(posted, "profileData")).toBe(true)
+    expect(stopped(posted, "deviceAuthCancelled")).toBe(false)
+  })
+
+  test("a sign-out that rejects the callback reports cancellation, not a sign-in error", async () => {
+    const posted: unknown[] = []
+    const account = { generation: 0, signedOut: false }
+    const client = {
+      provider: {
+        oauth: {
+          authorize: async () => ({
+            data: { url: "http://localhost:8800/device", instructions: "code: ABCD-1234", attemptID: "lost" },
+          }),
+          callback: () => Promise.reject(new Error("The Kilo account operation was cancelled.")),
+        },
+      },
+      kilo: { profile: () => Promise.resolve({ data: null }) },
+      global: { dispose: () => Promise.resolve() },
+    }
+    const ctx = {
+      client,
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+      setManagedAttempt: () => undefined,
+      cancelManagedAttempt: async () => undefined,
+      clearManagedAttempt: () => undefined,
+      accountGeneration: () => account.generation,
+      claimAccount: () => {
+        account.signedOut = false
+        return ++account.generation
+      },
+      accountCurrent: (value: number) => value === account.generation,
+      accountSignedOut: () => account.signedOut,
+    } as unknown as AuthContext
+
+    // The sign-out that ended this enrollment succeeded.
+    account.generation++
+    account.signedOut = true
+    await handleLogin(ctx, 1, () => 1)
+
+    expect(stopped(posted, "deviceAuthFailed")).toBe(false)
+    expect(stopped(posted, "deviceAuthCancelled")).toBe(true)
+  })
+
+  test("a failed sign-out reports its outcome so the host can reconcile it", async () => {
+    const posted: unknown[] = []
+    const ctx = {
+      client: {
+        auth: { remove: () => Promise.reject(new Error("offline")) },
+        kilo: { profile: () => Promise.resolve({ data: null }) },
+        global: { dispose: () => Promise.resolve() },
+      },
+      postMessage: (message: unknown) => posted.push(message),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: () => Promise.resolve(),
+      invalidateProviderUsage: () => undefined,
+      invalidateProviders: () => undefined,
+      fetchAndSendProviders: () => Promise.resolve(),
+      fetchAndSendAgents: () => Promise.resolve(),
+      fetchAndSendSpeechToTextModels: () => Promise.resolve(),
+    } as unknown as AuthContext
+
+    expect(await handleLogout(ctx)).toBe(false)
+    expect(stopped(posted, "profileData")).toBe(false)
   })
 
   test("a sign-out during the enrollment drops the late commit", async () => {
