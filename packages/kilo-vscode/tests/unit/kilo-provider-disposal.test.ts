@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { SessionStatus } from "@kilocode/sdk/v2/client"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
+import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 // vscode mock is provided by the shared preload (tests/setup/vscode-mock.ts)
 const { KiloProvider } = await import("../../src/KiloProvider")
@@ -9,6 +10,7 @@ type EventFilter = (payload: unknown, directory?: string) => boolean
 type EventListener = (payload: unknown, directory?: string) => void
 
 type Internals = {
+  authCtx: AuthContext
   connectionState: "connecting" | "connected" | "disconnected" | "error"
   isWebviewReady: boolean
   webview: { postMessage: (message: unknown) => Promise<unknown> } | null
@@ -50,6 +52,7 @@ function createFixture(options?: {
   permissions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   questions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   suggestions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
+  profile?: () => Promise<{ data: unknown }>
 }) {
   const root = options?.root ?? "/repo"
   const worktrees = options?.worktrees ?? []
@@ -58,6 +61,7 @@ function createFixture(options?: {
   let listener: EventListener | undefined
   const recordedPermissions: string[] = []
   const recordedQuestions: string[] = []
+  const broadcasts: unknown[] = []
   const client = {
     session: {
       status: async (params: { directory: string }) =>
@@ -79,8 +83,15 @@ function createFixture(options?: {
       list: async (params: { directory: string }) =>
         options?.suggestions ? options.suggestions(params.directory) : { data: [] },
     },
+    global: { dispose: async () => {} },
+    provider: {
+      oauth: {
+        authorize: async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } }),
+        callback: async () => ({ data: true }),
+      },
+    },
     kilo: {
-      profile: async () => ({ data: null }),
+      profile: options?.profile ?? (async () => ({ data: null })),
     },
     config: {
       warnings: async () => ({ data: [] }),
@@ -108,6 +119,7 @@ function createFixture(options?: {
     onNotificationDismissed: noop,
     onLanguageChanged: noop,
     onProfileChanged: noop,
+    notifyProfileChanged: (message: unknown) => broadcasts.push(message),
     onFavoritesChanged: noop,
     onModelSelectorExpandedChanged: noop,
     onClearPendingPrompts: noop,
@@ -144,6 +156,7 @@ function createFixture(options?: {
     provider,
     internal,
     messages,
+    broadcasts,
     recordedPermissions,
     recordedQuestions,
     emit: (payload: unknown, directory?: string) => {
@@ -153,6 +166,33 @@ function createFixture(options?: {
 }
 
 describe("KiloProvider disposal reconciliation", () => {
+  it("does not broadcast a late profile from cancelled login disposal", async () => {
+    const requested = Promise.withResolvers<void>()
+    const profile = Promise.withResolvers<{ data: unknown }>()
+    const fixture = createFixture({
+      profile: () => {
+        requested.resolve()
+        return profile.promise
+      },
+    })
+    const data = { profile: { email: "late@example.invalid" } }
+    let attempt = 1
+    const login = handleLogin(fixture.internal.authCtx, attempt, () => attempt)
+    await requested.promise
+    attempt++
+    profile.resolve({ data })
+    await login
+
+    expect(fixture.broadcasts, "cancelled login must not broadcast profileData").toEqual([])
+    expect(
+      fixture.messages.some((message) => message.type === "profileData" || message.type === "deviceAuthComplete"),
+    ).toBe(false)
+
+    await handleLogin(fixture.internal.authCtx, attempt, () => attempt)
+    expect(fixture.broadcasts).toEqual([{ type: "profileData", data }])
+    expect(fixture.messages).toContainEqual({ type: "deviceAuthComplete" })
+  })
+
   it("publishes idle status and cancels host retry loops on server.instance.disposed", async () => {
     const wt1 = "/repo/wt-1"
     const wt2 = "/repo/wt-2"

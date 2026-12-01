@@ -14,7 +14,7 @@ export interface AuthContext {
   readonly client: KiloClient | null
   postMessage(msg: unknown): void
   getWorkspaceDirectory(): string
-  disposeGlobal(): Promise<void>
+  disposeGlobal(canPublishProfile?: () => boolean): Promise<void>
   invalidateProviderUsage(): void
   invalidateProviders(): void
   fetchAndSendProviders(): Promise<void>
@@ -92,7 +92,8 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
 
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
-    await ctx.disposeGlobal()
+    await ctx.disposeGlobal(() => attempt === getAttempt())
+    if (attempt !== getAttempt()) return
 
     // Step 3: Fetch profile and push to webview
     const { data: profile } = await ctx.client.kilo.profile(undefined, { throwOnError: true })

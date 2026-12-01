@@ -5333,7 +5333,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       client: this.client,
       postMessage: (msg) => this.postMessage(msg),
       getWorkspaceDirectory: () => this.getWorkspaceDirectory(),
-      disposeGlobal: () => this.disposeGlobal(),
+      disposeGlobal: (canPublishProfile) => this.disposeGlobal(canPublishProfile),
       invalidateProviderUsage: () => this.invalidateProviderUsage(),
       invalidateProviders: () => this.invalidateProviders(),
       fetchAndSendProviders: () => this.fetchAndSendProviders(),
@@ -5369,16 +5369,19 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.postMessage({ type: "providerUsageLoaded", reset: true })
   }
 
-  private async disposeGlobal(): Promise<void> {
+  private async disposeGlobal(canPublishProfile?: () => boolean): Promise<void> {
     if (!this.client) return
 
     await this.client.global
       .dispose()
       .catch((e: unknown) => console.warn("[Kilo New] KiloProvider: global.dispose() after org switch failed:", e))
 
-    // Org switch succeeded — refresh profile and providers independently (best-effort)
-    // Broadcast to all webviews (sidebar, profile tab, agent manager, etc.)
-    await sendProfile(this.client, (msg) => this.connectionService.notifyProfileChanged(msg))
+    // Re-read independently, but a login may be superseded during disposal or the profile request.
+    if (canPublishProfile?.() !== false) {
+      await sendProfile(this.client, (msg) => {
+        if (canPublishProfile?.() !== false) this.connectionService.notifyProfileChanged(msg)
+      })
+    }
     try {
       await this.fetchAndSendProviders()
     } catch (error) {
