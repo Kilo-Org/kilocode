@@ -22,6 +22,12 @@ import {
   beginSignOut,
   claimAccount,
   completeSignOut,
+  cliAccountVersion,
+  cliAccountVersionIs,
+  recordCliAccountVersion,
+  completedSignOutSerial,
+  signOutEpoch,
+  signOutSerial,
   signedOutCount,
 } from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
@@ -1498,14 +1504,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
           break
         }
-        case "cancelLogin": {
-          this.loginAttempt++
-          const attemptID = this.managedAttempt
-          this.managedAttempt = undefined
-          this.loginCancel = this.cancelManagedLogin(attemptID).catch(() => undefined)
-          this.postMessage({ type: "deviceAuthCancelled" })
+        case "cancelLogin":
+          this.cancelLogin()
           break
-        }
         case "logout":
           await this.handleSignOut()
           break
@@ -5352,6 +5353,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   // Auth handlers extracted to kilo-provider/handlers/auth.ts
+  /** Cancel the current sign-in card and queue its exact CLI attempt behind any cancellation still settling. */
+  private cancelLogin(): void {
+    this.loginAttempt++
+    const attemptID = this.managedAttempt
+    this.managedAttempt = undefined
+    void this.cancelManagedLogin(attemptID)
+    this.postMessage({ type: "deviceAuthCancelled" })
+  }
 
   /**
    * Sign out. The handler records the request and its confirmed outcome around the credential removal itself,
@@ -5384,6 +5393,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       accountCurrent,
       accountPhase,
       signedOutCount,
+      signOutSerial,
+      completedSignOutSerial,
+      signOutEpoch,
+      cliAccountVersion,
+      recordCliAccountVersion,
+      cliAccountVersionIs,
       beginSignOut,
       completeSignOut,
       awaitSignOuts: awaitSignOutSettlement,
@@ -5396,13 +5411,17 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * publish a grant for a sign-in the user already cancelled. The legacy flow
    * has no managed attempt and sends no cancellation.
    */
-  private async cancelManagedLogin(attemptID: string | undefined): Promise<void> {
+  private cancelManagedLogin(attemptID: string | undefined): Promise<void> {
     const client = this.client
-    if (!client || attemptID === undefined) return
-    const params = { directory: this.getWorkspaceDirectory(), attemptID }
-    await client.provider.oauth
-      .cancelKilo(params, { throwOnError: true })
-      .catch((error: unknown) => console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error))
+    if (!client || attemptID === undefined) return this.loginCancel
+    const cancellation = async () => {
+      const params = { directory: this.getWorkspaceDirectory(), attemptID }
+      await client.provider.oauth
+        .cancelKilo(params, { throwOnError: true })
+        .catch((error: unknown) => console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error))
+    }
+    this.loginCancel = this.loginCancel.then(cancellation, cancellation)
+    return this.loginCancel
   }
 
   private invalidateProviderUsage(): void {

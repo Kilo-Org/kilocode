@@ -22,6 +22,12 @@ let signedOut = false
 let lastSerial = 0
 /** Completed sign-outs: a sign-in must outlive none of them, while a failed request changes nothing. */
 let completedWins = 0
+/** The newest request serial confirmed gone, so a delayed response is not mistaken for a newer sign-out. */
+let completedSerial = 0
+/** Sign-out lifecycle transitions, so a read can tell a sign-out epoch change from a newer commit claim. */
+let signOutTransitions = 0
+/** Last CLI account version actually observed: a grant version, null for signed out, or undefined when unknown. */
+let observedCliVersion: string | null | undefined
 
 interface PendingSignOut {
   /** The generation this request began at, so a late failure can tell whether a claim followed it. */
@@ -64,6 +70,7 @@ export function beginSignOut() {
   const serial = ++lastSerial
   const { promise, resolve } = Promise.withResolvers<void>()
   pending.set(serial, { generation, settled: promise, settle: resolve })
+  signOutTransitions++
   return serial
 }
 
@@ -78,10 +85,12 @@ export function beginSignOut() {
 export function completeSignOut(serial: number, gone: boolean) {
   const request = pending.get(serial)
   pending.delete(serial)
+  if (request !== undefined || gone) signOutTransitions++
   if (gone) {
     generation++
     signedOut = true
     completedWins++
+    completedSerial = Math.max(completedSerial, serial)
   } else if (request !== undefined && serial === lastSerial && generation === request.generation) {
     // Nothing claimed or completed since this request began: close its epoch so reads captured while it was in
     // flight cannot publish into the restored account.
@@ -93,6 +102,42 @@ export function completeSignOut(serial: number, gone: boolean) {
 /** The count of completed sign-outs, so an enrollment can tell whether one interrupted it. */
 export function signedOutCount() {
   return completedWins
+}
+
+/** The newest sign-out request serial, whether or not its response has arrived. */
+export function signOutSerial() {
+  return lastSerial
+}
+
+/** The newest sign-out request serial confirmed gone. */
+export function completedSignOutSerial() {
+  return completedSerial
+}
+
+/** Bumped whenever a sign-out begins or settles, but not when a sign-in claims the account. */
+export function signOutEpoch() {
+  return signOutTransitions
+}
+
+/** The last CLI account version actually observed, or undefined when the CLI has not supplied one. */
+export function cliAccountVersion() {
+  return observedCliVersion
+}
+
+/**
+ * Record a CLI account snapshot. Missing versions are unknown and deliberately never compare equal to a
+ * snapshot, including another missing version; callers fall back to the profile identity they just read.
+ */
+export function recordCliAccountVersion(version: string | null | undefined) {
+  if (version === undefined) return false
+  observedCliVersion = version
+  signedOut = version === null
+  return true
+}
+
+/** True only for an explicitly supplied version matching the last CLI snapshot actually observed. */
+export function cliAccountVersionIs(version: string | null | undefined) {
+  return version !== undefined && observedCliVersion === version
 }
 
 /**
@@ -112,6 +157,9 @@ export function resetAccountForTests() {
   signedOut = false
   lastSerial = 0
   completedWins = 0
+  completedSerial = 0
+  signOutTransitions = 0
+  observedCliVersion = undefined
   for (const request of pending.values()) request.settle()
   pending.clear()
 }

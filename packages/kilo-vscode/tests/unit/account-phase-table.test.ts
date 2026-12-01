@@ -7,7 +7,13 @@ import {
   beginSignOut,
   claimAccount,
   completeSignOut,
+  cliAccountVersion,
+  cliAccountVersionIs,
+  recordCliAccountVersion,
+  completedSignOutSerial,
   resetAccountForTests,
+  signOutEpoch,
+  signOutSerial,
   signedOutCount,
 } from "../../src/kilo-provider/account-generation"
 import {
@@ -38,6 +44,7 @@ const tick = async (times = 3) => {
 }
 
 const email = (who: string) => ({ profile: { email: `${who}@example.test` } })
+const versioned = (who: string, version: string) => ({ ...email(who), accountVersion: version })
 
 function postedType(message: unknown): string | undefined {
   if (typeof message !== "object" || message === null || !("type" in message)) return undefined
@@ -62,6 +69,7 @@ function surface() {
   const reads: Array<Deferred<unknown>> = []
   let authorizeCalls = 0
   let authorizeError: Error | undefined
+  let authStatusResult: unknown = { data: null }
   const client = {
     provider: {
       oauth: {
@@ -79,7 +87,7 @@ function surface() {
         reads.push(read)
         return read.promise
       },
-      authStatus: () => Promise.resolve({ data: null }),
+      authStatus: () => Promise.resolve(authStatusResult),
     },
     global: { dispose: () => Promise.resolve() },
   }
@@ -101,6 +109,12 @@ function surface() {
     accountCurrent,
     accountPhase,
     signedOutCount,
+    signOutSerial,
+    completedSignOutSerial,
+    cliAccountVersion,
+    recordCliAccountVersion,
+    cliAccountVersionIs,
+    signOutEpoch,
     beginSignOut,
     completeSignOut,
     awaitSignOuts: awaitSignOutSettlement,
@@ -119,6 +133,9 @@ function surface() {
     authorizeCalls: () => authorizeCalls,
     failAuthorize: (error: Error) => {
       authorizeError = error
+    },
+    setAuthStatus: (result: unknown) => {
+      authStatusResult = result
     },
     // Boxed: an async function returning the login promise itself would adopt it, and awaiting enroll()
     // would wait for the very callback the row is about to answer.
@@ -193,7 +210,7 @@ const rows: Row[] = [
       const out = surface()
       const logout = handleLogout(out.ctx)
       out.remove.resolve(true) // the CLI confirms the removal; host cleanup (disposal) stays held
-      await tick()
+      await tick(8)
       expect(accountPhase().kind).toBe("signed-out")
       expect(profiles(out.broadcasts)).toEqual([{ type: "profileData", data: null }])
 
@@ -227,7 +244,8 @@ const rows: Row[] = [
       into.callback.resolve({ data: true }) // the commit lands while the sign-out is still in flight
       await tick()
       out.remove.resolve(true) // the CLI removes the account the commit was about to publish
-      await tick()
+      await tick(8)
+      into.reads[0].resolve({ data: null }) // CLI current account confirms the grant is gone
       out.dispose.resolve(undefined)
       await logout
       await flow
@@ -308,6 +326,150 @@ const rows: Row[] = [
       expect(has(into.posted, "deviceAuthFailed")).toBe(false)
       expect(has(into.posted, "deviceAuthCancelled")).toBe(true)
       expect(accountPhase().kind).toBe("signed-out")
+    },
+  ],
+  [
+    "r10 finding 1 (older CLI, no account version): identity reconcile keeps a sign-in accepted after the removal",
+    async () => {
+      const out = surface()
+      const logout = handleLogout(out.ctx) // CLI has removed A, but this response is held
+
+      const into = surface()
+      const { flow } = await into.enroll()
+      into.callback.resolve({ data: true })
+      await tick()
+
+      out.remove.resolve(true)
+      await tick(10)
+      expect(into.reads).toHaveLength(1) // the commit verifies the surviving grant instead of trusting response order
+      into.reads[0].resolve({ data: email("b") })
+      await tick()
+      into.dispose.resolve(undefined)
+      await tick(6)
+      into.reads[1].resolve({ data: email("b") })
+      await flow
+
+      out.dispose.resolve(undefined)
+      await logout
+      expect(profiles(into.posted)).toEqual([{ type: "profileData", data: email("b") }])
+      expect(has(into.posted, "deviceAuthComplete")).toBe(true)
+      expect(has(into.posted, "deviceAuthCancelled")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
+      expect(cliAccountVersion()).toBeUndefined() // missing stays unknown and is never treated as a matching version
+    },
+  ],
+  [
+    "r10 finding 1 (versioned CLI): a delayed sign-out response changes nothing when a newer grant is current",
+    async () => {
+      const out = surface()
+      const logout = handleLogout(out.ctx) // CLI has removed A, but this response is held
+
+      const into = surface()
+      const { flow } = await into.enroll()
+      into.callback.resolve({ data: true })
+      await tick()
+      out.setAuthStatus({
+        data: {
+          authenticated: true,
+          type: "oauth",
+          uts: { state: "signed_in", displayName: "B", version: "grant-b" },
+        },
+      })
+      out.remove.resolve(true)
+      await tick(6)
+      expect(out.broadcasts).toEqual([]) // the late response does not broadcast signed out over grant B
+      expect(cliAccountVersionIs("grant-b")).toBe(true)
+      expect(cliAccountVersionIs(undefined)).toBe(false)
+
+      into.dispose.resolve(undefined)
+      await tick(6)
+      expect(into.reads).toHaveLength(1)
+      into.reads[0].resolve({ data: versioned("b", "grant-b") })
+      await flow
+
+      out.dispose.resolve(undefined)
+      expect(await logout).toBe(true)
+      expect(profiles(into.posted)).toEqual([{ type: "profileData", data: versioned("b", "grant-b") }])
+      expect(has(into.posted, "deviceAuthComplete")).toBe(true)
+      expect(has(into.posted, "deviceAuthCancelled")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "r10 finding 2: a failed sign-out after the claim repairs the held profile when its failure lands first",
+    async () => {
+      const into = surface()
+      const { flow } = await into.enroll()
+      into.callback.resolve({ data: true })
+      await tick()
+      into.dispose.resolve(undefined)
+      await tick() // claimed; the final profile read is held
+
+      const out = surface()
+      const logout = handleLogout(out.ctx)
+      out.remove.reject(new Error("offline"))
+      expect(await logout).toBe(false)
+
+      into.reads[0].resolve({ data: email("a") })
+      await tick(6)
+      expect(into.reads).toHaveLength(2) // the stale-claim snapshot is replaced by a fresh guarded read
+      into.reads[1].resolve({ data: email("a") })
+      await flow
+
+      expect(profiles(into.posted)).toEqual([{ type: "profileData", data: email("a") }])
+      expect(has(into.posted, "deviceAuthComplete")).toBe(true)
+      expect(has(into.posted, "deviceAuthCancelled")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "r10 finding 2b: a failed sign-out after the claim repairs the profile when the held read lands first",
+    async () => {
+      const into = surface()
+      const { flow } = await into.enroll()
+      into.callback.resolve({ data: true })
+      await tick()
+      into.dispose.resolve(undefined)
+      await tick() // claimed; the final profile read is held
+
+      const out = surface()
+      const logout = handleLogout(out.ctx)
+      into.reads[0].resolve({ data: email("a") })
+      await tick(6)
+      expect(has(into.posted, "deviceAuthComplete")).toBe(false)
+      expect(has(into.posted, "deviceAuthCancelled")).toBe(false)
+
+      out.remove.reject(new Error("offline"))
+      expect(await logout).toBe(false)
+      await tick(6)
+      expect(into.reads).toHaveLength(2)
+      into.reads[1].resolve({ data: email("a") })
+      await flow
+
+      expect(profiles(into.posted)).toEqual([{ type: "profileData", data: email("a") }])
+      expect(has(into.posted, "deviceAuthComplete")).toBe(true)
+      expect(has(into.posted, "deviceAuthCancelled")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "r10 finding 3: already-signed-in recovery reconciles a stale signed-out phase from a lost callback",
+    async () => {
+      completeSignOut(beginSignOut(), true)
+      expect(accountPhase().kind).toBe("signed-out")
+
+      const held = surface()
+      held.failAuthorize(new Error("A Kilo grant already exists; run account logout before signing in again"))
+      const flow = handleLogin(held.ctx, 1, () => 1)
+      await tick(6)
+      expect(held.reads).toHaveLength(1)
+      held.reads[0].resolve({ data: email("recovered") })
+      await flow
+
+      expect(profiles(held.posted)).toEqual([{ type: "profileData", data: email("recovered") }])
+      expect(has(held.posted, "deviceAuthComplete")).toBe(true)
+      expect(has(held.posted, "deviceAuthCancelled")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
     },
   ],
   [
@@ -421,7 +583,7 @@ const rows: Row[] = [
       const out = surface()
       const logout = handleLogout(out.ctx)
       out.remove.resolve(true)
-      await tick()
+      await tick(8)
       // The signed-out publication already reached every surface; the cleanup's re-read is still held.
       expect(profiles(out.broadcasts)).toEqual([{ type: "profileData", data: null }])
       out.dispose.resolve(undefined)
