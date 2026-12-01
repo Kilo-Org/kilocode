@@ -1,5 +1,6 @@
 package ai.kilocode.client.app
 
+import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.KiloHostedRpcApi
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
@@ -20,11 +21,14 @@ import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 import ai.kilocode.rpc.dto.PromptDto
 import ai.kilocode.rpc.dto.PromptPartDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.ProfileStatusDto
 import ai.kilocode.client.session.history.resolveGitRemoteUrl
 import com.intellij.openapi.Disposable
@@ -60,10 +64,22 @@ import kotlin.coroutines.suspendCoroutine
 
 enum class HostedReadiness { Unknown, Preparing, Ready, Failed }
 
+internal data class HostedScope(val account: String, val organizationID: String?)
+
+internal fun KiloAppStateDto.hostedScope(): HostedScope? {
+    if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
+    val profile = profile ?: return null
+    if (profile.email.isBlank() || profile.currentOrgId?.isBlank() == true) return null
+    return HostedScope(profile.email, profile.currentOrgId)
+}
+
+private fun KiloAppStateDto.hostedPersonalAccount(): String? =
+    hostedScope()?.takeIf { it.organizationID == null }?.account
+
 /**
  * Project-level hosted Cloud workspace discovery.
  *
- * Repository-scoped reads run through the local CLI Session Host only. Discovery is passive: it
+ * Workspace reads run through the local CLI Session Host only. Discovery is passive: it
  * never starts compute and never wakes a sleeping workspace. Rows appear automatically when the
  * experimental gate is enabled and the CLI reports an authenticated hosted provider.
  */
@@ -216,9 +232,18 @@ class KiloHostedService internal constructor(
                     val now = state.status == KiloAppStatusDto.READY &&
                         state.progress?.profile != ProfileStatusDto.NOT_LOGGED_IN
                     val identity = state.profile?.let { "${it.email}\u0000${it.currentOrgId}" }
-                    if (now && (!ready || identity != context)) requestedDir?.let { refresh(it) }
-                    if (now) ready = true
-                    context = identity
+                    if (now && (!ready || identity != context)) {
+                        if (identity != context && context != null) {
+                            ++generation
+                            clear()
+                            _state.value = HostedState(enabled = gate(), repositoryUrl = _state.value.repositoryUrl)
+                        } else if (!ready && context != null) {
+                            _state.update { it.copy(loading = false) }
+                        }
+                        requestedDir?.let { refresh(it) }
+                    }
+                    ready = now
+                    if (now) context = identity
                 }
             }
         }
@@ -227,9 +252,10 @@ class KiloHostedService internal constructor(
     /** Whether the experimental Cloud workspace surface is enabled in this IDE. */
     fun enabled(): Boolean = gate()
 
+    internal fun canCreateWorkspace(): Boolean = enabled() && !_state.value.repositoryUrl.isNullOrBlank()
+
     /**
-     * Reloads all workspaces for [directory]'s repository. A no-op while the gate is off, so the
-     * feature can still be explicitly disabled in the Registry.
+     * Reloads workspaces for [directory]'s repository. A no-op while the gate is off.
      */
     fun refresh(directory: String) {
         if (!gate()) {
@@ -397,10 +423,47 @@ class KiloHostedService internal constructor(
         HostedWorkspaceProfileListDto(error = failure(e, "Cloud profiles unavailable"))
     }
 
+    internal fun inOrganization(account: String?, org: String?): Boolean =
+        account != null && org != null && inScope(HostedScope(account, org))
+
+    internal suspend fun repositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto = try {
+        call {
+            if (inOrganization(request.account, request.organizationID)) workspaceRepositories(request)
+            else HostedWorkspaceRepositoryPageDto(failure = scopeFailure())
+        }.let { page ->
+            if (inOrganization(request.account, request.organizationID)) page
+            else HostedWorkspaceRepositoryPageDto(failure = scopeFailure())
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.warn("hosted repository catalog unavailable", e)
+        HostedWorkspaceRepositoryPageDto(failure = failure(e, "Cloud repository catalog unavailable"))
+    }
+
+    internal fun inPersonal(account: String?): Boolean =
+        account != null && gate() && app?.state?.value?.hostedPersonalAccount() == account
+
+    private fun inScope(scope: HostedScope): Boolean = gate() && app?.state?.value?.hostedScope() == scope
+
     suspend fun create(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
         val run = epoch
+        val selected = request.additionalRepositoryIDs.isNotEmpty()
+        fun active() = when {
+            request.personal -> inPersonal(request.account)
+            selected || request.account != null -> inOrganization(request.account, request.organizationID)
+            else -> true
+        }
         return try {
-            call { createWorkspace(request) }.also { seed(it, request.prompt, request.agent, request.messageID, run) }
+            val result = call {
+                if (!active()) {
+                    HostedMutationResultDto(failure = scopeFailure())
+                } else createWorkspace(request)
+            }
+            if (!active()) {
+                return HostedMutationResultDto(failure = scopeFailure())
+            }
+            result.also { seed(it, request.prompt, request.agent, request.messageID, run) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -901,6 +964,8 @@ class KiloHostedService internal constructor(
 
     private fun failure(e: Exception, message: String) =
         HostedFailureDto("unavailable", e.message ?: message, retryable = true)
+
+    private fun scopeFailure() = HostedFailureDto("scope_changed", KiloBundle.message("hosted.workspace.create.scopeChanged"))
 
     private fun dedupe(items: List<HostedWorkspaceDto>): List<HostedWorkspaceDto> {
         val seen = LinkedHashMap<String, HostedWorkspaceDto>()
