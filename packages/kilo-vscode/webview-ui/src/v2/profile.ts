@@ -191,6 +191,16 @@ export function createProfile() {
       // Environment connections (KILO_API_KEY) are not credentials and stay signed in, as on v1.
       void (async () => {
         await v2.data.location.integration.sync()
+        // A managed UTS account is a server-owned grant, not a credential: only the gateway's auth.logout
+        // ends it (issuer revoke and key-store clear). `uts` is the additive opt-in discriminator.
+        // No fallback on a failed read: the legacy path must not run unless the status proved it lacks `uts`.
+        const managed = "uts" in (await rpc.authStatus({}, { location }))
+        if (managed) {
+          await rpc["auth.logout"]({}, { location })
+          loadUsage(true)
+          await refresh()
+          return
+        }
         const credentials =
           v2.data.location.integration
             .list()
