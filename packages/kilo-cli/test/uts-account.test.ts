@@ -381,29 +381,43 @@ test("the last waiter abort aborts the shared internal mint", async () => {
   expect(receivers).toBe(0)
 })
 
-test("reuses the scoped mint until expiry and forget mints again", async () => {
+test("reuses the destination token for fresh balances and forget mints again", async () => {
   let mints = 0
   const receivers: string[] = []
+  const balances = [{ balance: 4, isDepleted: false }, { balance: 0, isDepleted: true }]
+  const balanceTokens: (string | null)[] = []
   const oauth = client(
     "development",
     transport(async (request) => {
       if (request.url === issuer + "/token") {
-        mints++
-        return tokens()
+        const fields = new URLSearchParams(await request.text())
+        expect(fields.get("grant_type")).toBe("refresh_token")
+        expect(fields.get("scope")).toBe(scope)
+        expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        return tokens(undefined, { jti: String(++mints) })
       }
       receivers.push(request.url)
-      if (request.url.endsWith("/balance")) return Response.json({ balance: 4, isDepleted: false })
+      if (request.url.endsWith("/balance")) {
+        balanceTokens.push(request.headers.get("Authorization"))
+        return Response.json(balances.shift())
+      }
       return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
     }),
   )
   expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(mints).toBe(1)
   expect(await oauth.balance(grant, signal)).toEqual({ balance: 4, isDepleted: false })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 0, isDepleted: true })
+  expect(balanceTokens[0]).toMatch(/^Bearer eyJ/)
+  expect(balanceTokens[1]).toBe(balanceTokens[0])
   expect(mints).toBe(2)
   oauth.forget()
   await oauth.profile(grant, signal)
   expect(mints).toBe(3)
   expect(receivers).toEqual([
     "http://localhost:3000/api/profile",
+    "http://localhost:3000/api/profile/balance",
     "http://localhost:3000/api/profile/balance",
     "http://localhost:3000/api/profile",
   ])

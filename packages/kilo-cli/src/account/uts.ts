@@ -480,13 +480,9 @@ export function client(
     return (await profileSession(grant, signal)).profile
   }
 
-  async function balanceSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
-    const { body, expiresAt } = await receive(grant, "/balance", signal, beforeSend)
-    return { balance: checked(Balance, body), expiresAt }
-  }
-
   async function balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
-    return (await balanceSession(grant, signal, beforeSend)).balance
+    const { body } = await receive(grant, "/balance", signal, beforeSend)
+    return checked(Balance, body)
   }
 
   function forget() {
@@ -496,7 +492,7 @@ export function client(
     minting.clear()
   }
 
-  return { acquire, status, revoke, profile, profileSession, balance, balanceSession, forget }
+  return { acquire, status, revoke, profile, profileSession, balance, forget }
 }
 
 export type Display = (

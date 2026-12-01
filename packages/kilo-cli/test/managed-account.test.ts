@@ -150,7 +150,7 @@ function fakeClient(log: string[] = []) {
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
   }
-  async function balanceSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
+  async function balance(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
     counts.balance++
     balanceEntered?.resolve()
     if (balanceWait) await balanceWait.promise
@@ -158,7 +158,8 @@ function fakeClient(log: string[] = []) {
     counts.balanceSent++
     balanceResultEntered?.resolve()
     if (balanceResultWait) await balanceResultWait.promise
-    return { balance: client.balance, expiresAt: Date.now() + client.profileTtl }
+    if (client.receiverClosed) throw new AccountError("Kilo personal receiver does not accept UTS")
+    return client.balance
   }
   async function profileSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
     counts.profileSession++
@@ -199,10 +200,7 @@ function fakeClient(log: string[] = []) {
       counts.profile++
       return (await profileSession(grant, signal)).profile
     },
-    balanceSession,
-    async balance(grant, signal, beforeSend?: () => void | Promise<void>) {
-      return (await balanceSession(grant, signal, beforeSend)).balance
-    },
+    balance,
     async revoke(refresh) {
       revoked.push(refresh)
       revokeEntered?.resolve()
@@ -482,6 +480,48 @@ test("status is served from the validated profile cache and logout forgets the s
   expect(fake.counts.profileSession).toBe(0)
 })
 
+test.each([
+  { outcome: "a stale handle", fail: false },
+  { outcome: "a stale store error", fail: true },
+])("status ignores $outcome when logout finishes during the read", async ({ fail }) => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  const local = localTo(store, fake.oauth)
+  const entered = deferred()
+  const release = deferred()
+  let hold = false
+  const account = createManagedAccount({
+    ...local,
+    async handle() {
+      const live = await local.handle()
+      if (!hold) return live
+      hold = false
+      entered.resolve()
+      await release.promise
+      if (fail) throw new AccountError("Kilo account directory is not private")
+      return live
+    },
+  })
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+  expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+
+  hold = true
+  const reading = account.status(signal)
+  await entered.promise
+  try {
+    await account.logout(signal)
+    store.reads = 0
+    fake.counts.profileSession = 0
+  } finally {
+    release.resolve()
+  }
+  expect(await reading).toEqual({ state: "signed_out" })
+  expect(store.reads).toBe(0)
+  expect(fake.counts.profileSession).toBe(0)
+})
+
 test("refreshes status after the minted token expires", async () => {
   const { store, fake, account } = setup()
   fake.client.profileTtl = 0
@@ -596,7 +636,7 @@ test("a restart revokes verifying and revoking records before clearing them", as
   expect(store.record).toBeUndefined()
 })
 
-test("maps a closed receiver to not_available_in_this_mode at sign-in, status and profile", async () => {
+test("maps a closed receiver to not_available_in_this_mode across account reads", async () => {
   const { store, fake, account } = setup()
   fake.client.receiverClosed = true
   const authorization = await account.authorize("device", signal)
@@ -608,6 +648,7 @@ test("maps a closed receiver to not_available_in_this_mode at sign-in, status an
   store.seed({ phase: "active", grant: grantFor() })
   expect(await account.status(signal)).toEqual({ state: "failed", reason: "not_available_in_this_mode" })
   await expect(account.profile(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  await expect(account.balance(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
 })
 
 test("maps transient receiver and store failures to closed reasons without exposing details", async () => {
@@ -928,7 +969,7 @@ test("ordinary logout fences durable metadata before the issuer when the native 
   }
 })
 
-test("warm profile and balance skip the native credential store", async () => {
+test("reads fresh balance values without reopening the native grant on a warm path", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-managed-warm-"))
   const keys = memoryKeyring()
   const fake = fakeClient()
@@ -943,18 +984,27 @@ test("warm profile and balance skip the native credential store", async () => {
     expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
     expect(keys.counters.reads).toBe(0)
 
-    keys.counters.reads = 0
     expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
-    expect(keys.counters.reads).toBe(1)
-
-    keys.counters.reads = 0
-    expect(await account.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
-    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+    fake.client.balance = { balance: 0, isDepleted: true }
+    expect(await account.balance(signal)).toEqual({ balance: 0, isDepleted: true })
+    expect(fake.counts.balanceSent).toBe(2)
     expect(keys.counters.reads).toBe(0)
+
+    const reopened = fakeClient()
+    const restarted = createManagedAccount(locked(dir, keys, reopened.oauth))
+    expect(await restarted.balance(signal)).toEqual({ balance: 12.5, isDepleted: false })
+    expect(keys.counters.reads).toBe(1)
+    reopened.client.balance = { balance: 2.75, isDepleted: false }
+    expect(await restarted.balance(signal)).toEqual({ balance: 2.75, isDepleted: false })
+    expect(reopened.counts.balanceSent).toBe(2)
+    expect(await account.profile(signal)).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+    expect(keys.counters.reads).toBe(1)
 
     await account.logout(signal)
     expect(await account.status(signal)).toEqual({ state: "signed_out" })
     await expect(account.profile(signal)).rejects.toMatchObject({ reason: "inactive" })
+    await expect(restarted.balance(signal)).rejects.toMatchObject({ reason: "inactive" })
+    expect(reopened.counts.balanceSent).toBe(2)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
