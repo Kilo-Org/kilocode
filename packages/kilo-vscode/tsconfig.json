@@ -2,24 +2,12 @@
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "@tsconfig/bun/tsconfig.json",
   "compilerOptions": {
-    "types": [
-      "bun",
-      "node"
-    ],
-    "lib": [
-      "ESNext",
-      "DOM",
-      "DOM.Iterable",
-      "DOM.AsyncIterable"
-    ],
+    "types": ["bun", "node"],
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
     "noUncheckedIndexedAccess": false,
     "noUnusedLocals": true
   },
-  "include": [
-    "src",
-    "script",
-    "test"
-  ],
+  "include": ["src", "script", "test"],
   "exclude": [
     "src/shared",
     "test/browser/edit-handoff.tsx",
@@ -47,6 +35,7 @@
     "test/fixtures/settings-search-focus.tsx",
     "test/fixtures/signed-out-render.tsx",
     "test/fixtures/terminal-tab-selection.tsx",
-    "test/profile-login-cancel.test.ts","test/profile-reconnect.test.ts"
+    "test/profile-login-cancel.test.ts",
+    "test/profile-reconnect.test.ts"
   ]
 }
