@@ -863,12 +863,64 @@ class KiloHostedServiceTest {
         try {
             withTimeout(WAIT) { started.await() }
             withTimeout(WAIT) { queueEntered.await() }
-            gate.complete(Unit)
-            withTimeout(WAIT) { drainEntered.await() }
             queueRelease.complete(Unit)
             second.join(WAIT)
             assertFalse(second.isAlive)
+            gate.complete(Unit)
+            withTimeout(WAIT) { drainEntered.await() }
             assertTrue(withTimeout(WAIT) { replayed.await() })
+
+            val state = withTimeout(WAIT) {
+                service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_fresh" }
+            }
+            assertEquals(2, calls.get())
+            assertEquals("wrk_fresh", state.items.single().ref.workspaceID)
+        } finally {
+            gate.complete(Unit)
+            queueRelease.complete(Unit)
+            second.join(WAIT)
+        }
+    }
+
+    @Test
+    fun `refresh settling before a paused request starts a fresh discovery`() = runBlocking(Dispatchers.Default) {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaces(
+                repositoryUrl: String?,
+                cursor: String?,
+                organizationID: String?,
+            ): HostedWorkspaceListDto {
+                if (calls.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    gate.await()
+                    return HostedWorkspaceListDto(listOf(workspace("old")))
+                }
+                return HostedWorkspaceListDto(listOf(workspace("fresh")))
+            }
+        }
+        val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog(), repo = { "repo" })
+        val queueEntered = CompletableDeferred<Unit>()
+        val queueRelease = CompletableDeferred<Unit>()
+        val drained = CompletableDeferred<Boolean>()
+        service.beforeQueueCommit = {
+            queueEntered.complete(Unit)
+            runBlocking { queueRelease.await() }
+        }
+        service.afterDrainCheck = { drained.complete(it) }
+
+        service.refresh("/repo")
+        val second = thread(isDaemon = true) { service.refresh("/repo") }
+        try {
+            withTimeout(WAIT) { started.await() }
+            withTimeout(WAIT) { queueEntered.await() }
+            gate.complete(Unit)
+            assertFalse(withTimeout(WAIT) { drained.await() })
+            queueRelease.complete(Unit)
+            second.join(WAIT)
+            assertFalse(second.isAlive)
 
             val state = withTimeout(WAIT) {
                 service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_fresh" }
@@ -912,9 +964,9 @@ class KiloHostedServiceTest {
         try {
             withTimeout(WAIT) { admitted.await() }
             app._state.value = signedOut
-            withTimeout(WAIT) { invalidated.await() }
             release.complete(Unit)
             refresh.join(WAIT)
+            withTimeout(WAIT) { invalidated.await() }
             assertFalse(refresh.isAlive)
             app._state.value = ready
 
@@ -938,7 +990,7 @@ class KiloHostedServiceTest {
         val signedOut = ready.copy(progress = LoadProgressDto(profile = ProfileStatusDto.NOT_LOGGED_IN))
         val app = KiloAppService(cs, null)
         app._state.value = ready
-        val opened = java.util.concurrent.atomic.AtomicInteger()
+        val installed = java.util.concurrent.atomic.AtomicInteger()
         val rpc = object : KiloHostedRpcApi by FakeRpc() {
             override suspend fun workspaces(
                 repositoryUrl: String?,
@@ -951,7 +1003,6 @@ class KiloHostedServiceTest {
                 sessionID: String,
                 organizationID: String?,
             ): Flow<HostedSystemEventDto> {
-                opened.incrementAndGet()
                 return flow { awaitCancellation() }
             }
         }
@@ -964,14 +1015,16 @@ class KiloHostedServiceTest {
             runBlocking { release.await() }
         }
         service.beforeDrain = { drained.complete(Unit) }
+        service.onWatchInstalled = { installed.incrementAndGet() }
 
         service.refresh("/repo")
         try {
             withTimeout(WAIT) { reconcile.await() }
             app._state.value = signedOut
+            withTimeout(WAIT) { service.state.first { it.signedOut } }
             release.complete(Unit)
             withTimeout(WAIT) { drained.await() }
-            assertEquals(0, opened.get())
+            assertEquals(0, installed.get())
         } finally {
             release.complete(Unit)
         }
@@ -1294,6 +1347,29 @@ class KiloHostedServiceTest {
             val state = withTimeout(WAIT) { service.state.first { !it.loading && it.items.isNotEmpty() } }
             assertEquals("sleeping", state.statuses[ws.ref.key]?.computeStatus)
         } finally { Disposer.dispose(parent) }
+    }
+
+    @Test
+    fun `older selected session keeps folding events across a normal refresh`() = runBlocking {
+        val ws = workspace("1")
+        val rpc = FakeRpc(mapOf(null to HostedWorkspaceListDto(items = listOf(ws))))
+        val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog(), repo = { "repo" })
+        val parent = Disposer.newDisposable()
+        val key = "${ws.ref.key}:ses_older"
+        try {
+            service.observe(ws.ref, "ses_older", parent)
+            withTimeout(WAIT) { rpc.opened.receive() }
+            rpc.send(HostedSystemEventDto(key, "cloud.status", cloudStatus = "preparing", observedAt = 100.0))
+            withTimeout(WAIT) { service.state.first { it.preparation(key) != null } }
+
+            service.refresh("/repo")
+            withTimeout(WAIT) { service.state.first { !it.loading && it.items.isNotEmpty() } }
+
+            rpc.send(HostedSystemEventDto(key, "cloud.status", cloudStatus = "idle", observedAt = 110.0))
+            withTimeout(WAIT) { service.state.first { it.preparation(key) == null } }
+        } finally {
+            Disposer.dispose(parent)
+        }
     }
 
     @Test

@@ -187,6 +187,8 @@ class KiloHostedService internal constructor(
     internal var beforeQueueCommit: (() -> Unit)? = null
     internal var beforeDrain: (() -> Unit)? = null
     internal var afterDrainCheck: ((Boolean) -> Unit)? = null
+    internal var afterQueueCommit: (() -> Unit)? = null
+    internal var onWatchInstalled: ((String) -> Unit)? = null
     internal var beforeReconcile: (() -> Unit)? = null
     internal var afterInvalidation: (() -> Unit)? = null
     private val lock = Any()
@@ -198,7 +200,6 @@ class KiloHostedService internal constructor(
         var progress: HostedSystemEventDto? = null
         var detail: HostedSystemEventDto? = null
         var closed = false
-        var generation = 0L
         val retired = mutableSetOf<String>()
     }
     private val watches = mutableMapOf<String, Watch>()
@@ -221,14 +222,11 @@ class KiloHostedService internal constructor(
                         // `loading` after this signed-out state and strand the next sign-in.
                         // clear() is bookkeeping outside the lock so it cannot block admission
                         // on the watch lock or watch-job cancellation.
-                        // Invalidate first so a refresh paused before publishing cannot
-                        // resurrect loading after the signed-out state.
-                        ++generation
-                        afterInvalidation?.invoke()
                         synchronized(refreshLock) {
                             ++generation
                             queued = null
                             _state.value = HostedState(enabled = gate(), signedOut = gate())
+                            afterInvalidation?.invoke()
                         }
                         clear()
                         ready = false
@@ -262,13 +260,23 @@ class KiloHostedService internal constructor(
             _state.value = HostedState(enabled = false)
             return
         }
-        // Admission, publication, and the queue check share one lock so a run
-        // that finishes (and drains) cannot interleave with a new request, and a
-        // sign-out cannot be overwritten by a paused refresh.
+        // Admission and publication share one lock so a sign-out cannot be
+        // overwritten by a paused refresh.
+        val immediate = synchronized(refreshLock) {
+            if (requestedDir == directory && _state.value.loading) null else admit(directory)
+        }
+        if (immediate != null) {
+            launch(directory, immediate)
+            return
+        }
+        // A request that started while a run was loading pauses outside the lock;
+        // the decision is revalidated after the pause, so a run that settled in
+        // between starts a fresh discovery instead of an orphaned queue entry.
+        beforeQueueCommit?.invoke()
         val run = synchronized(refreshLock) {
             if (requestedDir == directory && _state.value.loading) {
-                beforeQueueCommit?.invoke()
                 queued = directory
+                afterQueueCommit?.invoke()
                 null
             } else {
                 admit(directory)
@@ -692,21 +700,17 @@ class KiloHostedService internal constructor(
         }
         items.take(WATCH_LIMIT).forEach { ws ->
             if (ws.ref.key in reloads) return@forEach
-            ws.sessions.maxByOrNull { it.updated }?.let {
-                val item = watch(ws.ref, it.nativeSessionID, run)
-                item.discovered = true
-                item.generation = run
-            }
+            ws.sessions.maxByOrNull { it.updated }?.let { watch(ws.ref, it.nativeSessionID).discovered = true }
         }
         watches.toMap().forEach { (key, item) -> prune(key, item) }
     }
 
-    private fun watch(ref: HostedWorkspaceRefDto, session: String, run: Long = generation): Watch {
+    private fun watch(ref: HostedWorkspaceRefDto, session: String): Watch {
         check(ref.key !in reloads) { "Cloud workspace is reloading: ${ref.key}" }
         val key = HostedIDs.session(ref.providerID, ref.workspaceID, session)
         return watches.getOrPut(key) {
+            onWatchInstalled?.invoke(key)
             Watch(ref, session).also { item ->
-                item.generation = run
                 item.retired += retired[key].orEmpty()
                 _state.value.preparations[key]?.let { cached ->
                     item.progress = cached.takeIf { it.kind == "preparing" || it.action == "attempt_failed" }
@@ -721,7 +725,7 @@ class KiloHostedService internal constructor(
                             call { systemEvents(ref, session, null).collect { event ->
                                 failures = 0
                                 synchronized(lock) {
-                                    if (watches[key] === item && event.sessionID == key && item.generation == generation && gate()) fold(item, event)
+                                    if (watches[key] === item && event.sessionID == key && gate()) fold(item, event)
                                 }
                             } }
                             failures = 0
