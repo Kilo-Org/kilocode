@@ -650,11 +650,13 @@ export const dict = {
   "profile.stale": "تعذّر تحديث ملفك الشخصي. يتم عرض آخر بيانات تم تحميلها.",
   "profile.action.login": "تسجيل الدخول باستخدام Kilo Code",
   "profile.reconnect.title": "Kilo account mode",
-  "profile.reconnect.description": "Reconnect Kilo to move this account onto the new secure sign-in. Your account stays the same.",
+  "profile.reconnect.description":
+    "Reconnect Kilo to move this account onto the new secure sign-in. Your account stays the same.",
   "profile.reconnect.action": "Reconnect Kilo",
   "profile.reconnect.confirm": "Reconnect as {account}",
   "profile.reconnect.confirm.title": "Is this your Kilo account?",
-  "profile.reconnect.confirm.description": "Kilo could not verify the account saved on this device, so it checked the account you signed in with. Approving keeps that same account.",
+  "profile.reconnect.confirm.description":
+    "Kilo could not verify the account saved on this device, so it checked the account you signed in with. Approving keeps that same account.",
   "profile.reconnect.confirm.account": "Reconnect as {account}",
   "profile.reconnect.cancel": "Cancel",
   "deviceAuth.title.reconnect": "Reconnecting your Kilo account",
