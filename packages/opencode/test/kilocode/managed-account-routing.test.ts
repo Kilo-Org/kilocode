@@ -1,10 +1,12 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect, test } from "bun:test"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import {
+  Etag,
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
+  HttpPlatform,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
@@ -22,9 +24,12 @@ import { Project } from "../../src/project/project"
 import { Session } from "../../src/session/session"
 import { fimTargetStaysLocal, isLocalAccountRoute, isManagedFimRoute } from "../../src/kilocode/account/local-routing"
 import { usesManagedKiloAccount } from "../../src/kilocode/account/mode"
+import * as Attachments from "../../src/kilocode/server/hosted-attachments"
 import { ServerAuth } from "../../src/server/auth"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import {
+  FIM_INSPECT_LIMIT,
+  inspectFimRequest,
   WorkspaceRoutingMiddleware,
   WorkspaceRoutingQuery,
   WorkspaceRouteContext,
@@ -34,6 +39,7 @@ import { resetDatabase } from "../fixture/db"
 import { tmpdirScoped } from "../fixture/fixture"
 import { workspaceLayerWithRuntimeFlags } from "../fixture/workspace"
 import { testEffect } from "../lib/effect"
+import { hosted, provider } from "./server/hosted-fixture"
 
 const testStateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -280,6 +286,21 @@ const serveProbe = HttpApiBuilder.layer(AccountProbeApi).pipe(
   Layer.build,
 )
 
+// The socket-based probe aborts a large upload when the router answers before
+// draining it, so the 413 proof uses the in-memory web handler instead. The
+// hosted attachment path never reaches Workspace in this test.
+const webProbeRoutes = HttpApiBuilder.layer(AccountProbeApi).pipe(
+  Layer.provide(probeHandlers),
+  Layer.provide(routingLayer),
+  Layer.provide(authorizationLayer),
+  Layer.provide(Layer.mock(Session.Service)({})),
+  Layer.provide(Layer.mock(Workspace.Service)({})),
+  Layer.provide(ServerAuth.Config.configLayer({ password: Option.some("secret"), username: "kilo" })),
+  Layer.provide(Etag.layer),
+  Layer.provide(HttpPlatform.layer),
+  Layer.provide(NodeServices.layer),
+)
+
 const ACCOUNT_REQUESTS = [
   ["POST", "/provider/kilo/oauth/authorize"],
   ["POST", "/provider/kilo/oauth/callback"],
@@ -333,6 +354,14 @@ function issueRaw(target: string, body: string) {
     HttpClientRequest.setHeaders(AUTH_HEADER),
     HttpClient.execute,
   )
+}
+
+const FIM_DIRECT = { prefix: "before", suffix: "after", provider: "mistral", model: "codestral-2508" }
+
+// JSON permits trailing whitespace, so padding reaches an exact byte budget.
+function fimBodyAtBudget(limit: number, patch: Record<string, unknown> = {}) {
+  const base = JSON.stringify({ ...FIM_DIRECT, ...patch })
+  return base + " ".repeat(limit - base.length)
 }
 
 const MANAGED_ENV = {
@@ -462,6 +491,57 @@ describe("managed account route matcher", () => {
   })
 })
 
+describe("managed FIM inspection budget", () => {
+  test("stops reading the body as soon as the byte budget is crossed", async () => {
+    let pulls = 0
+    const stream = Stream.fromIterable([new Uint8Array(FIM_INSPECT_LIMIT + 1), new Uint8Array([1])]).pipe(
+      Stream.mapEffect((chunk) =>
+        Effect.sync(() => {
+          pulls += 1
+          return chunk
+        }),
+      ),
+    )
+    const inspection = await Effect.runPromise(
+      inspectFimRequest({ stream } as unknown as HttpServerRequest.HttpServerRequest),
+    )
+    expect(inspection._tag).toBe("TooLarge")
+    expect(pulls).toBe(1)
+  })
+
+  test("forwards a direct-provider body at the exact budget and refuses one byte more", async () => {
+    const atCap = fimBodyAtBudget(FIM_INSPECT_LIMIT)
+    expect(Buffer.byteLength(atCap)).toBe(FIM_INSPECT_LIMIT)
+    const bytes = new TextEncoder().encode(atCap)
+    const forwarded = await Effect.runPromise(
+      inspectFimRequest({
+        stream: Stream.fromIterable([bytes.subarray(0, 1024), bytes.subarray(1024)]),
+      } as unknown as HttpServerRequest.HttpServerRequest),
+    )
+    expect(forwarded._tag).toBe("Forward")
+    if (forwarded._tag !== "Forward") throw new Error("expected forwarding")
+    expect(await Effect.runPromise(forwarded.request.text)).toBe(atCap)
+
+    const overCap = await Effect.runPromise(
+      inspectFimRequest({
+        stream: Stream.fromIterable([new TextEncoder().encode(fimBodyAtBudget(FIM_INSPECT_LIMIT + 1))]),
+      } as unknown as HttpServerRequest.HttpServerRequest),
+    )
+    expect(overCap._tag).toBe("TooLarge")
+  })
+
+  test("keeps default, fallback, and explicit Kilo targets local at the budget", async () => {
+    for (const patch of [{ provider: undefined, model: undefined }, { model: undefined }, { provider: "kilo" }]) {
+      const inspection = await Effect.runPromise(
+        inspectFimRequest({
+          stream: Stream.fromIterable([new TextEncoder().encode(fimBodyAtBudget(FIM_INSPECT_LIMIT, patch))]),
+        } as unknown as HttpServerRequest.HttpServerRequest),
+      )
+      expect(inspection._tag).toBe("Local")
+    }
+  })
+})
+
 describe("managed account workspace routing", () => {
   it.live("keeps account requests local when an explicit remote workspace is selected", () =>
     Effect.gen(function* () {
@@ -548,6 +628,142 @@ describe("managed account workspace routing", () => {
         expect(response.status).toBe(200)
         expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
       }
+      // The managed FIM target decision also runs ahead of the selector: a
+      // Kilo/default/fallback/malformed body stays local instead of turning
+      // into an unknown-attachment 404.
+      const fim = `/kilo/fim?workspace=${attachment}`
+      for (const payload of [
+        { prefix: "before", suffix: "after" },
+        { prefix: "before", suffix: "after", provider: "mistral" },
+      ]) {
+        const response = yield* issue("POST", fim, payload)
+        expect(response.status).toBe(200)
+        expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
+      }
+      const malformed = yield* issueRaw(fim, "{not-json")
+      expect(malformed.status).toBe(500)
+    }),
+  )
+
+  it.live("decides the managed FIM target before a hosted attachment forwards", () =>
+    Effect.gen(function* () {
+      const fake = provider("alpha")
+      const entry = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Attachments.store.mint({
+            provider: fake.value,
+            session: hosted(fake.value.id, "ses_00000000000000000000000009"),
+            expiresAt: Date.now() + 60_000,
+          }),
+        ),
+        (minted) => Effect.sync(() => Attachments.store.dispose(minted.id)),
+      )
+      yield* managedMode(true)
+      yield* serveProbe
+      const fim = `/kilo/fim?workspace=${entry.id}`
+      // Kilo/default/fallback bodies stay local for the managed refusal even
+      // though a live hosted attachment selector is present.
+      for (const payload of [
+        { prefix: "before", suffix: "after" },
+        { prefix: "before", suffix: "after", provider: "kilo", model: "mistralai/codestral-2508" },
+        { prefix: "before", suffix: "after", provider: "mistral" },
+      ]) {
+        const response = yield* issue("POST", fim, payload)
+        expect(response.status).toBe(200)
+        expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
+      }
+      expect(fake.calls).toHaveLength(0)
+      // A direct-provider FIM body still forwards through the attachment with
+      // the original bytes.
+      const raw = '{"prefix":"before",  "suffix":"after","provider":"mistral","model":"codestral-2508"}'
+      const forwarded = yield* issueRaw(fim, raw)
+      expect(forwarded.status).toBe(200)
+      expect(yield* forwarded.json).toEqual({ ok: true, path: "/kilo/fim" })
+      expect(fake.calls).toHaveLength(1)
+      expect(new TextDecoder().decode(fake.calls[0].body)).toBe(raw)
+      // A malformed body still fails locally after the target decision.
+      const malformed = yield* issueRaw(fim, "{not-json")
+      expect(malformed.status).toBe(500)
+      expect(fake.calls).toHaveLength(1)
+      // An unknown selector keeps the Kilo target local, while a direct
+      // provider keeps the existing unknown-attachment failure.
+      const unknown = `/kilo/fim?workspace=${Attachments.createID()}`
+      const unknownDefault = yield* issue("POST", unknown, { prefix: "before", suffix: "after" })
+      expect(unknownDefault.status).toBe(200)
+      const unknownFallback = yield* issue("POST", unknown, { prefix: "before", suffix: "after", provider: "mistral" })
+      expect(unknownFallback.status).toBe(200)
+      const unknownMalformed = yield* issueRaw(unknown, "{not-json")
+      expect(unknownMalformed.status).toBe(500)
+      const unknownDirect = yield* issue("POST", unknown, FIM_DIRECT)
+      expect(unknownDirect.status).toBe(404)
+      expect(yield* unknownDirect.json).toMatchObject({ code: "unknown" })
+    }),
+  )
+
+  it.live("forwards a managed FIM body at the exact inspection budget", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const project = yield* Project.use.fromDirectory(dir)
+      const seen: ProxiedRequest[] = []
+      const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
+        seen.push(request)
+        return HttpServerResponse.json({ forwarded: true }, { status: 202 })
+      })
+      const workspace = yield* createRemoteWorkspace({
+        dir,
+        projectID: project.project.id,
+        type: "managed-fim-budget-remote",
+        url: `${remoteUrl}/base`,
+      })
+      yield* managedMode(true)
+      yield* serveProbe
+      const atCap = fimBodyAtBudget(FIM_INSPECT_LIMIT)
+      const forwarded = yield* issueRaw(`/kilo/fim?workspace=${workspace.id}`, atCap)
+      expect(forwarded.status).toBe(202)
+      expect(seen).toHaveLength(1)
+      expect(seen[0].body).toBe(atCap)
+    }),
+  )
+
+  it.live("returns 413 and stops reading a managed FIM body over the budget", () =>
+    Effect.gen(function* () {
+      const fake = provider("alpha")
+      const entry = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Attachments.store.mint({
+            provider: fake.value,
+            session: hosted(fake.value.id, "ses_00000000000000000000000010"),
+            expiresAt: Date.now() + 60_000,
+          }),
+        ),
+        (minted) => Effect.sync(() => Attachments.store.dispose(minted.id)),
+      )
+      yield* managedMode(true)
+      const handler = HttpRouter.toWebHandler(webProbeRoutes, { disableLogger: true }).handler
+      let pulls = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1
+          controller.enqueue(new Uint8Array(1024 * 1024))
+          if (pulls >= 20) controller.close()
+        },
+      })
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request(new URL(`/kilo/fim?workspace=${entry.id}`, "http://localhost"), {
+            method: "POST",
+            headers: { "content-type": "application/json", ...AUTH_HEADER },
+            body,
+          }),
+        ),
+      )
+      expect(response.status).toBe(413)
+      expect(yield* Effect.promise(() => response.text())).toContain("16 MiB")
+      // The 17th megabyte crosses the budget and the handler never pulls the
+      // remaining chunks or reaches the attachment.
+      expect(pulls).toBeGreaterThanOrEqual(17)
+      expect(pulls).toBeLessThan(20)
+      expect(fake.calls).toHaveLength(0)
     }),
   )
 

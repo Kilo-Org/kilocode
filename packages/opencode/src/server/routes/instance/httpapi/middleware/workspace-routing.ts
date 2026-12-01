@@ -53,6 +53,9 @@ type RequestPlan = Data.TaggedEnum<{
     readonly request: HttpServerRequest.HttpServerRequest
   }
   // kilocode_change end
+  // kilocode_change start - a managed FIM body over the inspection budget cannot be classified
+  TooLarge: {}
+  // kilocode_change end
 }>
 const RequestPlan = Data.taggedEnum<RequestPlan>()
 const InvalidWorkspaceID = Symbol("InvalidWorkspaceID")
@@ -121,6 +124,13 @@ function missingWorkspaceResponse(id: WorkspaceV2.ID): HttpServerResponse.HttpSe
   })
 }
 
+function fimTooLargeResponse(): HttpServerResponse.HttpServerResponse {
+  return HttpServerResponse.text("FIM request body exceeds the 16 MiB routing limit", {
+    status: 413,
+    contentType: "text/plain; charset=utf-8",
+  })
+}
+
 function resolveTarget(workspace: Workspace.Info): Effect.Effect<Target> {
   return WorkspaceAdapterRuntime.target(workspace)
 }
@@ -173,12 +183,16 @@ function planWorkspaceRequest(
 }
 
 // kilocode_change start - managed FIM routing inspects the payload target
-const FIM_INSPECT_LIMIT = 16 * 1024 * 1024
+export const FIM_INSPECT_LIMIT = 16 * 1024 * 1024
 
-type FimInspection = {
-  readonly forward: boolean
-  readonly request: HttpServerRequest.HttpServerRequest
-}
+type FimInspection = Data.TaggedEnum<{
+  Local: { readonly request: HttpServerRequest.HttpServerRequest }
+  Forward: { readonly request: HttpServerRequest.HttpServerRequest }
+  TooLarge: {}
+}>
+const FimInspection = Data.taggedEnum<FimInspection>()
+
+const FimBodyTooLarge = Symbol("FimBodyTooLarge")
 
 function replayFimBody(
   request: HttpServerRequest.HttpServerRequest,
@@ -198,17 +212,36 @@ function replayFimBody(
   return replay as HttpServerRequest.HttpServerRequest
 }
 
-function inspectFimRequest(request: HttpServerRequest.HttpServerRequest): Effect.Effect<FimInspection> {
+export function inspectFimRequest(
+  request: HttpServerRequest.HttpServerRequest,
+): Effect.Effect<FimInspection> {
   return Effect.gen(function* () {
-    const chunks = yield* request.stream.pipe(
+    // Count each chunk before retaining it so an oversized body stops the
+    // upstream stream as soon as the budget is crossed instead of being
+    // collected in full and rejected afterwards.
+    const collected = yield* request.stream.pipe(
+      Stream.mapAccumEffect(
+        () => 0,
+        (size, part) => {
+          const next = size + part.byteLength
+          if (next > FIM_INSPECT_LIMIT) return Effect.fail(FimBodyTooLarge)
+          return Effect.succeed([next, [part]] as const)
+        },
+      ),
       Stream.runCollect,
-      Effect.map(Option.some),
-      Effect.catch(() => Effect.succeed(Option.none())),
+      Effect.map((parts) => ({ type: "ok", parts: Array.from(parts) }) as const),
+      Effect.catch((error) =>
+        Effect.succeed(
+          error === FimBodyTooLarge ? ({ type: "too_large" } as const) : ({ type: "unreadable" } as const),
+        ),
+      ),
     )
-    if (Option.isNone(chunks)) return { forward: false, request }
-    const parts = Array.from(chunks.value)
+    if (collected.type === "too_large") return FimInspection.TooLarge()
+    // An unreadable request stays local rather than reaching a forwarding path
+    // with a partially consumed body.
+    if (collected.type === "unreadable") return FimInspection.Local({ request })
+    const parts = collected.parts
     const size = parts.reduce((total, part) => total + part.byteLength, 0)
-    if (size > FIM_INSPECT_LIMIT) return { forward: false, request }
     const bytes = new Uint8Array(size)
     let offset = 0
     for (const part of parts) {
@@ -221,18 +254,18 @@ function inspectFimRequest(request: HttpServerRequest.HttpServerRequest): Effect
       parsed = JSON.parse(text)
     } catch {
       // A malformed body must fail locally rather than reach a remote workspace.
-      return { forward: false, request: replayFimBody(request, bytes, text, undefined) }
+      return FimInspection.Local({ request: replayFimBody(request, bytes, text, undefined) })
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      return { forward: false, request: replayFimBody(request, bytes, text, parsed) }
+      return FimInspection.Local({ request: replayFimBody(request, bytes, text, parsed) })
     const provider = "provider" in parsed ? parsed.provider : undefined
     const model = "model" in parsed ? parsed.model : undefined
     if ((provider !== undefined && typeof provider !== "string") || (model !== undefined && typeof model !== "string"))
-      return { forward: false, request: replayFimBody(request, bytes, text, parsed) }
-    return {
-      forward: !fimTargetStaysLocal(provider, model),
-      request: replayFimBody(request, bytes, text, parsed),
-    }
+      return FimInspection.Local({ request: replayFimBody(request, bytes, text, parsed) })
+    const replay = replayFimBody(request, bytes, text, parsed)
+    return fimTargetStaysLocal(provider, model)
+      ? FimInspection.Local({ request: replay })
+      : FimInspection.Forward({ request: replay })
   })
 }
 // kilocode_change end
@@ -258,10 +291,22 @@ function planRequest(
       })
     }
     // kilocode_change end
-    // kilocode_change start - an opaque hosted attachment takes precedence over Workspace lookup and local/forward classification
+    // kilocode_change start - an opaque hosted attachment takes precedence over Workspace lookup and local/forward classification, but a managed FIM target decision runs before either forwarding path
     const hosted = yield* HostedRouting.resolve(request, url)
+    const managedFim = isManagedFimRoute(
+      request.method,
+      url.pathname,
+      route ? { path: route.route.path, params: route.params } : undefined,
+    )
     if (hosted) {
       if (hosted.type === "local") return RequestPlan.Local({ directory: hosted.directory })
+      if (managedFim) {
+        const inspected = yield* inspectFimRequest(request)
+        if (inspected._tag === "TooLarge") return RequestPlan.TooLarge()
+        if (inspected._tag === "Local")
+          return RequestPlan.Local({ directory: defaultDirectory(request, url), request: inspected.request })
+        return RequestPlan.Hosted({ plan: hosted, request: inspected.request })
+      }
       return RequestPlan.Hosted({ plan: hosted, request })
     }
     // kilocode_change end
@@ -281,16 +326,10 @@ function planRequest(
       // receive the managed refusal; direct-provider FIM still forwards with
       // the original body, and a malformed body stays local to fail there.
       const plan = yield* planWorkspaceRequest(request, url, workspace)
-      if (
-        plan._tag === "Remote" &&
-        isManagedFimRoute(
-          request.method,
-          url.pathname,
-          route ? { path: route.route.path, params: route.params } : undefined,
-        )
-      ) {
+      if (plan._tag === "Remote" && managedFim) {
         const inspected = yield* inspectFimRequest(request)
-        if (!inspected.forward) {
+        if (inspected._tag === "TooLarge") return RequestPlan.TooLarge()
+        if (inspected._tag === "Local") {
           return RequestPlan.Local({
             directory: defaultDirectory(request, url),
             workspaceID: envWorkspaceID ?? workspaceID,
@@ -336,6 +375,7 @@ function routeWorkspace<E>(
         ),
       ),
     MissingWorkspace: ({ workspaceID }) => Effect.succeed(missingWorkspaceResponse(workspaceID)),
+    TooLarge: () => Effect.succeed(fimTooLargeResponse()), // kilocode_change - explicit oversized FIM body
     Remote: ({ request, workspace, target, url }) => proxyRemote(client, request, workspace, target, url),
     Hosted: ({ plan, request }) => HostedRouting.respond(plan, request), // kilocode_change - opaque hosted attachment
     // kilocode_change start - replay a buffered FIM body to the local handler
