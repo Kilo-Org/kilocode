@@ -85,12 +85,13 @@ export type OAuthResult = Credential.OAuth | ManagedCompletion
 export interface OAuthImplementation {
   readonly integrationID: ID
   readonly method: OAuthMethod
-  // kilocode_change(managed-account) - an explicit reconnect selection reaches only the method the host picked
+  // kilocode_change start - managed-account: explicit reconnect selection reaches only the method the host picked
   readonly authorize: (answer: Form.Answer, selection?: { reconnect: boolean }) => Effect.Effect<
     OAuthAuthorization,
     unknown,
     Scope.Scope
   >
+  // kilocode_change end
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
   // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
@@ -285,11 +286,13 @@ export interface Interface extends State.Transformable<Editor> {
       readonly attemptID: AttemptID
       readonly code?: string
     }) => Effect.Effect<void, CodeRequiredError | AuthorizationError | AttemptNotFoundError>
-    /** Publishes the profile-verified grant of a held managed attempt; nothing else may confirm. */ // kilocode_change(managed-account)
-    readonly confirm: (input: {
+    // kilocode_change start - managed-account: publishes only the held managed attempt
+    /** Publishes the profile-verified grant of a held managed attempt; nothing else may confirm. */
+    readonly confirm?: (input: {
       readonly integrationID: ID
       readonly attemptID: AttemptID
-    }) => Effect.Effect<Integration.Confirmation, AuthorizationError | AttemptNotFoundError> // kilocode_change(managed-account)
+    }) => Effect.Effect<Integration.Confirmation, AuthorizationError | AttemptNotFoundError>
+    // kilocode_change end
     /** Cancels an attempt and releases its resources. */
     readonly cancel: (input: { readonly integrationID: ID; readonly attemptID: AttemptID }) => Effect.Effect<void>
   }
@@ -322,15 +325,15 @@ type PendingAttempt = {
   integrationID: ID
   methodID: MethodID
   managed: boolean // kilocode_change(managed-account) - settlement skips the credential store
-  // kilocode_change(managed-account) - only an explicitly selected reconnect may hold a confirmation
+  // kilocode_change start - managed-account: only an explicit reconnect holds this exact attempt's grant
   reconnect: boolean
-  // kilocode_change(managed-account) - a profile-verified grant held until this exact attempt is confirmed
   confirmation?: {
     displayName: string
     email: string
     name?: string
     confirm: () => Effect.Effect<ManagedCompletion, unknown>
   }
+  // kilocode_change end
   label?: string
   scope: Scope.Closeable
   time: AttemptTime
@@ -579,6 +582,7 @@ const layer = Layer.effect(
         }
       }
       // kilocode_change end
+      // kilocode_change start - managed-account: typed settlement, held confirmation, credentialless completion
       // A managed attempt keeps its typed failure; any other cause is wrapped without echoing provider text.
       let settlement = exit
       if (managed && Exit.isFailure(exit)) {
@@ -622,6 +626,7 @@ const layer = Layer.effect(
           yield* record(attempts, attemptID, attempt, Exit.fail(failure))
           return yield* Effect.fail(new AuthorizationError({ cause: failure }))
         }
+        // kilocode_change end
         const persistence = yield* Effect.suspend(() => {
           const implementation = state
             .get()
@@ -629,8 +634,8 @@ const layer = Layer.effect(
             ?.implementations.get(attempt.methodID)
           return createCredential({
             integrationID: attempt.integrationID,
-            label: attempt.label ?? implementation?.label?.(value),
-            value,
+            label: attempt.label ?? implementation?.label?.(value), // kilocode_change
+            value, // kilocode_change
           })
         }).pipe(Effect.asVoid, Effect.exit)
         // Persisting attempts cannot be cancelled, expired, or claimed again.
@@ -723,9 +728,11 @@ const layer = Layer.effect(
       const invalid = answerError(method.method.form, answer)
       if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
       const attemptScope = yield* Scope.fork(scope)
+      // kilocode_change start - managed-account: pass the explicit reconnect selection to the method
       const authorization = yield* authorize(
         method.authorize(answer, { reconnect: input.reconnect === true }),
       ).pipe(
+        // kilocode_change end
         Scope.provide(attemptScope),
         Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void)),
       )

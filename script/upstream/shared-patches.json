@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 181,
-    "markedLines": 3564,
-    "unmarkedLines": 560,
+    "files": 184,
+    "markedLines": 3861,
+    "unmarkedLines": 846,
     "deletedFiles": 0
   },
   "files": {
@@ -749,6 +749,18 @@
     "packages/cli/src/services/standalone.ts": {
       "rung": 4,
       "seam": "An opted-in private TUI lease receives the real bound URL before route readiness, with a separate scoped readiness wait. Other stdio owners retain their original single ready line; a server plugin cannot change process negotiation."
+    },
+    "packages/client/test/promise.test.ts": {
+      "rung": 4,
+      "seam": "The generated promise client intentionally exposes the Kilo-owned `integration.oauth.confirm` route, so the upstream surface assertion lists that method beside the generated ones. Test-only expectation; no client behavior changes and no other client surface entry moves."
+    },
+    "packages/core/test/credential.test.ts": {
+      "rung": 4,
+      "seam": "The upstream credential store test covers the Kilo-only optional `present` lookup, which detects a stored entry for an integration without materializing its value. Test-only addition to the existing store contract; no upstream product behavior and no existing assertion changes."
+    },
+    "packages/protocol/src/groups/integration.ts": {
+      "rung": 4,
+      "seam": "The shared HTTP API group adds the Kilo-owned `integration.oauth.confirm` endpoint and the optional `reconnect` connect-selection flag, and declares `ForbiddenError` on confirm and cancel for the local-peer fence. The route must live in the group so the generated client and the server share one contract; behavior for every integration without the managed marker is unchanged, and a plugin cannot add an HTTP endpoint."
     }
   }
 }

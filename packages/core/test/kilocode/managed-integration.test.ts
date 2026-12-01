@@ -138,7 +138,7 @@ describe("managed integration", () => {
       })
       expect(yield* credentials.list(integrationID)).toEqual([])
 
-      expect(yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID })).toEqual({
+      expect(yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID })).toEqual({
         displayName: "igor@example.com",
         confirmationRequired: false,
       })
@@ -149,7 +149,7 @@ describe("managed integration", () => {
       expect(yield* credentials.list(integrationID)).toEqual([])
       // A settled attempt cannot be confirmed again.
       expect(
-        yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
+        yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
       ).toBeInstanceOf(Integration.AttemptNotFoundError)
     }),
   )
@@ -184,7 +184,7 @@ describe("managed integration", () => {
       yield* Effect.yieldNow
       yield* integrations.oauth.cancel({ integrationID, attemptID: attempt.attemptID })
       expect(
-        yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
+        yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
       ).toBeInstanceOf(Integration.AttemptNotFoundError)
     }),
   )
@@ -219,7 +219,7 @@ describe("managed integration", () => {
       yield* Effect.yieldNow
       expect((yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).status).toBe("failed")
       expect(
-        yield* integrations.oauth.confirm({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
+        yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
       ).toBeInstanceOf(Integration.AttemptNotFoundError)
     }),
   )

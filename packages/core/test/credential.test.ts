@@ -268,7 +268,7 @@ describe("Credential", () => {
       ])
     }),
   )
-  // kilocode_change(managed-account) - presence only: no value is materialized
+  // kilocode_change start - managed-account: presence only, no value is materialized
   it.effect("reports a stored integration credential without reading it", () =>
     Effect.gen(function* () {
       const credentials = yield* Credential.Service
@@ -284,5 +284,5 @@ describe("Credential", () => {
       expect(yield* credentials.present!(other)).toBe(false)
     }),
   )
-
+  // kilocode_change end
 })

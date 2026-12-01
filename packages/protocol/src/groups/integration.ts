@@ -110,7 +110,7 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         answer: Schema.optional(Form.Answer),
         label: Schema.optional(Schema.String),
         // kilocode_change(managed-account) - explicit host selection: only this starts a held reconnect
-        reconnect: Schema.optionalKey(Schema.Literal(true)),
+        reconnect: Schema.optionalKey(Schema.Literal(true)), // kilocode_change
       }),
       success: Location.response(Integration.Attempt),
       error: InvalidRequestError,
@@ -162,8 +162,8 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         }),
       ),
   )
+  // kilocode_change start - managed-account: confirm the held managed attempt of this exact location
   .add(
-    // kilocode_change start - managed-account: confirm the held managed attempt of this exact location
     HttpApiEndpoint.post(
       "integration.oauth.confirm",
       "/api/integration/:integrationID/connect/oauth/:attemptID/confirm",
@@ -184,8 +184,8 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
             "Publish the profile-verified grant of a held managed Kilo attempt. Only that attempt can be confirmed; a stale, cancelled, or mismatched attempt publishes nothing.",
         }),
       ),
-    // kilocode_change end
   )
+  // kilocode_change end
   .add(
     HttpApiEndpoint.delete("integration.oauth.cancel", "/api/integration/:integrationID/connect/oauth/:attemptID", {
       params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
