@@ -636,6 +636,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Yetkilendirme bekleniyor...",
   "deviceAuth.status.success": "Giriş başarılı!",
   "deviceAuth.status.failed": "Giriş başarısız",
+  "deviceAuth.error.rateLimited": "Çok fazla giriş denemesi yapıldı. Yeniden denemek için {{delay}} bekleyin.",
   "deviceAuth.status.cancelled": "Giriş iptal edildi",
   "deviceAuth.action.copyError": "Hatayı kopyala",
   "deviceAuth.action.showDetails": "Ayrıntıları göster",

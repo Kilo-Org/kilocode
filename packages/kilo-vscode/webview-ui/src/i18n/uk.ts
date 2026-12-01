@@ -637,6 +637,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Очікування авторизації...",
   "deviceAuth.status.success": "Вхід виконано успішно!",
   "deviceAuth.status.failed": "Вхід не вдався",
+  "deviceAuth.error.rateLimited": "Забагато спроб входу. Час до наступної спроби: {{delay}}.",
   "deviceAuth.status.cancelled": "Вхід скасовано",
   "deviceAuth.action.copyError": "Копіювати помилку",
   "deviceAuth.action.showDetails": "Показати деталі",

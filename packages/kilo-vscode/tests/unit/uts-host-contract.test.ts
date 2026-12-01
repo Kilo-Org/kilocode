@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import * as vscode from "vscode"
+import { fileURLToPath } from "node:url"
 import { createKiloClient } from "@kilocode/sdk/v2/client"
 import { handleLogin, handleLogout, type AuthContext } from "../../src/kilo-provider/handlers/auth"
-import { ServerManager } from "../../src/services/cli-backend/server-manager"
 
 const CREDENTIAL_NAME = /^(access_?token|refresh_?token|authorization|bearer|secret|credential)$/i
 const CREDENTIAL_VALUE = /^(ey[A-Za-z0-9_-]{10,}\.|Bearer\s|kilo_pat_|sk-)/
@@ -43,6 +39,8 @@ function standin(options: { callbackStatus?: number; credentials?: boolean }) {
       }
       if (url.pathname === "/kilo/profile")
         return Response.json({ profile: { email: "user@example.test", name: "User" }, balance: null, kiloPass: null })
+      if (url.pathname === "/kilo/auth-status")
+        return Response.json({ authenticated: false, uts: { state: "signed_out", version: null } })
       if (url.pathname === "/auth/kilo" && request.method === "DELETE") return Response.json(true)
       return new Response(null, { status: 404 })
     },
@@ -148,7 +146,10 @@ describe("VS Code account sign-in stays on the CLI contract", () => {
 
       await handleLogout(ctx)
 
-      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual(["DELETE /auth/kilo"])
+      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual([
+        "DELETE /auth/kilo",
+        "GET /kilo/auth-status",
+      ])
       expect(posted).toContainEqual({ type: "profileData", data: null })
       expect(posted.some((message) => isType(message, "error"))).toBe(false)
     } finally {
@@ -161,50 +162,17 @@ function isType(message: unknown, type: string): boolean {
   return typeof message === "object" && message !== null && "type" in message && message.type === type
 }
 
-describe("the managed CLI spawn passes the operator selector to the real child", () => {
-  test.skipIf(process.platform === "win32")("the spawned process receives KILO_CLI_TOKEN_ISSUER", async () => {
-    const root = mkdtempSync(join(tmpdir(), "uts-spawn-"))
-    mkdirSync(join(root, "bin"), { recursive: true })
-    const cli = join(root, "bin", "kilo")
-    writeFileSync(
-      cli,
+describe("the managed CLI spawn advertises the host wire capability", () => {
+  test.skipIf(process.platform === "win32")("the real child receives the selector and the wire version", () => {
+    const child = Bun.spawnSync(
       [
-        "#!/bin/sh",
-        `echo "KILO_CLI_TOKEN_ISSUER=\${KILO_CLI_TOKEN_ISSUER}" > "${join(root, "child.selector")}"`,
-        'echo "kilo server listening on http://127.0.0.1:43210"',
-        "exec sleep 30",
-        "",
-      ].join("\n"),
+        process.execPath,
+        "--preload",
+        fileURLToPath(new URL("../setup/vscode-mock.ts", import.meta.url)),
+        fileURLToPath(new URL("../fixtures/uts-host-spawn.ts", import.meta.url)),
+      ],
+      { stdout: "pipe", stderr: "pipe", timeout: 4_000 },
     )
-    chmodSync(cli, 0o755)
-
-    const folders = Object.getOwnPropertyDescriptor(vscode.workspace, "workspaceFolders")
-    Object.defineProperty(vscode.workspace, "workspaceFolders", {
-      configurable: true,
-      value: [{ uri: { fsPath: root } }],
-    })
-    const previous = process.env.KILO_CLI_TOKEN_ISSUER
-    process.env.KILO_CLI_TOKEN_ISSUER = "uts"
-    const manager = new ServerManager({
-      extensionPath: root,
-      extensionUri: vscode.Uri.file(root),
-      extensionMode: 1,
-      globalStorageUri: vscode.Uri.file(join(root, "storage")),
-      workspaceState: { get: (_key: string, fallback?: unknown) => fallback, update: async () => undefined },
-      extension: { packageJSON: { version: "test" } },
-    } as unknown as vscode.ExtensionContext)
-    try {
-      const server = await manager.getServer()
-      expect(server.port).toBe(43210)
-      const received = readFileSync(join(root, "child.selector"), "utf8")
-      expect(received).toBe("KILO_CLI_TOKEN_ISSUER=uts\n")
-      expect(received).not.toContain("KILO_SERVER_PASSWORD")
-    } finally {
-      manager.dispose()
-      if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
-      else process.env.KILO_CLI_TOKEN_ISSUER = previous
-      if (folders) Object.defineProperty(vscode.workspace, "workspaceFolders", folders)
-      rmSync(root, { recursive: true, force: true })
-    }
+    expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
   })
 })
