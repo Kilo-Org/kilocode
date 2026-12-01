@@ -253,6 +253,123 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return new ManagedAccountError("rate_limited", seconds)
   }
 
+  function announce(
+    flow: "device" | "loopback",
+    signal: AbortSignal,
+    challenge: PromiseWithResolvers<{ url: string; instructions: string }>,
+  ): Display {
+    return (value) => {
+      signal.throwIfAborted()
+      if (flow === "device" && value.kind !== "device") throw new ManagedAccountError("unavailable")
+      if (flow === "loopback" && value.kind !== "browser") throw new ManagedAccountError("unavailable")
+      challenge.resolve({
+        url: value.url,
+        instructions:
+          value.kind === "device"
+            ? "Open " + value.url + " and enter code: " + value.code
+            : "Open " + value.url + " to sign in to your Kilo account.",
+      })
+    }
+  }
+
+  // Revokes the grant of a failed enrollment, or clears the bare enrolling marker when no grant exists.
+  async function discard(
+    store: AccountStore,
+    oauth: AccountClient,
+    held: { grant: Grant | undefined; durable: boolean; enrolling: boolean },
+  ) {
+    if (held.grant) {
+      const grant = held.grant
+      await store.fenceRevocation().catch(() => undefined)
+      let durable = held.durable
+      if (!durable) {
+        try {
+          await store.write({ phase: "revoking", refresh: grant.refresh })
+          durable = true
+        } catch {
+          // No durable slot exists; the issuer call below is the only cleanup left.
+        }
+      }
+      try {
+        await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
+      } catch {
+        // The issuer failed first. Attempt the native replacement record second; if the
+        // native store is also unavailable, the canonical metadata fence plus the still
+        // readable verifying/active record remain recoverable on restart.
+        if (durable) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
+        throw new ManagedAccountError("revocation_pending")
+      }
+      try {
+        await store.clear()
+      } catch {
+        throw new ManagedAccountError("revocation_pending")
+      }
+      if (!durable) throw new ManagedAccountError("store_unavailable")
+      return
+    }
+    if (held.enrolling) await store.clear().catch(() => undefined)
+  }
+
+  // Enrolls the device or browser flow and publishes the grant, or holds it for an explicit confirmation.
+  async function enroll(
+    store: AccountStore,
+    oauth: AccountClient,
+    input: {
+      flow: "device" | "loopback"
+      signal: AbortSignal
+      challenge: PromiseWithResolvers<{ url: string; instructions: string }>
+      expected: string | undefined
+      reconnect: boolean
+    },
+  ): Promise<
+    | { kind: "confirm"; grant: Grant; displayName: string; account: ManagedAccountIdentity }
+    | { kind: "published"; displayName: string }
+  > {
+    const key = deviceKey()
+    let enrolling = false
+    let grant: Grant | undefined
+    let durable = false
+    try {
+      await store.write({ phase: "enrolling", key }, input.signal)
+      enrolling = true
+      const acquired = await oauth.acquire(
+        input.flow === "loopback" ? "browser" : "device",
+        key,
+        announce(input.flow, input.signal, input.challenge),
+        async () => {},
+        input.signal,
+      )
+      grant = acquired
+      // Persist before the profile wait so a restart or a later logout can always resume
+      // revocation from a durable grant, even when the attempt is cancelled here.
+      await store.write({ phase: "verifying", grant: acquired })
+      durable = true
+      input.signal.throwIfAborted()
+      const session = await oauth.profileSession(acquired, input.signal, () => input.signal.throwIfAborted())
+      input.signal.throwIfAborted()
+      const displayName = session.profile.name ?? session.profile.email
+      if (input.expected === undefined && input.reconnect)
+        return {
+          kind: "confirm" as const,
+          grant: acquired,
+          displayName,
+          account: { email: session.profile.email, name: session.profile.name },
+        }
+      if (input.expected !== undefined && acquired.sub !== input.expected)
+        throw new ManagedAccountError("account_mismatch")
+      const handle = await store.write({ phase: "active", grant: acquired }, input.signal)
+      // The publish is durable before its old-item cleanup finishes, so re-check cancellation
+      // after the write: a cancel that won during cleanup must still transition to revoking.
+      input.signal.throwIfAborted()
+      cached = { oauth, grant: acquired, handle, session }
+      return { kind: "published" as const, displayName }
+    } catch (error) {
+      await discard(store, oauth, { grant, durable, enrolling })
+      cached = undefined
+      throw error
+    }
+  }
+
   async function start(
     rev: number,
     flow: "device" | "loopback",
@@ -272,85 +389,13 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
           // Only a subject this store published after an issuer profile exchange may pin the account. With none, the
           // fresh grant is held non-active until the host confirms the exact attempt it saw.
           const expected = reconnect ? (meta.accountId ?? undefined) : undefined
-          const key = deviceKey()
-          let enrolling = false
-          let grant: Grant | undefined
-          let durable = false
-          try {
-            await store.write({ phase: "enrolling", key }, signal)
-            enrolling = true
-            const acquired = await oauth.acquire(
-              flow === "loopback" ? "browser" : "device",
-              key,
-              (value) => {
-                signal.throwIfAborted()
-                if (flow === "device" && value.kind !== "device") throw new ManagedAccountError("unavailable")
-                if (flow === "loopback" && value.kind !== "browser") throw new ManagedAccountError("unavailable")
-                challenge.resolve({
-                  url: value.url,
-                  instructions:
-                    value.kind === "device"
-                      ? "Open " + value.url + " and enter code: " + value.code
-                      : "Open " + value.url + " to sign in to your Kilo account.",
-                })
-              },
-              async () => {},
-              signal,
-            )
-            grant = acquired
-            // Persist before the profile wait so a restart or a later logout can always resume
-            // revocation from a durable grant, even when the attempt is cancelled here.
-            await store.write({ phase: "verifying", grant: acquired })
-            durable = true
-            signal.throwIfAborted()
-            const session = await oauth.profileSession(acquired, signal, () => signal.throwIfAborted())
-            signal.throwIfAborted()
-            const displayName = session.profile.name ?? session.profile.email
-            if (expected === undefined && reconnect)
-              return {
-                kind: "confirm" as const,
-                grant: acquired,
-                displayName,
-                account: { email: session.profile.email, name: session.profile.name },
-              }
-            if (expected !== undefined && acquired.sub !== expected) throw new ManagedAccountError("account_mismatch")
-            const handle = await store.write({ phase: "active", grant: acquired }, signal)
-            // The publish is durable before its old-item cleanup finishes, so re-check cancellation
-            // after the write: a cancel that won during cleanup must still transition to revoking.
-            signal.throwIfAborted()
-            cached = { oauth, grant: acquired, handle, session }
-            return { kind: "published" as const, displayName }
-          } catch (error) {
-            if (grant) {
-              await store.fenceRevocation().catch(() => undefined)
-              if (!durable) {
-                try {
-                  await store.write({ phase: "revoking", refresh: grant.refresh })
-                  durable = true
-                } catch {
-                  // No durable slot exists; the issuer call below is the only cleanup left.
-                }
-              }
-              try {
-                await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
-              } catch {
-                // The issuer failed first. Attempt the native replacement record second; if the
-                // native store is also unavailable, the canonical metadata fence plus the still
-                // readable verifying/active record remain recoverable on restart.
-                if (durable) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
-                throw new ManagedAccountError("revocation_pending")
-              }
-              try {
-                await store.clear()
-              } catch {
-                throw new ManagedAccountError("revocation_pending")
-              }
-              if (!durable) throw new ManagedAccountError("store_unavailable")
-            }
-            if (enrolling && !grant) await store.clear().catch(() => undefined)
-            cached = undefined
-            throw error
-          }
+          return enroll(store, oauth, {
+            flow,
+            signal,
+            challenge,
+            expected,
+            reconnect: reconnect !== undefined,
+          })
         }),
       )
       retryAt = 0

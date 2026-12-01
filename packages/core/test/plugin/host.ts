@@ -102,7 +102,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
         connect: () => Effect.die("unused integration.oauth.connect"),
         status: () => Effect.die("unused integration.oauth.status"),
         complete: () => Effect.die("unused integration.oauth.complete"),
-        confirm: () => Effect.die("unused integration.oauth.confirm"),
+        confirm: () => Effect.die("unused integration.oauth.confirm"), // kilocode_change
         cancel: () => Effect.die("unused integration.oauth.cancel"),
       },
       command: {
@@ -334,7 +334,7 @@ export function integrationHost(integration: Integration.Interface): Plugin.Cont
       connect: () => Effect.die("unused integration.oauth.connect"),
       status: () => Effect.die("unused integration.oauth.status"),
       complete: () => Effect.die("unused integration.oauth.complete"),
-      confirm: () => Effect.die("unused integration.oauth.confirm"),
+      confirm: () => Effect.die("unused integration.oauth.confirm"), // kilocode_change
       cancel: () => Effect.die("unused integration.oauth.cancel"),
     },
     command: {

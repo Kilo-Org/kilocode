@@ -373,11 +373,13 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             attemptID: Integration.AttemptID.make(input.attemptID),
             code: input.code,
           }),
+        // kilocode_change start - managed-account: forward the confirm call to core
         confirm: (input) =>
-          integration.oauth.confirm({
+          integration.oauth.confirm!({
             integrationID: Integration.ID.make(input.integrationID),
             attemptID: Integration.AttemptID.make(input.attemptID),
           }),
+        // kilocode_change end
         cancel: (input) =>
           integration.oauth.cancel({
             integrationID: Integration.ID.make(input.integrationID),

@@ -278,8 +278,8 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
           return HttpApiSchema.NoContent.make()
         }),
       )
+      // kilocode_change start - managed-account: confirm publishes only the held managed attempt
       .handle(
-        // kilocode_change start - managed-account: confirm publishes only the held managed attempt
         "integration.oauth.confirm",
         Effect.fn(function* (ctx) {
           if (!isLocalAccountPeer(ctx.request))
@@ -291,7 +291,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
               message: `Integration not found: ${ctx.params.integrationID}`,
             })
           return yield* service.oauth
-            .confirm({
+            .confirm!({
               integrationID: ctx.params.integrationID,
               attemptID: ctx.params.attemptID,
             })

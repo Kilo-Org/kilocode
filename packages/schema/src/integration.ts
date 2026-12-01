@@ -121,8 +121,9 @@ export type Confirmation = typeof Confirmation.Type
 
 export const AttemptStatus = Schema.Union([
   Schema.Struct({ status: Schema.Literal("pending"), time: AttemptTime }),
-  // kilocode_change(managed-account) - held managed attempt, non-active
+  // kilocode_change start - managed-account: held managed attempt, non-active
   Schema.Struct({ status: Schema.Literal("confirm"), confirmation: ManagedConfirmation, time: AttemptTime }),
+  // kilocode_change end
   Schema.Struct({ status: Schema.Literal("complete"), time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String, time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("expired"), time: AttemptTime }),
