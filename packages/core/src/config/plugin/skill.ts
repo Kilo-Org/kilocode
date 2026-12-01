@@ -18,6 +18,11 @@ import { SkillScan } from "./skill-scan.js"
 
 type Source = Skill.DirectorySource | Skill.UrlSource
 
+// kilocode_change start - skills seam: a caller that edits a manifest can invalidate the location's scan without a watcher
+const invalidated = new WeakSet<Config.Interface>()
+export const invalidate = (config: Config.Interface) => void invalidated.add(config)
+// kilocode_change end
+
 export const Plugin = define({
   id: "opencode.config.skill",
   effect: Effect.fn(function* (ctx) {
@@ -156,7 +161,7 @@ export const Plugin = define({
         // watched, so skip it unless the last rescan left a remote source unloaded.
         if (!file) {
           const sources = resolve(yield* config.entries())
-          if (loaded.complete && isDeepStrictEqual(loaded.sources, sources)) return false
+          if (!invalidated.delete(config) && loaded.complete && isDeepStrictEqual(loaded.sources, sources)) return false // kilocode_change(skills) seam
           loaded.sources = sources
         }
         yield* FiberMap.clear(watches)

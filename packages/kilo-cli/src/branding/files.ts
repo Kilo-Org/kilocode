@@ -44,7 +44,6 @@ export const files: readonly string[] = [
   "core/src/plugin/system-prompt/gpt-astra.txt",
   "core/src/machine/driver.ts",
   "core/src/plugin/system-prompt/trinity.txt",
-  "core/src/plugin/system-prompt/meta.txt",
   "core/src/plugin/command/initialize.txt",
   "core/src/tool/plugin/opencode.ts",
   "core/src/tool/plugin/artifact.ts",
