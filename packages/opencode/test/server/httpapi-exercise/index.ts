@@ -295,6 +295,7 @@ const scenarios: Scenario[] = [
     }))
     .status(400),
   http.protected.delete("/provider/kilo/oauth", "provider.oauth.cancelKilo").status(404), // kilocode_change
+  http.protected.post("/provider/kilo/oauth/confirm", "provider.oauth.confirmKilo").status(404), // kilocode_change
   http.protected.get("/permission", "permission.list").json(200, array),
   http.protected
     .post("/permission/{requestID}/reply", "permission.reply.invalid")
