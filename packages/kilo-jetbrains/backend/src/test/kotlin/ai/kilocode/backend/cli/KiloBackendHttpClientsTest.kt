@@ -171,6 +171,56 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
+    fun `shutdown closes a response body stalled after its headers`() = runBlocking {
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val headers = CompletableDeferred<Unit>()
+        val held = AtomicReference<java.net.Socket?>()
+        thread(isDaemon = true) {
+            runCatching {
+                val socket = server.accept()
+                held.set(socket)
+                val input = socket.getInputStream().bufferedReader()
+                while (true) {
+                    val line = input.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                socket.getOutputStream().apply {
+                    write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n".toByteArray())
+                    flush()
+                }
+                headers.complete(Unit)
+                Thread.sleep(60_000)
+            }
+        }
+        val client = KiloBackendHttpClients.appLoad("test", 30_000)
+        val request = Request.Builder().url("http://127.0.0.1:${server.localPort}/held").build()
+        val reading = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Throwable?>()
+        thread(isDaemon = true) {
+            val error = runCatching {
+                client.newCall(request).execute().use { response ->
+                    reading.complete(Unit)
+                    response.body?.string()
+                }
+            }.exceptionOrNull()
+            finished.complete(error)
+        }
+        try {
+            withTimeout(5_000) { headers.await() }
+            withTimeout(5_000) { reading.await() }
+            KiloBackendHttpClients.shutdown(client)
+            // cancelAll no longer covers this call: headers arrived and execute returned.
+            val error = withTimeout(5_000) { finished.await() }
+            assertNotNull(error, "a stalled response body must fail when the client shuts down")
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            held.get()?.close()
+            server.close()
+        }
+        Unit
+    }
+
+    @Test
     fun `bounded client applies per request timeout and preserves auth`() {
         val pwd = "boundedpwd"
         val server = MockWebServer()

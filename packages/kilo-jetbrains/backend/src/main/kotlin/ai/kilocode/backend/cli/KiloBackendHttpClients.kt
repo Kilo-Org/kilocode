@@ -3,14 +3,20 @@ package ai.kilocode.backend.cli
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.util.net.JdkProxyProvider
 import com.intellij.util.net.ssl.CertificateManager
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.BufferedSource
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.net.Authenticator as JdkAuthenticator
 
@@ -32,8 +38,69 @@ object KiloBackendHttpClients {
     private const val HEALTH_TIMEOUT_MS = 3_000L
     private const val CONCURRENCY = 256
 
+    private val registries = ConcurrentHashMap<OkHttpClient, CallRegistry>()
+
+    /**
+     * Tracks calls until their response body closes. [Dispatcher.cancelAll] forgets a
+     * synchronous call as soon as [Call.execute] returns, and [ConnectionPool.evictAll]
+     * skips the active connection, so a generated client stalled while reading the body
+     * would otherwise outlive shutdown until its own timeout.
+     */
+    private class CallRegistry : Interceptor {
+        private val calls = ConcurrentLinkedQueue<Call>()
+        private val bodies = ConcurrentLinkedQueue<ResponseBody>()
+
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val call = chain.call()
+            calls.add(call)
+            val response = try {
+                chain.proceed(chain.request())
+            } catch (error: Throwable) {
+                calls.remove(call)
+                throw error
+            }
+            val body = response.body ?: run {
+                calls.remove(call)
+                return response
+            }
+            bodies.add(body)
+            return response.newBuilder().body(object : ResponseBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun source(): BufferedSource = body.source()
+                override fun close() {
+                    try {
+                        body.close()
+                    } finally {
+                        calls.remove(call)
+                        bodies.remove(body)
+                    }
+                }
+            }).build()
+        }
+
+        fun cancelAll() {
+            // Iterate by polling: a set snapshot can race the body-close removal.
+            while (true) {
+                val call = calls.poll() ?: break
+                runCatching { call.cancel() }
+            }
+            while (true) {
+                val body = bodies.poll() ?: break
+                runCatching { body.close() }
+            }
+        }
+    }
+
+    private fun tracked(builder: OkHttpClient.Builder): OkHttpClient {
+        val registry = CallRegistry()
+        val client = builder.addInterceptor(registry).build()
+        registries[client] = registry
+        return client
+    }
+
     /** API client — no call/read timeout (SSE and long-running ops). */
-    fun api(password: String): OkHttpClient =
+    fun api(password: String): OkHttpClient = tracked(
         OkHttpClient.Builder()
             .addInterceptor(auth(password))
             // Discovery holds one SSE request per Cloud workspace, exceeding OkHttp's five per host.
@@ -43,29 +110,30 @@ object KiloBackendHttpClients {
             })
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .callTimeout(0, TimeUnit.MILLISECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
+            .readTimeout(0, TimeUnit.MILLISECONDS),
+    )
 
     /** App-load client — bounded timeout for required startup REST calls. */
     fun appLoad(password: String, timeoutMs: Long): OkHttpClient {
         val timeout = timeoutMs.coerceAtLeast(1L)
-        return OkHttpClient.Builder()
-            .addInterceptor(auth(password))
-            .connectTimeout(CONNECT_TIMEOUT_MS.coerceAtMost(timeout), TimeUnit.MILLISECONDS)
-            .callTimeout(timeout, TimeUnit.MILLISECONDS)
-            .readTimeout(timeout, TimeUnit.MILLISECONDS)
-            .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
-            .build()
+        return tracked(
+            OkHttpClient.Builder()
+                .addInterceptor(auth(password))
+                .connectTimeout(CONNECT_TIMEOUT_MS.coerceAtMost(timeout), TimeUnit.MILLISECONDS)
+                .callTimeout(timeout, TimeUnit.MILLISECONDS)
+                .readTimeout(timeout, TimeUnit.MILLISECONDS)
+                .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS)),
+        )
     }
 
     /** Health client — short timeout, dedicated connection pool. */
-    fun health(password: String): OkHttpClient =
+    fun health(password: String): OkHttpClient = tracked(
         OkHttpClient.Builder()
             .addInterceptor(auth(password))
             .connectTimeout(HEALTH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .callTimeout(HEALTH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS))
-            .build()
+            .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS)),
+    )
 
     /** CLI download client — platform TLS/proxy settings for GitHub release traffic. */
     fun cliDownload(): OkHttpClient = externalBuilder()
@@ -107,10 +175,12 @@ object KiloBackendHttpClients {
             .proxyAuthenticator(proxyAuth(proxy.authenticator))
     }
 
-    /** Cancel in-flight calls, then shut down the dispatcher and connection pool. */
+    /** Cancel tracked in-flight calls and bodies, then shut down dispatcher and pool. */
     fun shutdown(client: OkHttpClient) {
         // Disposing the connection must not wait for a blocking generated-client
         // call that cancellation cannot interrupt; cancelAll closes its socket.
+        // The registry also closes response bodies whose headers already arrived.
+        registries.remove(client)?.cancelAll()
         client.dispatcher.cancelAll()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()

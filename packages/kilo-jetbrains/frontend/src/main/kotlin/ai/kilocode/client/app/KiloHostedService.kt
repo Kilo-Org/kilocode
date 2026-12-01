@@ -182,6 +182,9 @@ class KiloHostedService internal constructor(
     @Volatile private var requestedDir: String? = null
     @Volatile private var queued: String? = null
     private val refreshLock = Any()
+    // Test seams: run between admission and publication, and before a queued write.
+    internal var beforeAdmissionPublish: (() -> Unit)? = null
+    internal var beforeQueueCommit: (() -> Unit)? = null
     private val lock = Any()
     private class Watch(val ref: HostedWorkspaceRefDto, val session: String) {
         var owners = 0
@@ -208,11 +211,17 @@ class KiloHostedService internal constructor(
                 var context: String? = null
                 app.state.collect { state ->
                     if (!gate() || state.progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) {
-                        ++generation
-                        clear()
+                        // Invalidate and publish under the same lock as refresh admission:
+                        // otherwise a refresh paused before publishing could resurrect
+                        // `loading` after this signed-out state and strand the next sign-in.
+                        synchronized(refreshLock) {
+                            ++generation
+                            queued = null
+                            clear()
+                            _state.value = HostedState(enabled = gate(), signedOut = gate())
+                        }
                         ready = false
                         context = null
-                        _state.value = HostedState(enabled = gate(), signedOut = gate())
                     }
                     val now = state.status == KiloAppStatusDto.READY &&
                         state.progress?.profile != ProfileStatusDto.NOT_LOGGED_IN
@@ -242,21 +251,28 @@ class KiloHostedService internal constructor(
             _state.value = HostedState(enabled = false)
             return
         }
-        // Queueing must be atomic with the in-flight run's drain, otherwise a
-        // run that finishes between the loading check and the queue write drops
-        // the newest request until some later refresh happens.
+        // Admission, publication, and the queue check share one lock so a run
+        // that finishes (and drains) cannot interleave with a new request, and a
+        // sign-out cannot be overwritten by a paused refresh.
         val run = synchronized(refreshLock) {
             if (requestedDir == directory && _state.value.loading) {
+                beforeQueueCommit?.invoke()
                 queued = directory
                 null
             } else {
                 requestedDir = directory
                 queued = null
-                ++generation
+                val next = ++generation
+                beforeAdmissionPublish?.invoke()
+                _state.update { current ->
+                    if (next != generation) current
+                    else current.copy(enabled = true, loading = true, error = null)
+                }
+                next
             }
         } ?: return
         _refreshes.value = run
-        _state.update { it.copy(enabled = true, loading = true, error = null) }
+        if (run != generation) return
         cs.launch {
             try {
                 val remote = withContext(Dispatchers.IO) { repo(directory) }

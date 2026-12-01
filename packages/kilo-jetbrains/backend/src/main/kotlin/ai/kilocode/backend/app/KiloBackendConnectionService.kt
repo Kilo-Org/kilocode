@@ -64,6 +64,7 @@ class KiloConnectionService(
   private val onReconnect: () -> Unit,
   private val log: KiloLog,
   private val appLoadTimeoutMs: Long,
+  private val healthPollIntervalMs: Long = HEALTH_POLL_INTERVAL_MS,
 ) {
 
     constructor(
@@ -172,11 +173,14 @@ class KiloConnectionService(
         healthJob?.cancel()
         processJob?.cancel()
         timeoutJob?.cancel()
+        // Publish the disconnect before closing clients: a health poll woken by
+        // the client shutdown must not observe Connected and schedule a reconnect
+        // that could cancel the replacement CLI's SSE.
+        setState(ConnectionState.Disconnected)
         log.info("teardown: closing SSE event source")
         source.getAndSet(null)?.cancel()
         log.info("teardown: shutting down OkHttp clients")
         close()
-        setState(ConnectionState.Disconnected)
         log.info("teardown: killing CLI process via ServerManager.stop()")
         server.stop()
         log.info("teardown: complete")
@@ -347,6 +351,7 @@ class KiloConnectionService(
                 if (_state.value !is ConnectionState.Connected) continue
                 val elapsed = System.currentTimeMillis() - lastEvent.get()
                 if (elapsed > HEARTBEAT_TIMEOUT_MS) {
+                    ensureActive()
                     log.warn("SSE: heartbeat timeout (${elapsed}ms) — forcing reconnect")
                     source.getAndSet(null)?.cancel()
                     scheduleReconnect()
@@ -357,9 +362,10 @@ class KiloConnectionService(
 
     private fun healthLoop() = cs.launch(Dispatchers.IO) {
         while (isActive) {
-            delay(HEALTH_POLL_INTERVAL_MS)
+            delay(healthPollIntervalMs)
             if (_state.value !is ConnectionState.Connected) continue
             val ok = checkHealth()
+            ensureActive()
             if (!ok && _state.value is ConnectionState.Connected) {
                 log.warn("Health check failed — forcing SSE reconnect")
                 source.getAndSet(null)?.cancel()

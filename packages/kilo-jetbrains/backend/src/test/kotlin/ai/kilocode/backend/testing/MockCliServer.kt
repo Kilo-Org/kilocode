@@ -299,6 +299,7 @@ class MockCliServer : AutoCloseable {
 
     /** Holds `/experimental/capabilities` so a test can simulate a hung optional probe. */
     @Volatile var capabilitiesGate: CountDownLatch? = null
+    @Volatile var healthGate: CountDownLatch? = null
 
     /** Request counts by bare path (e.g. "/session" or "/global/config"). Thread-safe. */
     private val counts = ConcurrentHashMap<String, AtomicInteger>()
@@ -535,6 +536,7 @@ class MockCliServer : AutoCloseable {
             if (bare !in setOf("/global/event", "/event", "/cloud-agent/event")) responseGate?.await()
             if (bare.startsWith("/config/warnings")) warningsGate?.await()
             if (bare == "/experimental/capabilities") capabilitiesGate?.await()
+            if (bare == "/global/health") healthGate?.await()
 
             when {
                 path == "/global/health" -> respond(output, 200, health)
