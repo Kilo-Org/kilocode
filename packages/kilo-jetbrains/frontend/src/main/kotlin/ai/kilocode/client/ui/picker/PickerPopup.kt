@@ -198,7 +198,7 @@ internal class PickerPopup<T>(
             ?: -1
         if (idx >= 0) choose(idx) else list.clearSelection()
         preview()
-        if (message != null && shown) resize()
+        if (message != null) resize()
     }
 
     fun repaint() {
@@ -250,6 +250,7 @@ internal class PickerPopup<T>(
         return JPanel(BorderLayout()).apply {
             background = popupBackground
             border = JBUI.Borders.empty(UiStyle.Gap.pad(), UiStyle.Gap.pad(), UiStyle.Gap.pad(), UiStyle.Gap.pad())
+            status?.let { add(it, BorderLayout.WEST) }
             add(btn.align(HAlign.RIGHT, VAlign.CENTER), BorderLayout.CENTER)
         }
     }
@@ -263,14 +264,16 @@ internal class PickerPopup<T>(
         })
         editor.registerKeyboardAction({ move(-1) }, KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), JComponent.WHEN_FOCUSED)
         editor.registerKeyboardAction({ move(1) }, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), JComponent.WHEN_FOCUSED)
-        installKeys(editor)
+        installKeys(editor, toggleWithSpace = false)
     }
 
-    private fun installKeys(component: JComponent) {
+    private fun installKeys(component: JComponent, toggleWithSpace: Boolean = true) {
         component.registerKeyboardAction({ list.selectedValue?.let(::primary) }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), JComponent.WHEN_FOCUSED)
         component.registerKeyboardAction({ popup.cancel() }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED)
         if (mode == Mode.Multi) {
-            component.registerKeyboardAction({ list.selectedValue?.let(::primary) }, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), JComponent.WHEN_FOCUSED)
+            if (toggleWithSpace) {
+                component.registerKeyboardAction({ list.selectedValue?.let(::primary) }, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), JComponent.WHEN_FOCUSED)
+            }
             return
         }
         if (onTrailing != null) {

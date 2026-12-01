@@ -13,11 +13,8 @@ import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
-import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
-import ai.kilocode.rpc.dto.HostedRepositoryDto
-import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import com.intellij.ide.BrowserUtil
@@ -28,18 +25,16 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.SimpleListCellRenderer
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.awt.Component
-import java.awt.GridBagConstraints
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
 
@@ -53,11 +48,9 @@ internal data class HostedCreatePlan(
     val section: String? = null,
     val additional: HostedRepositorySelection? = null,
     val scope: HostedScope? = null,
-    val repository: HostedWorkspaceRepositoryDto? = null,
 ) {
     fun request(remote: String?, operation: String, message: String): HostedCreateWorkspaceDto? {
-        val primary = repository?.let { HostedRepositoryDto("github", repo = it.fullName, branch = branch) }
-            ?: remote?.let { hostedRepository(it, branch) } ?: return null
+        val primary = remote?.let { hostedRepository(it, branch) } ?: return null
         return HostedCreateWorkspaceDto(
             organizationID = scope?.organizationID,
             repository = primary,
@@ -90,8 +83,6 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     list: suspend (HostedWorkspaceRepositoryRequestDto) -> HostedWorkspaceRepositoryPageDto =
         { project.service<KiloHostedService>().repositories(it) },
     browse: (String) -> Unit = { BrowserUtil.browse(it) },
-    private val loadCatalog: suspend (HostedScope) -> HostedRepositoryCatalogDto =
-        { project.service<KiloHostedService>().repositoryCatalog(it) },
 ) : AgentManagerDialog(parent, project, directory, false, app, workspaces) {
     private object None
     private object Loading
@@ -105,21 +96,16 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         emptyText.text = KiloBundle.message("hosted.workspace.dialog.branch.placeholder")
     }
     private val primary = repositoryUrl?.let { hostedRepository(it, null).repo }
-    private val picker = HostedPrimaryRepositoryPicker(
-        remote = primary ?: repositoryUrl?.let(::hostedRepositoryName),
-        changed = ::pick,
-        reload = ::requestCatalog,
-    )
+    private val repository = JBTextField(repositoryUrl?.let(::hostedRepositoryName).orEmpty()).apply {
+        isEditable = false
+    }
     private var active: HostedScope? = null
-    private var picked = draft?.repository
-    private var catalog: HostedRepositoryCatalogDto? = null
-    private var job: Job? = null
-    private var generation = 0
+    private var initialized = false
     private val repositories = HostedRepositoryPicker(
         current = {
             val scope = app.state.value.hostedScope()
             val org = scope?.organizationID
-            val repo = picked?.fullName ?: primary
+            val repo = primary
             if (scope == null || scope != active || org == null || repo.isNullOrBlank()) null
             else HostedWorkspaceRepositoryRequestDto(scope.account, org, repo)
         },
@@ -129,6 +115,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         changed = ::syncValidation,
         draft = draft?.additional,
     )
+    private val additional = JBLabel(KiloBundle.message("hosted.workspace.repositories.title")).apply {
+        labelFor = repositories.component
+        isVisible = false
+    }
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
@@ -225,61 +215,17 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     @RequiresEdt
     private fun syncScope(): Boolean {
         val now = app.state.value.hostedScope()
-        if (generation != 0 && now == active) {
-            return true
-        }
-        val restore = generation == 0 && (draft?.scope == now || draft?.scope == null && draft?.repository == null)
-        generation++
-        job?.cancel()
-        job = null
-        picker.close()
-        if (!restore) {
-            picked = null
-            branch.text = fallbackBranch
-        }
+        if (initialized && now == active) return true
+        if (initialized || draft?.scope != null && draft.scope != now) branch.text = fallbackBranch
+        initialized = true
         active = now
-        catalog = null
-        picker.update(now != null, picked, catalog)
         repositories.checkScope()
-        if (now != null) requestCatalog()
+        additional.isVisible = repositories.component.isVisible
         syncValidation()
         return false
     }
 
-    @RequiresEdt
-    private fun requestCatalog() {
-        val scope = active ?: return
-        if (scope != app.state.value.hostedScope()) return
-        if (job != null) return
-        val run = generation
-        catalog = null
-        picker.update(true, picked, catalog)
-        job = this.scope.launch {
-            val list = loadCatalog(scope)
-            ui {
-                if (run != generation || scope != app.state.value.hostedScope()) return@ui
-                job = null
-                catalog = list
-                picker.update(true, picked, catalog)
-                syncValidation()
-            }
-        }
-    }
-
-    @RequiresEdt
-    private fun pick(row: HostedWorkspaceRepositoryDto?) {
-        val scope = active ?: return
-        if (app.state.value.hostedScope() != scope) return
-        if (row == null && repositoryUrl == null || row != null && row !in catalog?.repositories.orEmpty()) return
-        if (picked != row) branch.text = if (row == null) fallbackBranch else ""
-        picked = row
-        picker.update(true, row, catalog)
-        repositories.checkScope()
-        syncValidation()
-    }
-
-    @RequiresEdt
-    private fun hasRepository() = repositoryUrl != null || picked != null
+    private fun hasRepository() = !repositoryUrl.isNullOrBlank()
 
     @RequiresEdt
     private fun profilesReady() = !loading && loadedFor == identity() && profiles.error == null
@@ -299,7 +245,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         profiles.error != null -> ValidationInfo(
             profiles.error?.message ?: KiloBundle.message("hosted.workspace.profiles.failed"),
         )
-        !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), picker)
+        !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), repository)
         repositories.blocked -> ValidationInfo(KiloBundle.message("hosted.workspace.repositories.unverified"))
         pending()?.let { it.agent == null || it.model == null || it.provider != "kilo" } ?: true ->
             ValidationInfo(KiloBundle.message("hosted.workspace.create.noModel"), prompt)
@@ -310,23 +256,22 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     override fun createCenterPanel(): JComponent {
-        val fields = object : FormBuilder() {
-            override fun getFill(component: JComponent) = GridBagConstraints.HORIZONTAL
-        }.apply {
-            addLabeledComponent(KiloBundle.message("hosted.workspace.dialog.repository"), picker)
+        val fields = form().apply {
+            addLabeledComponent(KiloBundle.message("hosted.workspace.dialog.repository"), repository)
             addLabeledComponent(KiloBundle.message("hosted.workspace.dialog.branch"), branch)
-            addComponent(repositories.component)
+            addLabeledComponent(additional, repositories.component)
             addLabeledComponent(
                 KiloBundle.message("hosted.workspace.dialog.profile"),
-                BorderLayoutPanel().addToCenter(profile).addToRight(
+                BorderLayoutPanel(UiStyle.Gap.pad(), 0).addToCenter(profile).addToRight(
                     Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(manage),
                 ),
             )
+            addLabeledComponent(KiloBundle.message("agentManager.section.label"), sectionPicker(sections, draft?.section ?: section))
         }.panel
         val prompt = draft?.let {
             PendingPrompt(it.prompt, it.agent, it.model.substringBefore('/'), it.model.substringAfter('/'), it.variant)
         }
-        return sectioned(content(null, fields, prompt), sections, draft?.section ?: section)
+        return content(null, fields, prompt)
     }
 
     override fun getPreferredFocusedComponent(): JComponent = prompt.defaultFocusedComponent
@@ -337,7 +282,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     override fun dispose() {
-        picker.close()
+        repositories.component.close()
         super.dispose()
     }
 
@@ -376,7 +321,6 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             section = selectedSection,
             additional = repositories.selection(),
             scope = active,
-            repository = this.picked,
         )
         repositoryUrl?.let { selection.remember(it, selected?.id, defaultProfile()?.id) }
         close(OK_EXIT_CODE)

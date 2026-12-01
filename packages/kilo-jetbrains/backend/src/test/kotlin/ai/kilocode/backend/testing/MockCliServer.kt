@@ -164,7 +164,6 @@ class MockCliServer : AutoCloseable {
     // Hosted Session Host responses
     @Volatile var hostedProviders = """{"providers":[]}"""
     @Volatile var hostedWorkspaces = """{"items":[],"cursor":null}"""
-    val hostedWorkspaceCalls = CopyOnWriteArrayList<PullRequestCall>()
     @Volatile var hostedWorkspace = """{"id":{"providerID":"cloud","workspaceID":"wrk_1"},"name":"Cloud Workspace","repository":{"provider":"github","url":"https://github.com/Kilo-Org/kilocode","branch":"main"},"deletionState":"active","created":1.0,"updated":2.0,"lastActivity":3.0,"sessions":[]}"""
     @Volatile var hostedWorkspaceStatus = """{"id":{"providerID":"cloud","workspaceID":"wrk_1"},"deletionState":"active","compute":{"status":"active","detailCode":"sandbox_ready","observedAt":1.0,"estimatedSleepAt":null},"activity":{"activeSessionCount":1,"hasActiveTurn":false},"wakeOnInput":{"available":true,"blockedReason":null},"billing":{"payer":null,"sku":null,"blocked":false,"enforcementRequested":false,"intervalStartedAt":null,"rate":{"rateCentsPerSecond":"0","estimatedHourlyMicrodollars":1000000}},"observedAt":1.0,"deletion":{"started":false,"completed":false,"startedAt":null,"phase":"not_started","sessionCount":0,"runtimeLocationCount":0,"completedRuntimeLocationCount":0,"remainingRuntimeLocationCount":0}}"""
     @Volatile var hostedProfiles = """{"personalProfiles":[{"id":"00000000-0000-4000-8000-000000000001","name":"Default","description":null,"ownerType":"user","isPersonalDefault":true,"isOrganizationDefault":false}],"organizationProfiles":[{"id":"00000000-0000-4000-8000-000000000002","name":"Org","description":null,"ownerType":"organization","isPersonalDefault":false,"isOrganizationDefault":true}],"personalDefaultProfileID":"00000000-0000-4000-8000-000000000001","organizationDefaultProfileID":"00000000-0000-4000-8000-000000000002","effectiveDefaultProfileID":"00000000-0000-4000-8000-000000000001"}"""
@@ -172,9 +171,6 @@ class MockCliServer : AutoCloseable {
     @Volatile var hostedRepositories = "{}"
     @Volatile var hostedRepositoriesStatus = 200
     val hostedRepositoryCalls = CopyOnWriteArrayList<PullRequestCall>()
-    @Volatile var hostedRepositoryCatalog = """{"repositories":[],"hasIntegration":false,"partial":false}"""
-    @Volatile var hostedRepositoryCatalogStatus = 200
-    val hostedRepositoryCatalogCalls = CopyOnWriteArrayList<PullRequestCall>()
     @Volatile var hostedCreate = """{"workspace":{"providerID":"cloud","workspaceID":"wrk_1"},"session":{"providerID":"cloud","sessionID":"ses_cloud"},"messageID":"msg_create","replayed":false}"""
     @Volatile var hostedCreateStatus: Int? = null
     val hostedCreateCalls = CopyOnWriteArrayList<PullRequestCall>()
@@ -779,11 +775,6 @@ class MockCliServer : AutoCloseable {
                     hostedRepositoryCalls.add(PullRequestCall(method, path, body, authorization))
                     respond(output, hostedRepositoriesStatus, hostedRepositories)
                 }
-                bare == "/kilocode/session-host/workspace/repositories/catalog" && method == "GET" -> {
-                    hostedRepositoryCatalogCalls.add(PullRequestCall(method, path, body, authorization))
-                    beforeHostedResponse?.invoke()
-                    respond(output, hostedRepositoryCatalogStatus, hostedRepositoryCatalog)
-                }
                 bare == "/kilocode/session-host/workspace/profiles/personal-default" && method == "POST" -> {
                     lastHostedProfileDefaultPath = path
                     lastHostedProfileDefaultBody = body
@@ -805,8 +796,6 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/kilocode/session-host/workspace" -> {
                     lastHostedWorkspacePath = path
-                    hostedWorkspaceCalls.add(PullRequestCall(method, path, body, authorization))
-                    beforeHostedResponse?.invoke()
                     respond(output, 200, hostedWorkspaces)
                 }
                 bare.matches(Regex("/kilocode/session-host/workspace/[^/]+/[^/]+/status")) -> {

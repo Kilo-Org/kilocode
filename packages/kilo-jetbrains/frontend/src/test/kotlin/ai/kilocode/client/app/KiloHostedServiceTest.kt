@@ -107,46 +107,50 @@ class KiloHostedServiceTest {
     }
 
     @Test
-    fun `Cloud creation is available in both scopes without a project remote`() {
-        val app = KiloAppService(cs, null)
-        val service = KiloHostedService(cs, FakeRpc(), app, gate = { true }, log = TestLog())
-        val profile = ProfileDto("test@example.com")
-        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
-        assertTrue(service.canCreateWorkspace())
-        app._state.value = app.state.value.copy(profile = profile.copy(currentOrgId = "org"))
-        assertTrue(service.canCreateWorkspace())
-        app._state.value = app.state.value.copy(profile = null)
-        assertFalse(service.canCreateWorkspace())
+    fun `Cloud creation requires a project remote in both scopes`() = runBlocking {
+        val remote = "https://github.com/owner/current"
+        for (org in listOf(null, "org")) {
+            val app = KiloAppService(cs, null)
+            app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = ProfileDto("test@example.com", currentOrgId = org))
+            val service = KiloHostedService(CoroutineScope(cs.coroutineContext + Dispatchers.Unconfined), FakeRpc(), app,
+                gate = { true }, log = TestLog(), repo = { dir -> remote.takeIf { dir == "/project" } })
+
+            assertFalse(service.canCreateWorkspace())
+            service.refresh("/project")
+            withTimeout(WAIT) { service.state.first { !it.loading && it.repositoryUrl == remote } }
+            assertTrue(service.canCreateWorkspace())
+
+            service.refresh("/no-remote")
+            withTimeout(WAIT) { service.state.first { !it.loading && it.repositoryUrl == null } }
+            assertFalse(service.canCreateWorkspace())
+        }
     }
 
     @Test
-    fun `personal discovery follows the cursor across repositories and organization discovery keeps the project filter`() = runBlocking {
+    fun `workspace discovery follows the cursor with the project repository filter in both scopes`() = runBlocking {
         val profile = ProfileDto("test@example.com")
         val app = KiloAppService(cs, null)
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
         val remote = "https://github.com/owner/current"
-        val alternate = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "other"), repositoryUrl = "https://github.com/owner/other")
-        val own = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "org"), repositoryUrl = remote)
+        val personal = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "personal"), repositoryUrl = remote)
+        val org = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "org"), repositoryUrl = remote)
         val pages = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
         val rpc = object : KiloHostedRpcApi by FakeRpc() {
-            override suspend fun personalWorkspaces(account: String, cursor: String?): HostedWorkspaceListDto {
-                pages += account to cursor
-                return if (cursor == null) HostedWorkspaceListDto(cursor = "next") else HostedWorkspaceListDto(listOf(alternate))
-            }
-
             override suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?): HostedWorkspaceListDto {
                 assertEquals(remote, repositoryUrl)
-                return HostedWorkspaceListDto(listOf(own))
+                val active = if (app.state.value.profile?.currentOrgId == null) personal else org
+                pages += active.ref.workspaceID to cursor
+                return if (cursor == null) HostedWorkspaceListDto(cursor = "next") else HostedWorkspaceListDto(listOf(active))
             }
         }
         val service = KiloHostedService(CoroutineScope(cs.coroutineContext + Dispatchers.Unconfined), rpc, app,
             gate = { true }, log = TestLog(), repo = { remote })
         service.refresh("/project")
-        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(alternate) } }
-        assertEquals(listOf(profile.email to null, profile.email to "next"), pages.toList())
+        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(personal) } }
 
         app._state.value = app.state.value.copy(profile = profile.copy(currentOrgId = "org"))
-        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(own) } }
+        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(org) } }
+        assertEquals(listOf("personal" to null, "personal" to "next", "org" to null, "org" to "next"), pages.toList())
     }
 
     @Test

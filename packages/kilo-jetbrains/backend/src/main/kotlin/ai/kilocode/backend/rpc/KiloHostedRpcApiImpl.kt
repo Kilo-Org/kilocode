@@ -11,7 +11,6 @@ import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
-import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
@@ -55,11 +54,6 @@ class KiloHostedRpcApiImpl internal constructor(
         return app.hosted.workspaces(repositoryUrl, cursor, organizationID ?: organization())
     }
 
-    override suspend fun personalWorkspaces(account: String, cursor: String?): HostedWorkspaceListDto {
-        app.requireReady()
-        return app.hosted.personalWorkspaces(cursor) { scopeFailure(account, null, personal = true) }
-    }
-
     override suspend fun workspace(
         ref: HostedWorkspaceRefDto,
         sessionCursor: String?,
@@ -87,13 +81,6 @@ class KiloHostedRpcApiImpl internal constructor(
         scopeFailure(request.account, request.organizationID)?.let { return HostedWorkspaceRepositoryPageDto(failure = it) }
         val result = app.hosted.workspaceRepositories(request)
         return scopeFailure(request.account, request.organizationID)?.let { HostedWorkspaceRepositoryPageDto(failure = it) } ?: result
-    }
-
-    override suspend fun repositoryCatalog(account: String, organizationID: String?): HostedRepositoryCatalogDto {
-        app.requireReady()
-        fun scope() = scopeFailure(account, organizationID, personal = organizationID == null)
-        val result = app.hosted.repositoryCatalog(organizationID, ::scope)
-        return scope()?.let { HostedRepositoryCatalogDto(failure = it) } ?: result
     }
 
     override suspend fun workspacePullRequest(

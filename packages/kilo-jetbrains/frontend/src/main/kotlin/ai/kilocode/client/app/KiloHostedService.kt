@@ -6,7 +6,6 @@ import ai.kilocode.rpc.KiloHostedRpcApi
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
 import ai.kilocode.rpc.dto.HostedFailureDto
-import ai.kilocode.rpc.dto.HostedRepositoryCatalogDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
 import ai.kilocode.rpc.dto.HostedIDs
@@ -14,7 +13,6 @@ import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
-import ai.kilocode.rpc.dto.HostedWorkspaceListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
@@ -254,12 +252,10 @@ class KiloHostedService internal constructor(
     /** Whether the experimental Cloud workspace surface is enabled in this IDE. */
     fun enabled(): Boolean = gate()
 
-    internal fun canCreateWorkspace(): Boolean = enabled() &&
-        (!_state.value.repositoryUrl.isNullOrBlank() || app?.state?.value?.hostedScope() != null)
+    internal fun canCreateWorkspace(): Boolean = enabled() && !_state.value.repositoryUrl.isNullOrBlank()
 
     /**
-     * Reloads Personal workspaces across repositories or organization workspaces for [directory]'s
-     * repository. A no-op while the gate is off.
+     * Reloads workspaces for [directory]'s repository. A no-op while the gate is off.
      */
     fun refresh(directory: String) {
         if (!gate()) {
@@ -276,14 +272,13 @@ class KiloHostedService internal constructor(
         requestedDir = directory
         queued = null
         val run = ++generation
-        val account = app?.state?.value?.hostedPersonalAccount()
         _refreshes.value = run
         _state.update { it.copy(enabled = true, loading = true, error = null) }
         cs.launch {
             try {
                 val remote = withContext(Dispatchers.IO) { repo(directory) }
-                if (run != generation || account != null && !inPersonal(account)) return@launch
-                if (remote == null && account == null) {
+                if (run != generation) return@launch
+                if (remote == null) {
                     clear()
                     _state.value = HostedState(enabled = true, error = "No repository remote")
                     return@launch
@@ -296,19 +291,19 @@ class KiloHostedService internal constructor(
                 var providers: List<HostedProviderDto> = emptyList()
                 var signedOut = false
                 do {
-                    if (run != generation || account != null && !inPersonal(account)) return@launch
+                    if (run != generation) return@launch
                     if (!seen.add(cursor)) {
                         log.warn("hosted workspace discovery stopped after repeated cursor")
                         cursor = null
                         break
                     }
-                    val result = workspacePage(account, remote, cursor)
+                    val result = call { workspaces(remote, cursor, null) }
                     providers = result.providers
                     signedOut = result.signedOut
                     items += result.items
                     cursor = result.cursor
                 } while (cursor != null)
-                if (run != generation || account != null && !inPersonal(account)) return@launch
+                if (run != generation) return@launch
                 val unique = dedupe(items)
                 _state.update { current ->
                     if (run != generation) return@update current
@@ -360,16 +355,14 @@ class KiloHostedService internal constructor(
     fun loadMore() {
         val current = _state.value
         val cursor = current.cursor ?: return
-        val account = app?.state?.value?.hostedPersonalAccount()
-        val repo = current.repositoryUrl
-        if (repo == null && account == null) return
+        val repo = current.repositoryUrl ?: return
         if (!current.enabled || current.loading) return
         val run = generation
         _state.update { it.copy(loading = true, error = null) }
         cs.launch {
             try {
-                val page = workspacePage(account, repo, cursor)
-                if (run != generation || account != null && !inPersonal(account)) return@launch
+                val page = call { workspaces(repo, cursor, null) }
+                if (run != generation) return@launch
                 _state.update { it.copy(
                     loading = false,
                     items = dedupe(it.items + page.items),
@@ -388,19 +381,6 @@ class KiloHostedService internal constructor(
             } finally {
                 if (run == generation) drain()
             }
-        }
-    }
-
-    private suspend fun workspacePage(account: String?, repo: String?, cursor: String?) = call {
-        if (account == null) workspaces(repo, cursor, null)
-        else {
-            check(inPersonal(account)) { "The active Cloud account changed" }
-            val page = personalWorkspaces(account, cursor)
-            val failure = page.failure ?: return@call page
-            if (failure.code == "hosted_workspace_repository_unsupported") {
-                return@call repo?.let { workspaces(it, cursor, null) } ?: HostedWorkspaceListDto()
-            }
-            error(failure.message)
         }
     }
 
@@ -464,21 +444,7 @@ class KiloHostedService internal constructor(
     internal fun inPersonal(account: String?): Boolean =
         account != null && gate() && app?.state?.value?.hostedPersonalAccount() == account
 
-    internal fun inScope(scope: HostedScope): Boolean = gate() && app?.state?.value?.hostedScope() == scope
-
-    internal suspend fun repositoryCatalog(scope: HostedScope): HostedRepositoryCatalogDto = try {
-        call {
-            if (inScope(scope)) repositoryCatalog(scope.account, scope.organizationID)
-            else HostedRepositoryCatalogDto(failure = scopeFailure())
-        }.let { list ->
-            if (inScope(scope)) list else HostedRepositoryCatalogDto(failure = scopeFailure())
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        log.warn("hosted repository catalog unavailable", e)
-        HostedRepositoryCatalogDto(failure = failure(e, "Cloud repository catalog unavailable"))
-    }
+    private fun inScope(scope: HostedScope): Boolean = gate() && app?.state?.value?.hostedScope() == scope
 
     suspend fun create(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
         val run = epoch

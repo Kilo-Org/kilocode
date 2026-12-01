@@ -24,7 +24,6 @@ import ai.kilocode.client.agentManager.worktree.worktreeBaseUpdatePrompt
 import ai.kilocode.client.agentManager.worktree.runWorktreeSetupScript
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloHostedService
-import ai.kilocode.client.app.hostedScope
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.agentManager.worktree.WorktreeEditorMatchers
 import ai.kilocode.client.agentManager.worktree.WorktreeSessionEditorMatcher
@@ -559,7 +558,7 @@ class AgentManagerPanel(
             return
         }
         val repo = hostedState.repositoryUrl
-        if (repo.isNullOrBlank() && service<KiloAppService>().state.value.hostedScope() == null) {
+        if (repo.isNullOrBlank()) {
             KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.noRepo"))
             return
         }

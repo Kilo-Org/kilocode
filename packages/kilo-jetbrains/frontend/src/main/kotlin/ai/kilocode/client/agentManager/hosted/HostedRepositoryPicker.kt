@@ -1,28 +1,21 @@
 package ai.kilocode.client.agentManager.hosted
 
 import ai.kilocode.client.plugin.KiloBundle
-import ai.kilocode.client.ui.UiStyle
-import ai.kilocode.client.ui.layout.Stack
+import ai.kilocode.client.ui.picker.PickerListRenderer
+import ai.kilocode.client.ui.picker.PickerPopup
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
-import com.intellij.openapi.ui.ComboBox
+import com.intellij.icons.AllIcons
 import com.intellij.ui.CollectionListModel
-import com.intellij.ui.DocumentAdapter
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBList
-import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.components.BorderLayoutPanel
+import java.awt.Color
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
-import javax.swing.event.DocumentEvent
 
 internal data class HostedRepositorySelection(
     val scope: HostedWorkspaceRepositoryRequestDto,
@@ -47,59 +40,71 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     private var failure: HostedFailureDto? = null
     private val rows = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
     private val selected = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
-    private val search = JBTextField().apply {
-        emptyText.text = KiloBundle.message("hosted.workspace.repositories.search")
-        accessibleContext.accessibleName = emptyText.text
-    }
-    private val choices = ComboBox<HostedWorkspaceRepositoryDto>().apply {
-        renderer = SimpleListCellRenderer.create("") { it.fullName }
-        accessibleContext.accessibleName = KiloBundle.message("hosted.workspace.repositories.available")
-    }
-    private val model = CollectionListModel<HostedWorkspaceRepositoryDto>()
-    private val list = JBList(model).apply {
-        cellRenderer = SimpleListCellRenderer.create("") { it.fullName }
-        accessibleContext.accessibleName = KiloBundle.message("hosted.workspace.repositories.selected")
-        addListSelectionListener { syncActions() }
-    }
-    private val scroll = JBScrollPane(list)
     private val status = JBLabel()
-    private val more = JButton()
-    private val add = JButton(KiloBundle.message("hosted.workspace.repositories.add"))
-    private val remove = JButton(KiloBundle.message("hosted.workspace.repositories.remove"))
-    private val picked = BorderLayoutPanel(UiStyle.Gap.sm(), 0).addToCenter(scroll).addToRight(remove)
-    val component = Stack.vertical(UiStyle.Gap.sm())
-        .next(JBLabel(KiloBundle.message("hosted.workspace.repositories.title")).apply { labelFor = search })
-        .next(search)
-        .next(BorderLayoutPanel(UiStyle.Gap.sm(), 0).addToCenter(choices).addToRight(add))
-        .next(picked)
-        .next(BorderLayoutPanel(UiStyle.Gap.sm(), 0).addToCenter(status).addToRight(more))
-        .apply { isVisible = false }
+    private val more = JButton().apply { addActionListener { if (checkScope()) request(next) } }
+    val component = HostedRepositoryBadges(::popup).apply { isVisible = false }
 
     val blocked: Boolean
         @RequiresEdt get() = selected.isNotEmpty() && integration == null
 
-    init {
-        search.document.addDocumentListener(object : DocumentAdapter() {
-            @RequiresEdt
-            override fun textChanged(e: DocumentEvent) = render()
-        })
-        choices.addActionListener { syncActions() }
-        add.addActionListener {
-            if (!checkScope() || selected.size >= LIMIT || integration == null) return@addActionListener
-            val item = choices.selectedItem as? HostedWorkspaceRepositoryDto ?: return@addActionListener
-            selected[item.id] = item
-            syncSelection()
-        }
-        remove.addActionListener {
-            if (!checkScope()) return@addActionListener
-            list.selectedValuesList.forEach { selected.remove(it.id) }
+    @RequiresEdt
+    private fun popup(): PickerPopup<HostedWorkspaceRepositoryDto> {
+        val data = CollectionListModel<HostedWorkspaceRepositoryDto>()
+        val label = JBLabel()
+        return PickerPopup(
+            anchor = component,
+            placement = PickerPopup.Placement.BELOW,
+            rows = ::matches,
+            model = data,
+            renderer = object : PickerListRenderer<HostedWorkspaceRepositoryDto>(
+                model = data,
+                checked = { it.id in selected },
+                sectionTitle = { _, _ -> null },
+                content = label,
+            ) {
+                @RequiresEdt
+                override fun update(
+                    value: HostedWorkspaceRepositoryDto, index: Int, selected: Boolean,
+                    focused: Boolean, foreground: Color, weak: Color,
+                ) {
+                    label.text = value.fullName
+                    label.foreground = if (value.id in this@HostedRepositoryPicker.selected || canAdd()) foreground else weak
+                    label.icon = AllIcons.Nodes.Locked.takeIf { value.isPrivate }
+                }
+            },
+            key = { it.id },
+            mode = PickerPopup.Mode.Multi,
+            onPrimary = ::toggle,
+            search = true,
+            toolbar = listOf(more),
+            status = status,
+            maxWidth = HostedRepositoryBadges.PICKER_WIDTH,
+            emptyText = KiloBundle.message("hosted.workspace.repositories.noMatch"),
+            searchPlaceholder = KiloBundle.message("hosted.workspace.repositories.search"),
+        )
+    }
+
+    @RequiresEdt
+    private fun matches(query: String) = (rows.values + selected.values).distinctBy { it.id }
+        .distinctBy { it.fullName.lowercase() }
+        .filter { it.fullName.contains(query.trim(), ignoreCase = true) }
+
+    @RequiresEdt
+    private fun canAdd() = selected.size < LIMIT && integration != null
+
+    @RequiresEdt
+    private fun toggle(repo: HostedWorkspaceRepositoryDto) {
+        if (!checkScope() || repo.fullName.equals(scope?.primaryRepo, ignoreCase = true)) return
+        if (selected.remove(repo.id) != null) {
             if (selected.isEmpty() && restoredPin != null) {
                 restoredPin = null
                 if (integration == null && pending == null) request(null)
             }
-            syncSelection()
+        } else {
+            if (!canAdd() || repo.id !in rows || selected.values.any { it.fullName.equals(repo.fullName, true) }) return
+            selected[repo.id] = repo
         }
-        more.addActionListener { if (checkScope()) request(next) }
+        syncSelection()
     }
 
     @RequiresEdt
@@ -107,6 +112,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
         val now = current()
         if (now == scope) return true
         val restore = draft?.takeIf { generation == 0 && it.scope == now }
+        component.close()
         generation++
         pending?.cancel()
         pending = null
@@ -117,8 +123,8 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
         failure = null
         rows.clear()
         selected.clear()
-        restore?.repositories?.forEach { selected[it.id] = it }
-        search.text = ""
+        restore?.repositories?.filterNot { it.fullName.equals(now?.primaryRepo, ignoreCase = true) }
+            ?.forEach { selected[it.id] = it }
         component.isVisible = now != null
         if (now != null) request(null)
         syncSelection()
@@ -165,48 +171,32 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
             }
         }
         render()
+        changed()
     }
 
     @RequiresEdt
     private fun syncSelection() {
-        model.replaceAll(selected.values.toList())
-        list.visibleRowCount = selected.size.coerceIn(1, 3)
-        picked.isVisible = selected.isNotEmpty()
+        component.update(selected.values.map { it.fullName })
         render()
         changed()
     }
 
     @RequiresEdt
     private fun render() {
-        val previous = choices.selectedItem
-        val query = search.text.trim()
-        val names = selected.values.map { it.fullName.lowercase() }.toSet()
-        val items = rows.values.filter { row ->
-            row.id !in selected && row.fullName.lowercase() !in names && row.fullName.contains(query, ignoreCase = true)
-        }.distinctBy { it.fullName.lowercase() }
-        choices.model = DefaultComboBoxModel(items.toTypedArray())
-        if (previous in items) choices.selectedItem = previous
-        search.isEnabled = integration != null
-        choices.isEnabled = integration != null && items.isNotEmpty()
-        syncActions()
         val key = when {
             pending != null -> "loading"
             failure?.code == "hosted_workspace_repository_unsupported" -> "unsupported"
+            failure?.code == "hosted_workspace_repository_access_denied" -> "noAccess"
             failure != null -> "failed"
             selected.size >= LIMIT -> "limit"
-            items.isEmpty() && query.isNotEmpty() -> "noMatch"
             rows.isEmpty() && next == null -> "empty"
             else -> null
         }
         status.text = key?.let { KiloBundle.message("hosted.workspace.repositories.$it") }.orEmpty()
+        status.isVisible = status.text.isNotEmpty()
         more.text = KiloBundle.message(if (failure != null) "common.retry" else "hosted.workspace.repositories.more")
         more.isVisible = pending == null && (failure?.retryable == true || failure == null && next != null)
-    }
-
-    @RequiresEdt
-    private fun syncActions() {
-        add.isEnabled = choices.isEnabled && choices.selectedItem != null && selected.size < LIMIT
-        remove.isEnabled = !list.isSelectionEmpty
+        component.refresh(if (rows.isEmpty() && key != null) status.text else KiloBundle.message("hosted.workspace.repositories.noMatch"))
     }
 
     private companion object {
