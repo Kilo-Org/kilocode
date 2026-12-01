@@ -58,6 +58,9 @@ const Content = () => {
                 providerUsageLoading={server.providerUsageLoading()}
                 providerUsageError={server.providerUsageError()}
                 deviceAuth={server.deviceAuth()}
+                reconnectConfirm={server.reconnectConfirm()}
+                onReconnect={server.startReconnect}
+                onConfirmReconnect={server.confirmReconnect}
                 onLogin={server.startLogin}
                 onRequestProviderUsage={server.requestProviderUsage}
                 onRefreshProviderUsage={server.refreshProviderUsage}
