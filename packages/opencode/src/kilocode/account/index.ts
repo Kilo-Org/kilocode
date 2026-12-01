@@ -1,14 +1,11 @@
+import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { AccountError, client, environment } from "./uts"
 import { withAccountStore } from "./store"
 
-export async function runAccount(
-  args: string[],
-  binary: string,
-  openBrowser: (url: string) => Promise<unknown>,
-): Promise<number> {
+export async function runAccount(args: string[], binary: string): Promise<number> {
   if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
     console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
     return 1
@@ -90,7 +87,16 @@ export async function runAccount(
               if (challenge.kind === "browser") console.log("Open " + challenge.url)
               else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
             },
-            openBrowser,
+            (url) => {
+              const launched = Promise.withResolvers<void>()
+              const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
+              browser.once("error", launched.reject)
+              browser.once("spawn", () => {
+                browser.unref()
+                launched.resolve()
+              })
+              return launched.promise
+            },
             signal,
           )
           .catch(async (error: unknown) => {
