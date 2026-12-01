@@ -166,12 +166,20 @@ export function retryAfter(error: unknown): number | undefined {
  * an already-managed account is where it belongs.
  */
 export function reconnectRefusal(status: unknown): string | undefined {
-  const uts = status !== null && typeof status === "object" && "uts" in status ? status.uts : undefined
+  if (status === null || typeof status !== "object") {
+    return "This Kilo version cannot move an account to the new sign-in. Update Kilo and try again."
+  }
+  const uts = "uts" in status ? status.uts : undefined
   if (uts === undefined) {
     return "This Kilo version cannot move an account to the new sign-in. Update Kilo and try again."
   }
-  if (typeof uts === "object" && uts !== null && "state" in uts && uts.state === "signed_in") {
-    return "This account is already on the new Kilo sign-in. Nothing to reconnect."
+  // Only presence is read: never decode, inspect, or re-derive the legacy credential itself.
+  const legacy = "legacyAccount" in status && status.legacyAccount === true
+  const state = typeof uts === "object" && uts !== null && "state" in uts ? uts.state : undefined
+  if (state === "signed_in") return "This account is already on the new Kilo sign-in. Nothing to reconnect."
+  if (!legacy) return "This device has no legacy Kilo account to move to the new sign-in."
+  if (state !== "signed_out" && state !== "failed") {
+    return "A Kilo account operation is in progress. Try the reconnect again when it settles."
   }
   return undefined
 }
