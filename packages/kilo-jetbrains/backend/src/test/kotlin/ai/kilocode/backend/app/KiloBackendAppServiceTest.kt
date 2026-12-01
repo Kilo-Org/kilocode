@@ -1924,7 +1924,7 @@ class KiloBackendAppServiceTest {
         assertNotNull(svc.profile, "the account must be published before the step")
         assertNotNull(appStateDto(svc.appState.value).profile, "the account must be published before the step")
         mock.profileStatus = 401
-        assertNull(svc.completeLogin(null))
+        assertNull(svc.completeLogin(null).profile)
         assertNull(svc.profile)
         assertNull(appStateDto(svc.appState.value).profile)
     }

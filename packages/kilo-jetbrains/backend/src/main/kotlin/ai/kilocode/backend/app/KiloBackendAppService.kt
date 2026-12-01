@@ -442,7 +442,6 @@ class KiloBackendAppService private constructor(
                 var cfg: ConfigDto? = null
                 var prof: KiloProfile200Response? = null
                 var notifs: List<KiloNotifications200ResponseInner> = emptyList()
-                var managed: ManagedAccountStateDto? = null
 
                 try {
                     withTimeout(loadTimeoutMs) {
@@ -499,16 +498,12 @@ class KiloBackendAppService private constructor(
                                 throw LoadFailure(err)
                             }
                         }
-                        // Optional: a legacy CLI answers without `uts`; the read never fails the load.
-                        launch { managed = fetchManagedAccount() }
-                        }
                     }
 
                     ensureActive()
                     profile = prof
                     config = cfg
                     notifications = notifs
-                    managedAccount = managed
                     models.start(connection.apiClient!!, connection.port)
                     sessions.start(connection.api!!, connection.apiClient!!, connection.port, connection.events)
                     chat.start(connection.apiClient!!, connection.port, connection.events)
@@ -526,7 +521,6 @@ class KiloBackendAppService private constructor(
                             profile = prof,
                             config = cfg!!,
                             notifications = notifs,
-                            managedAccount = managed,
                         )
                     )
                     log.info(
@@ -541,6 +535,9 @@ class KiloBackendAppService private constructor(
                     // capability off and flips once the probe answers.
                     cs.launch { refreshCapabilities() }
                     cs.launch { refreshTelemetry() }
+                    // Off the critical path: a legacy CLI answers without `uts`, and a probe that
+                    // cannot complete must never delay or fail the load.
+                    cs.launch { refreshManagedAccount() }
                 } catch (e: TimeoutCancellationException) {
                     val err = LoadError(
                         resource = "app",
