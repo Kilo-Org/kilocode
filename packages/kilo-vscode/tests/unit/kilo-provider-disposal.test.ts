@@ -166,7 +166,7 @@ function createFixture(options?: {
 }
 
 describe("KiloProvider disposal reconciliation", () => {
-  it("does not broadcast a late profile from cancelled login disposal", async () => {
+  it("broadcasts the committed profile from a cancelled login disposal", async () => {
     const requested = Promise.withResolvers<void>()
     const profile = Promise.withResolvers<{ data: unknown }>()
     const fixture = createFixture({
@@ -175,7 +175,7 @@ describe("KiloProvider disposal reconciliation", () => {
         return profile.promise
       },
     })
-    const data = { profile: { email: "late@example.invalid" } }
+    const data = { profile: { email: "committed@example.invalid" } }
     let attempt = 1
     const login = handleLogin(fixture.internal.authCtx, attempt, () => attempt)
     await requested.promise
@@ -183,14 +183,11 @@ describe("KiloProvider disposal reconciliation", () => {
     profile.resolve({ data })
     await login
 
-    expect(fixture.broadcasts, "cancelled login must not broadcast profileData").toEqual([])
-    expect(
-      fixture.messages.some((message) => message.type === "profileData" || message.type === "deviceAuthComplete"),
-    ).toBe(false)
-
-    await handleLogin(fixture.internal.authCtx, attempt, () => attempt)
-    expect(fixture.broadcasts).toEqual([{ type: "profileData", data }])
-    expect(fixture.messages).toContainEqual({ type: "deviceAuthComplete" })
+    // The callback already committed the grant, so the Cancel cannot undo it: publishing the account is
+    // what keeps the panel signed in. The superseded attempt sends no terminal device-auth signal.
+    expect(fixture.broadcasts, "a committed login must broadcast its profile").toEqual([{ type: "profileData", data }])
+    expect(fixture.messages).toContainEqual({ type: "profileData", data })
+    expect(fixture.messages.some((message) => message.type === "deviceAuthComplete")).toBe(false)
   })
 
   it("publishes idle status and cancels host retry loops on server.instance.disposed", async () => {
