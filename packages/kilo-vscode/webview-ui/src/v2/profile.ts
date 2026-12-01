@@ -7,6 +7,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2 } from "./client"
+import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileStatus } from "./profile-account"
 
 export type { ProfileData, ProfileStatus }
@@ -26,75 +27,36 @@ export type DeviceAuthState = {
   rateLimitedSeconds?: number
 }
 
-/**
- * The bounded retry interval of the managed sign-in throttle, or undefined for any other failure.
- * The connect 429 body is intentionally undeclared in OpenAPI, so the body is parsed defensively:
- * `{ error: "rate_limited", retryAfterSeconds }` or a `Retry-After` header. Only a body that names
- * `rate_limited` (or a parseable Retry-After on the rejection) selects it; an ordinary failure does not.
- */
-export function rateLimitSeconds(error: unknown): number | undefined {
-  if (typeof error !== "object" || error === null) return undefined
-  const bodyOf = (value: object): unknown => {
-    if ("body" in value) return value.body
-    if ("data" in value) return value.data
-    return undefined
-  }
-  const parse = (value: unknown): object | undefined => {
-    if (typeof value === "string") {
-      try {
-        const parsed: unknown = JSON.parse(value)
-        return typeof parsed === "object" && parsed !== null ? parsed : undefined
-      } catch {
-        return undefined
-      }
+/** A JSON body value, or the object itself, without trusting an untyped field. */
+function bodyOf(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return undefined
+  if ("body" in value) return value.body
+  if ("data" in value) return value.data
+  return undefined
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+/** A parsed object from an already parsed value or a JSON string. */
+function parsed(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === "string") {
+    try {
+      const result: unknown = JSON.parse(value)
+      return isRecord(result) ? result : undefined
+    } catch {
+      return undefined
     }
-    return typeof value === "object" && value !== null ? value : undefined
   }
-  const number = (value: object | undefined): number | undefined => {
-    if (!value || !("retryAfterSeconds" in value)) return undefined
-    const seconds = value.retryAfterSeconds
-    return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : undefined
-  }
-  const headerNumber = (value: object): number | undefined => {
-    const headers = "headers" in value ? value.headers : value
-    if (typeof headers !== "object" || headers === null) return undefined
-    const record = headers as Record<string, unknown>
-    const raw = record["retry-after"] ?? record["Retry-After"]
-    if (typeof raw !== "string" || !/^\d+$/.test(raw)) return undefined
-    return Number(raw)
-  }
+  return isRecord(value) ? value : undefined
+}
 
-  const body = parse(bodyOf(error))
-  const bodyMarked = body !== undefined && "error" in body && body.error === "rate_limited"
-  const typed = "type" in error && error.type === "rate_limited"
-  const fromBody = number(body)
-  const fromTop = number(error)
-  const fromHeader =
-    headerNumber(error) ??
-    ("response" in error && typeof error.response === "object" && error.response !== null
-      ? headerNumber(error.response)
-      : undefined)
-
-  // The generic integration client reports HTTP rejections as ClientError("UnexpectedStatus: <code>")
-  // without the response body or headers, so the status is also read from the message.
-  const status =
-    "status" in error && typeof error.status === "number"
-      ? error.status
-      : "message" in error && typeof error.message === "string"
-        ? Number(/^UnexpectedStatus:\s*(\d{3})/.exec(error.message)?.[1]) || undefined
-        : undefined
-  // Only the typed managed throttle selects this copy: the body names `rate_limited`, the rejection is typed,
-  // or a 429 carries a Retry-After header. Unrelated failures never become the throttle message.
-  const seconds = bodyMarked
-    ? (fromBody ?? 60)
-    : typed
-      ? (fromTop ?? fromBody ?? fromHeader ?? 60)
-      : status === 429
-        ? (fromBody ?? fromHeader ?? 60)
-        : undefined
-  if (seconds === undefined) return undefined
-  // The server clamps the managed hint to 1..600 and defaults 60 when the provider gave none.
-  return Math.min(600, Math.max(1, Math.floor(seconds)))
+/** The numeric retryAfterSeconds field of an object, or undefined. */
+function retrySeconds(value: unknown): number | undefined {
+  if (typeof value !== "object" || value === null || !("retryAfterSeconds" in value)) return undefined
+  const seconds = value.retryAfterSeconds
+  return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : undefined
 }
 
 export function createProfile() {
@@ -283,7 +245,7 @@ export function createProfile() {
       })().catch((error: unknown) => {
         if (flow !== state.flow) return
         state.pending = false
-        const seconds = rateLimitSeconds(error)
+        const seconds = throttleCause(error)
         setAuth(
           seconds === undefined
             ? { status: "error", error: text(error) }

@@ -41,7 +41,9 @@ const { LanguageProvider } = await import("../../webview-ui/src/context/language
 const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
 const { ErrorCard } = await import("../../webview-ui/src/v2/assistant")
 const { ProfilePanel } = await import("../../webview-ui/src/v2/SettingsApp")
-const { createProfile, rateLimitSeconds } = await import("../../webview-ui/src/v2/profile")
+const { createProfile } = await import("../../webview-ui/src/v2/profile")
+const { decodeThrottle, oauthFetch, ManagedConnectThrottle } = await import("../../webview-ui/src/v2/oauth")
+const { OpenCode } = await import("@opencode/client")
 const { default: DeviceAuthCard } = await import("../../webview-ui/src/components/profile/DeviceAuthCard")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { post } = await import("../../webview-ui/src/utils/webview-message")
@@ -220,17 +222,86 @@ const REJECTED_BODY = JSON.stringify({
 
 // 5. Bounded managed 429: the interval is clamped and rendered through the localized copy.
 {
-  assert.equal(rateLimitSeconds({ type: "rate_limited", retryAfterSeconds: 42 }), 42)
-  assert.equal(rateLimitSeconds({ type: "rate_limited", data: { retryAfterSeconds: 7 } }), 7)
-  assert.equal(rateLimitSeconds({ type: "rate_limited", retryAfterSeconds: 0 }), 1)
-  assert.equal(rateLimitSeconds({ type: "rate_limited", retryAfterSeconds: 99_999 }), 600)
-  assert.equal(rateLimitSeconds({ type: "failed" }), undefined)
-  assert.equal(rateLimitSeconds(new Error("boom")), undefined)
-  assert.equal(rateLimitSeconds({ body: JSON.stringify({ error: "rate_limited", retryAfterSeconds: 5 }) }), 5)
-  assert.equal(rateLimitSeconds({ status: 429, headers: { "retry-after": "17" } }), 17)
-  assert.equal(rateLimitSeconds({ status: 429 }), 60)
-  assert.equal(rateLimitSeconds(new Error("UnexpectedStatus: 429")), 60)
-  assert.equal(rateLimitSeconds({ status: 400, body: { error: "other", retryAfterSeconds: 5 } }), undefined)
+  // The marker is required; Retry-After is only its fallback and an untyped 429 stays generic.
+  assert.equal(decodeThrottle(429, null, JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 })), 17)
+  assert.equal(decodeThrottle(429, "17", JSON.stringify({ error: "rate_limited" })), 17)
+  assert.equal(decodeThrottle(429, null, JSON.stringify({ error: "rate_limited" })), 60)
+  assert.equal(decodeThrottle(429, "17", JSON.stringify({ error: "other" })), undefined)
+  assert.equal(decodeThrottle(400, "17", JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 })), undefined)
+  assert.equal(decodeThrottle(429, "17", ""), undefined)
+
+  // Real generated envelope and declared errors are untouched; only a typed 429 raises the private cause.
+  {
+    let next = () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            location: { directory: "/d" },
+            data: {
+              attemptID: "a1",
+              url: "https://example.test/device",
+              instructions: "Open URL and enter code: ABCD-1234",
+              mode: "auto",
+              time: { created: 1, expires: 600000 },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+    const client = OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: oauthFetch(() => next()) })
+    const call = () =>
+      client.integration.oauth.connect({ integrationID: "kilo", location: { directory: "/d" }, methodID: "m" })
+    const ok = await call()
+    assert.equal(ok.data.attemptID, "a1")
+    assert.equal(ok.location.directory, "/d")
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ message: "bad" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+    await assert.rejects(call(), /bad/)
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 }), {
+          status: 429,
+          headers: { "retry-after": "17" },
+        }),
+      )
+    const throttled = await call().catch((error) => error)
+    assert.equal(throttled.cause instanceof ManagedConnectThrottle, true)
+    assert.equal(throttled.cause.seconds, 17)
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "other" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "17" },
+        }),
+      )
+    const generic = await call().catch((error) => error)
+    assert.equal(generic instanceof ManagedConnectThrottle, false)
+    assert.match(String(generic.message), /UnexpectedStatus: 429/)
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17, padding: "界".repeat(1400) }), {
+          status: 429,
+          headers: { "retry-after": "17" },
+        }),
+      )
+    await assert.rejects(call(), /UnexpectedStatus: 429/)
+
+    next = () =>
+      Promise.resolve(new Response(JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 }), { status: 429 }))
+    await assert.rejects(
+      client.integration.oauth.connect({ integrationID: "other", location: { directory: "/d" }, methodID: "m" }),
+      /UnexpectedStatus: 429/,
+    )
+  }
 
   const fakeProfile = {
     data: () => null,
