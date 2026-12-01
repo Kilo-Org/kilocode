@@ -42,6 +42,7 @@ export const ProfileWithBalance = Schema.Struct({
   balance: Schema.NullOr(Balance),
   kiloPass: Schema.NullOr(KiloPassState),
   currentOrgId: Schema.NullOr(Schema.String),
+  accountVersion: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 export const AuthStatus = Schema.Struct({
@@ -49,6 +50,7 @@ export const AuthStatus = Schema.Struct({
   type: Schema.optional(Schema.Literals(["api", "oauth"])),
   organizationId: Schema.optional(Schema.String),
   uts: Schema.optional(AccountState),
+  legacyAccount: Schema.optional(Schema.Boolean), // kilocode_change - Kilo auth entry presence only
 })
 
 export const NotificationAction = Schema.Struct({

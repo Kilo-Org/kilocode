@@ -280,6 +280,7 @@ export type KiloManagedAccountError = {
   error:
     | "already_signed_in"
     | "account_busy"
+    | "account_mismatch"
     | "cancelled"
     | "denied"
     | "expired"
@@ -3389,6 +3390,7 @@ export type ProviderAuthError1 = {
     reason?:
       | "already_signed_in"
       | "account_busy"
+      | "account_mismatch"
       | "cancelled"
       | "denied"
       | "expired"
@@ -3409,6 +3411,10 @@ export type KiloAuthorizeRateLimited = {
     reason: "rate_limited"
     retryAfterSeconds: number
   }
+}
+
+export type EffectHttpApiErrorForbidden = {
+  _tag: "Forbidden"
 }
 
 export type Session1 = {
@@ -5907,10 +5913,6 @@ export type ProjectCopyError = {
     message: string
     forceRequired?: boolean
   }
-}
-
-export type EffectHttpApiErrorForbidden = {
-  _tag: "Forbidden"
 }
 
 export type CredentialValue = CredentialOAuth | CredentialKey
@@ -14371,6 +14373,7 @@ export type ProviderOauthAuthorizeData = {
       [key: string]: string
     }
     flow?: "device" | "loopback"
+    reconnect?: boolean
   }
   path: {
     providerID: string
@@ -14436,7 +14439,16 @@ export type ProviderOauthCallbackResponses = {
   /**
    * OAuth callback processed successfully
    */
-  200: boolean
+  200:
+    | boolean
+    | {
+        displayName: string
+        account: {
+          email: string
+          name: string
+        }
+        confirmationRequired: boolean
+      }
 }
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
@@ -14458,6 +14470,10 @@ export type ProviderOauthCancelKiloErrors = {
    */
   400: BadRequestError
   /**
+   * Forbidden
+   */
+  403: EffectHttpApiErrorForbidden
+  /**
    * Not found
    */
   404: NotFoundError
@@ -14477,6 +14493,53 @@ export type ProviderOauthCancelKiloResponses = {
 }
 
 export type ProviderOauthCancelKiloResponse = ProviderOauthCancelKiloResponses[keyof ProviderOauthCancelKiloResponses]
+
+export type ProviderOauthConfirmKiloData = {
+  body?: {
+    attemptID: string
+  }
+  path?: never
+  query?: never
+  url: "/provider/kilo/oauth/confirm"
+}
+
+export type ProviderOauthConfirmKiloErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Forbidden
+   */
+  403: EffectHttpApiErrorForbidden
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+}
+
+export type ProviderOauthConfirmKiloError = ProviderOauthConfirmKiloErrors[keyof ProviderOauthConfirmKiloErrors]
+
+export type ProviderOauthConfirmKiloResponses = {
+  /**
+   * Managed reconnect confirmed
+   */
+  200: {
+    displayName: string
+    account: {
+      email: string
+      name: string
+    }
+    confirmationRequired: boolean
+  }
+}
+
+export type ProviderOauthConfirmKiloResponse =
+  ProviderOauthConfirmKiloResponses[keyof ProviderOauthConfirmKiloResponses]
 
 export type SessionListData = {
   body?: never
@@ -17444,6 +17507,7 @@ export type KiloProfileResponses = {
       nextBillingAt?: string | null
     } | null
     currentOrgId: string | null
+    accountVersion?: string | null
   }
 }
 
@@ -17483,15 +17547,18 @@ export type KiloAuthStatusResponses = {
       | {
           state: "signed_in"
           displayName: string
+          version?: string
         }
       | {
           state: "signed_out"
+          version?: null
         }
       | {
           state: "failed"
           reason:
             | "already_signed_in"
             | "account_busy"
+            | "account_mismatch"
             | "cancelled"
             | "denied"
             | "expired"
@@ -17504,7 +17571,9 @@ export type KiloAuthStatusResponses = {
             | "not_available_in_this_mode"
             | "rate_limited"
           retryAfterSeconds?: number
+          version?: null
         }
+    legacyAccount?: boolean
   }
 }
 

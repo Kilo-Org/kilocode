@@ -6140,6 +6140,9 @@
                   "flow": {
                     "type": "string",
                     "enum": ["device", "loopback"]
+                  },
+                  "reconnect": {
+                    "type": "boolean"
                   }
                 },
                 "required": ["method"],
@@ -6192,7 +6195,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "boolean",
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "displayName": {
+                          "type": "string"
+                        },
+                        "account": {
+                          "type": "object",
+                          "properties": {
+                            "email": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["email", "name"],
+                          "additionalProperties": false
+                        },
+                        "confirmationRequired": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["displayName", "account", "confirmationRequired"],
+                      "additionalProperties": false
+                    }
+                  ],
                   "description": "OAuth callback processed successfully"
                 }
               }
@@ -6301,6 +6334,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/effect_HttpApiError_Forbidden"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not found",
             "content": {
@@ -6328,6 +6371,113 @@
           {
             "lang": "js",
             "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.provider.oauth.cancelKilo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/provider/kilo/oauth/confirm": {
+      "post": {
+        "tags": ["provider"],
+        "operationId": "provider.oauth.confirmKilo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Managed reconnect confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["email", "name"],
+                      "additionalProperties": false
+                    },
+                    "confirmationRequired": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["displayName", "account", "confirmationRequired"],
+                  "additionalProperties": false,
+                  "description": "Managed reconnect confirmed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/effect_HttpApiError_Forbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloManagedAccountError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloManagedAccountError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Publish the issuer-verified account of one held reconnect attempt.",
+        "summary": "Confirm a held Kilo reconnect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attemptID": {
+                    "type": "string"
+                  }
+                },
+                "required": ["attemptID"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.provider.oauth.confirmKilo({\n  ...\n})"
           }
         ]
       }
@@ -13834,6 +13984,16 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "accountVersion": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": ["profile", "balance", "kiloPass", "currentOrgId"],
@@ -13953,6 +14113,9 @@
                             },
                             "displayName": {
                               "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
                             }
                           },
                           "required": ["state", "displayName"],
@@ -13964,6 +14127,9 @@
                             "state": {
                               "type": "string",
                               "enum": ["signed_out"]
+                            },
+                            "version": {
+                              "type": "null"
                             }
                           },
                           "required": ["state"],
@@ -13981,6 +14147,7 @@
                               "enum": [
                                 "already_signed_in",
                                 "account_busy",
+                                "account_mismatch",
                                 "cancelled",
                                 "denied",
                                 "expired",
@@ -13998,12 +14165,18 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 600
+                            },
+                            "version": {
+                              "type": "null"
                             }
                           },
                           "required": ["state", "reason"],
                           "additionalProperties": false
                         }
                       ]
+                    },
+                    "legacyAccount": {
+                      "type": "boolean"
                     }
                   },
                   "required": ["authenticated"],
@@ -32636,6 +32809,7 @@
             "enum": [
               "already_signed_in",
               "account_busy",
+              "account_mismatch",
               "cancelled",
               "denied",
               "expired",
@@ -42288,6 +42462,7 @@
                 "enum": [
                   "already_signed_in",
                   "account_busy",
+                  "account_mismatch",
                   "cancelled",
                   "denied",
                   "expired",
@@ -42333,6 +42508,17 @@
           }
         },
         "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "effect_HttpApiError_Forbidden": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["Forbidden"]
+          }
+        },
+        "required": ["_tag"],
         "additionalProperties": false
       },
       "Session1": {
@@ -50262,17 +50448,6 @@
           }
         },
         "required": ["name", "data"],
-        "additionalProperties": false
-      },
-      "effect_HttpApiError_Forbidden": {
-        "type": "object",
-        "properties": {
-          "_tag": {
-            "type": "string",
-            "enum": ["Forbidden"]
-          }
-        },
-        "required": ["_tag"],
         "additionalProperties": false
       },
       "CredentialValue": {

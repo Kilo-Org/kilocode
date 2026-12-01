@@ -363,6 +363,8 @@ import type {
   ProviderOauthCallbackResponses,
   ProviderOauthCancelKiloErrors,
   ProviderOauthCancelKiloResponses,
+  ProviderOauthConfirmKiloErrors,
+  ProviderOauthConfirmKiloResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
@@ -4241,6 +4243,7 @@ export class Oauth extends HeyApiClient {
         [key: string]: string
       }
       flow?: "device" | "loopback"
+      reconnect?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4255,6 +4258,7 @@ export class Oauth extends HeyApiClient {
             { in: "body", key: "method" },
             { in: "body", key: "inputs" },
             { in: "body", key: "flow" },
+            { in: "body", key: "reconnect" },
           ],
         },
       ],
@@ -4355,6 +4359,34 @@ export class Oauth extends HeyApiClient {
       url: "/provider/kilo/oauth",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Confirm a held Kilo reconnect
+   *
+   * Publish the issuer-verified account of one held reconnect attempt.
+   */
+  public confirmKilo<ThrowOnError extends boolean = false>(
+    parameters: {
+      attemptID: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "body", key: "attemptID" }] }])
+    return (options?.client ?? this.client).post<
+      ProviderOauthConfirmKiloResponses,
+      ProviderOauthConfirmKiloErrors,
+      ThrowOnError
+    >({
+      url: "/provider/kilo/oauth/confirm",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 }

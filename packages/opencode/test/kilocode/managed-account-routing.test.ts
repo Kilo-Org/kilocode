@@ -414,6 +414,8 @@ describe("managed account route matcher", () => {
       }
       expect(isLocalAccountRoute("POST", "/provider/kilo/oauth")).toBe(false)
       expect(isLocalAccountRoute("GET", "/provider/kilo/oauth/authorize")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/provider/kilo/oauth/confirm")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/provider/other/oauth/confirm")).toBe(false)
       expect(isLocalAccountRoute("GET", "/provider/kilo/auth")).toBe(false)
       expect(isLocalAccountRoute("POST", "/provider/other/oauth/authorize")).toBe(false)
       expect(isLocalAccountRoute("DELETE", "/auth/other")).toBe(false)
@@ -474,6 +476,7 @@ describe("managed account route matcher", () => {
         expect(isLocalAccountRoute(method, target)).toBe(false)
       }
       expect(isLocalAccountRoute("DELETE", "/provider/kilo/oauth")).toBe(true)
+      expect(isLocalAccountRoute("POST", "/provider/kilo/oauth/confirm")).toBe(true)
       expect(
         isLocalAccountRoute("DELETE", "/provider/%6Bilo/oauth", {
           path: "/provider/:providerID/oauth",
