@@ -269,7 +269,7 @@ export function wire(input: {
           state: resolveStateDir(process.env, resolveKiloProfile(input.context)),
           directory: input.directory,
           postEvent: (event) => post({ type: "managedSessionEvent", event }),
-          postSessions: (ids) => post({ type: "managedSessions", ids }),
+          postSessions: (state) => post({ type: "managedSessions", state }),
         })
       : undefined
   const link = bridge({

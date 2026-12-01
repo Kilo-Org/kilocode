@@ -6,7 +6,7 @@ import type { ToWebview } from "../../../src/protocol"
 import { getVSCodeAPI } from "../context/vscode"
 import { events } from "./events"
 import { createHostConnection } from "./host-connection"
-import { setManagedSessions } from "./kilo-settings"
+import { syncManagedSessions } from "./managed-sessions"
 import { createV2Scope, type V2 } from "./scope"
 import { transport } from "./transport"
 
@@ -30,7 +30,7 @@ function create(directory: string, chat: boolean) {
     if (!message || typeof message !== "object" || !("type" in message)) return
     if (host.receive(message)) return
     if (message.type === "managedSessionEvent") return event.emit(message.event)
-    if (message.type === "managedSessions") return setManagedSessions(message.ids)
+    if (message.type === "managedSessions") return syncManagedSessions(scope, message.state)
     if (message.type === "command") return commands.forEach((handler) => handler(message.name))
     if (message.type === "keybindings") {
       setBindings(message.bindings)
@@ -43,7 +43,7 @@ function create(directory: string, chat: boolean) {
   onCleanup(() => window.removeEventListener("message", receive))
   onCleanup(event.clear)
 
-  return createV2Scope({
+  const scope = createV2Scope({
     api,
     connection,
     event,
@@ -57,6 +57,7 @@ function create(directory: string, chat: boolean) {
     },
     open: (url, external) => vscode.postMessage({ type: "open", url, external } as never),
   })
+  return scope
 }
 
 const Context = createContext<V2>()
