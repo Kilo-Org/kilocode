@@ -103,6 +103,7 @@ const pluginLayer = Layer.unwrap(
         const sdk = yield* SdkPlugins.Service
         const services = Context.pick(
           Bus.Service,
+          Credential.Service,
           FSUtil.Service,
           Global.Service,
           Npm.Service,
