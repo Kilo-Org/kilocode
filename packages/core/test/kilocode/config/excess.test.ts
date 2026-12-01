@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test"
+import type { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 
 function diagnostics(input: unknown) {
   const normalized = ConfigNormalize.normalize(input)
   if (normalized.type !== "normalized") throw new Error("expected normalized config")
-  const found: ConfigNormalize.Diagnostic[] = []
+  const found: ConfigDiscovery.Diagnostic[] = []
   KiloConfigPolicy.parse(input, normalized.encoded, (diagnostic) => found.push(diagnostic))
   return found
 }
 
 test("an unrecognized top-level key reports one unsupported diagnostic", () => {
   expect(diagnostics({ shel: "zsh" })).toEqual([
-    { kind: "unsupported", path: ["shel"], message: 'ignored unrecognized key "shel"' },
+    { kind: "unsupported", path: ["shel"], severity: "warning", message: 'ignored unrecognized key "shel"' },
   ])
 })
 
@@ -46,8 +47,8 @@ test("an invalid value of a known key still reports its own diagnostic", () => {
 
 test("two unknown keys report two diagnostics", () => {
   expect(diagnostics({ shel: 1, colour: 2 })).toEqual([
-    { kind: "unsupported", path: ["shel"], message: 'ignored unrecognized key "shel"' },
-    { kind: "unsupported", path: ["colour"], message: 'ignored unrecognized key "colour"' },
+    { kind: "unsupported", path: ["shel"], severity: "warning", message: 'ignored unrecognized key "shel"' },
+    { kind: "unsupported", path: ["colour"], severity: "warning", message: 'ignored unrecognized key "colour"' },
   ])
 })
 

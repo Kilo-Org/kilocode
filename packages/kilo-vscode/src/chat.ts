@@ -164,6 +164,8 @@ export function chat(input: {
         gitStats: () => stats?.read() ?? Promise.resolve(undefined),
       })
       stats?.setVisible(view.visible)
+      void send({ type: "webviewActiveChanged", active: view.visible })
+      void send({ type: "windowFocusChanged", focused: window.state.focused })
       const visibility = view.onDidChangeVisibility(() => {
         if (!view.visible) focus(false)
         stats?.setVisible(view.visible)
@@ -618,6 +620,9 @@ export function wire(input: {
       ...input.globals,
     },
   })
+  const windowState = window.onDidChangeWindowState((value) => {
+    post({ type: "windowFocusChanged", focused: value.focused })
+  })
   return {
     post,
     dispose() {
@@ -628,6 +633,7 @@ export function wire(input: {
       detachIndexing()
       settings.dispose()
       settingsWatch?.dispose()
+      windowState.dispose()
       subscription.dispose()
     },
   }

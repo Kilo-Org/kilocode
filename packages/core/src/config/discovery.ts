@@ -15,6 +15,8 @@ import type { ConfigNormalize } from "./normalize.js" // kilocode_change(config)
 export const names = ["opencode.json", "opencode.jsonc"]
 
 // kilocode_change start - config seam: config names and walk bound with upstream defaults; an embedding host replaces the node
+export type Diagnostic = ConfigNormalize.Diagnostic & { readonly severity?: "warning" }
+
 /**
  * Config names and walk bound; for reads, a later name wins. `names`: root files of the system, global and project
  * directories, also the global write target (the last existing name, else the last name). `directories`: project config
@@ -33,7 +35,7 @@ export interface Layout {
   readonly parse?: (
     input: unknown,
     normalized: Readonly<Record<string, unknown>>,
-    report?: (diagnostic: ConfigNormalize.Diagnostic) => void,
+    report?: (diagnostic: Diagnostic) => void,
   ) => Info | undefined
 }
 type Walk = { readonly ancestors: readonly string[]; readonly location: Location.Interface; readonly fs: FSUtil.Interface }

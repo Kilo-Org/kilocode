@@ -5,9 +5,11 @@ import { ConfigCommand } from "@opencode/schema/config/command"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import { KiloPagesRpc } from "@opencode/schema/kilocode/pages"
+import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import { optional } from "@opencode/schema/schema"
 import { Effect, Option, Schema } from "effect"
 import type { Interface } from "../../config.js"
+import type { ConfigDiscovery } from "../../config/discovery.js"
 import type { ConfigNormalize } from "../../config/normalize.js"
 import { KiloConfigExcess } from "./excess.js"
 
@@ -138,6 +140,7 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   // kilo_port(indexing:fe813c19ebaf) kilo_port(indexing:987c9e6c9e85) kilo_port(indexing:854fbb30ce6c)
   indexing: KiloIndexingRpc.Config.pipe(optional),
   pages: KiloPagesRpc.Config.pipe(optional),
+  session_recap: KiloRecapRpc.Config.pipe(optional),
 }) {}
 
 // The recognized top-level keys: the full v2 schema without the derived `workflow_models` (built from model-only
@@ -180,6 +183,10 @@ const settings = {
   web_search: { schema: Schema.Boolean, expected: "a boolean" },
   retention: { schema: Retention, expected: "an object with optional enabled and maxAgeDays" },
   auto_approve: { schema: Schema.Boolean, expected: "a boolean" },
+  session_recap: {
+    schema: KiloRecapRpc.Config,
+    expected: "a boolean or an object with optional enabled, away_minutes and min_turns",
+  },
 } as const
 
 /** Decode each Kilo-only setting on its own, so one invalid field does not drop the others. */
@@ -255,7 +262,7 @@ export function normalize(input: unknown) {
 export function parse(
   input: unknown,
   normalized: Readonly<Record<string, unknown>>,
-  report?: (diagnostic: ConfigNormalize.Diagnostic) => void,
+  report?: (diagnostic: ConfigDiscovery.Diagnostic) => void,
 ) {
   // A malformed Kilo-only field must not discard canonical managed permission policies.
   const decoded = Schema.decodeUnknownOption(policy)(input)
@@ -480,6 +487,21 @@ export function pagesConfig(entries: readonly Config.Entry[]) {
     return {
       enabled: entry.info.pages.enabled ?? value.enabled,
       destination: entry.info.pages.destination ?? value.destination,
+    }
+  }, {})
+}
+
+/** The `session_recap` key of the effective entries: later documents win per field. */
+export function sessionRecapConfig(entries: readonly Config.Entry[]) {
+  return entries.reduce<{ enabled?: boolean; away_minutes?: number; min_turns?: number }>((value, entry) => {
+    if (entry.type !== "document" || !(entry.info instanceof Info) || entry.info.session_recap === undefined)
+      return value
+    const next = entry.info.session_recap
+    if (typeof next === "boolean") return { ...value, enabled: next }
+    return {
+      enabled: next.enabled ?? value.enabled,
+      away_minutes: next.away_minutes ?? value.away_minutes,
+      min_turns: next.min_turns ?? value.min_turns,
     }
   }, {})
 }
