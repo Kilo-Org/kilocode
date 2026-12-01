@@ -41,6 +41,22 @@ type Internals = {
   promptRecovery: Promise<void> | null
 }
 
+/** One pending profile read the fixture owns, so a test can answer the reads in the order it needs. */
+type ProfileRead = { promise: Promise<{ data: unknown }>; resolve: (value: { data: unknown }) => void }
+
+/** Wait for a state the fixture's own async flows reach; the rounds let a timer-backed step run. */
+async function until(condition: () => boolean) {
+  for (let round = 0; round < 200; round++) {
+    if (condition()) return
+    await Promise.resolve()
+    if (round % 20 !== 19) continue
+    const { promise, resolve } = Promise.withResolvers<void>()
+    setTimeout(resolve, 0)
+    await promise
+  }
+  throw new Error("the fixture did not reach the expected state")
+}
+
 function createFixture(options?: {
   root?: string
   worktrees?: string[]
@@ -53,6 +69,7 @@ function createFixture(options?: {
   questions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   suggestions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   profile?: () => Promise<{ data: unknown }>
+  authorize?: () => Promise<{ data: unknown }>
 }) {
   const root = options?.root ?? "/repo"
   const worktrees = options?.worktrees ?? []
@@ -86,7 +103,7 @@ function createFixture(options?: {
     global: { dispose: async () => {} },
     provider: {
       oauth: {
-        authorize: async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } }),
+        authorize: options?.authorize ?? (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
         callback: async () => ({ data: true }),
       },
     },
@@ -188,6 +205,75 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(fixture.broadcasts, "a committed login must broadcast its profile").toEqual([{ type: "profileData", data }])
     expect(fixture.messages).toContainEqual({ type: "profileData", data })
     expect(fixture.messages.some((message) => message.type === "deviceAuthComplete")).toBe(false)
+  })
+
+  it("drops a late profile from a sign-in a newer commit superseded", async () => {
+    const reads: ProfileRead[] = []
+    const fixture = createFixture({
+      profile: () => {
+        const read = Promise.withResolvers<{ data: unknown }>()
+        reads.push(read)
+        return read.promise
+      },
+    })
+    const first = { profile: { email: "first@example.invalid" } }
+    const second = { profile: { email: "second@example.invalid" } }
+    let attempt = 1
+    const earlier = handleLogin(fixture.internal.authCtx, attempt, () => attempt)
+    await until(() => reads.length === 1)
+    attempt++
+    const later = handleLogin(fixture.internal.authCtx, ++attempt, () => attempt)
+    await until(() => reads.length === 2)
+    reads[1].resolve({ data: second })
+    await until(() => reads.length === 3)
+    reads[2].resolve({ data: second })
+    await later
+    // The older sign-in answers only now: its generation is superseded, so its account must not replace the newer one.
+    reads[0].resolve({ data: first })
+    await until(() => reads.length === 4)
+    reads[3].resolve({ data: first })
+    await earlier
+
+    expect(fixture.broadcasts).toEqual([{ type: "profileData", data: second }])
+    expect(fixture.messages.filter((message) => message.type === "profileData")).toEqual([
+      { type: "profileData", data: second },
+    ])
+  })
+
+  it("publishes the committed account instead of an already signed in error", async () => {
+    const reads: ProfileRead[] = []
+    let committed = false
+    const account = { profile: { email: "committed@example.invalid" } }
+    const fixture = createFixture({
+      authorize: async () => {
+        if (committed) throw new Error("A Kilo grant already exists; run account logout before signing in again")
+        return { data: { url: "http://localhost/device", attemptID: "managed-attempt" } }
+      },
+      profile: () => {
+        const read = Promise.withResolvers<{ data: unknown }>()
+        reads.push(read)
+        return read.promise
+      },
+    })
+    let attempt = 1
+    const first = handleLogin(fixture.internal.authCtx, attempt, () => attempt)
+    await until(() => reads.length === 1)
+    committed = true
+    attempt++ // the Cancel arrives once the grant is committed
+    const retry = handleLogin(fixture.internal.authCtx, ++attempt, () => attempt)
+    await until(() => reads.length === 2)
+    reads[1].resolve({ data: account })
+    await retry
+
+    // The retry failed as already signed in, but the account exists: the same panel must show it, not an error card.
+    expect(fixture.messages).toContainEqual({ type: "profileData", data: account })
+    expect(fixture.messages).toContainEqual({ type: "deviceAuthComplete" })
+    expect(fixture.messages.some((message) => message.type === "deviceAuthFailed")).toBe(false)
+
+    reads[0].resolve({ data: account })
+    await until(() => reads.length === 3)
+    reads[2].resolve({ data: account })
+    await first
   })
 
   it("publishes idle status and cancels host retry loops on server.instance.disposed", async () => {
