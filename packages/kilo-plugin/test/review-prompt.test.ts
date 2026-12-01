@@ -98,7 +98,7 @@ const all = [
   prompt({ target: "pull-request", ref: "123" }),
 ]
 
-describe("generatePrompt contract carried over from review.txt", () => {
+describe("generatePrompt contract", () => {
   test("every target keeps the no-edit review phase and the post-review fix contract", () => {
     for (const text of all) {
       expect(text).toContain("During the initial review phase")

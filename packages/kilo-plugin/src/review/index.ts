@@ -11,7 +11,7 @@ import { initScope } from "./scope"
 import { generatePrompt } from "./prompt"
 
 export const name = "review"
-export const description = "review changes; --help for options"
+export const description = "review changes; use --help for targets, effort, and guidance"
 
 export const Plugin = define({
   id: "kilocode.review",

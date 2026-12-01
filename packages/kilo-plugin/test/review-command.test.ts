@@ -152,7 +152,7 @@ describe("review command registration", () => {
           metadata: { kilo: { injected: { title: "/review quick" } } },
         },
       ])
-      expect(prompts[0].text).toContain("## User Guidance\n\nfocus on auth $&amp; $$\n")
+      expect(prompts[0].text).toContain("## User Guidance\n\n<user-guidance>\nfocus on auth $&amp; $$\n</user-guidance>")
     }),
   )
 
