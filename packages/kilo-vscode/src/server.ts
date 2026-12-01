@@ -109,6 +109,9 @@ export function environment(base: NodeJS.ProcessEnv, extra: Record<string, strin
     KILO_PLATFORM: "vscode",
     // This extension answers the Agent Manager RPC, so it advertises the agent_manager tool.
     KILO_AGENT_MANAGER_HOST: "1",
+    // The managed account wire (attempt IDs, typed managed status) is understood by this host. Older CLIs
+    // ignore the name; a managed CLI uses it to keep the host's capability explicit.
+    KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
     ...extra,
   }
 }
