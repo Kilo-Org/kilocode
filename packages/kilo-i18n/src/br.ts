@@ -216,7 +216,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Alternar aprovação automática",
-  "tui.autoApprove.description": "Aprovar solicitações de permissão automaticamente para todos os clientes e lembrar desta configuração",
+  "tui.autoApprove.description":
+    "Aprovar solicitações de permissão automaticamente para todos os clientes e lembrar desta configuração",
   "tui.autoApprove.enabled":
     "Aprovação automática ativada. As solicitações de permissão são aprovadas automaticamente.",
   "tui.autoApprove.disabled": "Aprovação automática desativada.",
@@ -226,4 +227,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Transcrição da sessão exportada como Markdown.",
   "session.export.error": "Falha ao exportar a transcrição da sessão",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "O chat está à direita",
+  "sessions.sidebar.chatLeft": "O chat está à esquerda",
+  "sessions.sidebar.empty": "As sessões que você iniciar aparecem aqui.",
+  "sessions.sidebar.openChat": "Focar chat",
+  "sessions.sidebar.moveHere": "Mover para cá",
+  "sessions.sidebar.openInTab": "Abrir em aba",
 }

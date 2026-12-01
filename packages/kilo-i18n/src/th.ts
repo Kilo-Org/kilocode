@@ -219,4 +219,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "ส่งออกบันทึกเซสชันเป็น Markdown แล้ว",
   "session.export.error": "ส่งออกบันทึกเซสชันไม่สำเร็จ",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "แชทอยู่ทางด้านขวา",
+  "sessions.sidebar.chatLeft": "แชทอยู่ทางด้านซ้าย",
+  "sessions.sidebar.empty": "เซสชันที่คุณเริ่มจะปรากฏที่นี่",
+  "sessions.sidebar.openChat": "โฟกัสที่แชท",
+  "sessions.sidebar.moveHere": "ย้ายมาที่นี่",
+  "sessions.sidebar.openInTab": "เปิดในแท็บ",
 }

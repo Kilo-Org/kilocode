@@ -221,4 +221,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "セッション記録を Markdown としてエクスポートしました。",
   "session.export.error": "セッション記録をエクスポートできませんでした",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "チャットは右側にあります",
+  "sessions.sidebar.chatLeft": "チャットは左側にあります",
+  "sessions.sidebar.empty": "開始したセッションがここに表示されます。",
+  "sessions.sidebar.openChat": "チャットにフォーカス",
+  "sessions.sidebar.moveHere": "ここへ移動",
+  "sessions.sidebar.openInTab": "タブで開く",
 }

@@ -36,11 +36,12 @@
   },
   "type": "commonjs",
   "engines": {
-    "vscode": "^1.95.0"
+    "vscode": "^1.106.0"
   },
   "main": "./dist/extension.js",
   "activationEvents": [
     "onStartupFinished",
+    "onWebviewPanel:kilo-code.v2.chatPanel",
     "onWebviewPanel:kilo-code.v2.settingsPanel",
     "onWebviewPanel:kilo-code.v2.profilePanel",
     "onWebviewPanel:kilo-code.v2.marketplacePanel",
@@ -68,6 +69,13 @@
     "viewsContainers": {
       "activitybar": [
         {
+          "id": "kilo-code-v2-sessions",
+          "title": "Kilo Code (v2)",
+          "icon": "assets/icon.svg"
+        }
+      ],
+      "secondarySidebar": [
+        {
           "id": "kilo-code-v2",
           "title": "Kilo Code (v2)",
           "icon": "assets/icon.svg"
@@ -80,6 +88,14 @@
           "type": "webview",
           "id": "kilo-code.v2.chat",
           "name": "Chat"
+        }
+      ],
+      "kilo-code-v2-sessions": [
+        {
+          "type": "webview",
+          "id": "kilo-code.v2.sessions",
+          "name": "Sessions",
+          "when": "kilo-code.v2.chat.defaultViewLocation"
         }
       ]
     },
@@ -393,6 +409,37 @@
       }
     },
     "commands": [
+      {
+        "command": "kilo-code.v2.openChat",
+        "title": "Open Kilo Code (v2)",
+        "icon": "$(kilo-v2-logo)"
+      },
+      {
+        "command": "kilo-code.v2.openInTab",
+        "title": "Open in Tab",
+        "category": "Kilo Code (v2)",
+        "icon": "$(kilo-v2-logo)"
+      },
+      {
+        "command": "kilo-code.v2.chatTab.newSession",
+        "title": "New Session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "kilo-code.v2.chatTab.history",
+        "title": "Session History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "kilo-code.v2.moveChatToPrimarySideBar",
+        "title": "Move Chat to Primary Side Bar",
+        "category": "Kilo Code (v2)"
+      },
+      {
+        "command": "kilo-code.v2.moveChatToSecondarySideBar",
+        "title": "Move Chat to Secondary Side Bar",
+        "category": "Kilo Code (v2)"
+      },
       {
         "command": "kilo-code.v2.newSession",
         "title": "New Session",
@@ -984,23 +1031,136 @@
         },
         {
           "command": "kilo-code.v2.profile",
-          "when": "view == kilo-code.v2.chat",
+          "when": "view == kilo-code.v2.chat && viewLocation != auxiliarybar",
           "group": "navigation@3"
         },
         {
           "command": "kilo-code.v2.marketplace",
-          "when": "view == kilo-code.v2.chat",
+          "when": "view == kilo-code.v2.chat && viewLocation != auxiliarybar",
           "group": "navigation@4"
         },
         {
           "command": "kilo-code.v2.settings",
-          "when": "view == kilo-code.v2.chat",
+          "when": "view == kilo-code.v2.chat && viewLocation != auxiliarybar",
           "group": "navigation@5"
+        },
+        {
+          "command": "kilo-code.v2.profile",
+          "when": "view == kilo-code.v2.chat && viewLocation == auxiliarybar",
+          "group": "actions@0"
+        },
+        {
+          "command": "kilo-code.v2.marketplace",
+          "when": "view == kilo-code.v2.chat && viewLocation == auxiliarybar",
+          "group": "actions@1"
+        },
+        {
+          "command": "kilo-code.v2.settings",
+          "when": "view == kilo-code.v2.chat && viewLocation == auxiliarybar",
+          "group": "actions@2"
         },
         {
           "command": "kilo-code.v2.importV1",
           "when": "view == kilo-code.v2.chat",
           "group": "kilo@1"
+        },
+        {
+          "command": "kilo-code.v2.openInTab",
+          "when": "view == kilo-code.v2.chat",
+          "group": "layout@0"
+        },
+        {
+          "command": "kilo-code.v2.moveChatToPrimarySideBar",
+          "when": "view == kilo-code.v2.chat && kilo-code.v2.chat.defaultViewLocation && workbench.view.extension.kilo-code-v2.defaultViewContainerLocation",
+          "group": "layout@1"
+        },
+        {
+          "command": "kilo-code.v2.moveChatToSecondarySideBar",
+          "when": "view == kilo-code.v2.chat && (!kilo-code.v2.chat.defaultViewLocation || !workbench.view.extension.kilo-code-v2.defaultViewContainerLocation)",
+          "group": "layout@1"
+        },
+        {
+          "command": "kilo-code.v2.newSession",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "navigation@0"
+        },
+        {
+          "command": "kilo-code.v2.agentManager.open",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "kilo-code.v2.settings",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "kilo-code.v2.profile",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "actions@0"
+        },
+        {
+          "command": "kilo-code.v2.marketplace",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "actions@1"
+        },
+        {
+          "command": "kilo-code.v2.openInTab",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "layout@0"
+        },
+        {
+          "command": "kilo-code.v2.moveChatToPrimarySideBar",
+          "when": "view == kilo-code.v2.sessions",
+          "group": "layout@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "kilo-code.v2.openChat",
+          "alt": "kilo-code.v2.openInTab",
+          "when": "!kilo-code.v2.chatVisible",
+          "group": "navigation"
+        },
+        {
+          "command": "kilo-code.v2.openInTab",
+          "when": "kilo-code.v2.chatVisible && activeWebviewPanelId != kilo-code.v2.chatPanel",
+          "group": "navigation"
+        },
+        {
+          "command": "kilo-code.v2.chatTab.newSession",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "navigation@0"
+        },
+        {
+          "command": "kilo-code.v2.chatTab.history",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "navigation@1"
+        },
+        {
+          "command": "kilo-code.v2.agentManager.open",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "navigation@2"
+        },
+        {
+          "command": "kilo-code.v2.profile",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "navigation@3"
+        },
+        {
+          "command": "kilo-code.v2.marketplace",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "navigation@4"
+        },
+        {
+          "command": "kilo-code.v2.settings",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "navigation@5"
+        },
+        {
+          "command": "kilo-code.v2.openInTab",
+          "when": "activeWebviewPanelId == kilo-code.v2.chatPanel",
+          "group": "layout@0"
         }
       ],
       "scm/title": [
@@ -1065,6 +1225,22 @@
         {
           "command": "kilo-code.v2.agentManager.advancedWorktree",
           "when": "false"
+        },
+        {
+          "command": "kilo-code.v2.chatTab.newSession",
+          "when": "false"
+        },
+        {
+          "command": "kilo-code.v2.chatTab.history",
+          "when": "false"
+        },
+        {
+          "command": "kilo-code.v2.moveChatToPrimarySideBar",
+          "when": "kilo-code.v2.chat.defaultViewLocation && workbench.view.extension.kilo-code-v2.defaultViewContainerLocation"
+        },
+        {
+          "command": "kilo-code.v2.moveChatToSecondarySideBar",
+          "when": "!kilo-code.v2.chat.defaultViewLocation || !workbench.view.extension.kilo-code-v2.defaultViewContainerLocation"
         }
       ]
     },

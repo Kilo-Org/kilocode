@@ -27,6 +27,12 @@ function group(time: number) {
 
 export function SessionList(props: {
   onOpen: (id: string) => void
+  /** Opens a session in an editor tab; adds an inline button and context menu entry when provided. */
+  onOpenInTab?: (id: string) => void
+  /** The active session ID to highlight in the list. */
+  current?: () => string | undefined
+  /** Focus the search box on mount. Defaults to true (used by the History view). */
+  autofocus?: boolean
   /** The sessions to list; defaults to the root sessions of the scope's directory. */
   sessions?: () => SessionInfo[]
   /** The store of a session; the Agent Manager keeps one per directory. Defaults to the scope's store. */
@@ -52,6 +58,11 @@ export function SessionList(props: {
       .filter((item) => !removed().has(item.id))
       .toSorted((a, b) => b.time.updated - a.time.updated),
   )
+  const current = createMemo(() => {
+    const id = props.current?.()
+    if (!id) return undefined
+    return items().find((item) => item.id === id)
+  })
   const name = (item: SessionInfo) => item.title || language.t("session.untitled")
   const label = (action: string, item: SessionInfo) => `${action}: ${name(item)}`
   const rename = (item: SessionInfo) => {
@@ -129,6 +140,17 @@ export function SessionList(props: {
           fallback={
             <>
               {node}
+              <Show when={props.onOpenInTab}>
+                <IconButton
+                  data-slot="session-row-action"
+                  icon="square-arrow-top-right"
+                  size="small"
+                  variant="ghost"
+                  aria-label={label(language.t("sessions.sidebar.openInTab"), item)}
+                  onClick={() => props.onOpenInTab?.(item.id)}
+                  disabled={saving()}
+                />
+              </Show>
               <IconButton
                 data-slot="session-row-action"
                 icon="edit"
@@ -172,6 +194,11 @@ export function SessionList(props: {
             rename(item)
           }}
         >
+          <Show when={props.onOpenInTab}>
+            <ContextMenu.Item onSelect={() => props.onOpenInTab?.(item.id)}>
+              <ContextMenu.ItemLabel>{language.t("sessions.sidebar.openInTab")}</ContextMenu.ItemLabel>
+            </ContextMenu.Item>
+          </Show>
           <ContextMenu.Item onSelect={() => setPending(item.id)}>
             <ContextMenu.ItemLabel>{language.t("common.rename")}</ContextMenu.ItemLabel>
           </ContextMenu.Item>
@@ -195,12 +222,14 @@ export function SessionList(props: {
       <List<SessionInfo>
         items={items()}
         key={(item) => item.id}
+        current={current()}
+        noInitialSelection={props.autofocus === false}
         filterKeys={["title"]}
         onMove={(item) => setNotice(item ? name(item) : "")}
         onSelect={(item) => {
           if (item && renaming() !== item.id) props.onOpen(item.id)
         }}
-        search={{ placeholder: language.t("session.search.placeholder"), autofocus: true }}
+        search={{ placeholder: language.t("session.search.placeholder"), autofocus: props.autofocus ?? true }}
         emptyMessage={language.t("session.empty")}
         groupBy={(item) => language.t(group(item.time.updated))}
         sortGroupsBy={(a, b) => {

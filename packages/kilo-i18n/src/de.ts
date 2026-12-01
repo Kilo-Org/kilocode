@@ -219,13 +219,23 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Automatische Genehmigung umschalten",
-  "tui.autoApprove.description": "Berechtigungsanfragen für jeden Client automatisch genehmigen und diese Einstellung merken",
+  "tui.autoApprove.description":
+    "Berechtigungsanfragen für jeden Client automatisch genehmigen und diese Einstellung merken",
   "tui.autoApprove.enabled": "Automatische Genehmigung aktiviert. Berechtigungsanfragen werden automatisch genehmigt.",
   "tui.autoApprove.disabled": "Automatische Genehmigung deaktiviert.",
-  "tui.autoApprove.projectDisabled": "Die automatische Genehmigung ist in der Konfiguration dieses Projekts deaktiviert.",
+  "tui.autoApprove.projectDisabled":
+    "Die automatische Genehmigung ist in der Konfiguration dieses Projekts deaktiviert.",
   "tui.autoApprove.saveFailed": "Die Einstellung für die automatische Genehmigung konnte nicht gespeichert werden.",
 
   // Session transcript export
   "session.export.success": "Sitzungsprotokoll als Markdown exportiert.",
   "session.export.error": "Fehler beim Exportieren des Sitzungsprotokolls",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Chat ist rechts",
+  "sessions.sidebar.chatLeft": "Chat ist links",
+  "sessions.sidebar.empty": "Gestartete Sitzungen erscheinen hier.",
+  "sessions.sidebar.openChat": "Chat fokussieren",
+  "sessions.sidebar.moveHere": "Hierher verschieben",
+  "sessions.sidebar.openInTab": "In Tab öffnen",
 }

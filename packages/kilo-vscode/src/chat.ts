@@ -60,6 +60,8 @@ import { createMentionHost, isMentionRequest } from "./kilo-provider/mention-req
 // The settings each webview may write; the Settings panel writes every Kilo setting through its own handler.
 const VIEW_SETTING_KEYS: Record<View, ReadonlySet<string>> = {
   chat: new Set(["showTaskTimeline", "indexing.showButtonWhenDisabled"]),
+  chatTab: new Set(["showTaskTimeline", "indexing.showButtonWhenDisabled"]),
+  sessions: new Set(),
   settings: new Set(),
   profile: new Set(),
   marketplace: new Set(),
@@ -111,9 +113,7 @@ export function chat(input: {
     broadcast: (value) => surfaces.forEach((post) => post({ type: "autoApproveStateLoaded", value })),
     notify: notifyHostAutoApprove,
     message: (value) =>
-      value
-        ? t("prompt.action.autoApprove.enabledNotification")
-        : t("prompt.action.autoApprove.disabledNotification"),
+      value ? t("prompt.action.autoApprove.enabledNotification") : t("prompt.action.autoApprove.disabledNotification"),
     show: (message) => void window.showInformationMessage(message),
   })
   autoApprove = approve
@@ -145,10 +145,13 @@ export function chat(input: {
     state.focused = focused
     void commands.executeCommand("setContext", "kilo-code.v2.sidebarFocused", focused)
   }
+  const setVisible = (visible: boolean) =>
+    void commands.executeCommand("setContext", "kilo-code.v2.chatVisible", visible)
   const provider: WebviewViewProvider = {
     resolveWebviewView(view) {
       state.view = view
       state.loaded = false
+      setVisible(view.visible)
       // The button follows the working tree while the sidebar is visible. Hidden views stop polling and read the
       // current value only after they show again.
       const stats = input.gitStats?.((value) => void send({ type: "gitChangesStats", stats: value }))
@@ -162,6 +165,7 @@ export function chat(input: {
       })
       stats?.setVisible(view.visible)
       const visibility = view.onDidChangeVisibility(() => {
+        setVisible(view.visible)
         if (!view.visible) focus(false)
         stats?.setVisible(view.visible)
         surface.post({ type: "webviewActiveChanged", active: view.visible })
@@ -181,6 +185,7 @@ export function chat(input: {
         keybindings.dispose()
         focus(false)
         if (state.view !== view) return
+        setVisible(false)
         state.view = undefined
         state.loaded = false
         // A closed sidebar shows no session, so the Agent Manager may claim it again.
@@ -194,6 +199,7 @@ export function chat(input: {
     syncState,
     toggleAutoApprove: () => void approve.toggle(),
     focused: () => state.focused,
+    visible: () => state.view?.visible === true,
   }
 }
 
@@ -244,11 +250,12 @@ export function wire(input: {
   const root = input.context.extensionUri
   const dist = Uri.joinPath(root, "dist")
   webview.options = { enableScripts: true, localResourceRoots: [dist, Uri.joinPath(root, "assets")] }
+  let currentSession: string | undefined
   const link = bridge({
     target: () => input.server.get(),
     post: (message) => void webview.postMessage(message),
     open: (url, external) => {
-      const session = sidebarSession()
+      const session = input.view === "chat" ? sidebarSession() : currentSession
       // Without an in-app opener the link goes to the system browser, which is what shift-click asks for.
       void openBrowserLink(
         url,
@@ -523,6 +530,11 @@ export function wire(input: {
     return false
   }
 
+  const recordSession = (sessionId: string | undefined) => {
+    currentSession = sessionId
+    if (input.view === "chat") setSidebarSession(sessionId)
+  }
+
   const subscription = webview.onDidReceiveMessage((message: ToHost) => {
     input.onMessage?.()
     if (isWorkStyleMessage(message)) {
@@ -532,7 +544,7 @@ export function wire(input: {
     if (input.handle?.(message) || speech.handle(message)) return
     if (isMentionRequest(message)) return mentions.handle(message)
     if (message.type === "fetch" || message.type === "abort" || message.type === "open") return link.receive(message)
-    if (message.type === "sidebar.session") return setSidebarSession(message.sessionId)
+    if (message.type === "sidebar.session") return recordSession(message.sessionId)
     if (message.type === "trackCostSession") return input.trackCostSession?.(message.sessionID)
     if (isSurface(message)) return handleSurface(message)
     // A chat recovery link opens the Settings panel at the row that owns the problem.
@@ -621,6 +633,8 @@ const NAMESPACE = "kilo-code.v2"
 // one that does not carry the chat transcript or its rich content.
 const ENTRY = {
   chat: "webview",
+  chatTab: "webview",
+  sessions: "webview",
   settings: "settings",
   profile: "settings",
   marketplace: "settings",
@@ -702,7 +716,7 @@ export function html(input: {
     }
   }
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
-  body { background-color: ${input.view === "settings" || input.view === "profile" || input.view === "marketplace" || input.view === "documents" || input.view === "subagent" ? "var(--vscode-editor-background)" : "var(--vscode-sideBar-background, var(--vscode-editor-background))"}; color: var(--vscode-foreground); font-family: var(--vscode-font-family); }
+  body { background-color: ${input.view === "chatTab" || input.view === "settings" || input.view === "profile" || input.view === "marketplace" || input.view === "documents" || input.view === "subagent" ? "var(--vscode-editor-background)" : "var(--vscode-sideBar-background, var(--vscode-editor-background))"}; color: var(--vscode-foreground); font-family: var(--vscode-font-family); }
   #root { height: 100%; }
   .container { height: 100vh; }
 </style>
@@ -760,7 +774,17 @@ export function routeWorktreeMessage(
   return false
 }
 
-type View = "chat" | "settings" | "profile" | "marketplace" | "agentManager" | "documents" | "diffViewer" | "subagent"
+type View =
+  | "chat"
+  | "chatTab"
+  | "sessions"
+  | "settings"
+  | "profile"
+  | "marketplace"
+  | "agentManager"
+  | "documents"
+  | "diffViewer"
+  | "subagent"
 
 /** The Changes editor tab: the session, working tree and turn diffs with review comments. */
 export type ChangesTab = {

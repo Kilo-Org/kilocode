@@ -216,4 +216,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "تم تصدير سجل الجلسة بتنسيق Markdown.",
   "session.export.error": "فشل تصدير سجل الجلسة",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "المحادثة على اليمين",
+  "sessions.sidebar.chatLeft": "المحادثة على اليسار",
+  "sessions.sidebar.empty": "ستظهر الجلسات التي تبدأها هنا.",
+  "sessions.sidebar.openChat": "الانتقال إلى المحادثة",
+  "sessions.sidebar.moveHere": "نقل إلى هنا",
+  "sessions.sidebar.openInTab": "فتح في علامة تبويب",
 }

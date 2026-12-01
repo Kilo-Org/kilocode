@@ -225,4 +225,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Oturum dökümü Markdown olarak dışa aktarıldı.",
   "session.export.error": "Oturum dökümü dışa aktarılamadı",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Sohbet sağ tarafta",
+  "sessions.sidebar.chatLeft": "Sohbet sol tarafta",
+  "sessions.sidebar.empty": "Başlattığınız oturumlar burada görünür.",
+  "sessions.sidebar.openChat": "Sohbete odaklan",
+  "sessions.sidebar.moveHere": "Buraya taşı",
+  "sessions.sidebar.openInTab": "Sekmede aç",
 }

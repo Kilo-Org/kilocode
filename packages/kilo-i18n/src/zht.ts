@@ -184,11 +184,13 @@ export const dict = {
   "browser.notice.unavailableTitle": "瀏覽器無法使用",
   "browser.notice.outdatedTitle": "瀏覽器擴充功能已過時",
   "browser.notice.stopped": "你已停止此工作階段的瀏覽器。執行 /browser adopt 將分頁還給此工作階段。",
-  "browser.notice.extension": "Kilo 瀏覽器擴充功能已在 {{browser}} 中連線。要讓瀏覽器工具使用你自己的瀏覽器而不是內建瀏覽器嗎？",
+  "browser.notice.extension":
+    "Kilo 瀏覽器擴充功能已在 {{browser}} 中連線。要讓瀏覽器工具使用你自己的瀏覽器而不是內建瀏覽器嗎？",
   "browser.notice.switch": "使用我的瀏覽器",
   "settings.browser.status.extension.waiting": "正在等待瀏覽器擴充功能",
   "settings.browser.origins.saved.title": "在聊天中允許",
-  "settings.browser.origins.saved.description": "你在此工作區的聊天中透過「永遠允許」允許的網站。它們會在上方規則之外生效。",
+  "settings.browser.origins.saved.description":
+    "你在此工作區的聊天中透過「永遠允許」允許的網站。它們會在上方規則之外生效。",
   "settings.browser.origins.saved.empty": "尚未在聊天中允許任何網站。",
   "settings.browser.origins.saved.failed": "無法取得已儲存的權限",
   "settings.browser.origins.saved.revoke": "撤銷",
@@ -205,4 +207,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "工作階段記錄已匯出為 Markdown。",
   "session.export.error": "無法匯出工作階段記錄",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "聊天位於右側",
+  "sessions.sidebar.chatLeft": "聊天位於左側",
+  "sessions.sidebar.empty": "你開始的工作階段會顯示在這裡。",
+  "sessions.sidebar.openChat": "聚焦聊天",
+  "sessions.sidebar.moveHere": "移至此處",
+  "sessions.sidebar.openInTab": "在分頁中開啟",
 }

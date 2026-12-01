@@ -248,4 +248,12 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Session transcript exported as Markdown.",
   "session.export.error": "Failed to export session transcript",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Chat is on the right",
+  "sessions.sidebar.chatLeft": "Chat is on the left",
+  "sessions.sidebar.empty": "Sessions you start appear here.",
+  "sessions.sidebar.openChat": "Focus chat",
+  "sessions.sidebar.moveHere": "Move here",
+  "sessions.sidebar.openInTab": "Open in Tab",
 }
