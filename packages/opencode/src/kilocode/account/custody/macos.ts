@@ -1,4 +1,4 @@
-import { dlopen, read, toArrayBuffer, type Pointer } from "bun:ffi"
+import { dlopen, FFIType, read, toArrayBuffer, type Pointer } from "bun:ffi"
 import { publicJwk, type NativeBackend } from "./types"
 
 type Ref = Pointer | bigint
@@ -94,12 +94,12 @@ function bind(): MacKeychain<Ref> {
   const cf = dlopen(foundation, {
     CFRelease: { args: ["ptr"], returns: "void" },
     CFStringCreateWithCString: { args: ["ptr", "cstring", "u32"], returns: "ptr" },
-    CFDataCreate: { args: ["ptr", "ptr", "i64_fast"], returns: "ptr" },
-    CFDataGetLength: { args: ["ptr"], returns: "i64_fast" },
+    CFDataCreate: { args: ["ptr", "ptr", FFIType.i64_fast], returns: "ptr" },
+    CFDataGetLength: { args: ["ptr"], returns: FFIType.i64_fast },
     CFDataGetBytePtr: { args: ["ptr"], returns: "ptr" },
-    CFDictionaryCreate: { args: ["ptr", "ptr", "ptr", "i64_fast", "ptr", "ptr"], returns: "ptr" },
+    CFDictionaryCreate: { args: ["ptr", "ptr", "ptr", FFIType.i64_fast, "ptr", "ptr"], returns: "ptr" },
     CFDictionaryGetValue: { args: ["ptr", "ptr"], returns: "ptr" },
-    CFArrayCreate: { args: ["ptr", "ptr", "i64_fast", "ptr"], returns: "ptr" },
+    CFArrayCreate: { args: ["ptr", "ptr", FFIType.i64_fast, "ptr"], returns: "ptr" },
   }).symbols
   const os = dlopen(security, {
     SecKeychainCopyDomainDefault: { args: ["i32", "ptr"], returns: "i32" },
