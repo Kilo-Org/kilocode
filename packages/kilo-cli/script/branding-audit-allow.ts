@@ -239,10 +239,6 @@ export const allow: ReadonlyMap<string, string | readonly Identity[]> = new Map<
   [
     "core/src/voice.ts",
     [
-      [
-        'baseURL: "https://opencode.ai/inference/openai/v1"',
-        "Endpoint of the GPT-Live inference OpenCode hosts, a service address rather than host branding.",
-      ],
       ["OpenCode Console", CONSOLE],
     ],
   ],

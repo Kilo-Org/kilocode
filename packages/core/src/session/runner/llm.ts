@@ -199,17 +199,17 @@ const layer = Layer.effect(
                   let contextChanged = false // kilocode_change(workflow-model) seam - reload context after host events commit
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
                   const promoted = yield* inbox.promote(
-                  sessionID,
-                  entering && at._tag !== "Continue" ? promotable : "steer",
-                  // kilocode_change start - workflow-model seam: refresh context only after extra events are committed
-                  policy && {
-                    ...policy,
-                    onCommitted: () => {
-                      contextChanged = true
+                    sessionID,
+                    entering && at._tag !== "Continue" ? promotable : "steer",
+                    // kilocode_change start - workflow-model seam: refresh context only after extra events are committed
+                    policy && {
+                      ...policy,
+                      onCommitted: () => {
+                        contextChanged = true
+                      },
                     },
-                  },
-                  // kilocode_change end
-                )
+                    // kilocode_change end
+                  )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))

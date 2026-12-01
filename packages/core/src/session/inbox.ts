@@ -612,8 +612,8 @@ const publish = Effect.fn("SessionInbox.publish")(function* <E = never>( // kilo
 ) {
   yield* Effect.forEach(
     items,
+    // kilocode_change start - workflow-model seam: commit host events in the delivery transaction
     (row) => {
-      // kilocode_change start - workflow-model seam: commit host events in the delivery transaction
       const data = { sessionID, inboxID: row.id }
       const deliver = bus.publish(SessionEvent.InboxDelivered, data)
       const commit = policy && Effect.gen(function* () {
@@ -633,8 +633,8 @@ const publish = Effect.fn("SessionInbox.publish")(function* <E = never>( // kilo
             : Effect.die(defect),
         ),
       )
-      // kilocode_change end
     },
+    // kilocode_change end
     { discard: true },
   )
   return items.length

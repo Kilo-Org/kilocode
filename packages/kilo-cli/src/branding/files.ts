@@ -42,7 +42,7 @@ export const files: readonly string[] = [
   "core/src/plugin/system-prompt/gpt-6.2.txt",
   "core/src/push/watcher.ts",
   "core/src/plugin/system-prompt/gpt-astra.txt",
-  "core/src/plugin/system-prompt/kimi.txt",
+  "core/src/machine/driver.ts",
   "core/src/plugin/system-prompt/trinity.txt",
   "core/src/plugin/system-prompt/meta.txt",
   "core/src/plugin/command/initialize.txt",

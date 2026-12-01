@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 170,
-    "markedLines": 3161,
-    "unmarkedLines": 565,
+    "files": 169,
+    "markedLines": 3128,
+    "unmarkedLines": 562,
     "deletedFiles": 0
   },
   "files": {
@@ -645,10 +645,6 @@
     "packages/tui/test/fixture/tui-environment.tsx": {
       "rung": 4,
       "seam": "Kilo TUI tests mount the provider tree piecemeal. Upstream's DataProvider now requires ConfigProvider, so the shared fixture supplies a resolved default. A test fixture has no product seam to expose, and the Kilo tests cannot mount the full app shell."
-    },
-    "packages/client/test/fixture/service-timing.ts": {
-      "rung": 3,
-      "seam": "The shared service-timing fixture's `accelerate` takes an optional overrides object, so one probe can use a budget other than the accelerated 100 ms. A health probe is not a speed knob: at 100 ms a busy runner made a healthy replacement look unresponsive. Calls that pass no overrides behave exactly as before. No seam: the helper that wraps `Service.ensure`/`Service.stop` is a literal in the shared fixture, and only the caller that needs a longer probe can ask for it."
     },
     "packages/client/test/promise-service.test.ts": {
       "rung": 4,

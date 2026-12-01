@@ -18,6 +18,7 @@ import { hostEnvironmentLayer } from "../../fixture/environment"
 import { location } from "../../fixture/location"
 import { tmpdirScoped } from "../../fixture/tmpdir"
 import { it } from "../../lib/effect"
+import { stdio } from "../../mcp/harness"
 
 const unused = () => Effect.die("unexpected integration call from local MCP")
 
@@ -69,12 +70,7 @@ it.live(
       })
       const pool = Context.get(yield* Layer.build(LayerNode.compile(McpPool.node)), McpPool.Service)
       const pidFile = path.join(root, "pids")
-      const config = new ConfigMCP.Local({
-        type: "local",
-        pool: true,
-        command: [process.execPath, path.resolve(import.meta.dir, "../../fixture/mcp-modern-stdio.ts")],
-        environment: { MCP_PID_FILE: pidFile },
-      })
+      const config = stdio({ era: "modern" }, { pool: true, pids: pidFile })
       for (const [dir, processes] of [
         [repo, 1],
         [alias, 1],
@@ -82,7 +78,7 @@ it.live(
       ] as const) {
         const mcp = yield* open(dir, pool)
         yield* mcp.add("fixture", config)
-        const result = yield* mcp.callTool({ server: "fixture", name: "echo" })
+        const result = yield* mcp.callTool({ server: "fixture", name: "echo", args: { text: "ok" } })
         expect(result.content).toMatchObject([{ type: "text", text: "ok" }])
         expect((yield* Effect.promise(() => readFile(pidFile, "utf8"))).trim().split(/\s+/)).toHaveLength(processes)
       }

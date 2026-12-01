@@ -235,12 +235,12 @@ export function Session(props: {
     return requests.find((request) => request.id === previous?.id) ?? requests[0]
   })
   const forms = createMemo(() => {
-  const global = data.session.form.list("global", location()) ?? []
-  if (session()?.parentID) return global
-  return [route.sessionID, ...descendantSessionIDs()]
-    .flatMap((sessionID) => data.session.form.list(sessionID) ?? [])
-    .concat(global)
-})
+    const global = data.session.form.list("global", location()) ?? []
+    if (session()?.parentID) return global
+    return [route.sessionID, ...descendantSessionIDs()]
+      .flatMap((sessionID) => data.session.form.list(sessionID) ?? [])
+      .concat(global)
+  })
   const pendingUsers = createMemo(() =>
     data.session.pending.list(route.sessionID).flatMap((item) => (item.type === "user" ? [item] : [])),
   )

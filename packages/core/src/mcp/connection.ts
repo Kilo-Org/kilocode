@@ -311,6 +311,7 @@ export function make(input: Input): Connection {
         (scope) => (current()?.scope === scope ? Effect.void : Scope.close(scope, Exit.void)),
       ).pipe(Effect.exit)
       if (Exit.isFailure(result)) {
+        if (input.spec.host?.oauth?.beforeConnect && Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt // kilocode_change(mcp) - cancelling the host credential preparation cancels the connect
         const error = Cause.squash(result.cause)
         // kilocode_change start - the host may also recognize an authentication refusal from its remote transport
         const message = error instanceof Error ? error.message : String(error)
