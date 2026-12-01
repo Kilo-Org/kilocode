@@ -102,6 +102,31 @@ const stopFiber = (fiber: Fiber.Fiber<unknown, unknown>, deadline: Duration.Inpu
     }),
     Effect.asVoid,
   )
+
+const awaitRun = <A, E>(fiber: Fiber.Fiber<A, E>, deadline: Duration.Input = "2500 millis") =>
+  Fiber.await(fiber).pipe(
+    Effect.timeoutOrElse({
+      duration: deadline,
+      orElse: () => Effect.fail(new Error("child process did not end within the run deadline")),
+    }),
+  )
+
+// The interruption deadline bounds the wait, not the spawner's teardown: a child that ignores
+// SIGTERM can outlive the run fiber, so it is killed by the PID it published before the temp
+// directory is removed.
+const killByMarker = (file: string) =>
+  Effect.gen(function* () {
+    const pid = Number(yield* readIfPresent(file))
+    if (!Number.isInteger(pid) || pid <= 0) return
+    try {
+      process.kill(pid, "SIGKILL")
+    } catch {
+      // the child already exited
+    }
+  })
+
+const reapChild = (fiber: Fiber.Fiber<unknown, unknown>, ready: string) =>
+  killByMarker(ready).pipe(Effect.andThen(stopFiber(fiber).pipe(Effect.ignore)))
 // Writes through a temp file and renames, so a reader never observes a half-written marker.
 // The optional gate pauses the writer between opening the temp file and writing its content.
 type MarkerGate = { opened: string; release: string }
@@ -267,15 +292,10 @@ describe("AppProcess", () => {
               const fiber = yield* svc.run(cmd("-e", script), { timeout: RUN_TIMEOUT }).pipe(Effect.forkChild)
               return yield* Effect.gen(function* () {
                 expect(yield* awaitMarker(fiber, ready, "ready", READY_DEADLINE)).toMatch(/^\d+$/)
-                const exit = yield* Fiber.await(fiber).pipe(
-                  Effect.timeoutOrElse({
-                    duration: "2500 millis",
-                    orElse: () => Effect.fail(new Error("run did not end after its timeout")),
-                  }),
-                )
+                const exit = yield* awaitRun(fiber)
                 expect(Exit.isFailure(exit)).toBe(true)
                 expect(yield* awaitMarker(fiber, settled, "settled")).toBe("settled")
-              }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
+              }).pipe(Effect.onExit(() => reapChild(fiber, ready)))
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
@@ -298,7 +318,7 @@ describe("AppProcess", () => {
                 expect(yield* awaitMarker(fiber, ready, "ready")).toMatch(/^\d+$/)
                 yield* stopFiber(fiber, "2 seconds")
                 expect(yield* awaitMarker(fiber, settled, "settled")).toBe("settled")
-              }).pipe(Effect.onExit(() => stopFiber(fiber).pipe(Effect.ignore)))
+              }).pipe(Effect.onExit(() => reapChild(fiber, ready)))
             })
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
@@ -340,7 +360,7 @@ describe("AppProcess", () => {
                     Fiber.await(fiber).pipe(Effect.as("exited" as const)),
                   )
                   if (first === "exited") {
-                    const exit = yield* Fiber.await(fiber)
+                    const exit = yield* awaitRun(fiber)
                     const exitCode = Exit.isSuccess(exit)
                       ? exit.value.exitCode
                       : Option.getOrElse(
@@ -353,7 +373,7 @@ describe("AppProcess", () => {
                   }
                   const pending = yield* readIfPresent(target)
                   yield* Effect.promise(() => fs.writeFile(paused.release, ""))
-                  const exit = yield* Fiber.await(fiber)
+                  const exit = yield* awaitRun(fiber)
                   expect(Exit.isSuccess(exit)).toBe(true)
                   expect(yield* readIfPresent(target)).toBe("settled")
                   return { status: "opened" as const, pending }
