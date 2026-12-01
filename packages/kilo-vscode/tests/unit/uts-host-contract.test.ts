@@ -39,6 +39,8 @@ function standin(options: { callbackStatus?: number; credentials?: boolean }) {
       }
       if (url.pathname === "/kilo/profile")
         return Response.json({ profile: { email: "user@example.test", name: "User" }, balance: null, kiloPass: null })
+      if (url.pathname === "/kilo/auth-status")
+        return Response.json({ authenticated: false, uts: { state: "signed_out", version: null } })
       if (url.pathname === "/auth/kilo" && request.method === "DELETE") return Response.json(true)
       return new Response(null, { status: 404 })
     },
@@ -144,7 +146,10 @@ describe("VS Code account sign-in stays on the CLI contract", () => {
 
       await handleLogout(ctx)
 
-      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual(["DELETE /auth/kilo"])
+      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual([
+        "DELETE /auth/kilo",
+        "GET /kilo/auth-status",
+      ])
       expect(posted).toContainEqual({ type: "profileData", data: null })
       expect(posted.some((message) => isType(message, "error"))).toBe(false)
     } finally {

@@ -9,6 +9,7 @@ import type { KiloClient } from "@kilocode/sdk/v2/client"
 import { getErrorMessage } from "../../kilo-provider-utils"
 import type { DeviceAuthFailedMessage } from "../../../webview-ui/src/types/messages"
 import type { ProfileData } from "../../../webview-ui/src/types/messages/profile"
+import type { AccountPhase } from "../account-generation"
 
 export interface AuthContext {
   readonly client: KiloClient | null
@@ -38,10 +39,40 @@ export interface AuthContext {
   claimAccount?(): number
   /** True while `generation` still owns the account. */
   accountCurrent?(generation: number): boolean
-  /** True when the account's last transition was a sign-out, so a discarded sign-in is not reported as success. */
-  accountSignedOut?(): boolean
+  /** The shared account phase: signed in, signed out, or a sign-out still in flight. */
+  accountPhase?(): AccountPhase
   /** The count of completed sign-outs: a change during the enrollment means a sign-out interrupted it. */
-  signedOutSerial?(): number
+  signedOutCount?(): number
+  /** The newest sign-out request serial, whether or not its response has arrived. */
+  signOutSerial?(): number
+  /** The newest sign-out request serial confirmed gone. */
+  completedSignOutSerial?(): number
+  /** Bumped when a sign-out begins or settles, but not when a sign-in claims the account. */
+  signOutEpoch?(): number
+  /** Last CLI account version actually observed; undefined is unknown and never matches a snapshot. */
+  cliAccountVersion?(): string | null | undefined
+  /** Record an explicitly supplied CLI account version or signed-out sentinel. */
+  recordCliAccountVersion?(version: string | null | undefined): boolean
+  /** True only when an explicitly supplied version matches the last CLI snapshot actually observed. */
+  cliAccountVersionIs?(version: string | null | undefined): boolean
+  /** Start recording a sign-out request; the serial orders its outcome against what follows. */
+  beginSignOut?(): number
+  /** Record a sign-out's account mutation where the CLI confirmed it, before the host cleanup that follows. */
+  completeSignOut?(serial: number, gone: boolean): void
+  /** Wait until no sign-out is in flight, so a decision keys on the confirmed account state. */
+  awaitSignOuts?(): Promise<void>
+  /** Publish a profile message to every surface, not only the panel that asked. */
+  broadcastProfile?(msg: unknown): void
+}
+
+/** The account state an enrollment starts from, captured before authorize can race another surface. */
+function loginStart(ctx: AuthContext) {
+  return {
+    generation: ctx.accountGeneration?.() ?? 0,
+    signOuts: ctx.signedOutCount?.() ?? 0,
+    signOutRequest: ctx.signOutSerial?.() ?? 0,
+    cliVersion: ctx.cliAccountVersion?.(),
+  }
 }
 
 /**
@@ -56,10 +87,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
   if (!client) return
 
   console.log("[Kilo New] KiloProvider: 🔐 Starting login flow...")
-  // The generation this sign-in starts from; a sign-out or a newer commit supersedes any publication it makes.
-  const start = ctx.accountGeneration?.() ?? 0
-  // A sign-out that starts while this enrollment is in flight owns the account; one that happened before it does not.
-  const signOuts = ctx.signedOutSerial?.() ?? 0
+  const start = loginStart(ctx)
   // Set once the callback commits: the failure path then belongs to this commit's generation, not the older one.
   let claimed: number | undefined
 
@@ -105,12 +133,84 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
       ctx.clearManagedAttempt?.(attemptID)
     }
 
-    await commitLogin(ctx, client, attempt, getAttempt, start, signOuts, (generation) => {
-      claimed = generation
-    })
+    await commitLogin(
+      ctx,
+      client,
+      attempt,
+      getAttempt,
+      start.generation,
+      start.signOuts,
+      start.signOutRequest,
+      start.cliVersion,
+      (generation) => {
+        claimed = generation
+      },
+    )
   } catch (error) {
-    await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start, signOuts)
+    await failLogin(
+      ctx,
+      client,
+      error,
+      attempt,
+      getAttempt,
+      claimed ?? start.generation,
+      start.signOuts,
+      start.signOutRequest,
+      claimed !== undefined,
+    )
   }
+}
+
+/** The active record version a successful profile response explicitly carries, or undefined when unsupported. */
+function profileAccountVersion(data: unknown) {
+  const profile = record(data) ? data : undefined
+  return typeof profile?.accountVersion === "string" ? profile.accountVersion : undefined
+}
+
+/** Whether a stable profile snapshot is a grant this enrollment may claim after an overlapping sign-out. */
+function canClaimVerifiedProfile(
+  ctx: AuthContext,
+  captured: number,
+  version: string | undefined,
+  cliVersionAtStart: string | null | undefined,
+  signOutRequest: number,
+) {
+  if (ctx.accountCurrent?.(captured) === false) return false
+  if (version !== undefined) return cliVersionAtStart === undefined || version !== cliVersionAtStart
+  return (ctx.completedSignOutSerial?.() ?? 0) <= signOutRequest
+}
+
+/**
+ * Decide a commit that overlapped a completed sign-out. The CLI snapshot is the authority: a profile read after
+ * settlement claims only the active grant it still finds. An explicit account version distinguishes that grant
+ * from the one observed when enrollment began; missing versions are unknown (never a match), so older CLIs use
+ * the request-order fallback below. A request that began after this enrollment owns the account and cancels it.
+ * A request already in flight when this enrollment began is different: the CLI may have removed the old account
+ * and accepted this grant before the removal response reached the host, so response order cannot decide.
+ */
+async function claimAfterCompletedSignOut(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  start: number,
+  signOutRequest: number,
+  cliVersionAtStart: string | null | undefined,
+): Promise<number | "settled" | undefined> {
+  const captured = ctx.accountGeneration?.() ?? start
+  const committed = await client.kilo.profile(undefined).catch(() => undefined)
+  const version = committed?.data ? profileAccountVersion(committed.data) : undefined
+  if (committed?.data && canClaimVerifiedProfile(ctx, captured, version, cliVersionAtStart, signOutRequest)) {
+    if (version !== undefined) ctx.recordCliAccountVersion?.(version)
+    return ctx.claimAccount?.() ?? captured
+  }
+  await ctx.awaitSignOuts?.()
+  if (
+    ctx.accountPhase?.().kind === "signed-in" &&
+    (await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest))
+  )
+    return "settled"
+  return undefined
 }
 
 /**
@@ -124,22 +224,39 @@ async function commitLogin(
   getAttempt: () => number,
   start: number,
   signOuts: number,
+  signOutRequest: number,
+  cliVersionAtStart: string | null | undefined,
   onClaim: (generation: number) => void,
 ): Promise<void> {
-  // A sign-out that started while this enrollment was in flight owns the account: this answer must not re-claim
-  // it or republish the account the person just signed out of. One that happened earlier does not block a new
-  // enrollment — claiming clears its marker.
-  if ((ctx.signedOutSerial?.() ?? 0) !== signOuts) {
-    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
-    return
+  // A sign-out still at the CLI decides whether the grant this callback committed survives: wait for its
+  // confirmed outcome instead of claiming into a request that may already have removed the account.
+  await ctx.awaitSignOuts?.()
+  let generation: number | undefined
+  if ((ctx.signedOutCount?.() ?? 0) !== signOuts) {
+    const claimedAfter = await claimAfterCompletedSignOut(
+      ctx,
+      client,
+      attempt,
+      getAttempt,
+      start,
+      signOutRequest,
+      cliVersionAtStart,
+    )
+    if (claimedAfter === "settled") return
+    if (claimedAfter === undefined) {
+      if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+      return
+    }
+    generation = claimedAfter
   }
 
   // The callback resolved, so the grant is committed and a Cancel can no longer undo it: cancel ends an
   // enrollment still in progress, and after the commit it does not sign out. Publishing is owed from here,
   // otherwise the panel stays signed out while Sign In fails as `already_signed_in`. The commit claims the
   // account so a sign-out or a newer commit supersedes this publication instead of being overwritten by it.
-  const generation = ctx.claimAccount?.() ?? start
+  generation ??= ctx.claimAccount?.() ?? start
   onClaim(generation)
+  const signOutEpoch = ctx.signOutEpoch?.() ?? 0
   const current = () => ctx.accountCurrent?.(generation) !== false
   console.log("[Kilo New] KiloProvider: 🔐 Login successful")
 
@@ -149,18 +266,142 @@ async function commitLogin(
 
   // Step 3: Fetch profile and push to webview
   const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
+  await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
+}
+
+/**
+ * Settle a claimed commit after its final profile read. A sign-out that began while disposal or the read was
+ * in flight gets its confirmed outcome first; a failed one is repaired by a fresh guarded read rather than
+ * the snapshot from its superseded claim, while a completed one drops the publication entirely.
+ */
+async function finishCommit(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+  signOutRequest: number,
+  signOutEpoch: number,
+  current: () => boolean,
+  profile: unknown,
+): Promise<void> {
+  await ctx.awaitSignOuts?.()
+  const profileVersion = profileAccountVersion(profile)
+  let phase = ctx.accountPhase?.()
+  if (((ctx.signOutEpoch?.() ?? 0) !== signOutEpoch || phase?.kind === "signing-out") && phase?.kind !== "signed-out") {
+    if (await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest)) return
+    phase = ctx.accountPhase?.()
+  }
+  postFinalProfile(ctx, attempt, getAttempt, current, phase, profile, profileVersion)
+}
+
+/** Publish a claimed commit's final snapshot if it still owns the account, and settle its card. */
+function postFinalProfile(
+  ctx: AuthContext,
+  attempt: number,
+  getAttempt: () => number,
+  current: () => boolean,
+  phase: AccountPhase | undefined,
+  profile: unknown,
+  profileVersion: string | undefined,
+) {
   // A superseded generation must not publish its account, but the card belongs to this local attempt: leaving it
-  // pending would hide the account another surface already committed. A sign-out settles it without success.
-  const signedOut = ctx.accountSignedOut?.() === true
-  if (current() && !signedOut) ctx.postMessage({ type: "profileData", data: profile })
+  // pending would hide the account another surface already committed. A sign-out settles it without success; a
+  // newer signed-in account settles it as the success it also shows.
+  if (current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out") {
+    if (profileVersion !== undefined) ctx.recordCliAccountVersion?.(profileVersion)
+    ctx.postMessage({ type: "profileData", data: profile })
+  }
   if (attempt === getAttempt()) {
-    ctx.postMessage(signedOut ? { type: "deviceAuthCancelled" } : { type: "deviceAuthComplete" })
+    ctx.postMessage(
+      phase !== undefined && phase.kind !== "signed-in"
+        ? { type: "deviceAuthCancelled" }
+        : { type: "deviceAuthComplete" },
+    )
   }
 }
 
 /**
- * Report a failed sign-in, unless the account it would have created already exists: a retry after a committed
- * grant fails as `already_signed_in`, and showing that account beats an error the person can only repeat.
+ * Whether a recovery snapshot is ambiguous because a sign-out lifecycle changed under it. A claim-only
+ * change does not reread: the newer commit owns publication. A sign-out begun after this enrollment and
+ * confirmed gone also wins instead of being reconciled away.
+ */
+function shouldRereadCommitted(
+  ctx: AuthContext,
+  capturedCurrent: boolean,
+  signOutEpoch: number,
+  completedSignOut: number,
+  signOutRequest: number,
+) {
+  const completedNow = ctx.completedSignOutSerial?.() ?? 0
+  return (
+    !capturedCurrent &&
+    (ctx.signOutEpoch?.() ?? 0) !== signOutEpoch &&
+    (completedNow === completedSignOut || completedNow <= signOutRequest)
+  )
+}
+
+/** Publish one stable recovery snapshot and settle the card it belongs to. */
+function postCommittedProfile(
+  ctx: AuthContext,
+  attempt: number,
+  getAttempt: () => number,
+  capturedCurrent: boolean,
+  data: unknown,
+) {
+  const version = profileAccountVersion(data)
+  if (capturedCurrent && version !== undefined) ctx.recordCliAccountVersion?.(version)
+  // A valid profile captured under a stable generation is CLI truth. If the host still calls that state
+  // signed out—because an earlier callback response was lost—the read reconciles the phase by claiming it;
+  // retries would otherwise repeat the same already-signed-in refusal forever.
+  let phase = ctx.accountPhase?.()
+  if (capturedCurrent && version === undefined && phase?.kind === "signed-out") {
+    ctx.claimAccount?.()
+    phase = ctx.accountPhase?.()
+  }
+  const signedIn = phase === undefined || phase.kind === "signed-in" || (capturedCurrent && version !== undefined)
+  // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
+  // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and
+  // a sign-out settles it without reporting success for the account it dropped.
+  if (capturedCurrent && signedIn) ctx.postMessage({ type: "profileData", data })
+  if (attempt === getAttempt()) {
+    ctx.postMessage(signedIn ? { type: "deviceAuthComplete" } : { type: "deviceAuthCancelled" })
+  }
+}
+
+/**
+ * Publish the account a failed flow proved already exists, and settle its card. Whether a recovery read is owed
+ * at all is the caller's decision; this owns only the read and its generation guard.
+ */
+async function publishCommitted(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+  signOutRequest: number,
+): Promise<boolean> {
+  while (true) {
+    // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
+    // bookkeeping cannot drop the account it failed to remove, and a newer transition still supersedes it.
+    const captured = ctx.accountGeneration?.() ?? generation
+    const signOutEpoch = ctx.signOutEpoch?.() ?? 0
+    const completedSignOut = ctx.completedSignOutSerial?.() ?? 0
+    const committed = await client.kilo.profile(undefined).catch(() => undefined)
+    if (!committed?.data) return false
+    await ctx.awaitSignOuts?.()
+    const capturedCurrent = ctx.accountCurrent?.(captured) !== false
+    if (shouldRereadCommitted(ctx, capturedCurrent, signOutEpoch, completedSignOut, signOutRequest)) continue
+    postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)
+    return true
+  }
+}
+
+/**
+ * Report a failed sign-in, unless the failure itself proves the account already exists: a retry after a committed
+ * grant fails as `already_signed_in`, and showing that account beats an error the person can only repeat. The
+ * recovery read is bounded to that case (and to failures after this flow's own commit); an ordinary refusal —
+ * rate limited, denied, a rejected callback — never reads the profile it did not create.
  */
 async function failLogin(
   ctx: AuthContext,
@@ -170,23 +411,20 @@ async function failLogin(
   getAttempt: () => number,
   generation: number,
   signOuts: number,
+  signOutRequest: number,
+  committedHere: boolean,
 ): Promise<void> {
-  const committed = await client.kilo.profile(undefined).catch(() => undefined)
-  if (committed?.data) {
-    // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
-    // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and a
-    // sign-out settles it without reporting success for the account it dropped.
-    const signedOut = ctx.accountSignedOut?.() === true
-    if (ctx.accountCurrent?.(generation) !== false && !signedOut)
-      ctx.postMessage({ type: "profileData", data: committed.data })
-    if (attempt === getAttempt()) {
-      ctx.postMessage(signedOut ? { type: "deviceAuthCancelled" } : { type: "deviceAuthComplete" })
-    }
+  // A sign-out in flight may be why the CLI aborted this enrollment, and its outcome decides what the failure
+  // means: wait for the confirmed state before reading or reporting anything.
+  await ctx.awaitSignOuts?.()
+  if (
+    (committedHere || alreadySignedIn(error)) &&
+    (await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest))
+  )
     return
-  }
   if (attempt !== getAttempt()) return
   // A sign-out that interrupted this enrollment is a cancellation, not a failed sign-in.
-  if ((ctx.signedOutSerial?.() ?? 0) !== signOuts) {
+  if ((ctx.signedOutCount?.() ?? 0) !== signOuts || ctx.accountPhase?.().kind === "signing-out") {
     ctx.postMessage({ type: "deviceAuthCancelled" })
     return
   }
@@ -202,12 +440,20 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object"
 }
 
+/** The parsed response body the SDK error interceptor attached to a thrown error, if it carried one. */
+function errorBody(error: unknown): Record<string, unknown> | undefined {
+  if (!(error instanceof Error)) return undefined
+  const cause = error.cause
+  if (!record(cause) || !record(cause.body)) return undefined
+  return cause.body
+}
+
 function retryDelay(error: unknown) {
   if (!(error instanceof Error)) return undefined
   const cause = error.cause
-  if (!record(cause) || cause.status !== 429 || !record(cause.body)) return undefined
-  const body = cause.body
-  if (body.name !== "BadRequest" || !record(body.data)) return undefined
+  if (!record(cause) || cause.status !== 429) return undefined
+  const body = errorBody(error)
+  if (body?.name !== "BadRequest" || !record(body.data)) return undefined
   const data = body.data
   if (data.reason !== "rate_limited") return undefined
   const seconds = data.retryAfterSeconds
@@ -216,30 +462,125 @@ function retryDelay(error: unknown) {
     : undefined
 }
 
-/** Handle logout: remove auth credentials and clear profile. */
+/**
+ * Whether the refusal is the account store's own proof that a grant already exists. The managed CLI reports it
+ * as the structured `already_signed_in` reason; the legacy flow surfaces the store's message instead.
+ */
+function alreadySignedIn(error: unknown) {
+  const body = errorBody(error)
+  if (body !== undefined) {
+    if (record(body.data)) {
+      if (body.data.reason === "already_signed_in") return true
+      if (typeof body.data.message === "string" && body.data.message.includes("Kilo grant already exists")) return true
+    }
+    if (body.error === "already_signed_in") return true
+  }
+  return error instanceof Error && error.message.includes("Kilo grant already exists")
+}
+
+type CliAccountSnapshot =
+  | { kind: "signed-in"; version?: string }
+  | { kind: "signed-out"; version?: string | null }
+  | { kind: "unknown" }
+
+/**
+ * Read the CLI's current account after a removal outcome. Explicit managed versions distinguish an active
+ * record from the signed-out sentinel; an absent field is unknown, never a matching version.
+ */
+async function readCliAccount(client: KiloClient): Promise<CliAccountSnapshot> {
+  const result = await client.kilo.authStatus?.().catch(() => undefined)
+  const rawData = (result as { data?: unknown } | undefined)?.data
+  const data = record(rawData) ? rawData : undefined
+  const rawUts = data?.uts
+  const uts = record(rawUts) ? rawUts : undefined
+  const hasVersion = uts !== undefined && "version" in uts
+  if (uts?.state === "signed_in") {
+    return { kind: "signed-in", ...(typeof uts.version === "string" ? { version: uts.version } : {}) }
+  }
+  if (uts?.state === "signed_out") {
+    return { kind: "signed-out", ...(hasVersion && uts.version === null ? { version: null } : {}) }
+  }
+  // A managed pending/failed status is nonterminal (e.g. revocation still pending): its accompanying
+  // authenticated:false means "not usable yet", never a confirmed sign-out.
+  if (uts !== undefined) return { kind: "unknown" }
+  if (data?.authenticated === true) return { kind: "signed-in" }
+  if (data?.authenticated === false) return { kind: "signed-out" }
+  return { kind: "unknown" }
+}
+
+/** Read CLI account state until the host generation is stable across the read, then record its explicit version. */
+async function readCurrentCliAccount(ctx: AuthContext, client: KiloClient): Promise<CliAccountSnapshot> {
+  while (true) {
+    const captured = ctx.accountGeneration?.()
+    const current = await readCliAccount(client)
+    if (captured !== undefined && ctx.accountCurrent?.(captured) === false) continue
+    if (current.kind === "signed-in" && current.version !== undefined) ctx.recordCliAccountVersion?.(current.version)
+    if (current.kind === "signed-out" && current.version === null) ctx.recordCliAccountVersion?.(null)
+    return current
+  }
+}
+
+/** Handle logout: remove auth credentials, then publish the CLI account that actually remains. */
 export async function handleLogout(ctx: AuthContext): Promise<boolean> {
   if (!ctx.client) return false
 
+  const serial = ctx.beginSignOut?.()
+  let removalError: unknown
   try {
     console.log("[Kilo New] KiloProvider: 🚪 Logging out...")
     await ctx.client.auth.remove({ providerID: "kilo" }, { throwOnError: true })
-    console.log("[Kilo New] KiloProvider: 🚪 Logged out successfully")
-    ctx.postMessage({ type: "profileData", data: null })
+  } catch (error) {
+    removalError = error
+  }
 
+  // The removal response can arrive after the CLI has already accepted a newer grant. Reconcile against the
+  // CLI's current account before recording an outcome: a signed-in snapshot is not cleared by that late
+  // response, and a signed-out snapshot is the outcome even when the removal response itself was lost.
+  const current = await readCurrentCliAccount(ctx, ctx.client)
+  if (current.kind === "signed-in") {
+    if (current.version !== undefined) ctx.recordCliAccountVersion?.(current.version)
+    if (serial !== undefined) ctx.completeSignOut?.(serial, false)
+    if (removalError !== undefined) {
+      console.error("[Kilo New] KiloProvider: ❌ Logout failed:", removalError)
+      ctx.postMessage({
+        type: "error",
+        message: getErrorMessage(removalError) || "Failed to logout",
+      })
+      return false
+    }
+    console.log("[Kilo New] KiloProvider: 🚪 Logged out successfully")
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
     await ctx.disposeGlobal()
-
     await ctx.fetchAndSendProviders()
     return true
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: ❌ Logout failed:", error)
+  }
+
+  const gone = current.kind === "signed-out" || removalError === undefined
+  if (current.kind === "signed-out" && current.version === null) ctx.recordCliAccountVersion?.(null)
+  if (serial !== undefined) ctx.completeSignOut?.(serial, gone)
+  if (!gone) {
+    console.error("[Kilo New] KiloProvider: ❌ Logout failed:", removalError)
     ctx.postMessage({
       type: "error",
-      message: getErrorMessage(error) || "Failed to logout",
+      message: getErrorMessage(removalError) || "Failed to logout",
     })
     return false
   }
+
+  console.log("[Kilo New] KiloProvider: 🚪 Logged out successfully")
+  // Every surface drops the account on the confirmed CLI state itself, so no panel keeps showing it when the
+  // cleanup that follows cannot complete.
+  const cleared = { type: "profileData", data: null }
+  if (ctx.broadcastProfile) ctx.broadcastProfile(cleared)
+  else ctx.postMessage(cleared)
+
+  ctx.invalidateProviderUsage()
+  ctx.invalidateProviders()
+  await ctx.disposeGlobal()
+
+  await ctx.fetchAndSendProviders()
+  return true
 }
 
 /** The non-empty `message` a nested object carries, or nothing. */
@@ -332,9 +673,12 @@ export async function handleSetOrganization(
   let readFailed = false
   let profileError: string | undefined
   try {
+    const generation = ctx.accountGeneration?.()
     const result = await ctx.client.kilo.profile(undefined, { throwOnError: true })
     profile = result.data ?? null
-    ctx.postMessage({ type: "profileData", data: profile })
+    // A sign-out or a new commit during the read owns the account now: its own publication stands.
+    if (generation === undefined || ctx.accountCurrent?.(generation) !== false)
+      ctx.postMessage({ type: "profileData", data: profile })
   } catch (error) {
     console.error("[Kilo New] KiloProvider: Failed to refresh profile after org switch:", error)
     readFailed = true
@@ -378,7 +722,13 @@ export async function handleRefreshProfile(ctx: AuthContext): Promise<void> {
   if (!ctx.client) return
 
   console.log("[Kilo New] KiloProvider: 🔄 Refreshing profile...")
-  await sendProfile(ctx.client, (msg) => ctx.postMessage(msg))
+  const generation = ctx.accountGeneration?.()
+  await sendProfile(
+    ctx.client,
+    (msg) => ctx.postMessage(msg),
+    undefined,
+    generation === undefined ? undefined : () => ctx.accountCurrent?.(generation) !== false,
+  )
 }
 
 /**
@@ -386,16 +736,21 @@ export async function handleRefreshProfile(ctx: AuthContext): Promise<void> {
  * nobody is signed in or Kilo rejected the stored login, and 400 when the read
  * could not complete. A stored OAuth login turns a 401 into "expired"; a read
  * that could not complete posts "unavailable" and leaves the shown account alone.
+ *
+ * `canPublish` is the caller's generation guard, checked again at every post: once it fails, a newer account
+ * transition owns the profile and this read — however fresh its request was — publishes nothing.
  */
 export async function sendProfile(
   client: KiloClient,
   post: (msg: unknown) => void,
   read = () => client.kilo.profile(),
+  canPublish?: () => boolean,
 ): Promise<void> {
   const result = await read().catch((error: unknown) => {
     console.error("[Kilo New] KiloProvider: Profile read failed:", error)
     return undefined
   })
+  if (canPublish?.() === false) return
   if (result?.data) {
     post({ type: "profileData", data: result.data })
     return
@@ -406,5 +761,6 @@ export async function sendProfile(
   }
   post({ type: "profileData", data: null })
   const auth = await client.kilo.authStatus().catch(() => undefined)
+  if (canPublish?.() === false) return
   if (auth?.data?.type === "oauth") post({ type: "profileStatus", status: "expired" })
 }

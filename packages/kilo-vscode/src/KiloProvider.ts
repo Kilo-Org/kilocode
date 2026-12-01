@@ -17,10 +17,17 @@ import { MaxCostNudge, type MaxCostChoice } from "@opencode-ai/core/kilocode/cos
 import {
   accountCurrent,
   accountGeneration,
-  accountSignedOut,
+  accountPhase,
+  awaitSignOutSettlement,
   beginSignOut,
   claimAccount,
-  finishSignOut,
+  completeSignOut,
+  cliAccountVersion,
+  cliAccountVersionIs,
+  recordCliAccountVersion,
+  completedSignOutSerial,
+  signOutEpoch,
+  signOutSerial,
   signedOutCount,
 } from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
@@ -475,6 +482,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   /** The Reconnect Kilo flow and the CLI client it was built against. */
   private reconnectFlow: ReconnectFlow | undefined
   private reconnectFlowClient: KiloClient | null = null
+  /** Settles when the latest Cancel's CLI cleanup finished; a retry's authorize waits for it. */
+  private loginCancel: Promise<void> = Promise.resolve()
   private isWebviewReady = false
   private readonly extensionVersion =
     vscode.extensions.getExtension("kilocode.kilo-code")?.packageJSON?.version ?? "unknown"
@@ -955,10 +964,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     if (this.connectionState === "connected" && this.client) {
       console.log("[Kilo New] KiloProvider: 👤 syncWebviewState fetching profile...")
       const client = this.client
+      const generation = accountGeneration()
       await sendProfile(
         client,
         (msg) => this.postMessage(msg),
         () => retry(() => client.kilo.profile()),
+        () => accountCurrent(generation),
       )
 
       if (this.currentSession) {
@@ -1497,18 +1508,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         case "login": {
           const attempt = ++this.loginAttempt
+          // A retry clicked the moment the card reset must not reach authorize before the Cancel it replaces
+          // settled at the CLI, or the CLI refuses it as a second enrollment still in progress.
+          await this.loginCancel
           await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
           break
         }
-        case "cancelLogin": {
-          this.loginAttempt++
-          const attemptID = this.managedAttempt
-          this.managedAttempt = undefined
-          void this.cancelManagedLogin(attemptID)
-          if (this.reconnectFlow) this.reconnectFlow.cancel()
-          else this.postMessage({ type: "deviceAuthCancelled" })
+        case "cancelLogin":
+          this.cancelLogin()
           break
-        }
         case "reconnectKilo":
           await this.startReconnect()
           break
@@ -2221,7 +2229,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           try {
             // Profile fetch is best-effort — returns 401 when user isn't logged into gateway.
             const sdkClient = this.client
-            if (sdkClient) await sendProfile(sdkClient, (msg) => this.postMessage(msg))
+            if (sdkClient) {
+              const generation = accountGeneration()
+              await sendProfile(
+                sdkClient,
+                (msg) => this.postMessage(msg),
+                undefined,
+                () => accountCurrent(generation),
+              )
+            }
             await this.syncWebviewState("sse-connected")
             await this.flushPendingSessionRefresh("sse-connected")
             this.recoverPendingPrompts()
@@ -5356,14 +5372,22 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   // Auth handlers extracted to kilo-provider/handlers/auth.ts
+  /** Cancel the current sign-in card and queue its exact CLI attempt behind any cancellation still settling. */
+  private cancelLogin(): void {
+    this.loginAttempt++
+    const attemptID = this.managedAttempt
+    this.managedAttempt = undefined
+    void this.cancelManagedLogin(attemptID)
+    if (this.reconnectFlow) this.reconnectFlow.cancel()
+    else this.postMessage({ type: "deviceAuthCancelled" })
+  }
 
   /**
-   * Sign out. The sign-out is recorded before the RPC so an in-flight sign-in cannot republish the account; a
-   * failed sign-out leaves the grant in place, so its state is reconciled instead of hiding the account.
+   * Sign out. The handler records the request and its confirmed outcome around the credential removal itself,
+   * so the shared account phase never depends on how late this host's cleanup finishes.
    */
   private async handleSignOut(): Promise<void> {
-    const serial = beginSignOut()
-    finishSignOut(serial, await handleLogout(this.authCtx))
+    await handleLogout(this.authCtx)
   }
 
   private get authCtx(): AuthContext {
@@ -5387,8 +5411,18 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       accountGeneration,
       claimAccount,
       accountCurrent,
-      accountSignedOut,
-      signedOutSerial: signedOutCount,
+      accountPhase,
+      signedOutCount,
+      signOutSerial,
+      completedSignOutSerial,
+      signOutEpoch,
+      cliAccountVersion,
+      recordCliAccountVersion,
+      cliAccountVersionIs,
+      beginSignOut,
+      completeSignOut,
+      awaitSignOuts: awaitSignOutSettlement,
+      broadcastProfile: (msg) => this.connectionService.notifyProfileChanged(msg),
     }
   }
 
@@ -5397,13 +5431,17 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * publish a grant for a sign-in the user already cancelled. The legacy flow
    * has no managed attempt and sends no cancellation.
    */
-  private async cancelManagedLogin(attemptID: string | undefined): Promise<void> {
+  private cancelManagedLogin(attemptID: string | undefined): Promise<void> {
     const client = this.client
-    if (!client || attemptID === undefined) return
-    const params = { directory: this.getWorkspaceDirectory(), attemptID }
-    await client.provider.oauth
-      .cancelKilo(params, { throwOnError: true })
-      .catch((error: unknown) => console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error))
+    if (!client || attemptID === undefined) return this.loginCancel
+    const cancellation = async () => {
+      const params = { directory: this.getWorkspaceDirectory(), attemptID }
+      await client.provider.oauth
+        .cancelKilo(params, { throwOnError: true })
+        .catch((error: unknown) => console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error))
+    }
+    this.loginCancel = this.loginCancel.then(cancellation, cancellation)
+    return this.loginCancel
   }
 
   /**
@@ -5485,11 +5523,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       .dispose()
       .catch((e: unknown) => console.warn("[Kilo New] KiloProvider: global.dispose() after org switch failed:", e))
 
-    // Re-read independently, but a login may be superseded during disposal or the profile request.
-    if (canPublishProfile?.() !== false) {
-      await sendProfile(this.client, (msg) => {
-        if (canPublishProfile?.() !== false) this.connectionService.notifyProfileChanged(msg)
-      })
+    // Re-read independently, but the account may move during disposal or the profile request: the generation
+    // captured here (or the caller's own claim) decides whether this read still owns the broadcast.
+    const generation = accountGeneration()
+    const publish = () => accountCurrent(generation) && canPublishProfile?.() !== false
+    if (publish()) {
+      await sendProfile(this.client, (msg) => this.connectionService.notifyProfileChanged(msg), undefined, publish)
     }
     try {
       await this.fetchAndSendProviders()

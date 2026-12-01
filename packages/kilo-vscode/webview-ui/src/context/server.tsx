@@ -90,6 +90,16 @@ export const ServerProvider: ParentComponent = (props) => {
   const [workspaceDirectory, setWorkspaceDirectory] = createSignal<string>("")
   const [gitInstalled, setGitInstalled] = createSignal<boolean>(false)
 
+  // Every device-auth transition takes the next flow number. The success reset timer captures its own, so a
+  // timer (or any late answer) from an earlier flow can never reset a newer flow's card.
+  let deviceFlow = 0
+  let successTimer: ReturnType<typeof setTimeout> | undefined
+  const nextFlow = () => {
+    deviceFlow++
+    if (successTimer !== undefined) clearTimeout(successTimer)
+    successTimer = undefined
+    return deviceFlow
+  }
   const gitSub = vscode.onMessage((m: ExtensionMessage) => {
     if (m.type === "gitStatus") setGitInstalled(m.repo)
   })
@@ -184,6 +194,7 @@ export const ServerProvider: ParentComponent = (props) => {
 
         case "deviceAuthStarted":
           console.log("[Kilo New] Device auth started")
+          nextFlow()
           setDeviceAuth({
             status: "pending",
             code: message.code,
@@ -193,16 +204,21 @@ export const ServerProvider: ParentComponent = (props) => {
           })
           break
 
-        case "deviceAuthComplete":
+        case "deviceAuthComplete": {
           console.log("[Kilo New] Device auth complete")
           setReconnectConfirm(undefined)
+          const flow = nextFlow()
           setDeviceAuth({ status: "success" })
-          // Reset to idle after a short delay
-          setTimeout(() => setDeviceAuth(initialDeviceAuth), 1500)
+          // Reset to idle after a short delay, only while this flow still owns the card.
+          successTimer = setTimeout(() => {
+            if (deviceFlow === flow && deviceAuth().status === "success") setDeviceAuth(initialDeviceAuth)
+          }, 1500)
           break
+        }
 
         case "deviceAuthFailed":
           setReconnectConfirm(undefined)
+          nextFlow()
           if ("retryAfterSeconds" in message) {
             setDeviceAuth({ status: "error", retryAfterSeconds: message.retryAfterSeconds })
           } else {
@@ -214,6 +230,7 @@ export const ServerProvider: ParentComponent = (props) => {
         case "deviceAuthCancelled":
           console.log("[Kilo New] Device auth cancelled")
           setReconnectConfirm(undefined)
+          nextFlow()
           setDeviceAuth(initialDeviceAuth)
           break
 
@@ -229,6 +246,7 @@ export const ServerProvider: ParentComponent = (props) => {
     })
 
     onCleanup(() => {
+      clearTimeout(successTimer)
       gitSub()
       fontSub()
       usageSub()
@@ -246,6 +264,7 @@ export const ServerProvider: ParentComponent = (props) => {
     if (status === "initiating" || status === "pending") {
       return
     }
+    nextFlow()
     setDeviceAuth({ status: "initiating" })
     vscode.postMessage({ type: "login" })
   }

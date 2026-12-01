@@ -16,6 +16,9 @@ type Internals = {
   isWebviewReady: boolean
   webview: { postMessage: (message: unknown) => Promise<unknown> } | null
   trackedSessionIds: Set<string>
+  cancelLogin: () => void
+  loginCancel: Promise<void>
+  managedAttempt: string | undefined
   sessionStatusMap: Map<string, SessionStatus["type"]>
   wakeupSessions: Set<string>
   retryAbortControllers: Map<string, AbortController>
@@ -67,6 +70,7 @@ function createFixture(options?: {
   statuses?: (dir: string) => Promise<{ data: Record<string, SessionStatus> | null }>
   wakeups?: (dir: string) => Promise<{ data: Array<{ sessionID: string; pending: number }> }>
   permissions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
+  cancel?: () => Promise<unknown>
   questions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   suggestions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   profile?: () => Promise<{ data: unknown }>
@@ -110,6 +114,7 @@ function createFixture(options?: {
           options?.authorize ??
           (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
         callback: async () => ({ data: true }),
+        cancelKilo: options?.cancel ?? (async () => true),
       },
     },
     kilo: {
@@ -210,6 +215,33 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(fixture.broadcasts, "a committed login must broadcast its profile").toEqual([{ type: "profileData", data }])
     expect(fixture.messages).toContainEqual({ type: "profileData", data })
     expect(fixture.messages.some((message) => message.type === "deviceAuthComplete")).toBe(false)
+  })
+
+  it("a second Cancel does not erase the retry's wait for the first cancellation", async () => {
+    const cancellation = Promise.withResolvers<unknown>()
+    let calls = 0
+    const fixture = createFixture({
+      cancel: () => {
+        calls++
+        return cancellation.promise
+      },
+    })
+    fixture.internal.managedAttempt = "attempt-1"
+    fixture.internal.cancelLogin()
+    fixture.internal.cancelLogin() // no attempt remains, but the first CLI cancellation is still settling
+
+    let settled = false
+    void fixture.internal.loginCancel.then(() => {
+      settled = true
+    })
+    await until(() => calls === 1)
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(fixture.messages.filter((message) => message.type === "deviceAuthCancelled")).toHaveLength(2)
+
+    cancellation.resolve(true)
+    await fixture.internal.loginCancel
+    expect(settled).toBe(true)
   })
 
   it("drops a late profile from a sign-in a newer commit superseded", async () => {
