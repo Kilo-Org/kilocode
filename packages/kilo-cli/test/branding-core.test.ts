@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import { OpenCode } from "@opencode/client"
+import { waitForPlugins } from "@opencode/cli/services/plugin-startup"
+import { Effect } from "effect"
 import path from "node:path"
 import { bundle, coreText, host, pluginText, run, temporary } from "./fixtures/branding-run"
 
@@ -43,15 +46,20 @@ test("the host's server names Kilo when a model has no API it can call", async (
       },
     },
   }
-  await host({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }, async (url) => {
+  await host({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }, async (url, configDir) => {
+    const headers = { authorization: `Basic ${btoa("opencode:secret")}` }
+    const client = OpenCode.make({ baseUrl: url, headers })
+    // Generate uses the server's global config Location, independent of the client's workspace.
+    await Effect.runPromise(waitForPlugins(client, configDir))
     const response = await fetch(new URL("/api/experimental/generate/image", url), {
       method: "POST",
-      headers: { authorization: `Basic ${btoa("opencode:secret")}`, "content-type": "application/json" },
+      headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ model: { providerID: "fake", id: "picture" }, prompt: "a cat" }),
       signal: AbortSignal.timeout(30_000),
     })
-    expect(response.status).toBe(422)
-    expect(((await response.json()) as { message: string }).message).toBe(
+    const error = (await response.json()) as { message: string }
+    expect(response.status, error.message).toBe(422)
+    expect(error.message).toBe(
       "fake/picture has no image API Kilo can call (package @opencode/ai/providers/openai-compatible)",
     )
   })

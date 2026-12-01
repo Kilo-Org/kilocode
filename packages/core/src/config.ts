@@ -190,6 +190,7 @@ export const layer = (options?: Options) =>
       })
 
       const loadFile = Effect.fnUntraced(function* (filepath: string, references: Set<string>) {
+        if (layout.names !== ConfigDiscovery.names) references.add(filepath) // kilocode_change(config) seam - watch host config candidates even before their first write
         const text = yield* fs.readFileStringSafe(filepath)
         if (text === undefined) return
         references.add(filepath)
