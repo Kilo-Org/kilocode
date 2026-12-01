@@ -134,6 +134,35 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test Cloud workspace creation strings are translated in every locale`() {
+        val base = load("en")
+        val keys = base.stringPropertyNames().filter { key ->
+            key.startsWith("hosted.workspace.dialog.") || key.startsWith("hosted.workspace.repositories.") ||
+                key.startsWith("hosted.workspace.create.")
+        } + listOf(
+            "hosted.workspace.profiles.failed", "hosted.workspace.repository.required",
+            "agentManager.section.label", "agentManager.section.none", "common.retry",
+        )
+        for (locale in LOCALES) {
+            val props = load(locale)
+            for (key in keys.sorted()) {
+                val value = props.getProperty(key)
+                assertNotNull("$locale: missing $key", value)
+                assertTrue("$locale: $key is blank", value!!.isNotBlank())
+                val original = base.getProperty(key)
+                if (original.endsWith(':')) {
+                    assertTrue("$locale: $key should end in a colon", value.endsWith(':') || value.endsWith('：'))
+                }
+                if ("{0}" in original) {
+                    assertEscaped(locale, key, value)
+                    val rendered = format(value, "CLOUD_PROFILE")
+                    assertTrue("$locale: $key dropped the profile name", "CLOUD_PROFILE" in rendered)
+                    assertClean(locale, key, rendered)
+                }
+            }
+        }
+    }
+
     fun `test checkpoint settings keys are mirrored in every locale`() {
         for (locale in LOCALES) {
             val props = load(locale)
