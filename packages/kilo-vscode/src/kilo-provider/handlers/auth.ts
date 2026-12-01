@@ -29,6 +29,15 @@ export interface AuthContext {
   cancelManagedAttempt?(attemptID: string): Promise<void>
   /** Forget the stored attempt only when it is still the one this flow named. */
   clearManagedAttempt?(attemptID: string | undefined): void
+  /**
+   * The account generation that a sign-out or a newer commit supersedes. A publication is only owed while the
+   * generation it claimed is still the newest one, so an answer for an earlier account cannot replace a newer one.
+   */
+  accountGeneration?(): number
+  /** Claim the account for a commit; the returned generation owns its publications. */
+  claimAccount?(): number
+  /** True while `generation` still owns the account. */
+  accountCurrent?(generation: number): boolean
 }
 
 /**
@@ -42,6 +51,8 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
   if (!ctx.client) return
 
   console.log("[Kilo New] KiloProvider: 🔐 Starting login flow...")
+  // The generation this sign-in starts from; a sign-out or a newer commit supersedes any publication it makes.
+  const start = ctx.accountGeneration?.() ?? 0
 
   try {
     const dir = ctx.getWorkspaceDirectory()
@@ -87,20 +98,33 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
 
     // The callback resolved, so the grant is committed and a Cancel can no longer undo it: cancel ends an
     // enrollment still in progress, and after the commit it does not sign out. Publishing is owed from here,
-    // otherwise the panel stays signed out while Sign In fails as `already_signed_in`.
+    // otherwise the panel stays signed out while Sign In fails as `already_signed_in`. The commit claims the
+    // account so a sign-out or a newer commit supersedes this publication instead of being overwritten by it.
+    const claimed = ctx.claimAccount?.() ?? start
+    const current = () => ctx.accountCurrent?.(claimed) !== false
     console.log("[Kilo New] KiloProvider: 🔐 Login successful")
 
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
-    await ctx.disposeGlobal()
+    await ctx.disposeGlobal(current)
 
     // Step 3: Fetch profile and push to webview
     const { data: profile } = await ctx.client.kilo.profile(undefined, { throwOnError: true })
+    if (!current()) return
     ctx.postMessage({ type: "profileData", data: profile })
     // The terminal signal belongs to this attempt only: once a new sign-in supersedes it, its success
     // would clobber that attempt's device card.
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
   } catch (error) {
+    // A sign-in that already committed refuses a retry as `already_signed_in`: publish the account that is
+    // there instead of an error card the person can only repeat. A sign-out or a newer commit drops it.
+    const committed = await ctx.client.kilo.profile(undefined).catch(() => undefined)
+    if (ctx.accountCurrent?.(start) === false) return
+    if (committed?.data) {
+      ctx.postMessage({ type: "profileData", data: committed.data })
+      if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthComplete" })
+      return
+    }
     if (attempt !== getAttempt()) return
     const seconds = retryDelay(error)
     const failure: DeviceAuthFailedMessage =
