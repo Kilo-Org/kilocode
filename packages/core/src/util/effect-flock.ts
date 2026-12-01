@@ -123,26 +123,28 @@ export namespace EffectFlock {
             () => Effect.succeed(false),
           ),
         )
-        return make.pipe(
-          Effect.catch((err) => {
-            const cause = err.reason.cause
-            if (
-              process.platform !== "win32" ||
-              !cause ||
-              typeof cause !== "object" ||
-              !("code" in cause) ||
-              cause.code !== "EPERM"
-            ) {
-              return Effect.die(err)
-            }
-            return fs.stat(dir).pipe(
-              Effect.matchEffect({
-                onFailure: (stat) => (stat.reason._tag === "NotFound" ? make.pipe(Effect.orDie) : Effect.die(err)),
-                onSuccess: (info) => (info.type === "Directory" ? Effect.fail(new NotAcquired()) : Effect.die(err)),
-              }),
-            )
-          }),
-        )
+        const attempt = (retry: boolean): Effect.Effect<boolean, NotAcquired> =>
+          make.pipe(
+            Effect.catch((err) => {
+              const cause = err.reason.cause
+              if (
+                process.platform !== "win32" ||
+                !cause ||
+                typeof cause !== "object" ||
+                !("code" in cause) ||
+                cause.code !== "EPERM"
+              ) {
+                return Effect.die(err)
+              }
+              return fs.stat(dir).pipe(
+                Effect.matchEffect({
+                  onFailure: (stat) => (retry && stat.reason._tag === "NotFound" ? attempt(false) : Effect.die(err)),
+                  onSuccess: (info) => (info.type === "Directory" ? Effect.fail(new NotAcquired()) : Effect.die(err)),
+                }),
+              )
+            }),
+          )
+        return attempt(true)
       }
       // kilocode_change end
 

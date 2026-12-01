@@ -41,6 +41,7 @@ type Msg = {
   ready?: string
   active?: string
   done?: string
+  handoff?: "visible" | "absent" // kilocode_change
 }
 
 const root = path.join(import.meta.dir, "../..")
@@ -327,6 +328,36 @@ describe("util.effect-flock", () => {
       yield* Effect.promise(() => fs.chmod(dir, 0o700).then(() => fs.rm(tmp, { recursive: true, force: true })))
     }),
   )
+
+  // kilocode_change start - distinguish the second EPERM from persistent denial without an NTFS timing race
+  for (const handoff of ["visible", "absent"] as const) {
+    it.live(`handles the second Windows mkdir EPERM when the lock directory is ${handoff}`, () =>
+      Effect.promise(async () => {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), "eflock-handoff-"))
+        const done = path.join(dir, "done")
+        try {
+          const result = await run({ key: "eflock:handoff", dir, done, handoff })
+          const trace = result.stdout.toString().trim()
+          const stderr = result.stderr.toString()
+          if (handoff === "visible") {
+            expect({ code: result.code, trace, stderr }).toEqual({
+              code: 0,
+              trace: "mkdir stat mkdir stat mkdir",
+              stderr: "",
+            })
+            expect(await fs.readFile(done, "utf8")).toBe("1\n")
+          } else {
+            expect({ code: result.code, trace }).toEqual({ code: 1, trace: "mkdir stat mkdir stat" })
+            expect(stderr).toContain("EPERM: controlled mkdir denial")
+            expect(await exists(done)).toBe(false)
+          }
+        } finally {
+          await fs.rm(dir, { recursive: true, force: true })
+        }
+      }),
+    )
+  }
+  // kilocode_change end
 
   it.live(
     "enforces mutual exclusion under process contention",
