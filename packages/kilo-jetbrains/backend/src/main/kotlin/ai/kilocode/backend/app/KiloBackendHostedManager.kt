@@ -1267,6 +1267,7 @@ class KiloBackendHostedManager(
         val state = continuity[attachment.session] ?: return
         while (started && attachments[attachment.session] === attachment) {
             val normalizer = KiloCliDataParser.ChatEventNormalizer()
+            val projector = HostedConversationProjector()
             val opened = stream(
                 "/event?workspace=${encode(attachment.id)}",
                 onOpen = {
@@ -1289,12 +1290,27 @@ class KiloBackendHostedManager(
                         state.generation = (props["generation"] as? JsonPrimitive)?.contentOrNull
                         refresh(attachment)
                         if (attachments[attachment.session] !== attachment) return@stream
+                        projector.finishReplay(attachment.native).forEach {
+                            chat?.publishAwait(HostedEventMapper.event(it, attachment.session, attachment.ref.key))
+                        }
                         state.snapshot = false
                         chat?.publishAwait(ChatEventDto.Resnapshot(attachment.session))
                     }
                     return@stream
                 }
-                val parsed = runCatching { normalizer.parse(kind, data) }.getOrElse {
+                val parsed = if (HostedConversationProjector.owns(kind)) {
+                    runCatching {
+                        // A per-session feed must never carry another session's transcript; the
+                        // composite rewrite in HostedEventMapper would otherwise relabel it.
+                        val frame = obj?.let { (it["payload"] as? JsonObject) ?: it }
+                        val frameSession = (frame?.get("properties") as? JsonObject)?.get("sessionID")?.jsonPrimitive?.contentOrNull
+                        if (frameSession != null && frameSession != attachment.native) emptyList()
+                        else projector.project(kind, obj ?: JsonObject(emptyMap()), replay = state.snapshot)
+                    }.getOrElse {
+                        log.warn("hosted conversation projection failed kind=$kind message=${it.message}")
+                        emptyList()
+                    }
+                } else runCatching { normalizer.parse(kind, data) }.getOrElse {
                     log.warn("hosted event parse failed kind=$kind message=${it.message}")
                     null
                 }

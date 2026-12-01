@@ -1527,8 +1527,8 @@ object KiloCliDataParser {
         )
     }
 
-    private fun parseTokens(obj: JsonObject): TokensDto {
-        val cache = obj["cache"]?.jsonObject
+    internal fun parseTokens(obj: JsonObject): TokensDto {
+        val cache = obj["cache"].obj()
         return TokensDto(
             input = obj.long("input") ?: 0,
             output = obj.long("output") ?: 0,

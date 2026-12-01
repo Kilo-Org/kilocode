@@ -2780,6 +2780,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
         edt { controller.reload() }
         waitUntil { rows(panel) == 4 }
+        waitUntil { row(panel, 3).icon === SpinnerIcon.icon }
         val view = tree(panel)
         edt {
             assertEquals(listOf(main().id, worktree("aardvark").id, ref.key, other.key), leaves(view).map { it.key })
@@ -2985,7 +2986,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertFalse(PropertiesComponent.getInstance(project).getValue("kilo.agentManager.layout")!!.contains(createdRef.key))
     }
 
-    fun `test cloud create keeps its row through a stale discovery`() {
+    fun `test new cloud workspace shows and clears running activity before discovery catches up`() {
         val createdRef = HostedWorkspaceRefDto("cloud", "created")
         val session = HostedWorkspaceSessionDto(
             HostedIDs.session(createdRef.providerID, createdRef.workspaceID, "root"),
@@ -3033,9 +3034,10 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             override suspend fun deleteWorkspace(ref: HostedWorkspaceRefDto, organizationID: String?) =
                 HostedDeleteResultDto(ref, success = true)
         }, gate = { true }, log = TestLog(), repo = { "https://github.com/kilo-org/example" })
+        val sessions = FakeSessionRpcApi()
         project.replaceService(KiloHostedService::class.java, hosted, testRootDisposable)
         project.replaceService(KiloSessionService::class.java,
-            KiloSessionService(project, coroutines.scope, FakeSessionRpcApi()), testRootDisposable)
+            KiloSessionService(project, coroutines.scope, sessions), testRootDisposable)
         val section = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Planning") }
         rpc.listed += main()
         val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
@@ -3061,6 +3063,10 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
         create.complete(Unit)
         waitUntil { rows(panel) == 2 && edt { selectedValue(view)?.key } == createdRef.key }
+        sessions.statuses.value = mapOf(session.id to SessionStatusDto("busy"))
+        waitUntil { row(panel, 1).icon === SpinnerIcon.icon }
+        sessions.statuses.value = mapOf(session.id to SessionStatusDto("idle"))
+        waitUntil { row(panel, 1).icon === HostedWorkspaceIcons.cloud }
 
         first.complete(Unit)
         waitUntil { calls.get() == 2 }
@@ -3275,14 +3281,16 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
         edt { controller.reload() }
         waitUntil {
-            leaves(tree(panel)).any { ((it.item as? AgentManagerWorkspaceRow<*>)?.element as? AgentManagerElement.Cloud)?.dto?.ref == ref }
+            leaves(tree(panel)).map { it.item }.filterIsInstance<AgentManagerWorkspaceRow<*>>().any {
+                (it.element as? AgentManagerElement.Cloud)?.dto?.ref == ref && it.icon === SpinnerIcon.icon
+            }
         }
 
         val row = leaves(tree(panel)).map { it.item }.filterIsInstance<AgentManagerWorkspaceRow<*>>()
             .single { (it.element as? AgentManagerElement.Cloud)?.dto?.ref == ref }
         // Starting is work in progress; the row wears the same spinner local running sessions use.
         assertSame(SpinnerIcon.icon, row.icon)
-        assertEmpty(row.badges)
+        assertEquals("Starting", row.badges.single().text)
     }
 
     fun `test cloud create is retired after repeated successful omissions`() {
