@@ -59,6 +59,8 @@ export const AuthStatus = Schema.Struct({
   method: optional(Schema.Literals(["oauth", "key", "external"])),
   /** The managed sign-in of the opt-in token issuer; absent in the legacy Gateway account mode. */
   uts: optional(ManagedAuthStatus),
+  // kilocode_change(managed-account) - presence-only: an existing Kilo legacy credential row, never its value
+  legacyAccount: optional(Schema.Boolean),
 })
 
 export type AuthStatus = typeof AuthStatus.Type

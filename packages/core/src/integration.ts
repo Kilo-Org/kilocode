@@ -85,7 +85,12 @@ export type OAuthResult = Credential.OAuth | ManagedCompletion
 export interface OAuthImplementation {
   readonly integrationID: ID
   readonly method: OAuthMethod
-  readonly authorize: (answer: Form.Answer) => Effect.Effect<OAuthAuthorization, unknown, Scope.Scope>
+  // kilocode_change(managed-account) - an explicit reconnect selection reaches only the method the host picked
+  readonly authorize: (answer: Form.Answer, selection?: { reconnect: boolean }) => Effect.Effect<
+    OAuthAuthorization,
+    unknown,
+    Scope.Scope
+  >
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
   // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
@@ -267,6 +272,7 @@ export interface Interface extends State.Transformable<Editor> {
       readonly methodID: MethodID
       readonly answer?: Form.Answer
       readonly label?: string
+      readonly reconnect?: boolean // kilocode_change(managed-account) - explicit held-reconnect selection
     }) => Effect.Effect<Attempt, AuthorizationError>
     /** Returns the current state of an OAuth attempt. */
     readonly status: (input: {
@@ -316,6 +322,8 @@ type PendingAttempt = {
   integrationID: ID
   methodID: MethodID
   managed: boolean // kilocode_change(managed-account) - settlement skips the credential store
+  // kilocode_change(managed-account) - only an explicitly selected reconnect may hold a confirmation
+  reconnect: boolean
   // kilocode_change(managed-account) - a profile-verified grant held until this exact attempt is confirmed
   confirmation?: {
     displayName: string
@@ -549,7 +557,7 @@ const layer = Layer.effect(
       const pending = (yield* SynchronizedRef.get(attempts)).get(attemptID)
       const managed = pending?.status === "pending" && pending.managed
       // kilocode_change start - managed-account: hold a profile-verified grant until the user confirms this attempt
-      if (managed && Exit.isSuccess(exit)) {
+      if (managed && pending.reconnect && Exit.isSuccess(exit)) {
         const value = exit.value
         if (value.type === "confirm") {
           yield* SynchronizedRef.update(attempts, (current) => {
@@ -583,6 +591,14 @@ const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const value = settlement.value
         if (attempt.managed) {
+          // kilocode_change(managed-account): a confirmation without the explicit selection cannot be held
+          if (value.type === "confirm") {
+            const failure = new ManagedFailure({
+              cause: new Error("A held reconnect requires an explicit reconnect selection"),
+            })
+            yield* record(attempts, attemptID, attempt, Exit.fail(failure))
+            return yield* Effect.fail(new AuthorizationError({ cause: failure }))
+          }
           // A plugin that still returns token material completes with its own label; nothing is persisted.
           const completion: ManagedCompletion = isManagedCompletion(value)
             ? value
@@ -596,7 +612,13 @@ const layer = Layer.effect(
           return
         }
         if (isManagedCompletion(value)) {
-          const failure = new ManagedFailure({ cause: new Error("A managed completion requires a managed method") })
+          const failure = new ManagedFailure({
+            cause: new Error(
+              value.type === "confirm"
+                ? "A held reconnect requires an explicit reconnect selection"
+                : "A managed completion requires a managed method",
+            ),
+          })
           yield* record(attempts, attemptID, attempt, Exit.fail(failure))
           return yield* Effect.fail(new AuthorizationError({ cause: failure }))
         }
@@ -691,6 +713,7 @@ const layer = Layer.effect(
       readonly methodID: MethodID
       readonly answer?: Form.Answer
       readonly label?: string
+      readonly reconnect?: boolean // kilocode_change(managed-account) - explicit held-reconnect selection
     }) {
       const method = state.get().integrations.get(input.integrationID)?.implementations.get(input.methodID)
       if (!method) {
@@ -700,7 +723,9 @@ const layer = Layer.effect(
       const invalid = answerError(method.method.form, answer)
       if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
       const attemptScope = yield* Scope.fork(scope)
-      const authorization = yield* authorize(method.authorize(answer)).pipe(
+      const authorization = yield* authorize(
+        method.authorize(answer, { reconnect: input.reconnect === true }),
+      ).pipe(
         Scope.provide(attemptScope),
         Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void)),
       )
@@ -716,6 +741,7 @@ const layer = Layer.effect(
           integrationID: input.integrationID,
           methodID: input.methodID,
           managed: method.managed === true, // kilocode_change(managed-account) - remembers the credentialless settlement
+          reconnect: input.reconnect === true, // kilocode_change(managed-account) - the explicit host selection
           label: input.label,
           scope: attemptScope,
           time,
@@ -930,7 +956,8 @@ const layer = Layer.effect(
             return { status: attempt.status, message: attempt.message ?? "Authorization failed", time: attempt.time }
           }
           // kilocode_change start - managed-account: a held managed attempt reports its recognition fields
-          if (attempt.status === "pending" && attempt.confirmation) {
+          // A claimed confirmation is publishing: report pending so no chooser is resurrected during the write.
+          if (attempt.status === "pending" && attempt.confirmation && !attempt.completing) {
             const { displayName, email, name } = attempt.confirmation
             return {
               status: "confirm" as const,

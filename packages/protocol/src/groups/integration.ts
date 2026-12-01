@@ -4,6 +4,7 @@ import { Form } from "@opencode/schema/form"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import {
+  ForbiddenError, // kilocode_change
   IntegrationAttemptNotFoundError,
   IntegrationMethodNotFoundError,
   IntegrationNotFoundError,
@@ -108,6 +109,8 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         methodID: Integration.MethodID,
         answer: Schema.optional(Form.Answer),
         label: Schema.optional(Schema.String),
+        // kilocode_change(managed-account) - explicit host selection: only this starts a held reconnect
+        reconnect: Schema.optionalKey(Schema.Literal(true)),
       }),
       success: Location.response(Integration.Attempt),
       error: InvalidRequestError,
@@ -169,7 +172,7 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
         query: LocationQuery,
         payload: Schema.Struct({ accept: Schema.Literal(true) }),
         success: Integration.Confirmation,
-        error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError],
+        error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError, ForbiddenError],
       },
     )
       .annotateMerge(locationQueryOpenApi)
@@ -188,6 +191,7 @@ export const IntegrationGroup = HttpApiGroup.make("server.integration")
       params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
       query: LocationQuery,
       success: HttpApiSchema.NoContent,
+      error: ForbiddenError, // kilocode_change - managed OAuth cancellation requires a local request
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(
