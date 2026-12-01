@@ -63,6 +63,17 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   expect(old.components.schemas.ProviderAuthAuthorization).not.toHaveProperty(["properties", "attemptID"])
   expect(uts.components.schemas.ProviderAuthAuthorization).toHaveProperty(["properties", "attemptID", "type"], "string")
   expect(old.paths[cancel]).toBeUndefined()
+  expect(old.paths["/provider/kilo/oauth/confirm"]).toBeUndefined()
+  expect(old.paths[callback]?.post?.responses[200]?.content?.[media]?.schema).toEqual({ type: "boolean" })
+  expect(uts.paths["/provider/kilo/oauth/confirm"]?.post?.responses[200]?.content?.[media]?.schema).toHaveProperty(
+    ["properties", "confirmationRequired", "type"],
+    "boolean",
+  )
+  expect(uts.paths["/provider/kilo/oauth/confirm"]?.post?.requestBody?.content?.[media]?.schema).toHaveProperty(
+    ["properties", "attemptID", "type"],
+    "string",
+  )
+  expect(uts.paths[callback]?.post?.responses[200]?.content?.[media]?.schema).toHaveProperty("anyOf")
   expect(uts.paths[cancel]?.delete?.parameters).toContainEqual(
     expect.objectContaining({ name: "attemptID", in: "query" }),
   )

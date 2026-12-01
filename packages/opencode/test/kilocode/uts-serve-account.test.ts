@@ -505,6 +505,11 @@ test("a stale confirmation after cancel publishes nothing", async () => {
   expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
 })
 
+test("confirming without a held attempt is refused", async () => {
+  const { account } = fixture()
+  await expect(account.confirm(randomUUID())).rejects.toMatchObject({ reason: "account_busy" })
+})
+
 test("confirming an already published reconnect is refused", async () => {
   const { account, issued } = fixture()
   const started = await account.reconnect("device")

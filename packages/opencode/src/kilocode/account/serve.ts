@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto"
 import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount } from "./local"
 import type { AccountStore } from "./store"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
-import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState } from "./wire"
+import {
+  MAX_RETRY_AFTER_SECONDS,
+  type AccountFailureReason,
+  type AccountState,
+  type ReconnectCompletion,
+} from "./wire"
 import { waitForAccount } from "./wait"
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
@@ -50,20 +55,12 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
   return { state: "failed", reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
 }
 
-type VerifiedAccount = { email: string; name: string | null }
-
 /**
  * The two-phase reconnect result. A host finishes the browser/device attempt with `complete`: a known prior identity is
  * published on the spot (`confirmationRequired: false`), while an unknown one stays non-active as `pending` and names
  * the verified account so the user can choose it. `confirm` then publishes exactly that attempt; cancelling or a
  * stale confirmation never replaces the current state.
  */
-export type ReconnectCompletion = {
-  displayName: string
-  account: VerifiedAccount
-  confirmationRequired: boolean
-}
-
 type Waiting = { report: PromiseWithResolvers<ReconnectCompletion>; confirmed: PromiseWithResolvers<void>; held: boolean }
 
 export function managedAccount(

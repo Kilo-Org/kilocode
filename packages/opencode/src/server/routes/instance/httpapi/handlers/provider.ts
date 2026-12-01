@@ -225,13 +225,14 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
         const { attemptID } = ctx.payload
-        yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
+        const completed = yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
           Effect.mapError((error) => new ProviderAuthApiError({
             name: "ProviderAuthOauthCallbackFailed",
             data: { reason: error.error === "pending" ? "unavailable" : error.error },
           })),
         )
-        return true
+        // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
+        return completed ?? true
       }
       // kilocode_change end
       yield* mapProviderAuthError(
@@ -260,11 +261,21 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     })
     // kilocode_change end
 
+    // kilocode_change start
+    const confirmKiloOAuth = Effect.fn("ProviderHttpApi.confirmKiloOAuth")(function* (ctx: {
+      payload: { attemptID: string }
+    }) {
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      return yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
+    })
+    // kilocode_change end
+
     return handlers
       .handle("list", list)
       .handle("auth", auth)
       .handleRaw("authorize", authorizeRaw)
       .handle("callback", callback)
       .handle("cancelKiloOAuth", cancelKiloOAuth) // kilocode_change
+      .handle("confirmKiloOAuth", confirmKiloOAuth) // kilocode_change
   }),
 )

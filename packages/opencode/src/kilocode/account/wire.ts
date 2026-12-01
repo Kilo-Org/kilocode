@@ -41,3 +41,14 @@ export class ManagedAccountApiError extends Schema.ErrorClass<ManagedAccountApiE
   },
   { httpApiStatus: 409 },
 ) {}
+
+/**
+ * The host-facing reconnect projection. It carries only what the user recognizes (email and display name); the
+ * issuer subject stays private to the managed account store.
+ */
+export const ReconnectCompletion = Schema.Struct({
+  displayName: Schema.String,
+  account: Schema.Struct({ email: Schema.String, name: Schema.NullOr(Schema.String) }),
+  confirmationRequired: Schema.Boolean,
+})
+export type ReconnectCompletion = typeof ReconnectCompletion.Type
