@@ -15,7 +15,12 @@ const profile: KiloGatewayRpc.Profile = {
 
 function mockRpc(overrides: Partial<ProfileRpc> = {}): ProfileRpc {
   return {
-    authStatus: async () => ({ authenticated: true, organizationID: null, server: "https://api.kilo.ai", method: "oauth" }),
+    authStatus: async () => ({
+      authenticated: true,
+      organizationID: null,
+      server: "https://api.kilo.ai",
+      method: "oauth",
+    }),
     profile: async () => profile,
     balance: async () => ({ balance: 4.25 }),
     kiloPass: async () => null,
@@ -53,6 +58,14 @@ describe("accountAction", () => {
     expect(accountAction(shown("selected"), undefined, true)).toBe("clear")
   })
 
+  test("keeps the account through a nonterminal managed reading instead of treating it as sign-out", () => {
+    for (const state of ["pending", "failed"] as const) {
+      expect(
+        accountAction(shown("selected"), { authenticated: false, organizationID: null, uts: { state } }, true),
+      ).toBe("none")
+    }
+  })
+
   test("clears an expired or unavailable status when a real sign-out follows", () => {
     expect(accountAction(null, { authenticated: false, organizationID: null }, false, "expired")).toBe("hold")
     expect(accountAction(null, { authenticated: false, organizationID: null }, true, "expired")).toBe("clear")
@@ -80,6 +93,37 @@ describe("readProfile", () => {
       await readProfile(
         mockRpc({
           authStatus: async () => ({ authenticated: false, organizationID: null, server: "https://api.kilo.ai" }),
+        }),
+      ),
+    ).toEqual({ kind: "signedOut" })
+  })
+
+  test("returns unavailable, not signedOut, for a nonterminal managed status", async () => {
+    for (const uts of [{ state: "pending" as const }, { state: "failed" as const, reason: "revocation_pending" }]) {
+      expect(
+        await readProfile(
+          mockRpc({
+            authStatus: async () => ({
+              authenticated: false,
+              organizationID: null,
+              server: "https://api.kilo.ai",
+              uts,
+            }),
+          }),
+        ),
+      ).toEqual({ kind: "unavailable" })
+    }
+  })
+
+  test("does not publish a profile snapshot that a completed sign-out superseded", async () => {
+    let calls = 0
+    expect(
+      await readProfile(
+        mockRpc({
+          authStatus: async () =>
+            calls++ === 0
+              ? { authenticated: true, organizationID: null, server: "https://api.kilo.ai", method: "oauth" }
+              : { authenticated: false, organizationID: null, server: "https://api.kilo.ai" },
         }),
       ),
     ).toEqual({ kind: "signedOut" })

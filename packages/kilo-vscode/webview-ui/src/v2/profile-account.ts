@@ -29,6 +29,11 @@ function isUnauthorized(error: unknown) {
   return typeof error === "object" && error !== null && "type" in error && error.type === "unauthorized"
 }
 
+/** A managed status that is neither signed in nor confirmed signed out: an enrollment or revocation in flight. */
+function nonterminal(auth: KiloGatewayRpc.AuthStatus) {
+  return auth.uts?.state === "pending" || auth.uts?.state === "failed"
+}
+
 /**
  * Read the Kilo profile and classify failures so the UI can tell a rejected
  * OAuth login ("expired") apart from nobody being signed in ("signedOut") and
@@ -41,6 +46,9 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
     (error: unknown) => ({ ok: false as const, error }),
   )
   if (!auth.ok) return isUnauthorized(auth.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+  // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
+  // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
+  if (nonterminal(auth.value)) return { kind: "unavailable" }
   if (!auth.value.authenticated) return { kind: "signedOut" }
   const [profile, balance, kiloPass] = await Promise.all([
     rpc.profile().then(
@@ -50,7 +58,14 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
     rpc.balance().catch(() => null),
     rpc.kiloPass().catch(() => null),
   ])
-  if (profile.ok) return { kind: "ok", data: { profile: profile.value, balance, kiloPass } }
+  if (profile.ok) {
+    // The profile is a snapshot: a sign-out that completed while it was in flight must not publish it.
+    // Re-read the CLI's current account and let that, not the snapshot, decide.
+    const latest = await rpc.authStatus().catch(() => auth.value)
+    if (nonterminal(latest)) return { kind: "unavailable" }
+    if (!latest.authenticated) return { kind: "signedOut" }
+    return { kind: "ok", data: { profile: profile.value, balance, kiloPass } }
+  }
   if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
   if (auth.value.method !== "oauth") return { kind: "signedOut" }
   const latest = await rpc.authStatus().catch(() => auth.value)
@@ -67,15 +82,15 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
  */
 export function accountAction(
   shown: { profile: { organizationID: string | null } } | null | undefined,
-  current: { authenticated: boolean; organizationID: string | null } | undefined,
+  current: { authenticated: boolean; organizationID: string | null; uts?: { state: string } } | undefined,
   held: boolean,
   status?: ProfileStatus,
 ): AccountAction {
   if (shown === undefined) return "none"
+  // A nonterminal managed reading is not a sign-out reading: keep the shown account without escalating the hold.
+  if (current?.uts?.state === "pending" || current?.uts?.state === "failed") return "none"
   if (current?.authenticated)
-    return shown && shown.profile.organizationID === current.organizationID && status === undefined
-      ? "none"
-      : "refresh"
+    return shown && shown.profile.organizationID === current.organizationID && status === undefined ? "none" : "refresh"
   if (shown === null && status === undefined) return "none"
   return held ? "clear" : "hold"
 }
