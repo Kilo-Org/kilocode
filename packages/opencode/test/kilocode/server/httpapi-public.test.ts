@@ -86,6 +86,11 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       },
       {
         method: "get" as const,
+        path: SessionHostPaths.workspaceRepositoryCatalog,
+        id: "sessionHost.listWorkspaceRepositoryCatalog",
+      },
+      {
+        method: "get" as const,
         path: SessionHostPaths.workspaceProfiles,
         id: "sessionHost.listWorkspaceProfiles",
       },

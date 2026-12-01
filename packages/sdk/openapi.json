@@ -20502,18 +20502,38 @@
         ]
       }
     },
-    "/kilocode/session-host/workspace/repositories/personal": {
+    "/kilocode/session-host/workspace/repositories/catalog": {
       "get": {
         "tags": ["session-host"],
-        "operationId": "sessionHost.listPersonalWorkspaceRepositories",
-        "parameters": [],
+        "operationId": "sessionHost.listWorkspaceRepositoryCatalog",
+        "parameters": [
+          {
+            "name": "organizationID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+              "format": "uuid"
+            },
+            "required": false
+          },
+          {
+            "name": "personal",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Personal GitHub repositories",
+            "description": "GitHub repositories in the resolved scope",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionHostWorkspacePersonalRepositories"
+                  "$ref": "#/components/schemas/SessionHostWorkspaceRepositoryCatalog"
                 }
               }
             }
@@ -20596,12 +20616,12 @@
             }
           }
         },
-        "description": "List the authenticated user's Personal GitHub repositories in most-recently-used order.",
-        "summary": "List personal workspace repositories",
+        "description": "List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.",
+        "summary": "List GitHub repositories for workspace creation",
         "x-codeSamples": [
           {
             "lang": "js",
-            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.sessionHost.listPersonalWorkspaceRepositories({\n  ...\n})"
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.sessionHost.listWorkspaceRepositoryCatalog({\n  ...\n})"
           }
         ]
       }
@@ -47268,9 +47288,12 @@
         "required": ["hostedAdditionalRepositoriesVersion", "integrationID", "repositories"],
         "additionalProperties": false
       },
-      "SessionHostWorkspacePersonalRepositories": {
+      "SessionHostWorkspaceRepositoryCatalog": {
         "type": "object",
         "properties": {
+          "organizationID": {
+            "$ref": "#/components/schemas/SessionHostOrganizationID"
+          },
           "repositories": {
             "type": "array",
             "items": {

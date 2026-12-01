@@ -31,7 +31,6 @@ import {
   WorkspaceChangesRefresh,
   WorkspaceChangeComparison,
   WorkspaceChangeFileResult,
-  WorkspacePersonalRepositories,
   WorkspacePullRequestDiff,
   WorkspacePullRequestDiffInput,
   WorkspacePullRequestDiffFileInput,
@@ -42,6 +41,8 @@ import {
   WorkspacePullRequestRefresh,
   WorkspacePullRequestResult,
   WorkspacePullRequestSummary,
+  WorkspaceRepositoryCatalog,
+  WorkspaceRepositoryCatalogInput,
   WorkspaceRepositoryFailureCode,
   WorkspaceRepositoryFailures,
   WorkspaceRepositoryListInput,
@@ -95,8 +96,8 @@ const WebRepositories = z.object({
   unavailableReason: z.string().optional(),
   repositories: z.array(z.object({ fullName: z.string(), platformIntegrationId: z.uuid().optional() })),
 })
-const WebPersonalRepositories = Schema.Struct({
-  repositories: WorkspacePersonalRepositories.fields.repositories,
+const WebRepositoryCatalog = Schema.Struct({
+  repositories: WorkspaceRepositoryCatalog.fields.repositories,
   integrationInstalled: Schema.Boolean,
   partial: Schema.optional(Schema.Boolean),
 })
@@ -589,6 +590,7 @@ export function provider(options: Options): Provider {
         code: "unauthorized",
         message: "Kilo Cloud rejected these credentials",
         retryable: false,
+        status: response.status,
       })
     }
     if (response.status === 402) {
@@ -900,10 +902,10 @@ export function provider(options: Options): Provider {
       ),
     )
 
-  const discoverIntegration = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput) =>
+  const webRepositories = (auth: CloudAuth.Resolved, input: { organizationId?: string; forceRefresh?: boolean }) =>
     Effect.gen(function* () {
       const base = yield* webOrigin
-      const payload = encodeURIComponent(JSON.stringify({ organizationId: input.organizationID }))
+      const payload = encodeURIComponent(JSON.stringify(input))
       const response = yield* Effect.tryPromise({
         try: () =>
           createBearerHttpClient({
@@ -912,14 +914,22 @@ export function provider(options: Options): Provider {
             ...(options.fetch ? { fetch: options.fetch } : {}),
           }).request({
             method: "GET",
-            path: `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`,
+            path: input.organizationId
+              ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
+              : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
             headers: headers(auth),
           }),
         catch: () => workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"),
       })
       const body = yield* repositoryResponse(response, true)
       const wrapped = z.object({ json: z.unknown() }).safeParse(body)
-      const parsed = WebRepositories.safeParse(wrapped.success ? wrapped.data.json : body)
+      return wrapped.success ? wrapped.data.json : body
+    })
+
+  const discoverIntegration = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput) =>
+    Effect.gen(function* () {
+      const body = yield* webRepositories(auth, { organizationId: input.organizationID })
+      const parsed = WebRepositories.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported repository inventory"))
       const inventory = parsed.data
       if (inventory.partial || inventory.errorMessage || inventory.unavailableReason) {
@@ -974,31 +984,25 @@ export function provider(options: Options): Provider {
       return yield* repositoryPage(auth, input, pin)
     })
 
-  const listPersonalWorkspaceRepositories = () =>
+  const listWorkspaceRepositoryCatalog = (raw: WorkspaceRepositoryCatalogInput) =>
     Effect.gen(function* () {
-      const auth = yield* resolveToken
-      const base = yield* webOrigin
-      const payload = encodeURIComponent(JSON.stringify({ forceRefresh: false }))
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          createBearerHttpClient({
-            origin: base,
-            apiKey: Redacted.value(auth.token),
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          }).request({
-            method: "GET",
-            path: `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
-            headers: headers(auth),
-          }),
-        catch: () => workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"),
-      })
-      const body = yield* repositoryResponse(response, true)
+      const input = yield* check(WorkspaceRepositoryCatalogInput, raw)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      const body = yield* webRepositories(auth, {
+        organizationId: auth.organizationID,
+        forceRefresh: false,
+      }).pipe(
+        Effect.mapError((error) =>
+          error.status === 403 ? workspaceRepositoryFailure("hosted_workspace_repository_access_denied") : error,
+        ),
+      )
       const inventory = yield* decode(
-        WebPersonalRepositories,
+        WebRepositoryCatalog,
         body,
-        "Kilo Cloud returned an unsupported personal repository inventory",
+        "Kilo Cloud returned an unsupported repository inventory",
       )
       return {
+        ...(auth.organizationID === undefined ? {} : { organizationID: auth.organizationID }),
         repositories: inventory.repositories,
         hasIntegration: inventory.integrationInstalled,
         partial: inventory.partial === true,
@@ -1769,7 +1773,7 @@ export function provider(options: Options): Provider {
     deleteWorkspace,
     createWorkspace,
     listWorkspaceRepositories,
-    listPersonalWorkspaceRepositories,
+    listWorkspaceRepositoryCatalog,
     continueWorkspace,
     startWorkspaceSession,
     listWorkspaceProfiles,

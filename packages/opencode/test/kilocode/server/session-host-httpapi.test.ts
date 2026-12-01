@@ -178,6 +178,7 @@ function changeFile(path: string, scope?: string) {
 }
 
 type Rejection = { status: number; code: string; reason: string }
+type Catalog = { data: unknown } | Rejection
 
 function rejected(error: Rejection) {
   return Response.json(
@@ -203,7 +204,8 @@ type State = {
   remove: "ok" | "invalid" | "unauthorized" | "conflict" | "unavailable"
   continuation: "ok" | "balance" | "mismatch"
   discovery?: "superjson" | "ambiguous"
-  personal?: { data: unknown } | Rejection
+  personal?: Catalog
+  organization?: Catalog
   repositories?: "legacy" | Rejection
   create?: "replay" | Rejection
   pr?: { summary?: unknown; refresh?: unknown; status?: number; raw?: string; workspaceID?: string }
@@ -313,9 +315,11 @@ function harness(initial: Partial<State> = {}) {
         if (state.token === "invalid") return new Response("invalid", { status: 418 })
         return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
       }
-      if (url.pathname === PERSONAL && state.personal) {
-        if ("status" in state.personal) return rejected(state.personal)
-        return Response.json({ result: state.personal })
+      const catalog =
+        url.pathname === PERSONAL ? state.personal : url.pathname === DISCOVERY ? state.organization : undefined
+      if (catalog) {
+        if ("status" in catalog) return rejected(catalog)
+        return Response.json({ result: catalog })
       }
       if (url.pathname === DISCOVERY) {
         const data = {
@@ -784,17 +788,30 @@ function layer(
 const app = harness()
 const it = testEffect(layer(app.url))
 const web = harness()
+const repoEnv: Record<string, string | undefined> = {
+  CLOUD_AGENT_NEXT_BASE_URL: app.url,
+  KILO_WEB_APP_URL: web.url,
+  KILO_API_URL: web.url,
+}
 const itRepositories = testEffect(
   layer(
     app.url,
-    SessionHost.layer({
-      env: {
-        CLOUD_AGENT_NEXT_BASE_URL: app.url,
-        KILO_WEB_APP_URL: web.url,
-        KILO_API_URL: web.url,
-        KILO_ORG_ID: PROFILE,
-      },
-    }).pipe(Layer.provide(Layer.succeed(Auth.Service, auth()))),
+    SessionHost.layer({ env: repoEnv }).pipe(
+      Layer.provide(
+        Layer.succeed(
+          Auth.Service,
+          auth(
+            new Auth.Oauth({
+              type: "oauth",
+              access: TOKEN,
+              refresh: "private-refresh",
+              expires: 0,
+              accountId: PROFILE,
+            }),
+          ),
+        ),
+      ),
+    ),
   ),
 )
 const issuer = harness({ token: "invalid" })
@@ -883,8 +900,11 @@ afterEach(() => {
   app.state.continuation = "ok"
   app.state.repositories = undefined
   app.state.create = undefined
+  app.state.personal = undefined
+  repoEnv.KILO_ORG_ID = undefined
   web.state.discovery = undefined
   web.state.personal = undefined
+  web.state.organization = undefined
   app.state.pr = undefined
   projection.failure = undefined
   projection.value = projectionBase
@@ -1924,7 +1944,29 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  itRepositories.live("lists Personal repositories in Cloud order without a control token or organization", () =>
+  it.live("defaults to Personal repositories without a configured organization", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const repositories = [{ id: 12, fullName: "personal/project", private: true }]
+      app.state.personal = { data: { repositories, integrationInstalled: true } }
+      const listed = yield* Effect.promise(() => client.sessionHost.listWorkspaceRepositoryCatalog())
+      expect(listed.response?.status).toBe(200)
+      expect(listed.data).toEqual({ repositories, hasIntegration: true, partial: false })
+      expect(app.calls.slice(before)).toEqual([
+        {
+          method: "GET",
+          path: PERSONAL,
+          search: `?input=${encodeURIComponent(JSON.stringify({ forceRefresh: false }))}`,
+          auth: `Bearer ${TOKEN}`,
+          org: null,
+          body: "",
+        },
+      ])
+    }),
+  )
+
+  itRepositories.live("lists explicitly Personal repositories in Cloud order even with a configured organization", () =>
     Effect.gen(function* () {
       const client = yield* sdk
       const before = app.calls.length
@@ -1946,7 +1988,9 @@ describe("session host HttpApi", () => {
           partial: true,
         },
       }
-      const listed = yield* Effect.promise(() => client.sessionHost.listPersonalWorkspaceRepositories())
+      const listed = yield* Effect.promise(() =>
+        client.sessionHost.listWorkspaceRepositoryCatalog({ personal: "true" }),
+      )
       expect(listed.response?.status).toBe(200)
       expect(listed.data).toEqual({ repositories: ordered, hasIntegration: true, partial: true })
 
@@ -1958,7 +2002,7 @@ describe("session host HttpApi", () => {
           errorMessage: PRIVATE,
         },
       }
-      const absent = yield* HttpClient.get(SessionHostPaths.workspacePersonalRepositories)
+      const absent = yield* HttpClient.get(`${SessionHostPaths.workspaceRepositoryCatalog}?personal=true`)
       expect(absent.status).toBe(200)
       expect(yield* absent.json).toEqual({ repositories: [], hasIntegration: false, partial: false })
 
@@ -1972,15 +2016,91 @@ describe("session host HttpApi", () => {
     }),
   )
 
+  itRepositories.live(
+    "lists the primary repository catalog for the signed-in or explicitly selected organization",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* sdk
+        const before = app.calls.length
+        const prior = web.calls.length
+        const repositories = repos.toReversed()
+        web.state.organization = {
+          data: {
+            json: {
+              repositories: repositories.map((repo) => ({ ...repo, platformIntegrationId: INTEGRATION })),
+              integrationInstalled: true,
+              partial: true,
+            },
+          },
+        }
+        for (const [query, id] of [
+          [undefined, PROFILE],
+          [{ organizationID: ORG }, ORG],
+        ] as const) {
+          const listed = yield* Effect.promise(() => client.sessionHost.listWorkspaceRepositoryCatalog(query))
+          expect(listed.response?.status).toBe(200)
+          expect(listed.data).toEqual({ organizationID: id, repositories, hasIntegration: true, partial: true })
+          const call = web.calls.at(-1)
+          expect(call).toMatchObject({ method: "GET", path: DISCOVERY, auth: `Bearer ${TOKEN}`, org: id, body: "" })
+          expect(parse(new URLSearchParams(call?.search).get("input") ?? "{}")).toEqual({
+            organizationId: id,
+            forceRefresh: false,
+          })
+        }
+        expect(app.calls).toHaveLength(before)
+        expect(web.calls).toHaveLength(prior + 2)
+      }),
+  )
+
+  itRepositories.live("rejects invalid catalog scope before contacting Cloud", () =>
+    Effect.gen(function* () {
+      const before = app.calls.length
+      const prior = web.calls.length
+      for (const query of [`personal=true&organizationID=${ORG}`, "personal=false", "organizationID=not-a-uuid"]) {
+        const rejected = yield* HttpClient.get(`${SessionHostPaths.workspaceRepositoryCatalog}?${query}`)
+        expect(rejected.status).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before)
+      expect(web.calls).toHaveLength(prior)
+    }),
+  )
+
+  itRepositories.live("uses explicit Personal scope even when the default organization is invalid", () =>
+    Effect.gen(function* () {
+      repoEnv.KILO_ORG_ID = "invalid"
+      web.state.personal = { data: { repositories: [], integrationInstalled: true } }
+      const prior = web.calls.length
+      const path = SessionHostPaths.workspaceRepositoryCatalog
+      const implicit = yield* HttpClient.get(path)
+      expect(implicit.status).toBe(409)
+      const personal = yield* HttpClient.get(`${path}?personal=true`)
+      expect(personal.status).toBe(200)
+      expect(web.calls.slice(prior).map((call) => call.path)).toEqual([PERSONAL])
+    }),
+  )
+
+  itRepositories.live("does not fall back to Personal when an organization denies access", () =>
+    Effect.gen(function* () {
+      const prior = web.calls.length
+      web.state.organization = { status: 403, code: "FORBIDDEN", reason: PRIVATE }
+      web.state.personal = { data: { repositories: repos, integrationInstalled: true } }
+      const denied = yield* HttpClient.get(SessionHostPaths.workspaceRepositoryCatalog)
+      expect(denied.status).toBe(403)
+      expect(yield* denied.text).not.toContain(PRIVATE)
+      expect(web.calls.slice(prior).map((call) => call.path)).toEqual([DISCOVERY])
+    }),
+  )
+
   itRepositories.live("does not report unauthorized or malformed Personal inventory as empty success", () =>
     Effect.gen(function* () {
+      const path = `${SessionHostPaths.workspaceRepositoryCatalog}?personal=true`
       web.state.personal = { status: 401, code: "UNAUTHORIZED", reason: PRIVATE }
-      const denied = yield* HttpClient.get(SessionHostPaths.workspacePersonalRepositories)
+      const denied = yield* HttpClient.get(path)
       expect(denied.status).toBe(401)
       expect(yield* denied.text).not.toContain(PRIVATE)
 
       web.state.personal = { data: { repositories: [], integrationInstalled: true, partial: "true" } }
-      const invalid = yield* HttpClient.get(SessionHostPaths.workspacePersonalRepositories)
+      const invalid = yield* HttpClient.get(path)
       expect(invalid.status).toBe(502)
     }),
   )
@@ -2075,8 +2195,8 @@ describe("session host HttpApi", () => {
     Effect.gen(function* () {
       const listed = yield* HttpClient.get(repositoriesPath())
       expect(listed.status).toBe(503)
-      const personal = yield* HttpClient.get(SessionHostPaths.workspacePersonalRepositories)
-      expect(personal.status).toBe(503)
+      const catalog = yield* HttpClient.get(SessionHostPaths.workspaceRepositoryCatalog)
+      expect(catalog.status).toBe(503)
       const created = yield* createWorkspace(selected)
       expect(created.status).toBe(503)
     }),

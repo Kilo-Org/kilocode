@@ -5152,7 +5152,8 @@ export type SessionHostWorkspaceRepositoryPage = {
   nextPage?: number
 }
 
-export type SessionHostWorkspacePersonalRepositories = {
+export type SessionHostWorkspaceRepositoryCatalog = {
+  organizationID?: SessionHostOrganizationId
   repositories: Array<{
     id: number
     fullName: string
@@ -19885,14 +19886,17 @@ export type SessionHostListWorkspaceRepositoriesResponses = {
 export type SessionHostListWorkspaceRepositoriesResponse =
   SessionHostListWorkspaceRepositoriesResponses[keyof SessionHostListWorkspaceRepositoriesResponses]
 
-export type SessionHostListPersonalWorkspaceRepositoriesData = {
+export type SessionHostListWorkspaceRepositoryCatalogData = {
   body?: never
   path?: never
-  query?: never
-  url: "/kilocode/session-host/workspace/repositories/personal"
+  query?: {
+    organizationID?: string
+    personal?: "true"
+  }
+  url: "/kilocode/session-host/workspace/repositories/catalog"
 }
 
-export type SessionHostListPersonalWorkspaceRepositoriesErrors = {
+export type SessionHostListWorkspaceRepositoryCatalogErrors = {
   /**
    * InvalidRequestError
    */
@@ -19923,18 +19927,18 @@ export type SessionHostListPersonalWorkspaceRepositoriesErrors = {
   503: ServiceUnavailableError
 }
 
-export type SessionHostListPersonalWorkspaceRepositoriesError =
-  SessionHostListPersonalWorkspaceRepositoriesErrors[keyof SessionHostListPersonalWorkspaceRepositoriesErrors]
+export type SessionHostListWorkspaceRepositoryCatalogError =
+  SessionHostListWorkspaceRepositoryCatalogErrors[keyof SessionHostListWorkspaceRepositoryCatalogErrors]
 
-export type SessionHostListPersonalWorkspaceRepositoriesResponses = {
+export type SessionHostListWorkspaceRepositoryCatalogResponses = {
   /**
-   * Personal GitHub repositories
+   * GitHub repositories in the resolved scope
    */
-  200: SessionHostWorkspacePersonalRepositories
+  200: SessionHostWorkspaceRepositoryCatalog
 }
 
-export type SessionHostListPersonalWorkspaceRepositoriesResponse =
-  SessionHostListPersonalWorkspaceRepositoriesResponses[keyof SessionHostListPersonalWorkspaceRepositoriesResponses]
+export type SessionHostListWorkspaceRepositoryCatalogResponse =
+  SessionHostListWorkspaceRepositoryCatalogResponses[keyof SessionHostListWorkspaceRepositoryCatalogResponses]
 
 export type SessionHostSetWorkspacePersonalDefaultProfileData = {
   body?: SessionHostWorkspaceProfileDefaultInput

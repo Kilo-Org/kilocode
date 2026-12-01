@@ -444,13 +444,13 @@ import type {
   SessionHostGetWorkspaceStatusErrors,
   SessionHostGetWorkspaceStatusResponses,
   SessionHostListErrors,
-  SessionHostListPersonalWorkspaceRepositoriesErrors,
-  SessionHostListPersonalWorkspaceRepositoriesResponses,
   SessionHostListResponses,
   SessionHostListWorkspaceProfilesErrors,
   SessionHostListWorkspaceProfilesResponses,
   SessionHostListWorkspaceRepositoriesErrors,
   SessionHostListWorkspaceRepositoriesResponses,
+  SessionHostListWorkspaceRepositoryCatalogErrors,
+  SessionHostListWorkspaceRepositoryCatalogResponses,
   SessionHostListWorkspacesErrors,
   SessionHostListWorkspaceSessionsErrors,
   SessionHostListWorkspaceSessionsResponses,
@@ -9907,18 +9907,37 @@ export class SessionHost extends HeyApiClient {
   }
 
   /**
-   * List personal workspace repositories
+   * List GitHub repositories for workspace creation
    *
-   * List the authenticated user's Personal GitHub repositories in most-recently-used order.
+   * List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.
    */
-  public listPersonalWorkspaceRepositories<ThrowOnError extends boolean = false>(
+  public listWorkspaceRepositoryCatalog<ThrowOnError extends boolean = false>(
+    parameters?: {
+      organizationID?: string
+      personal?: "true"
+    },
     options?: Options<never, ThrowOnError>,
   ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
+          ],
+        },
+      ],
+    )
     return (options?.client ?? this.client).get<
-      SessionHostListPersonalWorkspaceRepositoriesResponses,
-      SessionHostListPersonalWorkspaceRepositoriesErrors,
+      SessionHostListWorkspaceRepositoryCatalogResponses,
+      SessionHostListWorkspaceRepositoryCatalogErrors,
       ThrowOnError
-    >({ url: "/kilocode/session-host/workspace/repositories/personal", ...options })
+    >({
+      url: "/kilocode/session-host/workspace/repositories/catalog",
+      ...options,
+      ...params,
+    })
   }
 
   /**

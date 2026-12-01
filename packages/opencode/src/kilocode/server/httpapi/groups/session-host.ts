@@ -26,12 +26,13 @@ import {
   WorkspaceChanges,
   WorkspaceChangesRefresh,
   WorkspaceListInput,
-  WorkspacePersonalRepositories,
   WorkspacePullRequestDiff,
   WorkspacePullRequestDiffFileResult,
   WorkspaceProfileDefaultInput,
   WorkspaceProfileDefaultResult,
   WorkspaceProfilePage,
+  WorkspaceRepositoryCatalog,
+  WorkspaceRepositoryCatalogInput,
   WorkspaceRepositoryListInput,
   WorkspaceRepositoryPage,
   WorkspacePullRequestResult,
@@ -65,7 +66,7 @@ export const SessionHostPaths = {
   workspaceContinue: `${root}/workspace/continue`,
   workspaceProfiles: `${root}/workspace/profiles`,
   workspaceRepositories: `${root}/workspace/repositories`,
-  workspacePersonalRepositories: `${root}/workspace/repositories/personal`,
+  workspaceRepositoryCatalog: `${root}/workspace/repositories/catalog`,
   workspaceProfilePersonalDefault: `${root}/workspace/profiles/personal-default`,
   workspaceProfilePersonalDefaultDetail: `${root}/workspace/profiles/personal-default/:profileID`,
   workspaceDetail: `${root}/workspace/:providerID/:workspaceID`,
@@ -157,6 +158,14 @@ const TranscriptQuery = Schema.Struct({
 
 const AttachQuery = Schema.Struct({ organizationID: Schema.optional(OrganizationID) })
 
+const PersonalQuery = Schema.Literal("true").pipe(
+  Schema.decodeTo(Schema.Literal(true), {
+    decode: SchemaGetter.transform(() => true as const),
+    encode: SchemaGetter.transform(() => "true" as const),
+  }),
+  Schema.optional,
+)
+
 const WorkspaceListQuery = WorkspaceListInput.mapFields(
   (fields) => ({
     ...fields,
@@ -168,13 +177,7 @@ const WorkspaceListQuery = WorkspaceListInput.mapFields(
     ),
     cursor: Schema.optional(Schema.String),
     repositoryUrl: Schema.optional(Schema.String),
-    personal: Schema.Literal("true").pipe(
-      Schema.decodeTo(Schema.Literal(true), {
-        decode: SchemaGetter.transform(() => true as const),
-        encode: SchemaGetter.transform(() => "true" as const),
-      }),
-      Schema.optional,
-    ),
+    personal: PersonalQuery,
   }),
   { unsafePreserveChecks: true },
 )
@@ -193,6 +196,11 @@ const WorkspaceRepositoriesQuery = WorkspaceRepositoryListInput.mapFields((field
   ...fields,
   page: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 }))),
 }))
+
+const WorkspaceRepositoryCatalogQuery = WorkspaceRepositoryCatalogInput.mapFields(
+  (fields) => ({ ...fields, personal: PersonalQuery }),
+  { unsafePreserveChecks: true },
+)
 
 const WorkspaceStatusQuery = Schema.Struct({ organizationID: Schema.optional(OrganizationID) })
 
@@ -381,14 +389,16 @@ export const SessionHostApi = HttpApi.make("session-host")
               "Passively list authorized repositories for a GitHub primary in the selected organization. Preserve the returned integrationID for subsequent pages and create. Only a successful supported catalog response enables additional repositories.",
           }),
         ),
-        HttpApiEndpoint.get("listPersonalWorkspaceRepositories", SessionHostPaths.workspacePersonalRepositories, {
-          success: described(WorkspacePersonalRepositories, "Personal GitHub repositories"),
+        HttpApiEndpoint.get("listWorkspaceRepositoryCatalog", SessionHostPaths.workspaceRepositoryCatalog, {
+          query: WorkspaceRepositoryCatalogQuery,
+          success: described(WorkspaceRepositoryCatalog, "GitHub repositories in the resolved scope"),
           error: [...SessionErrors, ForbiddenError],
         }).annotateMerge(
           OpenApi.annotations({
-            identifier: "sessionHost.listPersonalWorkspaceRepositories",
-            summary: "List personal workspace repositories",
-            description: "List the authenticated user's Personal GitHub repositories in most-recently-used order.",
+            identifier: "sessionHost.listWorkspaceRepositoryCatalog",
+            summary: "List GitHub repositories for workspace creation",
+            description:
+              "List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.",
           }),
         ),
         HttpApiEndpoint.post("setWorkspacePersonalDefaultProfile", SessionHostPaths.workspaceProfilePersonalDefault, {

@@ -925,12 +925,25 @@ export const WorkspaceRepositoryPage = Schema.Struct({
 }).annotate({ identifier: "SessionHostWorkspaceRepositoryPage" })
 export type WorkspaceRepositoryPage = Schema.Schema.Type<typeof WorkspaceRepositoryPage>
 
-export const WorkspacePersonalRepositories = Schema.Struct({
+export const WorkspaceRepositoryCatalogInput = Schema.Struct({
+  organizationID: Schema.optional(WorkspaceRepositoryListInput.fields.organizationID),
+  personal: Schema.optional(Schema.Literal(true)),
+}).check(
+  Schema.makeFilter((input) =>
+    input.personal && input.organizationID !== undefined
+      ? "personal cannot be combined with organizationID"
+      : undefined,
+  ),
+)
+export type WorkspaceRepositoryCatalogInput = Schema.Schema.Type<typeof WorkspaceRepositoryCatalogInput>
+
+export const WorkspaceRepositoryCatalog = Schema.Struct({
+  organizationID: Schema.optional(OrganizationID),
   repositories: Schema.Array(GitHubRepository),
   hasIntegration: Schema.Boolean,
   partial: Schema.Boolean,
-}).annotate({ identifier: "SessionHostWorkspacePersonalRepositories" })
-export type WorkspacePersonalRepositories = Schema.Schema.Type<typeof WorkspacePersonalRepositories>
+}).annotate({ identifier: "SessionHostWorkspaceRepositoryCatalog" })
+export type WorkspaceRepositoryCatalog = Schema.Schema.Type<typeof WorkspaceRepositoryCatalog>
 
 export const WorkspaceListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
@@ -1263,7 +1276,9 @@ export interface Provider {
   readonly listWorkspaceRepositories?: (
     input: WorkspaceRepositoryListInput,
   ) => Effect.Effect<WorkspaceRepositoryPage, HostedFailure>
-  readonly listPersonalWorkspaceRepositories?: () => Effect.Effect<WorkspacePersonalRepositories, HostedFailure>
+  readonly listWorkspaceRepositoryCatalog?: (
+    input: WorkspaceRepositoryCatalogInput,
+  ) => Effect.Effect<WorkspaceRepositoryCatalog, HostedFailure>
   /**
    * Copy local root sessions into one hosted workspace. The input is the exact
    * Cloud body; the provider validates it, resolves auth without an
