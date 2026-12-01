@@ -68,11 +68,7 @@ const decodeCompaction = Schema.decodeUnknownSync(CompactionPayload)
 const encodeCompaction = Schema.encodeSync(CompactionPayload)
 const decodeMove = Schema.decodeUnknownSync(MovePayload)
 const encodeMove = Schema.encodeSync(MovePayload)
-const inboxLocks = KeyedMutex.makeUnsafe<SessionSchema.ID>()
 type PendingRef = { readonly id: SessionMessage.ID; readonly sessionID: SessionSchema.ID }
-
-export const serialized = <A, E, R>(sessionID: SessionSchema.ID, effect: Effect.Effect<A, E, R>) =>
-  inboxLocks.withLock(sessionID)(effect)
 
 export class LifecycleConflict extends Schema.TaggedError<LifecycleConflict>()("SessionInbox.LifecycleConflict", {
   id: SessionMessage.ID,
@@ -174,6 +170,17 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const database = yield* Database.Service
   const db = database.db
   const bus = yield* Bus.Service
+  const locks = KeyedMutex.makeUnsafe<SessionSchema.ID>()
+
+  const serialized = <A, E, R>(sessionID: SessionSchema.ID, effect: Effect.Effect<A, E, R>) =>
+    locks.withLock(sessionID)(effect)
+
+  const publishMutation = <A, E, R>(input: PendingRef, effect: Effect.Effect<A, E, R>) =>
+    serialized(input.sessionID, effect).pipe(
+      Effect.asVoid,
+      // Bus projectors abort their transaction through the defect channel.
+      Effect.catchDefect((defect) => (defect instanceof LifecycleConflict ? Effect.fail(defect) : Effect.die(defect))),
+    )
 
   /** First admission wins for matching Session and type, without preparing a new payload. */
   const reconcile = Effect.fn("SessionInbox.reconcile")(function* <Type extends Item["type"]>(request: {
@@ -283,8 +290,20 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     ),
   )
 
+  /**
+   * Promotes pending input into visible messages and returns the promoted count,
+   * or undefined when the runner must first handle a pending control.
+   * Steered compaction takes priority over pending prompts, without crossing a move.
+   * Only the "input" scope may fall through to one queued input.
+   */
+  const promote = Effect.fn("SessionInbox.promote")(<E = never>(sessionID: SessionSchema.ID, scope: Promotable, policy?: DeliveryPolicy<E>) => // kilocode_change(workflow-model) seam
+    serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope, policy)), // kilocode_change(workflow-model) seam
+  )
+
   return {
     list: (sessionID: SessionSchema.ID) => list(db, sessionID),
+    serialized,
+    promote,
     reconcile,
     admit,
     admitCompaction,
@@ -521,13 +540,6 @@ export const has = Effect.fn("SessionInbox.has")(function* (
   return row !== undefined
 })
 
-const publishMutation = <A, E, R>(input: PendingRef, effect: Effect.Effect<A, E, R>) =>
-  serialized(input.sessionID, effect).pipe(
-    Effect.asVoid,
-    // Bus projectors abort their transaction through the defect channel.
-    Effect.catchDefect((defect) => (defect instanceof LifecycleConflict ? Effect.fail(defect) : Effect.die(defect))),
-  )
-
 // kilocode_change start - workflow-model seam: host policy can limit a batch and attach events to one delivery
 export type Pending = Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "payload">
 export interface DeliveryPolicy<E> {
@@ -585,41 +597,47 @@ const publish = Effect.fn("SessionInbox.publish")(function* <E = never>( // kilo
   return rows.length
 })
 
+const promoteUnlocked = <E = never>( // kilocode_change(workflow-model) seam
+  db: DatabaseService,
+  bus: Bus.Interface,
+  sessionID: SessionSchema.ID,
+  scope: Promotable,
+  policy?: DeliveryPolicy<E>, // kilocode_change(workflow-model) seam
+) =>
+  Effect.gen(function* () {
+    // kilocode_change start - workflow-model seam: a host can shorten a batch but cannot reorder inputs or cross controls
+    const batch = (rows: Array<typeof SessionInboxTable.$inferSelect>, after?: Pending) => {
+      const items = beforeControl(rows)
+      return policy ? items.slice(0, policy.batchSize(items, after)) : items
+    }
+    // kilocode_change end
+    const steers = yield* pendingSteers(db, sessionID)
+    if (steers.length > 0 || scope === "steer") {
+      if (steers.length > 0 && isControl(steers[0])) return undefined
+      return yield* publish(db, bus, sessionID, batch(steers), policy) // kilocode_change(workflow-model) seam
+    }
+
+    const queued = yield* firstQueued(db, sessionID)
+    if (!queued) return 0
+    if (isControl(queued)) return undefined
+    const promoted = yield* publish(db, bus, sessionID, [queued], policy) // kilocode_change(workflow-model) seam
+    return promoted + (yield* publish(db, bus, sessionID, batch(yield* pendingSteers(db, sessionID), queued), policy)) // kilocode_change(workflow-model) seam
+  })
+
 /**
  * Promotes pending input into visible messages and returns the promoted count,
  * or undefined when the runner must first handle a pending control.
  * Steered compaction takes priority over pending prompts, without crossing a move.
  * Only the "input" scope may fall through to one queued input.
  */
-export const promote = Effect.fn("SessionInbox.promote")(function* <E = never>( // kilocode_change(workflow-model) seam - allow host-defined delivery policy
+export const promote = Effect.fn("SessionInbox.promote")(function* (
   db: DatabaseService,
   bus: Bus.Interface,
   sessionID: SessionSchema.ID,
   scope: Promotable,
-  policy?: DeliveryPolicy<E>, // kilocode_change(workflow-model) seam - allow host-defined delivery policy
 ) {
-  // kilocode_change start - workflow-model seam: a host can shorten a batch but cannot reorder inputs or cross controls
-  const batch = (rows: Array<typeof SessionInboxTable.$inferSelect>, after?: Pending) => {
-    const items = beforeControl(rows)
-    return policy ? items.slice(0, policy.batchSize(items, after)) : items
-  }
-  // kilocode_change end
-  return yield* serialized(
-    sessionID,
-    Effect.gen(function* () {
-      const steers = yield* pendingSteers(db, sessionID)
-      if (steers.length > 0 || scope === "steer") {
-        if (steers.length > 0 && isControl(steers[0])) return undefined
-        return yield* publish(db, bus, sessionID, batch(steers), policy) // kilocode_change(workflow-model) seam - apply the host delivery policy to steers
-      }
-
-      const queued = yield* firstQueued(db, sessionID)
-      if (!queued) return 0
-      if (isControl(queued)) return undefined
-      const promoted = yield* publish(db, bus, sessionID, [queued], policy) // kilocode_change(workflow-model) seam - apply the host delivery policy to queued input
-      return promoted + (yield* publish(db, bus, sessionID, batch(yield* pendingSteers(db, sessionID), queued), policy)) // kilocode_change(workflow-model) seam - allow a host to shorten the trailing steer batch
-    }),
-  )
+  const inbox = yield* Service
+  return yield* inbox.serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope))
 })
 
 const isControl = (row: typeof SessionInboxTable.$inferSelect) => row.type === "compaction" || row.type === "move"
