@@ -290,7 +290,9 @@ export type KiloManagedAccountError = {
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
+    | "rate_limited"
     | "pending"
+  retryAfterSeconds?: number
 }
 
 export type MoveSessionError = {
@@ -3363,6 +3365,15 @@ export type ProviderAuthError1 = {
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
+      | "rate_limited"
+  }
+}
+
+export type KiloAuthorizeRateLimited = {
+  name: "BadRequest"
+  data: {
+    reason: "rate_limited"
+    retryAfterSeconds: number
   }
 }
 
@@ -5052,6 +5063,7 @@ export type SessionHostWorkspace = {
   id: SessionHostWorkspaceIdentity
   name?: string
   repository: SessionHostWorkspaceRepository
+  organizationID?: null
   profileID?: string
   deletionState: "active" | "deleting" | "deleted"
   created: number
@@ -5093,6 +5105,7 @@ export type SessionHostCreateWorkspaceInput = {
   operationKey: string
   messageID?: string
   organizationID?: SessionHostOrganizationId
+  personal?: true
   additionalRepositoryIDs?: Array<number>
   integrationID?: string
 }
@@ -5183,6 +5196,17 @@ export type SessionHostWorkspaceRepositoryPage = {
     private: boolean
   }>
   nextPage?: number
+}
+
+export type SessionHostWorkspaceRepositoryCatalog = {
+  organizationID?: SessionHostOrganizationId
+  repositories: Array<{
+    id: number
+    fullName: string
+    private: boolean
+  }>
+  hasIntegration: boolean
+  partial: boolean
 }
 
 export type SessionHostWorkspaceProfileDefaultInput = {
@@ -5514,6 +5538,7 @@ export type SessionHostWorkspaceSessionStartBody = {
   operationKey: string
   messageID: string
   organizationID?: SessionHostOrganizationId
+  personal?: true
 }
 
 export type SessionHostWorkspaceSessionStartResult = {
@@ -14270,6 +14295,10 @@ export type ProviderOauthAuthorizeErrors = {
    * ProviderAuthError | InvalidRequestError
    */
   400: ProviderAuthError1 | InvalidRequestError
+  /**
+   * Managed Kilo device authorization is rate limited. The Retry-After header gives the wait in seconds.
+   */
+  429: KiloAuthorizeRateLimited
 }
 
 export type ProviderOauthAuthorizeError = ProviderOauthAuthorizeErrors[keyof ProviderOauthAuthorizeErrors]
@@ -17381,6 +17410,8 @@ export type KiloAuthStatusResponses = {
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
+            | "rate_limited"
+          retryAfterSeconds?: number
         }
   }
 }
@@ -19796,6 +19827,7 @@ export type SessionHostListWorkspacesData = {
     cursor?: string
     repositoryUrl?: string
     organizationID?: SessionHostOrganizationId
+    personal?: "true"
   }
   url: "/kilocode/session-host/workspace"
 }
@@ -20040,6 +20072,60 @@ export type SessionHostListWorkspaceRepositoriesResponses = {
 
 export type SessionHostListWorkspaceRepositoriesResponse =
   SessionHostListWorkspaceRepositoriesResponses[keyof SessionHostListWorkspaceRepositoriesResponses]
+
+export type SessionHostListWorkspaceRepositoryCatalogData = {
+  body?: never
+  path?: never
+  query?: {
+    organizationID?: string
+    personal?: "true"
+  }
+  url: "/kilocode/session-host/workspace/repositories/catalog"
+}
+
+export type SessionHostListWorkspaceRepositoryCatalogErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * SessionHostPaymentRequiredError
+   */
+  402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+  /**
+   * UpstreamError
+   */
+  502: UpstreamError
+  /**
+   * ServiceUnavailableError
+   */
+  503: ServiceUnavailableError
+}
+
+export type SessionHostListWorkspaceRepositoryCatalogError =
+  SessionHostListWorkspaceRepositoryCatalogErrors[keyof SessionHostListWorkspaceRepositoryCatalogErrors]
+
+export type SessionHostListWorkspaceRepositoryCatalogResponses = {
+  /**
+   * GitHub repositories in the resolved scope
+   */
+  200: SessionHostWorkspaceRepositoryCatalog
+}
+
+export type SessionHostListWorkspaceRepositoryCatalogResponse =
+  SessionHostListWorkspaceRepositoryCatalogResponses[keyof SessionHostListWorkspaceRepositoryCatalogResponses]
 
 export type SessionHostSetWorkspacePersonalDefaultProfileData = {
   body?: SessionHostWorkspaceProfileDefaultInput

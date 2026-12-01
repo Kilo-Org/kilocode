@@ -254,8 +254,10 @@ class KiloAppRpcApiImpl internal constructor(
 
     override suspend fun startLogin(directory: String?): DeviceAuthDto = app.startLogin(directory)
 
-    override suspend fun completeLogin(directory: String?): ProfileSyncDto =
-        sync { app.completeLogin(directory) }
+    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto =
+        sync { app.completeLogin(directory, attemptID) }
+
+    override suspend fun cancelLogin(attemptID: String?): Boolean = app.cancelLogin(attemptID)
 
     override suspend fun logout(): Boolean = app.logout()
 

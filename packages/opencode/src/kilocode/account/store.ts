@@ -15,12 +15,18 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
-const Metadata = z.object({ handle: Handle.nullable() })
+const Metadata = z.object({ handle: Handle.nullable(), revoking: z.literal([0, 1]).default(0) })
+
+function accountVersion(row: unknown): string | null {
+  const { handle, revoking } = Metadata.parse(row)
+  return handle && revoking ? `revoking:${handle}` : handle
+}
 const Retired = z.array(z.object({ handle: Handle }))
 export type AccountStore = {
   version: () => string | null
   read: (signal?: AbortSignal) => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
+  fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
 }
 
@@ -44,8 +50,7 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
     throw new AccountError("Kilo account metadata is not private", "store_unavailable")
   }
   using metadata = new Database(file, { readonly: true })
-  const row = metadata.query("SELECT handle FROM account WHERE id = 1").get()
-  return Metadata.parse(row).handle
+  return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
 
 export async function withAccountStore<T>(
@@ -77,22 +82,25 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0")
+    }
     return await fn(credentialStore(metadata, env, native))
   } finally {
     lock.run("ROLLBACK")
   }
 }
 
-function credentialStore(metadata: Database, env: Environment, native: typeof keyring) {
-  const pointer = metadata.query("SELECT handle FROM account WHERE id = 1")
+function credentialStore(metadata: Database, env: Environment, native: typeof keyring): AccountStore {
+  const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   const publish = metadata.transaction((next: string | null) => {
     const { handle: previous } = Metadata.parse(pointer.get())
     if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
-    metadata.run("UPDATE account SET handle = ? WHERE id = 1", [next])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
   })
@@ -114,15 +122,24 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
   }
 
   return {
-    version: () => Metadata.parse(pointer.get()).handle,
+    version: () => accountVersion(pointer.get()),
+    fenceRevocation() {
+      if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes) {
+        throw new AccountError("Kilo account credential is missing", "store_unavailable")
+      }
+    },
     async read(signal?: AbortSignal) {
-      const { handle } = Metadata.parse(pointer.get())
+      const { handle, revoking } = Metadata.parse(pointer.get())
       if (!handle) return undefined
       const raw = await native(env, handle).read(signal)
       if (raw === undefined) return undefined
       const parsed = Record.safeParse(JSON.parse(raw))
       if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
-      return parsed.data
+      const record = parsed.data
+      if (revoking && (record.phase === "verifying" || record.phase === "active")) {
+        return { phase: "revoking", refresh: record.grant.refresh }
+      }
+      return record
     },
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()
@@ -131,6 +148,8 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       await native(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
       const previous = publish(handle)
+      // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
+      if (record.phase === "active") return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
@@ -145,7 +164,7 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       const { handle } = Metadata.parse(pointer.get())
       if (handle) {
         await native(env, handle).clear(signal)
-        metadata.run("UPDATE account SET handle = NULL WHERE id = 1")
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
       }
       await cleanupUncertain(signal)
     },

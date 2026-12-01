@@ -1,6 +1,6 @@
 import { Auth } from "@/auth"
 import { EventServiceClient } from "@/kilocode/event-service/client"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { KILO_EVENT_SERVICE_URL } from "@kilocode/kilo-gateway"
 import * as Log from "@opencode-ai/core/util/log"
 import { Context, Effect, Layer } from "effect"

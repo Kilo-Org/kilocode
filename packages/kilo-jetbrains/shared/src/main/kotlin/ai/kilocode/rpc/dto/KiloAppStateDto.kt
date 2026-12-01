@@ -259,6 +259,8 @@ data class DeviceAuthDto(
     val code: String?,
     val verificationUrl: String,
     val expiresIn: Int = 900,
+    /** Managed CLI attempt to cancel or complete exactly; null for the legacy flow. */
+    val attemptID: String? = null,
 )
 
 @Serializable

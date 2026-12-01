@@ -1,4 +1,4 @@
-import { usesManagedKiloAccount } from "@/kilocode/account/mode" // kilocode_change
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { GlobalBus } from "@/bus/global"

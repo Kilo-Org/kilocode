@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount } from "./local"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
-import type { AccountFailureReason, AccountState } from "./wire"
+import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState } from "./wire"
+import { waitForAccount } from "./wait"
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
 type Failed = Extract<AccountState, { state: "failed" }>
@@ -14,9 +15,10 @@ type AccountRead =
 
 type FlowState =
   | { phase: "idle"; settled?: { attemptID: string; result: Completion; version?: string | null }; failure?: Failed }
-  | { phase: "enrolling"; attemptID: string; cancel: AbortController; completion: Promise<Completion> }
+  | { phase: "enrolling"; attemptID: string; cancel: AbortController; arm: () => void; completion: Promise<Completion> }
   | { phase: "cancelling"; attemptID: string; finished: Promise<void> }
   | { phase: "logging_out"; finished: Promise<void> }
+  | { phase: "cooldown"; retryNotBefore: number }
 
 type Lease = { version: string | null; oauth: AccountClient; grant: Grant }
 type Snapshot = {
@@ -26,17 +28,18 @@ type Snapshot = {
 }
 
 const staleRead = Symbol("stale managed account read")
+const STORE_READ_WAIT_MS = 3_000
 
-export function accountFailure(error: unknown): AccountFailureReason {
-  return error instanceof AccountError ? error.reason : "unavailable"
+export function accountFailure(error: unknown): Failed {
+  return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
 }
 
-function fail(reason: AccountFailureReason) {
-  return new AccountError("Kilo managed account operation failed", reason)
+function fail(reason: AccountFailureReason, retryAfterSeconds?: number) {
+  return new AccountError("Kilo managed account operation failed", reason, retryAfterSeconds)
 }
 
-function failure(reason: AccountFailureReason): Failed {
-  return { state: "failed", reason }
+function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Failed {
+  return { state: "failed", reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
 }
 
 export function managedAccount(
@@ -47,17 +50,39 @@ export function managedAccount(
   let state: FlowState = { phase: "idle" }
   let cached: Snapshot | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
+  let storeReadReleased: Promise<void> | undefined
+
+  async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
+    try {
+      await waitForAccount(released, AbortSignal.any([signal, AbortSignal.timeout(STORE_READ_WAIT_MS)]))
+    } catch {
+      signal.throwIfAborted()
+      throw fail("store_unavailable")
+    }
+    signal.throwIfAborted()
+  }
+
+  function retryRemaining(retryNotBefore: number) {
+    return Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil((retryNotBefore - now()) / 1000))
+  }
 
   async function start(flow: "device" | "loopback"): Promise<Authorization> {
     if (state.phase === "enrolling" || state.phase === "cancelling") throw fail("sign_in_in_progress")
     if (state.phase === "logging_out") throw fail("account_busy")
+    if (state.phase === "cooldown") {
+      const seconds = retryRemaining(state.retryNotBefore)
+      if (seconds > 0) throw fail("rate_limited", seconds)
+    }
     const attemptID = randomUUID()
     const cancel = new AbortController()
     const { signal } = cancel
     const challenge = Promise.withResolvers<Authorization>()
+    const armed = Promise.withResolvers<void>()
+    const deadline = AbortSignal.timeout(600_000)
     const completion = Promise.resolve().then(async (): Promise<Completion> => {
       let result: Completion
       try {
+        if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
         return await run(async (store, oauth) => {
           const { grant, validated } = await enroll(
             store,
@@ -76,7 +101,17 @@ export function managedAccount(
             },
             async () => {},
             signal,
-            async (grant) => ({ grant, validated: await oauth.profile(grant, signal) }),
+            async (grant) => {
+              const approvalSignal = AbortSignal.any([signal, deadline])
+              try {
+                await waitForAccount(armed.promise, approvalSignal)
+              } catch (error) {
+                signal.throwIfAborted()
+                if (deadline.aborted) throw fail("expired")
+                throw error
+              }
+              return { grant, validated: await oauth.profile(grant, signal) }
+            },
             false,
           )
           const { profile, expiresAt } = validated
@@ -91,13 +126,17 @@ export function managedAccount(
           return projection.state
         })
       } catch (error) {
-        result = failure(error === signal.reason && signal.aborted ? "cancelled" : accountFailure(error))
-        challenge.reject(fail(result.reason))
+        result = error === signal.reason && signal.aborted ? failure("cancelled") : accountFailure(error)
+        challenge.reject(fail(result.reason, result.retryAfterSeconds))
       }
-      if (state === owner) state = { phase: "idle", settled: { attemptID, result } }
+      if (state === owner) {
+        state = result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
+          ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
+          : { phase: "idle", settled: { attemptID, result } }
+      }
       return result
     })
-    const owner = { phase: "enrolling", attemptID, cancel, completion } satisfies FlowState
+    const owner = { phase: "enrolling", attemptID, cancel, arm: armed.resolve, completion } satisfies FlowState
     cached = undefined
     state = owner
     return challenge.promise
@@ -105,9 +144,14 @@ export function managedAccount(
 
   async function load(owner: Extract<FlowState, { phase: "idle" }>): Promise<Snapshot | AccountRead> {
     const signal = AbortSignal.timeout(40_000)
-    const local = await run(async (store, oauth) => ({
+    while (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
+    if (owner !== state) throw staleRead
+    const reading = run(async (store, oauth) => ({
       record: await store.read(signal), version: store.version(), oauth,
     }))
+    const clear = () => { storeReadReleased = undefined }
+    storeReadReleased = reading.then(clear, clear)
+    const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
@@ -135,6 +179,12 @@ export function managedAccount(
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
       if (owner.phase === "cancelling") return { state: failure("cancelled") }
       if (owner.phase === "logging_out") return { state: failure("revocation_pending") }
+      if (owner.phase === "cooldown") {
+        const seconds = retryRemaining(owner.retryNotBefore)
+        if (seconds > 0) return { state: failure("rate_limited", seconds) }
+        state = { phase: "idle" }
+        continue
+      }
       if (owner.failure) return { state: owner.failure }
       try {
         const stamp = version()
@@ -164,9 +214,9 @@ export function managedAccount(
         return { ...snapshot.projection, balance: balance.balance }
       } catch (error) {
         if (error === staleRead || owner !== state) continue
-        const reason = accountFailure(error)
-        if (reason === "inactive") cached = undefined
-        return { state: failure(reason) }
+        const failure = accountFailure(error)
+        if (failure.reason === "inactive") cached = undefined
+        return { state: failure }
       }
     }
     return { state: failure("account_busy") }
@@ -175,11 +225,18 @@ export function managedAccount(
   async function complete(attemptID: string) {
     const owner = state
     if (owner.phase === "cancelling" && owner.attemptID === attemptID) throw fail("cancelled")
-    const result = owner.phase === "enrolling" && owner.attemptID === attemptID
-      ? await owner.completion
-      : owner.phase === "idle" && owner.settled?.attemptID === attemptID ? owner.settled.result : undefined
+    let result: Completion | undefined
+    if (owner.phase === "enrolling" && owner.attemptID === attemptID) {
+      owner.arm()
+      result = await owner.completion
+    } else if (owner.phase === "idle" && owner.settled?.attemptID === attemptID) {
+      result = owner.settled.result
+    }
     if (state !== owner && !(state.phase === "idle" && state.settled?.attemptID === attemptID)) throw fail("cancelled")
-    if (result?.state !== "signed_in") throw fail(result?.state === "failed" ? result.reason : "invalid_request")
+    if (result?.state !== "signed_in") {
+      if (result?.state === "failed") throw fail(result.reason, result.retryAfterSeconds)
+      throw fail("invalid_request")
+    }
     if (state.phase !== "idle" || state.settled?.attemptID !== attemptID || state.settled.version !== version())
       throw fail("cancelled")
   }
@@ -191,8 +248,14 @@ export function managedAccount(
     if (current.phase !== "enrolling" || current.attemptID !== attemptID) throw fail("invalid_request")
     const finished = current.completion.then((result) => {
       const cancelled = result.state === "failed" && result.reason !== "cancelled" ? result : failure("cancelled")
-      if (state === owner) state = { phase: "idle", settled: { attemptID, result: cancelled } }
-      if (cancelled.reason !== "cancelled") throw fail(cancelled.reason)
+      if (state === owner) {
+        state = {
+          phase: "idle",
+          settled: { attemptID, result: cancelled },
+          ...(cancelled.reason === "cancelled" ? {} : { failure: cancelled }),
+        }
+      }
+      if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds)
     })
     const owner = { phase: "cancelling", attemptID, finished } satisfies FlowState
     state = owner
@@ -207,12 +270,14 @@ export function managedAccount(
       try {
         if (previous.phase === "enrolling") await previous.completion
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
-        await run((store, oauth) => revokeAccount(store, oauth, AbortSignal.timeout(40_000)))
-        state = { phase: "idle" }
+        const signal = AbortSignal.timeout(40_000)
+        if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
+        await run((store, oauth) => revokeAccount(store, oauth, signal))
+        state = previous.phase === "cooldown" ? previous : { phase: "idle" }
       } catch (error) {
-        const reason = accountFailure(error)
-        state = { phase: "idle", failure: failure(reason) }
-        throw fail(reason)
+        const failure = accountFailure(error)
+        state = { phase: "idle", failure }
+        throw fail(failure.reason, failure.retryAfterSeconds)
       }
     })
     cached = undefined

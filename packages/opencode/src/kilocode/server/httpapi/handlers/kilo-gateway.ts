@@ -39,7 +39,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { ModelCache } from "@/provider/model-cache"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
@@ -78,7 +78,12 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
             return yield* new HttpApiError.Unauthorized({})
           if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
             return yield* new AccountUnavailable({ error: result.state.reason })
-          return yield* new ManagedAccountApiError({ error: result.state.state === "pending" ? "pending" : result.state.reason })
+          const state = result.state
+          return yield* new ManagedAccountApiError(
+            state.state === "pending"
+              ? { error: "pending" }
+              : { error: state.reason, retryAfterSeconds: state.retryAfterSeconds },
+          )
         }
         return {
           profile: { email: result.profile.email, ...(result.profile.name == null ? {} : { name: result.profile.name }) },
@@ -148,6 +153,9 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
 
     const fim = Effect.fn("KiloGatewayHttpApi.fim")(function* (ctx: { payload: typeof FimBody.Type }) {
       const target = resolveFimTarget(ctx.payload.provider, ctx.payload.model)
+      // kilocode_change - refuse only the Kilo target in managed mode; an
+      // explicit direct provider keeps its normal BYOK path.
+      if (target.provider === "kilo") yield* denyUnsupportedKiloOperation
       const info = target.provider === "kilo" ? yield* proxyAuth() : undefined
       const token = yield* Effect.gen(function* () {
         if (target.provider === "kilo") return info?.token

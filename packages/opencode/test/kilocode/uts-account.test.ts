@@ -218,6 +218,24 @@ test.each([
   expect(polls).toBe(1)
 })
 
+test.each([
+  ["slow_down", "60", 60],
+  ["rate_limited", "9999999999999999999", 600],
+  ["slow_down", null, 60],
+] as const)("device authorize %s preserves bounded Retry-After and does not retry", async (code, header, seconds) => {
+  const paths: string[] = []
+  const oauth = client("development", transport((request) => {
+    paths.push(new URL(request.url).pathname)
+    return Response.json({ error: code, error_description: "too many pending device codes from this address" }, {
+      status: 429,
+      headers: header === null ? {} : { "Retry-After": header },
+    })
+  }), async () => { throw new Error("device authorize must not retry") })
+  const acquire = oauth.acquire("device", key, () => { throw new Error("no device challenge was issued") }, async () => {}, signal)
+  await expect(acquire).rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: seconds })
+  expect(paths).toEqual(["/device_authorization"])
+})
+
 test.each(["kilo_rt_short", refreshOf(randomUUID()), grant.refresh.slice(0, -1) + "B"])(
   "does not return a persistable grant with an invalid refresh token",
   async (refresh) => {
@@ -344,6 +362,94 @@ test("fences the pinned receiver after an in-flight access mint loses its accoun
   mint.resolve(tokens())
   expect(await reading).toMatchObject({ message: "account generation changed" })
   expect(receiverRequests).toBe(0)
+})
+
+test("plain receiver 401 is closed mode only while the exact grant remains active", async () => {
+  let active = true
+  let requests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") return tokens()
+    if (request.url === issuer + "/introspect") return Response.json(active ? {
+      active, sub, sid, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token", scope,
+      exp: Math.floor(Date.now() / 1000) + 600,
+    } : { active })
+    expect(request.url).toBe("http://localhost:3000/api/profile")
+    requests++
+    return Response.json({ error: "Unauthorized" }, { status: 401 })
+  }))
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  active = false
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "inactive" })
+  expect(requests).toBe(2)
+})
+
+test("one held mint serves concurrent same-destination callers without inheriting a caller's abort", async () => {
+  const mint = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<void>()
+  const requestPaths: string[] = []
+  let tokenRequests = 0
+  let sharedSignal: AbortSignal | undefined
+  const otherSid = randomUUID()
+  const other = { ...grant, sid: otherSid, refresh: refreshOf(otherSid) }
+  const oauth = client("development", transport(async (request) => {
+    const path = new URL(request.url).pathname
+    requestPaths.push(path)
+    if (path === "/token") {
+      if (++tokenRequests !== 1) {
+        const fields = new URLSearchParams(await request.text())
+        return tokens(undefined, { sid: fields.get("refresh_token") === other.refresh ? otherSid : sid })
+      }
+      sharedSignal = request.signal
+      entered.resolve()
+      return mint.promise
+    }
+    return path.endsWith("/balance") ? Response.json({ balance: 12, isDepleted: false })
+      : Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+  }))
+  const cancelled = new AbortController()
+  const first = oauth.balance(grant, cancelled.signal).catch((error: unknown) => error)
+  await entered.promise
+  const second = oauth.balance({ ...grant }, signal)
+  cancelled.abort()
+  expect(await first).toBe(cancelled.signal.reason)
+  expect(tokenRequests).toBe(1)
+  expect(sharedSignal?.aborted).toBe(false)
+  await oauth.profile(grant, signal)
+  await oauth.balance(other, signal)
+  expect(tokenRequests).toBe(3)
+  mint.resolve(tokens())
+  expect(await second).toEqual({ balance: 12, isDepleted: false })
+  await oauth.balance(grant, signal)
+  expect(requestPaths).toEqual([
+    "/token", "/token", "/api/profile", "/token", "/api/profile/balance", "/api/profile/balance", "/api/profile/balance",
+  ])
+})
+
+test("aborting the final waiter cancels its mint without replacing a newer generation", async () => {
+  const held = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<AbortSignal>()
+  let mints = 0
+  let receiverRequests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") {
+      if (++mints > 1) return tokens()
+      entered.resolve(request.signal)
+      return held.promise
+    }
+    receiverRequests++
+    return Response.json({ balance: 12, isDepleted: false })
+  }))
+  const cancel = new AbortController()
+  const abandoned = oauth.balance(grant, cancel.signal).catch((error: unknown) => error)
+  const mintSignal = await entered.promise
+  cancel.abort()
+  expect(await abandoned).toBe(cancel.signal.reason)
+  expect(mintSignal.aborted).toBe(true)
+  await oauth.balance(grant, signal)
+  held.resolve(tokens())
+  await oauth.balance(grant, signal)
+  expect(mints).toBe(2)
+  expect(receiverRequests).toBe(2)
 })
 
 test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }])(

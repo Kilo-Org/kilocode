@@ -5,6 +5,7 @@ import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/in
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import {
   AutoCommand,
   CloudCommand,
@@ -102,7 +103,7 @@ export namespace KiloCli {
       enabled: cfg.experimental?.openTelemetry !== false,
     })
 
-    if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
+    if (!usesManagedKiloAccount()) {
       const { migrateLegacyKiloAuth } = gateway
       const getAuth = async () => {
         if (runtime) return runtime.KiloCliBootstrapRuntime.getAuth()

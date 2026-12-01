@@ -1,5 +1,5 @@
 import yargs from "yargs"
-import { hideBin } from "yargs/helpers"
+import { hideBin, Parser } from "yargs/helpers" // kilocode_change - Parser resolves the selected subcommand behind global options
 // kilocode_change - upstream account console intentionally omitted; KiloCli registers `kilo console` for local settings
 import { UI } from "./cli/ui"
 import { TuiThreadCommand } from "./cli/cmd/tui" // kilocode_change - yargs requires the default command builder eagerly
@@ -40,13 +40,24 @@ import {
 
 const args = hideBin(process.argv)
 
-// kilocode_change start - keep UTS-only modules out of legacy startup
+// kilocode_change start - standalone account commands do not require the serve wire capability
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-const managedServe = issuer === "uts" && (args[0] === "serve" ||
-  (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
-if (issuer !== undefined && issuer !== "legacy" && !managedServe) {
-  const { runAccount } = await import("@/kilocode/account")
-  process.exit(await runAccount(args, "kilo"))
+if (issuer !== undefined && issuer !== "legacy") {
+  // Resolve the subcommand with the same parser contract as yargs so global options before `serve`
+  // (for example `--print-logs`, `--log-level INFO`, or `--pure=false`) still select the server.
+  const serverOrInfo =
+    issuer === "uts" &&
+    (Parser.detailed(args, {
+      boolean: ["help", "h", "version", "v", "print-logs", "pure"],
+      string: ["log-level"],
+      alias: { help: ["h"], version: ["v"] },
+      configuration: { "populate--": true },
+    }).argv._[0] === "serve" ||
+      (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
+  if (!serverOrInfo) {
+    const { runAccount } = await import("@/kilocode/account")
+    process.exit(await runAccount(args, "kilo"))
+  }
 }
 // kilocode_change end
 

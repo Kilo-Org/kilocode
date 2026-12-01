@@ -81,7 +81,7 @@ import {
   type MessagePageState,
 } from "./session-utils"
 import { Identifier } from "../utils/id"
-import { resolveModelSelection } from "./model-selection"
+import { resolveModelSelection, unavailableModelToast } from "./model-selection"
 import { COMPOSER, getAgentModel, getSelected } from "./session-model-store"
 import { isModelValid } from "./provider-utils"
 import { createSessionRecovery } from "./session-recovery"
@@ -618,9 +618,9 @@ export const SessionProvider: ParentComponent = (props) => {
     if (pending.modelID) selectModel(KILO_PROVIDER_ID, pending.modelID)
   })
 
-  function submission(sessionID?: string, model = selected(sessionID)) {
+  function submission(sessionID: string | undefined, model: ModelSelection) {
     return {
-      model: model ? { providerID: model.providerID, modelID: model.modelID } : undefined,
+      model: { providerID: model.providerID, modelID: model.modelID },
       variant: variants.request(sessionID),
       agent: resolvePromptAgent({
         sessionID,
@@ -2223,16 +2223,11 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function available(selection: ModelSelection | null): selection is ModelSelection {
-    const resolved = resolveModelSelection({ ...environment(), session: selection })
+    const env = environment()
+    const resolved = resolveModelSelection({ ...env, session: selection })
     if (selection && resolved?.providerID === selection.providerID && resolved.modelID === selection.modelID)
       return true
-    // Say why the picker is empty when an organization's Kilo catalog failed to load.
-    const unavailable = provider.kiloUnavailable()
-    showToast({
-      variant: "error",
-      title: unavailable ? language.t("dialog.model.unavailable") : language.t("dialog.model.select.title"),
-      description: unavailable ? language.t("session.activity.retry") : undefined,
-    })
+    showToast(unavailableModelToast(selection, env.providers, provider.kiloUnavailable(), language.t))
     return false
   }
 
@@ -3032,7 +3027,10 @@ export const SessionProvider: ParentComponent = (props) => {
     mcpBundles: mcp.bundles,
     refreshMcpBundles: mcp.refreshBundles,
     selectedAgent: agentForScope,
-    submission,
+    submission(id: string) {
+      const model = selected(id)
+      if (available(model)) return submission(id, model)
+    },
     selectAgent,
     getSessionAgent: (sessionID: string) => agentForScope(sessionID),
     setSessionModel: models.session,

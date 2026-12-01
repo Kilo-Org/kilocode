@@ -11,7 +11,7 @@ import { RootHttpApi } from "../api"
 import { LogInput } from "../groups/control"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { remove as removeAuth } from "@/kilocode/auth/remove" // kilocode_change
-import { isKiloAuthKey, usesManagedKiloAccount } from "@/kilocode/account/mode" // kilocode_change
+import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 
 export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (handlers) =>

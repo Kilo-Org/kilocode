@@ -1,5 +1,6 @@
 package ai.kilocode.client.agentManager
 
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveBadge
 import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.active.ActiveMove
@@ -26,7 +27,7 @@ internal class AgentManagerLayout(private val properties: PropertiesComponent? =
     data class Header(val section: Section, val count: Int) : ActiveItem {
         override val key get() = section.key
         override val title get() = section.title
-        override val badges get() = listOf(ActiveBadge(count.toString()))
+        override val badges get() = listOf(ActiveBadge(count.toString(), style = UiStyle.Badge.ListCount))
         override val inlineBadges get() = true
     }
 

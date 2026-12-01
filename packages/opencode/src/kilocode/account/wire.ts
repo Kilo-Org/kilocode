@@ -13,14 +13,18 @@ export const AccountFailureReason = Schema.Literals([
   "unavailable",
   "sign_in_in_progress",
   "not_available_in_this_mode",
+  "rate_limited",
 ])
 export type AccountFailureReason = typeof AccountFailureReason.Type
+
+export const MAX_RETRY_AFTER_SECONDS = 600
+export const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_RETRY_AFTER_SECONDS }))
 
 export const AccountState = Schema.Union([
   Schema.Struct({ state: Schema.Literal("pending") }),
   Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String }),
   Schema.Struct({ state: Schema.Literal("signed_out") }),
-  Schema.Struct({ state: Schema.Literal("failed"), reason: AccountFailureReason }),
+  Schema.Struct({ state: Schema.Literal("failed"), reason: AccountFailureReason, retryAfterSeconds: Schema.optional(RetryAfterSeconds) }),
 ])
 export type AccountState = typeof AccountState.Type
 
@@ -30,6 +34,9 @@ export class AccountUnavailable extends Schema.ErrorClass<AccountUnavailable>("K
 ) {}
 
 export class ManagedAccountApiError extends Schema.ErrorClass<ManagedAccountApiError>("KiloManagedAccountError")(
-  { error: Schema.Union([AccountFailureReason, Schema.Literal("pending")]) },
+  {
+    error: Schema.Union([AccountFailureReason, Schema.Literal("pending")]),
+    retryAfterSeconds: Schema.optional(RetryAfterSeconds),
+  },
   { httpApiStatus: 409 },
 ) {}

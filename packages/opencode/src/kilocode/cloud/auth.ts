@@ -1,7 +1,7 @@
 import { Auth } from "@/auth"
 import { Effect, Redacted, Schema } from "effect"
 import z from "zod"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 export namespace CloudAuth {
   export type Environment = Readonly<Record<string, string | undefined>>
