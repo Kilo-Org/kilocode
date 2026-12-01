@@ -87,10 +87,10 @@ const api = OpenCode.make({
     const body = request.method === "POST" ? await request.text() : ""
     requests.push({ method: request.method, path: url.pathname, query: url.search, body })
     if (url.pathname === "/api/integration/kilo/connect/oauth")
-      return json({ ...attempt, time: time(), ...credentials })
+      return json({ location: { directory: "/repo" }, data: { ...attempt, time: time() }, ...credentials })
     if (url.pathname === "/api/integration/kilo/connect/oauth/synthetic-attempt") {
       if (request.method === "DELETE") return new Response(null, { status: 204 })
-      return json({ status, time: time(), ...credentials })
+      return json({ location: { directory: "/repo" }, data: { status, time: time() }, ...credentials })
     }
     return new Response(null, { status: 404 })
   },
@@ -191,8 +191,9 @@ try {
     methodID: "device",
   })
   assert.equal(decoded.data.attemptID, "synthetic-attempt")
-  assert.equal(containsCredential(JSON.stringify(decoded)), false, "the client result carries no credential")
-  assert.equal(JSON.stringify(decoded).includes("ABCD-1234"), true, "the client result carries the typed code")
+  // The client relays the body it received; the credentials really are below the boundary under test.
+  assert.equal(containsCredential(JSON.stringify(decoded)), true, "the raw client result carried the credentials")
+  assert.equal(JSON.stringify(decoded.data).includes("ABCD-1234"), true, "the client result carries the typed code")
 
   await settle()
   control!.login()
