@@ -317,8 +317,9 @@ const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (
   const branchDiff =
     branch && base && info.branch.current ? yield* diff(env.vcs, { mode: "branch", base: base.ref }) : undefined
   const uncommitted = gathered.status.length > 0 && !gathered.visible
-  const working = uncommitted ? yield* diff(env.vcs, { mode: "working" }) : undefined
   const split = uncommitted ? yield* loadSplit(env.directory) : undefined
+  // A split review never inlines the net patch, so only read it when it can be used.
+  const working = uncommitted && split?.length === 0 ? yield* diff(env.vcs, { mode: "working" }) : undefined
   return { base, branchDiff, working, split }
 })
 
