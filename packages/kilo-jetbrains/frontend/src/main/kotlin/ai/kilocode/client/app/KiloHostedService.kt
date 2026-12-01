@@ -186,6 +186,8 @@ class KiloHostedService internal constructor(
     internal var beforeAdmissionPublish: (() -> Unit)? = null
     internal var beforeQueueCommit: (() -> Unit)? = null
     internal var beforeDrain: (() -> Unit)? = null
+    internal var afterDrainCheck: ((Boolean) -> Unit)? = null
+    internal var beforeReconcile: (() -> Unit)? = null
     internal var afterInvalidation: (() -> Unit)? = null
     private val lock = Any()
     private class Watch(val ref: HostedWorkspaceRefDto, val session: String) {
@@ -196,6 +198,7 @@ class KiloHostedService internal constructor(
         var progress: HostedSystemEventDto? = null
         var detail: HostedSystemEventDto? = null
         var closed = false
+        var generation = 0L
         val retired = mutableSetOf<String>()
     }
     private val watches = mutableMapOf<String, Watch>()
@@ -218,13 +221,16 @@ class KiloHostedService internal constructor(
                         // `loading` after this signed-out state and strand the next sign-in.
                         // clear() is bookkeeping outside the lock so it cannot block admission
                         // on the watch lock or watch-job cancellation.
-                        clear()
+                        // Invalidate first so a refresh paused before publishing cannot
+                        // resurrect loading after the signed-out state.
+                        ++generation
+                        afterInvalidation?.invoke()
                         synchronized(refreshLock) {
                             ++generation
                             queued = null
                             _state.value = HostedState(enabled = gate(), signedOut = gate())
-                            afterInvalidation?.invoke()
                         }
+                        clear()
                         ready = false
                         context = null
                     }
@@ -338,7 +344,8 @@ class KiloHostedService internal constructor(
                     repositoryUrl = remote,
                 )
             }
-            reconcile(unique, signedOut)
+            beforeReconcile?.invoke()
+            reconcile(unique, signedOut, run)
             if (!signedOut) refreshStatuses(unique, run)
             if (run != generation) return
             _state.update { if (run == generation) it.copy(loading = false) else it }
@@ -366,7 +373,9 @@ class KiloHostedService internal constructor(
             val pending = queued ?: return@synchronized null
             queued = null
             pending to admit(pending)
-        } ?: return
+        }
+        afterDrainCheck?.invoke(next != null)
+        if (next == null) return
         launch(next.first, next.second)
     }
 
@@ -391,7 +400,7 @@ class KiloHostedService internal constructor(
                     preparations = if (page.signedOut) emptyMap() else it.preparations,
                     cursor = page.cursor,
                 ) }
-                reconcile(_state.value.items, page.signedOut)
+                reconcile(_state.value.items, page.signedOut, run)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -665,7 +674,9 @@ class KiloHostedService internal constructor(
         return owner
     }
 
-    private fun reconcile(items: List<HostedWorkspaceDto>, signedOut: Boolean) = synchronized(lock) {
+    private fun reconcile(items: List<HostedWorkspaceDto>, signedOut: Boolean, run: Long) = synchronized(lock) {
+        // A discovery that resumed after sign-out or a newer refresh must not install watches.
+        if (run != generation) return@synchronized
         if (signedOut || !gate()) {
             clear()
             return@synchronized
@@ -681,16 +692,21 @@ class KiloHostedService internal constructor(
         }
         items.take(WATCH_LIMIT).forEach { ws ->
             if (ws.ref.key in reloads) return@forEach
-            ws.sessions.maxByOrNull { it.updated }?.let { watch(ws.ref, it.nativeSessionID).discovered = true }
+            ws.sessions.maxByOrNull { it.updated }?.let {
+                val item = watch(ws.ref, it.nativeSessionID, run)
+                item.discovered = true
+                item.generation = run
+            }
         }
         watches.toMap().forEach { (key, item) -> prune(key, item) }
     }
 
-    private fun watch(ref: HostedWorkspaceRefDto, session: String): Watch {
+    private fun watch(ref: HostedWorkspaceRefDto, session: String, run: Long = generation): Watch {
         check(ref.key !in reloads) { "Cloud workspace is reloading: ${ref.key}" }
         val key = HostedIDs.session(ref.providerID, ref.workspaceID, session)
         return watches.getOrPut(key) {
             Watch(ref, session).also { item ->
+                item.generation = run
                 item.retired += retired[key].orEmpty()
                 _state.value.preparations[key]?.let { cached ->
                     item.progress = cached.takeIf { it.kind == "preparing" || it.action == "attempt_failed" }
@@ -705,7 +721,7 @@ class KiloHostedService internal constructor(
                             call { systemEvents(ref, session, null).collect { event ->
                                 failures = 0
                                 synchronized(lock) {
-                                    if (watches[key] === item && event.sessionID == key && gate()) fold(item, event)
+                                    if (watches[key] === item && event.sessionID == key && item.generation == generation && gate()) fold(item, event)
                                 }
                             } }
                             failures = 0

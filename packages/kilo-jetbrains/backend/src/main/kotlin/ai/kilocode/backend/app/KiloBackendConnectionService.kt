@@ -89,7 +89,7 @@ class KiloConnectionService(
 
     // Test seams: expose reconnect scheduling and health-poll completion.
     @Volatile internal var onScheduleReconnect: ((String) -> Unit)? = null
-    @Volatile internal var onHealthPollFinished: (() -> Unit)? = null
+    @Volatile internal var onHealthPollFinished: ((Boolean) -> Unit)? = null
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -378,7 +378,7 @@ class KiloConnectionService(
                     scheduleReconnect()
                 }
             } finally {
-                onHealthPollFinished?.invoke()
+                onHealthPollFinished?.invoke(!isActive)
             }
         }
     }

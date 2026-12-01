@@ -344,7 +344,7 @@ class KiloConnectionServiceTest {
         val polls = AtomicInteger(0)
         val svc = KiloConnectionService(scope, fake, { reconnects.incrementAndGet() }, log, 30_000L, healthPollIntervalMs = 50)
         svc.onScheduleReconnect = { reconnects.incrementAndGet() }
-        svc.onHealthPollFinished = { polls.incrementAndGet() }
+        svc.onHealthPollFinished = { retired -> if (retired) polls.incrementAndGet() }
         svc.connect()
         mock.awaitSseConnection()
         withTimeout(5_000) {
