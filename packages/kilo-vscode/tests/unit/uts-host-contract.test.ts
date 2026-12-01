@@ -191,6 +191,9 @@ describe("the managed CLI spawn passes the operator selector to the real child",
     })
     const previous = process.env.KILO_CLI_TOKEN_ISSUER
     process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+    const mode = (vscode as unknown as { ExtensionMode?: { Development: number } }).ExtensionMode
+    if (!mode)
+      Object.defineProperty(vscode, "ExtensionMode", { configurable: true, value: { Development: 1, Production: 0 } })
     const manager = new ServerManager({
       extensionPath: root,
       extensionUri: vscode.Uri.file(root),
