@@ -13,7 +13,10 @@ export function managedAccountOperation<T>(run: (account: typeof ServeAccount) =
     const { serveAccount, accountFailure } = yield* Effect.promise(() => import("./serve"))
     return yield* Effect.tryPromise({
       try: () => run(serveAccount),
-      catch: (error) => new ManagedAccountApiError({ error: accountFailure(error) }),
+      catch: (error) => {
+        const { reason, retryAfterSeconds } = accountFailure(error)
+        return new ManagedAccountApiError({ error: reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) })
+      },
     })
   })
 }

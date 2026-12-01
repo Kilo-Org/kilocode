@@ -8,7 +8,7 @@ import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery, WorkspaceRoutingQueryFields } from "../middleware/workspace-routing" // kilocode_change
 import { described } from "./metadata"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { AccountFailureReason, ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
+import { AccountFailureReason, ManagedAccountApiError, RetryAfterSeconds } from "@/kilocode/account/wire" // kilocode_change
 
 // kilocode_change start
 export const OAuthAuthorizeInput = Schema.Struct({
@@ -23,6 +23,18 @@ const OAuthAuthorization = Schema.Struct({
   ...ProviderAuth.Authorization.fields,
   attemptID: Schema.optional(Schema.String),
 }).annotate({ identifier: "ProviderAuthAuthorization" })
+
+export const KiloAuthorizeRateLimited = Schema.Struct({
+  name: Schema.Literal("BadRequest"),
+  data: Schema.Struct({
+    reason: Schema.Literal("rate_limited"),
+    retryAfterSeconds: RetryAfterSeconds,
+  }),
+}).annotate({
+  identifier: "KiloAuthorizeRateLimited",
+  description: "Managed Kilo device authorization is rate limited. The Retry-After header gives the wait in seconds.",
+  httpApiStatus: 429,
+})
 // kilocode_change end
 
 const root = "/provider"
@@ -77,7 +89,7 @@ export const ProviderApi = HttpApi.make("provider")
           query: WorkspaceRoutingQuery,
           payload: OAuthAuthorizeInput, // kilocode_change
           success: described(Schema.UndefinedOr(OAuthAuthorization), "Authorization URL and method"), // kilocode_change
-          error: ProviderAuthApiError,
+          error: [ProviderAuthApiError, KiloAuthorizeRateLimited], // kilocode_change
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "provider.oauth.authorize",

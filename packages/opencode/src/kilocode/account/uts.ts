@@ -2,7 +2,8 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID,
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
-import type { AccountFailureReason } from "./wire"
+import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason } from "./wire"
+import { waitForAccount } from "./wait"
 
 const CLIENT = "kilo-cli"
 const LOOPBACK = "127.0.0.1"
@@ -26,7 +27,11 @@ export function environment(input: string | undefined): Environment {
 }
 
 export class AccountError extends Error {
-  constructor(message: string, readonly reason: AccountFailureReason = "unavailable") {
+  constructor(
+    message: string,
+    readonly reason: AccountFailureReason = "unavailable",
+    readonly retryAfterSeconds?: number,
+  ) {
     super(message)
   }
 }
@@ -106,6 +111,7 @@ const ErrorResponse = z.object({
     "invalid_target",
     "invalid_dpop_proof",
     "temporarily_unavailable",
+    "rate_limited",
   ]),
 })
 
@@ -215,8 +221,10 @@ export function client(
 ): AccountClient {
   const where = locations[env]
   type Destination = "profile" | "balance"
-  type ScopedToken = { grant: Grant; access: string; expiresAt: number }
-  const scoped = new Map<Destination, ScopedToken>()
+  type ScopedToken = { access: string; expiresAt: number }
+  type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
+  type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
+  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
@@ -229,10 +237,16 @@ export function client(
     })
     if (!response.ok) {
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
+      const code = parsed.success ? parsed.data.error : "request_failed"
+      const retry = retryAfter(response.headers.get("Retry-After"))
+      if (path === "/device_authorization" && response.status === 429 && (code === "slow_down" || code === "rate_limited")) {
+        const seconds = Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retry / 1000) || 60)
+        throw new AccountError("Kilo sign-in is rate-limited; retry in " + seconds + " seconds", "rate_limited", seconds)
+      }
       throw new OAuthError(
         response.status,
-        parsed.success ? parsed.data.error : "request_failed",
-        retryAfter(response.headers.get("Retry-After")),
+        code,
+        retry,
       )
     }
     return response
@@ -362,10 +376,7 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
-    signal.throwIfAborted()
-    const cached = scoped.get(destination)
-    if (cached?.grant === grant && cached.expiresAt > Date.now() + 1_000) return cached
+  async function mintScopedToken(grant: Grant, signal: AbortSignal): Promise<ScopedToken> {
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
       if (error instanceof OAuthError && error.code === "invalid_grant")
@@ -381,9 +392,45 @@ export function client(
       throw new AccountError("Unexpected Kilo grant binding")
     }
     signal.throwIfAborted()
-    const token = { grant, access: answer.access_token, expiresAt }
-    scoped.set(destination, token)
-    return token
+    return { access: answer.access_token, expiresAt }
+  }
+
+  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal) {
+    signal.throwIfAborted()
+    let binding = scoped.get(grant.sid)
+    if (!binding || binding.grant.refresh !== grant.refresh || binding.grant.key !== grant.key || binding.grant.sub !== grant.sub) {
+      binding = { grant, entries: new Map() }
+      scoped.set(grant.sid, binding)
+    }
+    const { entries } = binding
+    const previous = entries.get(destination)
+    if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
+    let mint: Mint
+    if (previous?.state === "minting") mint = previous
+    else {
+      const cancel = new AbortController()
+      const result = mintScopedToken(grant, cancel.signal)
+      mint = { state: "minting", cancel, result, waiters: 0 }
+      entries.set(destination, mint)
+      const owner = entries
+      void result.then(
+        (token) => {
+          if (owner.get(destination) === mint) owner.set(destination, { state: "ready", token })
+        },
+        () => {
+          if (owner.get(destination) === mint) owner.delete(destination)
+        },
+      )
+    }
+    mint.waiters++
+    try {
+      return await waitForAccount(mint.result, signal)
+    } finally {
+      if (--mint.waiters === 0 && entries.get(destination) === mint) {
+        entries.delete(destination)
+        mint.cancel.abort()
+      }
+    }
   }
 
   async function personalReceiver(grant: Grant, destination: Destination, signal: AbortSignal, check?: () => void) {
@@ -396,7 +443,9 @@ export function client(
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     })
     if (!response.ok) {
-      if (scoped.get(destination) === token) scoped.delete(destination)
+      const entries = scoped.get(grant.sid)?.entries
+      const current = entries?.get(destination)
+      if (current?.state === "ready" && current.token === token) entries?.delete(destination)
       const challenge = response.headers.get("WWW-Authenticate")
       if (
         response.status === 404 ||
@@ -405,8 +454,11 @@ export function client(
       ) {
         throw new AccountError("Kilo personal receiver does not accept this account mode", "not_available_in_this_mode")
       }
-      if (response.status === 401 && !(await status(grant, signal)))
-        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+      if (response.status === 401) {
+        if (!(await status(grant, signal)))
+          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+        throw new AccountError("Kilo personal receiver does not accept this account mode", "not_available_in_this_mode")
+      }
       throw new AccountError("Kilo personal receiver request failed")
     }
     return { value: await json(response), expiresAt: token.expiresAt }

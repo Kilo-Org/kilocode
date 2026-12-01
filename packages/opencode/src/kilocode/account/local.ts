@@ -60,7 +60,7 @@ export async function enroll<T>(
     signal.throwIfAborted()
     return result
   } catch (error) {
-    if (grant) await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), { allowEmergency: !durable })
+    if (grant) await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), durable)
     else await store.clear()
     throw error
   }
@@ -71,13 +71,14 @@ async function revokeGrant(
   oauth: AccountClient,
   refresh: string,
   signal: AbortSignal,
-  options: { allowEmergency?: boolean; revoking?: boolean },
+  durable: boolean,
 ) {
   let persistence: { cause: unknown } | undefined
   try {
-    if (!options.revoking) await store.write({ phase: "revoking", refresh }, signal)
+    if (durable) store.fenceRevocation()
+    else await store.write({ phase: "revoking", refresh }, signal)
   } catch (cause) {
-    if (!options.allowEmergency) throw cause
+    if (durable) throw cause
     persistence = { cause }
   }
   try {
@@ -97,9 +98,7 @@ async function revokeGrant(
 export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
   const record = await store.read(signal)
   if (record && record.phase !== "enrolling") {
-    await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, {
-      revoking: record.phase === "revoking",
-    })
+    await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, true)
   } else {
     await store.clear(signal)
   }

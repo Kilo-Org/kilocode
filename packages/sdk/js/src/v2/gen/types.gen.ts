@@ -290,7 +290,9 @@ export type KiloManagedAccountError = {
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
+    | "rate_limited"
     | "pending"
+  retryAfterSeconds?: number
 }
 
 export type MoveSessionError = {
@@ -3363,6 +3365,15 @@ export type ProviderAuthError1 = {
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
+      | "rate_limited"
+  }
+}
+
+export type KiloAuthorizeRateLimited = {
+  name: "BadRequest"
+  data: {
+    reason: "rate_limited"
+    retryAfterSeconds: number
   }
 }
 
@@ -14270,6 +14281,10 @@ export type ProviderOauthAuthorizeErrors = {
    * ProviderAuthError | InvalidRequestError
    */
   400: ProviderAuthError1 | InvalidRequestError
+  /**
+   * Managed Kilo device authorization is rate limited. The Retry-After header gives the wait in seconds.
+   */
+  429: KiloAuthorizeRateLimited
 }
 
 export type ProviderOauthAuthorizeError = ProviderOauthAuthorizeErrors[keyof ProviderOauthAuthorizeErrors]
@@ -17381,6 +17396,8 @@ export type KiloAuthStatusResponses = {
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
+            | "rate_limited"
+          retryAfterSeconds?: number
         }
   }
 }

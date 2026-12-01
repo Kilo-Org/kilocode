@@ -22,12 +22,26 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     if (!record(spec) || !record(spec.paths) || !record(spec.components) || !record(spec.components.schemas)) {
       throw new TypeError("Unexpected generated OpenAPI document")
     }
-    const { paths, components: { schemas } } = spec
+    const {
+      paths,
+      components: { schemas },
+    } = spec
 
     delete paths["/provider/kilo/oauth"]
     const status = field(paths["/kilo/auth-status"], "get", "responses", "200", "content", media, "schema")
-    const authorize = field(paths["/provider/{providerID}/oauth/authorize"], "post", "requestBody", "content", media, "schema")
-    const callback = field(paths["/provider/{providerID}/oauth/callback"], "post", "requestBody", "content", media, "schema")
+    const authorization = paths["/provider/{providerID}/oauth/authorize"]
+    const authorize = field(authorization, "post", "requestBody", "content", media, "schema")
+    const responses = field(authorization, "post", "responses")
+    if (record(responses)) delete responses[429]
+    delete schemas.KiloAuthorizeRateLimited
+    const callback = field(
+      paths["/provider/{providerID}/oauth/callback"],
+      "post",
+      "requestBody",
+      "content",
+      media,
+      "schema",
+    )
     removeProperty(status, "uts")
     removeProperty(authorize, "flow")
     removeProperty(callback, "attemptID")

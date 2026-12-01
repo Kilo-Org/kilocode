@@ -11,7 +11,7 @@ import {
   HttpServerResponse,
 } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
-import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiError, HttpApiGroup } from "effect/unstable/httpapi"
 import Http from "node:http"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
@@ -20,7 +20,8 @@ import type { WorkspaceAdapter } from "../../src/control-plane/types"
 import { Workspace } from "../../src/control-plane/workspace"
 import { Project } from "../../src/project/project"
 import { Session } from "../../src/session/session"
-import { isManagedLocalAccountRoute } from "../../src/kilocode/account/local-routing"
+import { isLocalAccountRoute } from "../../src/kilocode/account/local-routing"
+import { usesManagedKiloAccount } from "../../src/kilocode/account/mode"
 import { ServerAuth } from "../../src/server/auth"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import {
@@ -151,6 +152,7 @@ const AccountProbeApi = HttpApi.make("managed-account-routing-probe").add(
         params: { providerID: Schema.String },
         query: WorkspaceRoutingQuery,
         success: Local,
+        error: HttpApiError.NotFound,
       }),
       HttpApiEndpoint.delete("logout", "/auth/:providerID", {
         params: { providerID: Schema.String },
@@ -195,6 +197,30 @@ const AccountProbeApi = HttpApi.make("managed-account-routing-probe").add(
         query: WorkspaceRoutingQuery,
         success: Local,
       }),
+      HttpApiEndpoint.get("imageModels", "/kilo/models/images", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.get("transcriptionModels", "/kilo/models/transcriptions", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.post("audioTranscriptions", "/kilo/audio/transcriptions", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.get("indexingModels", "/indexing/models", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.get("providerUsage", "/kilocode/provider-usage", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.post("providerUsageRefresh", "/kilocode/provider-usage/refresh", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
       HttpApiEndpoint.get("generic", "/probe", {
         query: WorkspaceRoutingQuery,
         success: Local,
@@ -213,7 +239,7 @@ const probeHandlers = HttpApiBuilder.group(AccountProbeApi, "account", (handlers
   handlers
     .handle("authorize", () => localResponse)
     .handle("callback", () => localResponse)
-    .handle("cancel", () => localResponse)
+    .handle("cancel", () => (usesManagedKiloAccount() ? localResponse : Effect.fail(new HttpApiError.NotFound({}))))
     .handle("logout", () => localResponse)
     .handle("authSet", () => localResponse)
     .handle("authStatus", () => localResponse)
@@ -224,6 +250,12 @@ const probeHandlers = HttpApiBuilder.group(AccountProbeApi, "account", (handlers
     .handle("cloudSessions", () => localResponse)
     .handle("cloudSession", () => localResponse)
     .handle("cloudSessionImport", () => localResponse)
+    .handle("imageModels", () => localResponse)
+    .handle("transcriptionModels", () => localResponse)
+    .handle("audioTranscriptions", () => localResponse)
+    .handle("indexingModels", () => localResponse)
+    .handle("providerUsage", () => localResponse)
+    .handle("providerUsageRefresh", () => localResponse)
     .handle("generic", () => localResponse),
 )
 
@@ -250,7 +282,19 @@ const ACCOUNT_REQUESTS = [
   ["GET", "/kilo/cloud-sessions"],
   ["GET", "/kilo/cloud/session/ses_probe"],
   ["POST", "/kilo/cloud/session/import"],
+  ["GET", "/kilo/models/images"],
+  ["GET", "/kilo/models/transcriptions"],
+  ["POST", "/kilo/audio/transcriptions"],
+  ["GET", "/indexing/models"],
+  ["GET", "/kilocode/provider-usage"],
+  ["POST", "/kilocode/provider-usage/refresh"],
 ] as const
+
+// The cancel endpoint exists in legacy mode too; it must answer its local 404
+// instead of forwarding to a remote workspace.
+const LEGACY_FORWARDED_REQUESTS = ACCOUNT_REQUESTS.filter(
+  ([method, target]) => !(method === "DELETE" && target === "/provider/kilo/oauth"),
+)
 
 const AUTH_HEADER = { authorization: `Basic ${Buffer.from("kilo:secret").toString("base64")}` }
 
@@ -297,34 +341,78 @@ describe("managed account route matcher", () => {
   test("recognizes the account lifecycle routes only in opt-in mode", () => {
     withManagedMode("uts", () => {
       for (const [method, target] of ACCOUNT_REQUESTS) {
-        expect(isManagedLocalAccountRoute(method, target)).toBe(true)
+        expect(isLocalAccountRoute(method, target)).toBe(true)
       }
-      expect(isManagedLocalAccountRoute("POST", "/provider/kilo/oauth")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/provider/kilo/oauth/authorize")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/provider/kilo/auth")).toBe(false)
-      expect(isManagedLocalAccountRoute("POST", "/provider/other/oauth/authorize")).toBe(false)
-      expect(isManagedLocalAccountRoute("DELETE", "/auth/other")).toBe(false)
-      expect(isManagedLocalAccountRoute("PUT", "/auth/other")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/kilo/notifications/extra")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/kilo/modes/extra")).toBe(false)
-      expect(isManagedLocalAccountRoute("POST", "/kilo/modes")).toBe(false)
-      expect(isManagedLocalAccountRoute("POST", "/kilo/cloud-sessions")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/kilo/cloud/session")).toBe(false)
-      expect(isManagedLocalAccountRoute("POST", "/kilo/fim")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/kilo/models/images")).toBe(false)
-      expect(isManagedLocalAccountRoute("GET", "/probe")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/provider/kilo/oauth")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/provider/kilo/oauth/authorize")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/provider/kilo/auth")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/provider/other/oauth/authorize")).toBe(false)
+      expect(isLocalAccountRoute("DELETE", "/auth/other")).toBe(false)
+      expect(isLocalAccountRoute("PUT", "/auth/other")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/kilo/notifications/extra")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/kilo/modes/extra")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/kilo/modes")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/kilo/cloud-sessions")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/kilo/cloud/session")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/kilo/fim")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/kilo/models/images")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/kilo/audio/transcriptions")).toBe(false)
+      expect(isLocalAccountRoute("POST", "/indexing/models")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/kilocode/provider-usage/refresh")).toBe(false)
+      expect(isLocalAccountRoute("GET", "/probe")).toBe(false)
+      expect(isLocalAccountRoute("HEAD", "/kilo/profile")).toBe(true)
+      // Router-matched equivalence: decoded params decide the dynamic id, so
+      // an escaped provider id cannot bypass the local managed handler.
+      expect(
+        isLocalAccountRoute("POST", "/provider/%6Bilo/oauth/callback", {
+          path: "/provider/:providerID/oauth/callback",
+          params: { providerID: "kilo" },
+        }),
+      ).toBe(true)
+      expect(
+        isLocalAccountRoute("DELETE", "/auth/%6Bilo", {
+          path: "/auth/:providerID",
+          params: { providerID: "kilo" },
+        }),
+      ).toBe(true)
+      expect(
+        isLocalAccountRoute("GET", "/kilo/cloud/session/ses_x", {
+          path: "/kilo/cloud/session/:id",
+          params: { id: "ses_x" },
+        }),
+      ).toBe(true)
+      expect(
+        isLocalAccountRoute("POST", "/provider/%6Fther/oauth/callback", {
+          path: "/provider/:providerID/oauth/callback",
+          params: { providerID: "other" },
+        }),
+      ).toBe(false)
     })
 
     withManagedMode(undefined, () => {
-      for (const [method, target] of ACCOUNT_REQUESTS) {
-        expect(isManagedLocalAccountRoute(method, target)).toBe(false)
+      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
+        expect(isLocalAccountRoute(method, target)).toBe(false)
       }
+      expect(isLocalAccountRoute("DELETE", "/provider/kilo/oauth")).toBe(true)
+      expect(
+        isLocalAccountRoute("DELETE", "/provider/%6Bilo/oauth", {
+          path: "/provider/:providerID/oauth",
+          params: { providerID: "kilo" },
+        }),
+      ).toBe(true)
+      expect(
+        isLocalAccountRoute("POST", "/provider/%6Bilo/oauth/authorize", {
+          path: "/provider/:providerID/oauth/authorize",
+          params: { providerID: "kilo" },
+        }),
+      ).toBe(false)
     })
 
     withManagedMode("github", () => {
-      for (const [method, target] of ACCOUNT_REQUESTS) {
-        expect(isManagedLocalAccountRoute(method, target)).toBe(false)
+      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
+        expect(isLocalAccountRoute(method, target)).toBe(false)
       }
+      expect(isLocalAccountRoute("DELETE", "/provider/kilo/oauth")).toBe(true)
     })
   })
 })
@@ -353,6 +441,10 @@ describe("managed account workspace routing", () => {
         expect(response.status).toBe(200)
         expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
       }
+      // Escaped dynamic provider id routes to the local managed handler via
+      // the router-decoded params, not the raw pathname.
+      const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
+      expect(escaped.status).toBe(200)
       // The account routes keep their existing Basic auth guard while the
       // managed local routing decision is applied.
       const denied = yield* HttpClientRequest.get(`/kilo/auth-status?workspace=${workspace.id}`).pipe(
@@ -401,12 +493,21 @@ describe("managed account workspace routing", () => {
 
       yield* managedMode(undefined)
       yield* serveProbe
-      for (const [method, target] of ACCOUNT_REQUESTS) {
+      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
         const response = yield* issue(method, `${target}?workspace=${workspace.id}`)
         expect(response.status).toBe(202)
         expect(yield* response.json).toEqual({ forwarded: true })
       }
-      expect(seen).toEqual(ACCOUNT_REQUESTS.map(([method, target]) => `${method} /base${target}`))
+      // The new cancel endpoint exists in legacy mode too: it answers its local
+      // 404 and never reaches the remote workspace.
+      const cancel = yield* issue("DELETE", `/provider/kilo/oauth?workspace=${workspace.id}`)
+      expect(cancel.status).toBe(404)
+      expect(seen).toEqual(LEGACY_FORWARDED_REQUESTS.map(([method, target]) => `${method} /base${target}`))
+      // Legacy mode has no local managed handler, so the escaped provider id
+      // still forwards; only the cancel route is local in every mode.
+      const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
+      expect(escaped.status).toBe(202)
+      expect(seen.at(-1)).toBe("POST /base/provider/%6Bilo/oauth/callback")
     }),
   )
 })

@@ -36,6 +36,19 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   expect(old.paths[authorize]).toHaveProperty([...payload, "method", "type"], "number")
   expect(old.paths[authorize]).not.toHaveProperty([...payload, "flow"])
   expect(uts.paths[authorize]).toHaveProperty([...payload, "flow", "enum"], ["device", "loopback"])
+  expect(old.paths[authorize]?.post?.responses[429]).toBeUndefined()
+  expect(old.components.schemas.KiloAuthorizeRateLimited).toBeUndefined()
+  expect(uts.paths[authorize]?.post?.responses[429]?.content?.[media]?.schema.$ref).toBe(
+    "#/components/schemas/KiloAuthorizeRateLimited",
+  )
+  expect(uts.components.schemas.KiloAuthorizeRateLimited).toHaveProperty(
+    ["properties", "data", "properties", "reason", "enum"],
+    ["rate_limited"],
+  )
+  expect(uts.components.schemas.KiloAuthorizeRateLimited).toHaveProperty(
+    ["properties", "data", "properties", "retryAfterSeconds"],
+    { type: "integer", minimum: 1, maximum: 600 },
+  )
   expect(old.paths[callback]).toHaveProperty([...payload, "code", "type"], "string")
   expect(old.paths[callback]).not.toHaveProperty([...payload, "attemptID"])
   expect(uts.paths[callback]).toHaveProperty([...payload, "attemptID", "type"], "string")

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { managedAccount } from "../../src/kilocode/account/serve"
@@ -16,7 +16,7 @@ const signedIn = { state: "signed_in", displayName: "Fixture" } as const
 function fixture() {
   const issued = Promise.withResolvers<typeof grant>()
   const events: string[] = []
-  const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false }
+  const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false, fence: false }
   const counts = { read: 0, status: 0, profile: 0, balance: 0 }
   const clock = { now: 0 }
   const storeState = { held: false, record: undefined as Awaited<ReturnType<AccountStore["read"]>>, version: null as string | null }
@@ -28,6 +28,12 @@ function fixture() {
       if (faults.write === value.phase) throw new AccountError("private keyring diagnostic", "store_unavailable")
       events.push(value.phase)
       storeState.record = value
+      storeState.version = randomUUID()
+    },
+    fenceRevocation() {
+      if (faults.fence) throw new AccountError("private metadata diagnostic", "store_unavailable")
+      events.push("revoking")
+      storeState.record = { phase: "revoking", refresh }
       storeState.version = randomUUID()
     },
     async clear() {
@@ -81,6 +87,68 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   await account.logout()
   expect(events).toEqual(["enrolling", "device", "verifying", "active", "revoking", "revoke"])
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+})
+
+test("browser approval and an incorrect callback never activate a grant", async () => {
+  const { account, issued, store, counts } = fixture()
+  const recorded = Promise.withResolvers<void>()
+  const write = store.write
+  store.write = async (record, signal) => {
+    await write(record, signal)
+    if (record.phase === "verifying") recorded.resolve()
+  }
+  const started = await account.start("device")
+  issued.resolve(grant)
+  await recorded.promise
+  await expect(account.complete(randomUUID())).rejects.toMatchObject({ reason: "invalid_request" })
+  expect(await store.read()).toEqual({ phase: "verifying", grant })
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  expect(counts.profile).toBe(0)
+  await account.complete(started.attemptID)
+  expect(await store.read()).toEqual({ phase: "active", grant })
+  expect((await account.read()).state).toEqual(signedIn)
+})
+
+test("cancel before a valid callback revokes a durable unarmed grant", async () => {
+  const { account, issued, store, counts, events } = fixture()
+  const recorded = Promise.withResolvers<void>()
+  const write = store.write
+  store.write = async (record, signal) => {
+    await write(record, signal)
+    if (record.phase === "verifying") recorded.resolve()
+  }
+  const started = await account.start("loopback")
+  issued.resolve(grant)
+  await recorded.promise
+  await account.cancelEnrollment(started.attemptID)
+  await expect(account.complete(started.attemptID)).rejects.toMatchObject({ reason: "cancelled" })
+  expect(await store.read()).toBeUndefined()
+  expect(counts.profile).toBe(0)
+  expect(events).toEqual(["enrolling", "browser", "verifying", "revoking", "revoke"])
+})
+
+test("projects a decreasing device cooldown and permits one explicit start after it expires", async () => {
+  const { account, issued, issuer, clock, events } = fixture()
+  const acquire = issuer.acquire
+  let requests = 0
+  issuer.acquire = async (...args) => {
+    requests++
+    if (requests === 1) throw new AccountError("private upstream detail", "rate_limited", 60)
+    return acquire(...args)
+  }
+  await expect(account.start("device")).rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: 60 })
+  clock.now = 1200
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "rate_limited", retryAfterSeconds: 59 } })
+  await expect(account.start("device")).rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: 59 })
+  expect(requests).toBe(1)
+  clock.now = 60_000
+  expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+  expect(requests).toBe(1)
+  const started = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  expect(requests).toBe(2)
+  expect(events).toEqual(["enrolling", "enrolling", "device", "verifying", "active"])
 })
 
 test("keeps durable verifying state while the profile is held and revokes it after restart", async () => {
@@ -170,11 +238,11 @@ test("lock, store and revoke failure stay typed and do not lose the durable gran
   const challenge = await account.start("device")
   issued.resolve(grant)
   await account.complete(challenge.attemptID)
-  faults.write = "revoking"
+  faults.fence = true
   await expect(account.logout()).rejects.toMatchObject({ reason: "store_unavailable" })
   expect(events).not.toContain("revoke")
   expect(await account.read()).toEqual({ state: { state: "failed", reason: "store_unavailable" } })
-  faults.write = undefined
+  faults.fence = false
   faults.revoke = true
   await expect(account.logout()).rejects.toMatchObject({ reason: "revocation_pending" })
   expect(await store.read()).toEqual({ phase: "revoking", refresh })
@@ -208,6 +276,73 @@ test("SQLite retains the revoking pointer until native deletion is confirmed", a
     expect(accountStoreVersion(dir, "development")).toBeNull()
     expect(values.size).toBe(0)
   } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test.each(["native-first", "issuer-first"] as const)("late cancel fences double failure (%s)", async (order) => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-fence-"))
+  const { issuer, issued, faults, events } = fixture()
+  const values = new Map<string, string>()
+  const published = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  let blockWrites = false
+  const revoke = issuer.revoke
+  issuer.revoke = async (refresh, signal) => {
+    try {
+      await revoke(refresh, signal)
+    } finally {
+      if (order === "issuer-first") blockWrites = true
+    }
+  }
+  const native = (_env: string, handle: string) => ({
+    async read() { return values.get(handle) },
+    async write(value: string) {
+      if (blockWrites) throw new Error("private native write diagnostic")
+      values.set(handle, value)
+    },
+    async clear() { return values.delete(handle) },
+  })
+  const version = () => accountStoreVersion(dir, "development")
+  const create = (holdCommit = false) => managedAccount((run) => withAccountStore(dir, "development", (store) => run({
+    ...store,
+    async write(record, signal) {
+      await store.write(record, signal)
+      if (holdCommit && record.phase === "active") {
+        published.resolve()
+        await held.promise
+      }
+    },
+  }, issuer), native), version, () => 0)
+  try {
+    const account = create(true)
+    const started = await account.start("device")
+    const callback = account.complete(started.attemptID).catch((error: unknown) => error)
+    issued.resolve(grant)
+    await published.promise
+    const activeVersion = version()
+    blockWrites = order === "native-first"
+    faults.revoke = true
+    const cancelled = account.cancelEnrollment(started.attemptID).catch((error: unknown) => error)
+    held.resolve()
+    expect(await callback).toMatchObject({ reason: "cancelled" })
+    expect(await cancelled).toMatchObject({ reason: "revocation_pending" })
+    expect(version()).not.toBe(activeVersion)
+    const metadata = await readFile(join(dir, "development.keyring.sqlite"))
+    expect(metadata.includes(refresh)).toBe(false)
+    expect(metadata.includes(grant.key)).toBe(false)
+    expect(events.filter((event) => event === "revoke")).toHaveLength(1)
+    expect(await account.read()).toEqual({ state: { state: "failed", reason: "revocation_pending" } })
+    const restarted = create()
+    expect(await restarted.read()).toEqual({ state: { state: "failed", reason: "revocation_pending" } })
+    await expect(restarted.start("device")).rejects.toMatchObject({ reason: "revocation_pending" })
+    faults.revoke = false
+    await restarted.logout()
+    expect(events.filter((event) => event === "revoke")).toHaveLength(2)
+    expect(await restarted.read()).toEqual({ state: { state: "signed_out" } })
+    expect(values.size).toBe(0)
+  } finally {
+    held.resolve()
     await rm(dir, { recursive: true, force: true })
   }
 })

@@ -8,11 +8,11 @@ import * as Fence from "@/server/shared/fence"
 import { getWorkspaceRouteSessionID, isLocalWorkspaceRoute, workspaceProxyURL } from "@/server/shared/workspace-routing"
 import { forkTargetDirectory } from "@/kilocode/server/routes/fork-routing" // kilocode_change - fork honors explicit target directory
 import { HostedRouting, type Routed } from "@/kilocode/server/routes/hosted-routing" // kilocode_change - opaque hosted attachments
-import { isManagedLocalAccountRoute } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
+import { isLocalAccountRoute } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
 import { NotFoundError } from "@/storage/storage"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Context, Data, Effect, Layer, Option, Schema } from "effect"
-import { HttpClient, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
+import { HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
 import * as Socket from "effect/unstable/socket/Socket"
 import { InvalidRequestError } from "../errors"
@@ -172,8 +172,15 @@ function planRequest(
 ): Effect.Effect<RequestPlan, never, Workspace.Service> {
   return Effect.gen(function* () {
     const url = requestURL(request)
-    // kilocode_change start - managed account routes resolve against the local CLI before hosted attachment precedence, workspace lookup and remote forwarding
-    if (isManagedLocalAccountRoute(request.method, url.pathname)) {
+    // kilocode_change start - account routes resolve against the local CLI before hosted attachment precedence, workspace lookup and remote forwarding; the router match identifies escaped dynamic ids exactly
+    const route = Option.getOrUndefined(yield* Effect.serviceOption(HttpRouter.RouteContext))
+    if (
+      isLocalAccountRoute(
+        request.method,
+        url.pathname,
+        route ? { path: route.route.path, params: route.params } : undefined,
+      )
+    ) {
       return RequestPlan.Local({
         directory: defaultDirectory(request, url),
         workspaceID: configuredWorkspaceID(),

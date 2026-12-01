@@ -78,7 +78,12 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
             return yield* new HttpApiError.Unauthorized({})
           if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
             return yield* new AccountUnavailable({ error: result.state.reason })
-          return yield* new ManagedAccountApiError({ error: result.state.state === "pending" ? "pending" : result.state.reason })
+          const state = result.state
+          return yield* new ManagedAccountApiError(
+            state.state === "pending"
+              ? { error: "pending" }
+              : { error: state.reason, retryAfterSeconds: state.retryAfterSeconds },
+          )
         }
         return {
           profile: { email: result.profile.email, ...(result.profile.name == null ? {} : { name: result.profile.name }) },

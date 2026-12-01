@@ -23,7 +23,14 @@ import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
 import { InstanceHttpApi } from "../api"
-import { OAuthAuthorizeInput, OAuthCallbackInput, ProviderAuthApiError } from "../groups/provider" // kilocode_change
+// kilocode_change start
+import {
+  OAuthAuthorizeInput,
+  OAuthCallbackInput,
+  ProviderAuthApiError,
+  type KiloAuthorizeRateLimited,
+} from "../groups/provider"
+// kilocode_change end
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
@@ -172,13 +179,30 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        const result = yield* managedAccountOperation((account) => account.start(payload.flow ?? "device")).pipe(
-          Effect.mapError((error) => new ProviderAuthApiError({
-            name: "BadRequest",
-            data: { reason: error.error === "pending" ? "unavailable" : error.error },
-          })),
+        return yield* managedAccountOperation((account) => account.start(payload.flow ?? "device")).pipe(
+          Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
+          Effect.catch((error) => {
+            const seconds = error.retryAfterSeconds
+            if (error.error === "rate_limited" && seconds !== undefined) {
+              const body = {
+                name: "BadRequest",
+                data: { reason: "rate_limited", retryAfterSeconds: seconds },
+              } satisfies typeof KiloAuthorizeRateLimited.Type
+              return Effect.succeed(
+                HttpServerResponse.jsonUnsafe(body, {
+                  status: 429,
+                  headers: { "retry-after": String(seconds) },
+                }),
+              )
+            }
+            return Effect.fail(
+              new ProviderAuthApiError({
+                name: "BadRequest",
+                data: { reason: error.error === "pending" ? "unavailable" : error.error },
+              }),
+            )
+          }),
         )
-        return HttpServerResponse.jsonUnsafe(result)
       }
       // kilocode_change end
       const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ProviderAuth.AuthorizeInput))(body).pipe(
