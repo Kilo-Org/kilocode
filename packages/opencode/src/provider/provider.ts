@@ -52,7 +52,7 @@ import {
   vertexAuthFetch,
 } from "@/kilocode/provider/provider"
 import * as ModelsRefresh from "@/kilocode/provider/models-refresh"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { bedrockAuth, providerKey, vertexAuth, vertexCredentials, vertexOptions } from "@/kilocode/provider/cloud-auth"
 import {
   EndpointConfigError,

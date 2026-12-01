@@ -1,6 +1,6 @@
 import type { Auth } from "@/auth"
 import { fetchDefaultModel, getKiloUrlFromToken, KILO_API_BASE } from "@kilocode/kilo-gateway"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 type Options = { kilocodeOrganizationId?: string; baseURL?: string; apiKey?: string; kilocodeToken?: string }
 

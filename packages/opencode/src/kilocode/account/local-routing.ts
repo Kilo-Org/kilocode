@@ -1,4 +1,4 @@
-import { isKiloAuthKey, usesManagedKiloAccount } from "./mode"
+import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { resolveFimTarget } from "@kilocode/kilo-gateway/fim"
 
 // kilocode_change - routes whose account state belongs to the local CLI.

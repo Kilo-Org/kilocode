@@ -6,7 +6,7 @@ import { hasPtyConnectTicketURL } from "@/server/shared/pty-ticket"
 import { isPublicUIPath } from "@/server/shared/public-ui"
 // kilocode_change start
 import { isLocalAccountRoute } from "@/kilocode/account/local-routing"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 // kilocode_change end
 export {
   Authorization as ServerAuthorization,

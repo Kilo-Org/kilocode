@@ -1,6 +1,6 @@
 import { Context } from "effect"
 import { OpenApi, type HttpApi, type HttpApiGroup } from "effect/unstable/httpapi"
-import { usesManagedKiloAccount } from "./mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 const media = "application/json"
 const accountErrors = {

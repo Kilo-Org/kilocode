@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { usesManagedKiloAccount } from "./mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { AccountUnavailable, ManagedAccountApiError } from "./wire"
 import type { serveAccount as ServeAccount } from "./serve"
 

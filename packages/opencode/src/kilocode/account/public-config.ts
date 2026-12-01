@@ -1,4 +1,4 @@
-import { usesManagedKiloAccount } from "./mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 function withoutKilo(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value) || !("kilo" in value)) return value

@@ -5,7 +5,7 @@ import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/in
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
-import { usesManagedKiloAccount } from "@/kilocode/account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import {
   AutoCommand,
   CloudCommand,

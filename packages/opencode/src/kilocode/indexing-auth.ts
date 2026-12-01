@@ -1,5 +1,5 @@
 import type { IndexingConfig } from "@kilocode/kilo-indexing/config"
-import { usesManagedKiloAccount } from "./account/mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 type Auth = unknown
 
