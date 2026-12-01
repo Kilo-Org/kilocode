@@ -1,13 +1,11 @@
 export * as SessionSync from "./index"
 
-import { KiloAccount } from "@kilocode/gateway-core"
 import { KiloSessionSync } from "@kilocode/kilo-plugin"
 import { Bus } from "@opencode/core/bus"
 import { Credential } from "@opencode/core/credential"
 import { Database } from "@opencode/core/database/database"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionEvent } from "@opencode/core/session/event"
-import { IntegrationID } from "@opencode/schema/integration-id"
 import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
@@ -35,14 +33,7 @@ import {
   request,
   retryTime,
 } from "./protocol"
-
-// `KILO_CLI_TOKEN_ISSUER=uts` is the managed account mode: the legacy Kilo credential and the sync transport are not
-// part of it. The node still exists, but no admission, credential read, database write or exchange may run, and every
-// RPC that could enter reports the existing typed refusal.
-const MANAGED = process.env.KILO_CLI_TOKEN_ISSUER === "uts"
-const MANAGED_MESSAGE = "Session sync is not available in the managed account mode"
-const MANAGED_CREDENTIAL_FAILURE = fail("credential_unavailable", MANAGED_MESSAGE)
-const MANAGED_SYNC_FAILURE = fail("sync_disabled", MANAGED_MESSAGE)
+import { makeCredential, managed, refuse } from "./managed"
 
 const BlobRefs = Schema.fromJsonString(Schema.Array(Schema.Struct({ hash: Schema.String, bytes: Schema.Number })))
 const decodeBlobs = Schema.decodeUnknownSync(BlobRefs)
@@ -217,23 +208,12 @@ export const make = Effect.fn("SessionSync.make")(function* (
     observedCredential = current
   })
 
-  const credential = Effect.fn("SessionSync.credential")(function* () {
-    if (MANAGED) return yield* Effect.fail(MANAGED_CREDENTIAL_FAILURE)
-    const override = KiloAccount.envToken() ?? KiloAccount.authContent()
-    if (override) return override.token
-    if (override === null)
-      return yield* fail("credential_unavailable", "Sign in with a personal Kilo account to synchronize sessions")
-    const saved = (yield* credentials.list(IntegrationID.make("kilo"))).at(-1)?.value
-    if (!saved || saved.type === "external")
-      return yield* fail("credential_unavailable", "Sign in with a personal Kilo account to synchronize sessions")
-    return saved.type === "oauth" ? saved.access : saved.key
-  })
+  const credential = makeCredential(credentials)
 
   // This gate is local-only, including during construction. A transient unreadable setting retains
   // the last capture state but never starts transport; an explicit off or sign-out pauses both.
   const admission = Effect.gen(function* () {
-    // Before the preference read, the credential read or any consent write: the managed mode has no sync account.
-    if (MANAGED) return
+    if (managed) return
     const setting = yield* preference.enabled.pipe(Effect.result)
     if (setting._tag === "Failure") {
       backgroundError = setting.failure
@@ -881,13 +861,11 @@ export const make = Effect.fn("SessionSync.make")(function* (
     )))
   })
 
-
   const service = KiloSessionSync.Service.of({
     live,
     liveTicket,
     livePosition,
-    organization: (input) => Effect.gen(function* () {
-      if (MANAGED) return
+    organization: (input) => managed ? Effect.void : Effect.gen(function* () {
       activeOrganization = input.organizationID
       verified.clear()
       if (input.organizationID === undefined) return
@@ -897,8 +875,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
         yield* lock.withPermit(ready(input.directory)).pipe(Effect.forkIn(scope), Effect.asVoid)
     }),
     enable: (input) =>
-      Effect.gen(function* () {
-        if (MANAGED) return yield* Effect.fail(MANAGED_SYNC_FAILURE)
+      refuse(() => Effect.gen(function* () {
         const intent = consentIntent
         return yield* lock.withPermit(
           Effect.gen(function* () {
@@ -957,10 +934,9 @@ export const make = Effect.fn("SessionSync.make")(function* (
             return yield* status({ directory })
           }).pipe(Effect.scoped),
         )
-      }),
+      })),
     disable: (input) =>
-      Effect.gen(function* () {
-        if (MANAGED) return yield* Effect.fail(MANAGED_SYNC_FAILURE)
+      refuse(() => Effect.gen(function* () {
         ++consentIntent
         const directory = yield* Store.canonical(input.directory).pipe(
           Effect.orElseSucceed(() => path.resolve(input.directory)),
@@ -974,12 +950,11 @@ export const make = Effect.fn("SessionSync.make")(function* (
             return yield* status({ directory })
           }),
         )
-      }),
-    status: (input) => (MANAGED ? Effect.fail(MANAGED_SYNC_FAILURE) : status(input)),
+      })),
+    status: (input) => refuse(() => status(input)),
     flush: (input) =>
-      lock.withPermit(
+      refuse(() => lock.withPermit(
         Effect.gen(function* () {
-          if (MANAGED) return yield* Effect.fail(MANAGED_SYNC_FAILURE)
           const current = yield* status(input)
           if (!current.enabled) {
             if (current.error) return current
@@ -1005,10 +980,10 @@ export const make = Effect.fn("SessionSync.make")(function* (
                 ),
           ),
         ),
-      ),
+      )),
   })
   yield* admission
-  if (!MANAGED && options.background !== false) {
+  if (!managed && options.background !== false) {
     const background = lock.withPermit(runPass()).pipe(Effect.catch(() => Effect.void))
     yield* background.pipe(Effect.repeat(Schedule.spaced(1000)), Effect.forkScoped)
     yield* Effect.addFinalizer(() => background.pipe(Effect.timeoutOption(1500), Effect.asVoid))

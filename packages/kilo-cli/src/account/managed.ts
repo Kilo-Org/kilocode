@@ -325,23 +325,41 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     }
   }
 
+  function attemptStatus(): ManagedStatus | undefined {
+    if (current().kind === "sign_in") return { state: "pending" }
+    if (current().kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
+    return undefined
+  }
+
+  function idleStatus(): ManagedStatus {
+    const idle = current()
+    if (idle.kind === "sign_in") return { state: "pending" }
+    if (idle.kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
+    return idle.failure ? { state: "failed", reason: idle.failure } : { state: "signed_out" }
+  }
+
+  async function cachedStatus(signal: AbortSignal): Promise<ManagedStatus | undefined> {
+    if (!cached || cached.generation !== generation || Date.now() >= cached.expiresAt - 1_000) return undefined
+    let live: string | null
+    try {
+      live = await local.handle()
+    } catch (error) {
+      return { state: "failed", reason: normalize(error, signal).reason }
+    }
+    const status = attemptStatus()
+    if (status) return status
+    if (live === cached.handle) return { state: "signed_in", displayName: cached.displayName }
+    cached = undefined
+    return undefined
+  }
+
   async function status(signal: AbortSignal): Promise<ManagedStatus> {
     if (signal.aborted) return { state: "failed", reason: "cancelled" }
     for (let tries = 0; tries < 3; tries++) {
-      if (current().kind === "sign_in") return { state: "pending" }
-      if (current().kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
-      if (cached && cached.generation === generation && Date.now() < cached.expiresAt - 1_000) {
-        let live: string | null
-        try {
-          live = await local.handle()
-        } catch (error) {
-          return { state: "failed", reason: normalize(error, signal).reason }
-        }
-        if (current().kind === "sign_in") return { state: "pending" }
-        if (current().kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
-        if (live === cached.handle) return { state: "signed_in", displayName: cached.displayName }
-        cached = undefined
-      }
+      const phase = attemptStatus()
+      if (phase) return phase
+      const hit = await cachedStatus(signal)
+      if (hit) return hit
       const version = generation
       let read: { oauth: AccountClient; record: StoredAccountRecord | undefined; handle: string | null }
       try {
@@ -349,21 +367,17 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       } catch (error) {
         return { state: "failed", reason: normalize(error, signal).reason }
       }
-      const idle = current()
-      if (idle.kind === "sign_in") return { state: "pending" }
-      if (idle.kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
-      if (!read.record || read.record.phase === "enrolling" || read.handle === null)
-        return idle.kind === "idle" && idle.failure
-          ? { state: "failed", reason: idle.failure }
-          : { state: "signed_out" }
+      const after = attemptStatus()
+      if (after) return after
+      if (!read.record || read.record.phase === "enrolling" || read.handle === null) return idleStatus()
       if (read.record.phase === "verifying" || read.record.phase === "revoking")
         return { state: "failed", reason: "revocation_pending" }
       if (version !== generation) continue
       try {
         const session = await read.oauth.profileSession(read.record.grant, signal, fence(version))
         if (version !== generation) continue
-        if (current().kind === "sign_in") return { state: "pending" }
-        if (current().kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
+        const settled = attemptStatus()
+        if (settled) return settled
         remember(read.record.grant, session, read.handle)
         return { state: "signed_in", displayName: session.profile.name ?? session.profile.email }
       } catch (error) {
