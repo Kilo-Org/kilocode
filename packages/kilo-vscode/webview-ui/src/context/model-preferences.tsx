@@ -15,12 +15,10 @@ export interface ModelPreferencesValue {
   usage: Accessor<ModelUsageMap>
   /** Whether the host answered; a default model must not skip the recents before they load. */
   loaded: Accessor<boolean>
-  /** The model a new-session draft or dialog in this webview last picked for that agent. */
+  /** The model last picked for that agent in this webview. */
   pick: (agent: string | undefined) => { providerID: string; id: string } | undefined
   toggleFavorite: (providerID: string, modelID: string) => void
-  /** Records an explicit pick: first in the recents, at most 5. */
-  pushRecent: (providerID: string, modelID: string) => void
-  /** Records a draft or dialog pick for that agent in this webview and pushes it to the shared recents. */
+  /** Records an explicit pick for that agent in this webview and pushes it to the shared recents. */
   rememberPick: (agent: string | undefined, providerID: string, modelID: string) => void
   /** Counts a sent prompt for the most used group. */
   recordUsage: (providerID: string, modelID: string) => void
@@ -90,7 +88,6 @@ export const ModelPreferencesProvider: ParentComponent = (props) => {
       }))
       vscode.postMessage({ type: "toggleFavorite", action: starred ? "remove" : "add", providerID, modelID })
     },
-    pushRecent,
     rememberPick(agent, providerID, modelID) {
       if (agent) setPicks((prev) => ({ ...prev, [agent]: { providerID, id: modelID } }))
       pushRecent(providerID, modelID)
