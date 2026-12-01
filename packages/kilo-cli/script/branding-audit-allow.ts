@@ -35,6 +35,10 @@ const REPLACED: Identity = [
 ]
 
 export const allow: ReadonlyMap<string, string | readonly Identity[]> = new Map<string, string | readonly Identity[]>([
+  ["core/src/codemode/fetch.ts", [["`opencode api ${method.toLowerCase()} ${path}`", "Permission resource matched by the opencode API shell rules."], ['save: ["opencode *"]', "Saved approval matches the same upstream permission namespace."]]],
+  ["core/src/push/crypto.ts", [['"OpenCode mobile notifications v2"', "Cryptographic context shared with the mobile notification client."]]],
+  ["core/src/push/list.ts", [["https://notify.dev.opencode.ai", "Upstream notification service endpoint."]]],
+  ["core/src/plugin/skill/opencode-api.md", "API section of the upstream opencode skill, removed by the Kilo skill config plugin."],
   [
     "cli/src/commands/handlers/upgrade.ts",
     "Upgrade command replaced by packages/kilo-cli/src/upgrade.ts; the upstream handler is unreachable in Kilo.",

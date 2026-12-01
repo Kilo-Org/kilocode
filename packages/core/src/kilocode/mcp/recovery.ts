@@ -22,6 +22,7 @@ const localPool = Layer.effect(
   Effect.gen(function* () {
     const pool = yield* McpPool.Service
     return McpPool.Service.of({
+      endpointLoads: pool.endpointLoads,
       connection(input) {
         const config = input.config
         if (config.type !== "local") return pool.connection(input)

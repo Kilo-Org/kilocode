@@ -36,7 +36,7 @@ export const owned = [
  * so they carry no decision of their own: the checks list them but need no markers and count no
  * lines. A new Kilo package (for example the first packages/kilo-* plugin) changes bun.lock.
  */
-export const generated = ["bun.lock", "**/bun.lock"]
+export const generated = ["bun.lock", "**/bun.lock", "packages/core/src/plugin/skill/opencode/api/*.md"]
 
 export function isGenerated(file: string) {
   return generated.some((pattern) => match(file.replaceAll("\\", "/"), pattern))

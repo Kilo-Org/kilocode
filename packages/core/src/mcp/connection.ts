@@ -204,8 +204,8 @@ export function make(input: Input): Connection {
         clientInfo: input.clientInfo,
         roots: !input.shared,
         events: true,
-        host: input.host,
-        skills: input.skills, // kilocode_change - embedding transport hooks
+        host: input.host, // kilocode_change - embedding transport hooks
+        skills: input.skills,
       }).pipe(
         Effect.flatMap(
           (client): Effect.Effect<{ client: McpClient.Connection; tools?: ReadonlyArray<McpClient.Tool> }, Error> =>

@@ -96,6 +96,7 @@ it.live("keeps the original MCP pool key if the configured cwd cannot be resolve
     const pool = Context.get(yield* Layer.build(LayerNode.compile(McpPool.node)), McpPool.Service)
     const keys: string[] = []
     const mcp = yield* open(root, {
+      endpointLoads: pool.endpointLoads,
       connection: (input) =>
         pool.connection({
           ...input,

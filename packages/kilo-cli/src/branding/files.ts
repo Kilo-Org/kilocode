@@ -39,6 +39,8 @@ export const files: readonly string[] = [
   "tui/src/config/index.tsx",
   "core/src/session/runner/prompt/system.txt",
   "core/src/plugin/system-prompt/gpt.txt",
+  "core/src/plugin/system-prompt/gpt-6.2.txt",
+  "core/src/push/watcher.ts",
   "core/src/plugin/system-prompt/gpt-astra.txt",
   "core/src/plugin/system-prompt/kimi.txt",
   "core/src/plugin/system-prompt/trinity.txt",

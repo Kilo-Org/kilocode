@@ -38,6 +38,7 @@ const it = testEffect(
       Database.node,
       Bus.node,
       SessionProjector.node,
+      SessionInbox.node,
       Session.node,
       SessionStore.node,
       LocationServiceMap.node,

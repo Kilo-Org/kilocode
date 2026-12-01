@@ -2099,12 +2099,12 @@ export function createData(config: CreateDataInput) {
               )
             }
             const newest = await api()
-            .message.list({
-              sessionID,
-              limit, // kilocode_change(session-history)
-              order: "desc",
-            })
-            .catch(evictMissing)
+              .message.list({
+                sessionID,
+                limit, // kilocode_change(session-history)
+                order: "desc",
+              })
+              .catch(evictMissing)
             if ((deletedAt.get(sessionID) ?? 0) > started) return
             const pages = [newest]
             const read = () => pages.flatMap((page) => page.data).toReversed()

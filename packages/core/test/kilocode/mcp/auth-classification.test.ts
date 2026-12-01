@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Environment } from "@opencode/core/environment/index"
+import { KeyedMutex } from "@opencode/core/effect/keyed-mutex"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpConnection } from "@opencode/core/mcp/connection"
 import { Effect } from "effect"
@@ -23,6 +24,7 @@ const classify = async (input: { status: number; oauth?: boolean; host?: boolean
         const environment = yield* Environment.Service
         const connection = McpConnection.make({
           name: "fixture",
+          endpointLoads: KeyedMutex.makeUnsafe<string>(),
           config: new ConfigMCP.Remote({
             type: "remote",
             url: new URL("/mcp", server.url).toString(),

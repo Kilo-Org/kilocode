@@ -219,7 +219,7 @@ const layer = Layer.effect(
         metadata: input.metadata,
         source: row(input.source),
         effect,
-        rules: all, // kilocode_change(permission) seam - the rules the effect was evaluated against
+        rules: PermissionPolicy.relevant(effective, input.action), // kilocode_change(permission) seam - the matching rules behind the effect
         unattended: yield* Unattended, // kilocode_change(permission) seam - the rules that settle an unanswered ask
       })
       const unattended = yield* Unattended

@@ -175,7 +175,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
 // kilocode_change start - read seam: decorate the authorized target read without changing its execution plane
 export const Reader = Context.Reference<(
   files: Files, path: AbsolutePath, resource: string, page: PageInput,
-) => Effect.Effect<TextContent | DirectoryContent | Media, ReadError>>("@opencode/ReadTool/Reader", { defaultValue: () => read })
+) => Effect.Effect<TextPage | DirectoryContent | Media, ReadError>>("@opencode/ReadTool/Reader", { defaultValue: () => read })
 // kilocode_change end
 
 const readFile = (
