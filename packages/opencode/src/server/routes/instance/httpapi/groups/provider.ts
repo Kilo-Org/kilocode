@@ -10,10 +10,12 @@ import { described } from "./metadata"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { AccountFailureReason, ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
 
-export const OAuthAuthorizeInput = Schema.Struct({ // kilocode_change
+// kilocode_change start
+export const OAuthAuthorizeInput = Schema.Struct({
   ...ProviderAuth.AuthorizeInput.fields,
   flow: Schema.optional(Schema.Literals(["device", "loopback"])),
 })
+// kilocode_change end
 
 const root = "/provider"
 

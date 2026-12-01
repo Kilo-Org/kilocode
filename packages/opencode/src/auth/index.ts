@@ -61,15 +61,15 @@ const layer = Layer.effect(
     const all = Effect.fn("Auth.all")(function* () {
       if (process.env.KILO_AUTH_CONTENT) {
         try {
-          const content = JSON.parse(process.env.KILO_AUTH_CONTENT)
+          const content = JSON.parse(process.env.KILO_AUTH_CONTENT) // kilocode_change
           if (!usesManagedKiloAccount()) return content // kilocode_change
           if (content && typeof content === "object" && !Array.isArray(content)) // kilocode_change
             return Record.filterMap(content, decodeEntry) // kilocode_change
         } catch (err) {}
       }
 
-      const data = (yield* readFile) as Record<string, unknown>
-      return Record.filterMap(data, decodeEntry)
+      const data = (yield* readFile) as Record<string, unknown> // kilocode_change
+      return Record.filterMap(data, decodeEntry) // kilocode_change
     })
 
     // kilocode_change start
