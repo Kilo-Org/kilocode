@@ -113,16 +113,38 @@ export namespace EffectFlock {
 
       const forceRemove = (target: string) => fs.remove(target, { recursive: true }).pipe(Effect.ignore)
 
-      /** Atomic mkdir — returns true if created, false if already exists, dies on other errors. */
-      const atomicMkdir = (dir: string) =>
-        fs.makeDirectory(dir, { mode: 0o700 }).pipe(
+      /** Atomic mkdir — returns true if created, false if already exists. */
+      const atomicMkdir = (dir: string) => {
+        const make = fs.makeDirectory(dir, { mode: 0o700 }).pipe(
           Effect.as(true),
           Effect.catchIf(
-            (e) => e.reason._tag === "AlreadyExists",
+            (err) => err.reason._tag === "AlreadyExists",
             () => Effect.succeed(false),
           ),
-          Effect.orDie,
         )
+        // kilocode_change start - NTFS can reject mkdir while the previous owner's directory is pending deletion
+        return make.pipe(
+          Effect.catch((err) => {
+            const cause = err.reason.cause
+            if (
+              process.platform !== "win32" ||
+              !cause ||
+              typeof cause !== "object" ||
+              !("code" in cause) ||
+              cause.code !== "EPERM"
+            ) {
+              return Effect.die(err)
+            }
+            return fs.stat(dir).pipe(
+              Effect.matchEffect({
+                onFailure: (stat) => (stat.reason._tag === "NotFound" ? make.pipe(Effect.orDie) : Effect.die(err)),
+                onSuccess: (info) => (info.type === "Directory" ? Effect.fail(new NotAcquired()) : Effect.die(err)),
+              }),
+            )
+          }),
+        )
+        // kilocode_change end
+      }
 
       /** Write with exclusive create — compromised error if file already exists. */
       const exclusiveWrite = (filePath: string, content: string, lockDir: string, detail: string) =>

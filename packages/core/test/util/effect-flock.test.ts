@@ -343,8 +343,11 @@ describe("util.effect-flock", () => {
             Array.from({ length: n }, () => run({ key: "eflock:stress", dir, done, active, holdMs: 30 })),
           )
 
-          expect(out.map((x) => x.code)).toEqual(Array.from({ length: n }, () => 0))
-          expect(out.map((x) => x.stderr.toString()).filter(Boolean)).toEqual([])
+          // kilocode_change start - show the child's diagnostic even when its exit code is wrong
+          expect(out.map(({ code, stderr }) => ({ code, stderr: stderr.toString() }))).toEqual(
+            Array.from({ length: n }, () => ({ code: 0, stderr: "" })),
+          )
+          // kilocode_change end
 
           const lines = (await fs.readFile(done, "utf8"))
             .split("\n")
