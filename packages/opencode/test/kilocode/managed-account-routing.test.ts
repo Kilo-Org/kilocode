@@ -304,7 +304,6 @@ const webProbeRoutes = HttpApiBuilder.layer(AccountProbeApi).pipe(
 const ACCOUNT_REQUESTS = [
   ["POST", "/provider/kilo/oauth/authorize"],
   ["POST", "/provider/kilo/oauth/callback"],
-  ["POST", "/provider/kilo/oauth/confirm"],
   ["DELETE", "/provider/kilo/oauth"],
   ["DELETE", "/auth/kilo"],
   ["PUT", "/auth/kilo"],
