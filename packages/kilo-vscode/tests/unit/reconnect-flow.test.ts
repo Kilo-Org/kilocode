@@ -132,7 +132,7 @@ describe("Reconnect Kilo keeps the same account", () => {
   })
 
   test("a known mismatch stays failed and publishes nothing", async () => {
-    const site = standin({ completion: failure("AccountError", { reason: "account_mismatch" }) })
+    const site = standin({ completeError: failure("AccountError", { reason: "account_mismatch" }) })
     await site.flow.start()
 
     expect(site.committed).toHaveLength(0)

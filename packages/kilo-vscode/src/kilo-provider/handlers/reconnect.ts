@@ -274,7 +274,8 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
     pending = false
     const exact = attemptID
     attemptID = undefined
-    void transport.cancel(exact).catch(() => undefined)
+    // Nothing to revoke before the CLI names an attempt; a resolving start cancels its own.
+    if (exact !== undefined) void transport.cancel(exact).catch(() => undefined)
     host.post({ type: "deviceAuthCancelled" })
   }
 
