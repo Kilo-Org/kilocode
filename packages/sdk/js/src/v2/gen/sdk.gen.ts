@@ -449,6 +449,8 @@ import type {
   SessionHostListWorkspaceProfilesResponses,
   SessionHostListWorkspaceRepositoriesErrors,
   SessionHostListWorkspaceRepositoriesResponses,
+  SessionHostListWorkspaceRepositoryCatalogErrors,
+  SessionHostListWorkspaceRepositoryCatalogResponses,
   SessionHostListWorkspacesErrors,
   SessionHostListWorkspaceSessionsErrors,
   SessionHostListWorkspaceSessionsResponses,
@@ -9742,7 +9744,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * List hosted workspaces
    *
-   * List workspaces from the authenticated default session host provider. A workspace is the shared compute and repository identity that groups root sessions.
+   * List workspaces from the authenticated default session host provider. Use personal=true without organizationID to list only Personal workspaces; their organizationID is null. Continue with the returned cursor even when a page is empty.
    */
   public listWorkspaces<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -9751,6 +9753,7 @@ export class SessionHost extends HeyApiClient {
       cursor?: string
       repositoryUrl?: string
       organizationID?: SessionHostOrganizationId
+      personal?: "true"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -9764,6 +9767,7 @@ export class SessionHost extends HeyApiClient {
             { in: "query", key: "cursor" },
             { in: "query", key: "repositoryUrl" },
             { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
           ],
         },
       ],
@@ -9782,7 +9786,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Create a hosted workspace
    *
-   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
+   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
    */
   public createWorkspace<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -9897,6 +9901,40 @@ export class SessionHost extends HeyApiClient {
       ThrowOnError
     >({
       url: "/kilocode/session-host/workspace/repositories",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * List GitHub repositories for workspace creation
+   *
+   * List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.
+   */
+  public listWorkspaceRepositoryCatalog<ThrowOnError extends boolean = false>(
+    parameters?: {
+      organizationID?: string
+      personal?: "true"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionHostListWorkspaceRepositoryCatalogResponses,
+      SessionHostListWorkspaceRepositoryCatalogErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-host/workspace/repositories/catalog",
       ...options,
       ...params,
     })
@@ -10384,7 +10422,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Start a session in a hosted workspace
    *
-   * Add a root session to an existing hosted workspace. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.
+   * Add a root session to an existing hosted workspace. Use personal: true without organizationID for a Personal workspace, even if a default organization is configured. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.
    */
   public startWorkspaceSession<ThrowOnError extends boolean = false>(
     parameters: {
