@@ -113,6 +113,7 @@ export namespace EffectFlock {
 
       const forceRemove = (target: string) => fs.remove(target, { recursive: true }).pipe(Effect.ignore)
 
+      // kilocode_change start - NTFS can reject mkdir while the previous owner's directory is pending deletion
       /** Atomic mkdir — returns true if created, false if already exists. */
       const atomicMkdir = (dir: string) => {
         const make = fs.makeDirectory(dir, { mode: 0o700 }).pipe(
@@ -122,7 +123,6 @@ export namespace EffectFlock {
             () => Effect.succeed(false),
           ),
         )
-        // kilocode_change start - NTFS can reject mkdir while the previous owner's directory is pending deletion
         return make.pipe(
           Effect.catch((err) => {
             const cause = err.reason.cause
@@ -143,8 +143,8 @@ export namespace EffectFlock {
             )
           }),
         )
-        // kilocode_change end
       }
+      // kilocode_change end
 
       /** Write with exclusive create — compromised error if file already exists. */
       const exclusiveWrite = (filePath: string, content: string, lockDir: string, detail: string) =>
