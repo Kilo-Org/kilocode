@@ -294,7 +294,12 @@ export interface Interface extends State.Transformable<Editor> {
     }) => Effect.Effect<Integration.Confirmation, AuthorizationError | AttemptNotFoundError>
     // kilocode_change end
     /** Cancels an attempt and releases its resources. */
-    readonly cancel: (input: { readonly integrationID: ID; readonly attemptID: AttemptID }) => Effect.Effect<void>
+    // kilocode_change start - enforce local cancellation on the exact attempt, not the current registration
+    readonly cancel: <Denied = never>(
+      input: { readonly integrationID: ID; readonly attemptID: AttemptID },
+      denyManaged?: Denied,
+    ) => Effect.Effect<void, Denied>
+    // kilocode_change end
   }
   readonly command: {
     readonly connect: (input: {
@@ -668,6 +673,7 @@ const layer = Layer.effect(
         const closed: [AttemptID, Pending][] = []
         for (const [id, attempt] of current) {
           if (attempt.status === "pending" && !attempt.persisting && attempt.time.expires <= now) {
+            if ("confirmation" in attempt && attempt.confirmation && attempt.completing) continue // kilocode_change - a claimed confirm stays pending until settlement
             closed.push([id, attempt])
             next.set(id, {
               status: "expired",
@@ -684,19 +690,27 @@ const layer = Layer.effect(
       yield* Effect.forEach(expired, ([id, attempt]) => expire(id, attempt), { discard: true })
     })
 
-    const cancel = Effect.fnUntraced(function* <Pending extends PendingAttempt | PendingCommandAttempt>(
+    const cancel = Effect.fnUntraced(function* <Pending extends PendingAttempt | PendingCommandAttempt, Denied = never>( // kilocode_change
       ref: AttemptRef<Pending>,
       input: { readonly integrationID: ID; readonly attemptID: AttemptID },
       before: Effect.Effect<void> = Effect.void,
+      denyManaged?: Denied, // kilocode_change
     ) {
-      const attempt = yield* SynchronizedRef.modify(ref, (current) => {
+      // kilocode_change start - authorize and remove in the same attempt-map operation
+      const attempt = yield* SynchronizedRef.modify<
+        Map<AttemptID, Pending | TerminalAttempt>,
+        Pending | { denied: Denied } | undefined
+      >(ref, (current) => {
         const match = current.get(input.attemptID)
         if (!match || match.integrationID !== input.integrationID || match.status !== "pending" || match.persisting)
           return [undefined, current]
+        if (denyManaged !== undefined && "managed" in match && match.managed) return [{ denied: denyManaged }, current]
         const next = new Map(current)
         next.delete(input.attemptID)
         return [match, next]
       })
+      if (attempt && "denied" in attempt) return yield* Effect.fail(attempt.denied)
+      // kilocode_change end
       if (!attempt) return
       yield* before
       yield* Scope.close(attempt.scope, Exit.void)
@@ -969,13 +983,9 @@ const layer = Layer.effect(
           }
           // kilocode_change start - managed-account: a held managed attempt reports its recognition fields
           // A claimed confirmation is publishing: report pending so no chooser is resurrected during the write.
-          if (
-            attempt.status === "pending" &&
-            attempt.confirmation &&
-            attempt.time.expires <= (yield* Clock.currentTimeMillis)
-          )
-            return { status: "expired" as const, time: attempt.time }
           if (attempt.status === "pending" && attempt.confirmation && !attempt.completing) {
+            if (attempt.time.expires <= (yield* Clock.currentTimeMillis))
+              return { status: "expired" as const, time: attempt.time }
             const { displayName, email, name } = attempt.confirmation
             return {
               status: "confirm" as const,
@@ -1030,7 +1040,7 @@ const layer = Layer.effect(
         confirm: (input) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const now = yield* Clock.currentTimeMillis
+              const clock = yield* Clock.Clock
               type Claim =
                 | { kind: "missing" | "not_held" }
                 | { kind: "expired"; scope: Scope.Closeable }
@@ -1041,6 +1051,7 @@ const layer = Layer.effect(
                   return [{ kind: "missing" }, current]
                 if (!match.confirmation || !match.managed || !match.reconnect || match.completing || match.persisting)
                   return [{ kind: "not_held" }, current]
+                const now = clock.currentTimeMillisUnsafe()
                 if (match.time.expires <= now)
                   return [
                     { kind: "expired", scope: match.scope },
@@ -1081,7 +1092,12 @@ const layer = Layer.effect(
             }),
           ).pipe(Effect.withSpan("Integration.oauth.confirm")),
         // kilocode_change end
-        cancel: Effect.fn("Integration.oauth.cancel")((input) =>
+        // kilocode_change start - carry the optional denial into the atomic cancel operation
+        cancel: Effect.fn("Integration.oauth.cancel")(<Denied = never>(
+          input: { readonly integrationID: ID; readonly attemptID: AttemptID },
+          denyManaged?: Denied,
+        ) =>
+          // kilocode_change end
           cancel(
             attempts,
             input,
@@ -1090,6 +1106,7 @@ const layer = Layer.effect(
               attemptID: input.attemptID,
               reason: "cancelled",
             }),
+            denyManaged, // kilocode_change
           ),
         ),
       },

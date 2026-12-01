@@ -316,18 +316,16 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         "integration.oauth.cancel",
         Effect.fn(function* (ctx) {
           const service = yield* Integration.Service
-          // kilocode_change start - fence Kilo's local enrollment without changing other integrations' OAuth cancellation
-          if (
-            ctx.params.integrationID === "kilo" &&
-            !isLocalAccountPeer(ctx.request) &&
-            (yield* service.managed(ctx.params.integrationID))
+          // kilocode_change start - the exact attempt supplies its own managed marker
+          const denyManaged =
+            ctx.params.integrationID === "kilo" && !isLocalAccountPeer(ctx.request)
+              ? new ForbiddenError({ message: "Managed account changes require a local request" })
+              : undefined
+          yield* service.oauth.cancel(
+            { integrationID: ctx.params.integrationID, attemptID: ctx.params.attemptID },
+            denyManaged,
           )
-            return yield* new ForbiddenError({ message: "Managed account changes require a local request" })
           // kilocode_change end
-          yield* service.oauth.cancel({
-            integrationID: ctx.params.integrationID,
-            attemptID: ctx.params.attemptID,
-          })
           return HttpApiSchema.NoContent.make()
         }),
       )

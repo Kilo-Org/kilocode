@@ -175,6 +175,7 @@ type Attempt =
       revision: number
       controller: AbortController
       grant: Grant
+      session: ProfileSession
       displayName: string
       publishing: boolean
     }
@@ -321,7 +322,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       reconnect: boolean
     },
   ): Promise<
-    | { kind: "confirm"; grant: Grant; displayName: string; account: ManagedAccountIdentity }
+    | { kind: "confirm"; grant: Grant; session: ProfileSession; displayName: string; account: ManagedAccountIdentity }
     | { kind: "published"; displayName: string }
   > {
     const key = deviceKey()
@@ -351,6 +352,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
         return {
           kind: "confirm" as const,
           grant: acquired,
+          session,
           displayName,
           account: { email: session.profile.email, name: session.profile.name },
         }
@@ -452,7 +454,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
           const handle = await store.write({ phase: "active", grant: awarded.grant }, signal)
           if (attempt === awarded) {
-            cached = { oauth, grant: awarded.grant, handle }
+            cached = { oauth, grant: awarded.grant, handle, session: awarded.session }
             attempt = { kind: "idle" }
           }
         }),
@@ -504,6 +506,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
           revision: rev,
           controller,
           grant: outcome.grant,
+          session: outcome.session,
           displayName: outcome.displayName,
           publishing: false,
         }

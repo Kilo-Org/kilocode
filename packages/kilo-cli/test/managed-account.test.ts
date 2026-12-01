@@ -1095,7 +1095,7 @@ test("reconnect publishes only after the fresh profile matches the previously ve
   expect(createPublicKey(privateKey).export({ format: "jwk" })).toMatchObject({ kty: "EC", crv: "P-256" })
 })
 
-test("reconnect holds an unknown prior identity non-active until this attempt is confirmed", async () => {
+test("reconnect holds an unknown identity until confirmation and reuses its verified profile during a receiver outage", async () => {
   const { store, fake, account } = setup()
   const authorization = await account.reconnect({ flow: "device" }, signal)
   expect(typeof authorization.confirm).toBe("function")
@@ -1114,7 +1114,10 @@ test("reconnect holds an unknown prior identity non-active until this attempt is
   expect(await authorization.confirm!()).toEqual({ displayName: "Fixture" })
   expect(store.record?.phase).toBe("active")
   expect(store.accountId).toBe("fixture-subject")
+  fake.client.receiverClosed = true
   expect(await account.status(signal)).toEqual({ state: "signed_in", displayName: "Fixture" })
+  await expect(account.profile(signal)).resolves.toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+  expect(fake.counts.profileSession).toBe(1)
 })
 
 test("cancel of a held confirmation revokes the grant and publishes nothing", async () => {

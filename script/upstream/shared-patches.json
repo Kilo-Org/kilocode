@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 187,
-    "markedLines": 3999,
+    "markedLines": 4022,
     "unmarkedLines": 845,
     "deletedFiles": 0
   },
@@ -13,7 +13,7 @@
     },
     "packages/server/src/handlers/integration.ts": {
       "rung": 4,
-      "seam": "The core-facing HTTP dispatch preserves the explicit reconnect selector and maps managed failures onto typed HTTP refusals or the bounded rate-limit response. A confirm or managed Kilo cancel requires the local peer. A plugin cannot change HTTP dispatch."
+      "seam": "The core-facing HTTP dispatch preserves the explicit reconnect selector and maps managed failures onto typed HTTP refusals or the bounded rate-limit response. Confirm requires the local peer; cancel passes that peer decision to the core attempt-map operation so it applies to the attempt's captured owner. A plugin cannot change HTTP dispatch."
     },
     "packages/server/src/handlers/credential.ts": {
       "rung": 4,
@@ -21,7 +21,7 @@
     },
     "packages/core/src/integration.ts": {
       "rung": 4,
-      "seam": "Credentialless integration completion for a plugin-owned account: an OAuth method can set a boolean `managed` marker, successful attempts settle without writing a Credential, and saved credentials and env of that integration stay hidden from selection and refused by resolve. The signed-in account is exposed only by the plugin's own RPC, never through the shared integration connection schema. The settlement, connection projection and resolution live in the core integration service, so a generic seam would be this dispatch itself; the policy and the account state stay in Kilo-owned modules (kilo-plugin/kilo-cli). No upstream behavior changes for integrations without the marker."
+      "seam": "Credentialless completion and held confirmation for a plugin-owned account. The core attempt map records whether the original OAuth method was managed, applies the cancel guard atomically to that owner, and keeps a claimed confirmation pending beyond the hold deadline. Settlement writes no credential, and saved credentials and environment variables stay hidden from selection and refused by resolve. The signed-in account is exposed only by the plugin's own RPC. A plugin cannot change the lifetime or atomic transitions of the core attempt map; ordinary OAuth is unchanged."
     },
     "packages/core/src/plugin/host.ts": {
       "rung": 4,

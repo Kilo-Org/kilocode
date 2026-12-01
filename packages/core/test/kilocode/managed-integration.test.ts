@@ -103,12 +103,13 @@ describe("managed integration", () => {
     }),
   )
 
-  it.effect("holds a managed confirmation non-active until this attempt is confirmed", () =>
+  it.effect("keeps a claimed confirmation pending through the deadline and scrub until it publishes", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
       const credentials = yield* Credential.Service
       const integrationID = Integration.ID.make("kilo")
       const methodID = Integration.MethodID.make("device")
+      const expiresAt = (yield* Clock.currentTimeMillis) + 1_000
       const entered = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       let callbacks = 0
@@ -123,6 +124,7 @@ describe("managed integration", () => {
               mode: "auto" as const,
               url: "https://example.com/device",
               instructions: "Approve the device",
+              expiresAt,
               callback: Effect.sync(() => {
                 callbacks++
                 return {
@@ -163,6 +165,10 @@ describe("managed integration", () => {
       expect(yield* integrations.oauth.confirm!(input).pipe(Effect.flip)).toBeInstanceOf(Integration.AuthorizationError)
       expect(callbacks).toBe(1)
       expect(publishes).toBe(1)
+      yield* TestClock.adjust("1 second")
+      expect((yield* integrations.oauth.status(input)).status).toBe("pending")
+      yield* TestClock.adjust("30 seconds")
+      expect((yield* integrations.oauth.status(input)).status).toBe("pending")
       yield* Deferred.succeed(release, undefined)
       expect(yield* Fiber.join(posting)).toEqual({
         displayName: "fixture@example.invalid",
@@ -250,6 +256,7 @@ describe("managed integration", () => {
       yield* Effect.yieldNow
       expect((yield* integrations.oauth.status(input)).status).toBe("confirm")
       yield* TestClock.adjust("1 second")
+      expect((yield* integrations.oauth.status(input)).status).toBe("expired")
       expect(yield* integrations.oauth.confirm!(input).pipe(Effect.flip)).toBeInstanceOf(Integration.AttemptNotFoundError)
       expect((yield* integrations.oauth.status(input)).status).toBe("expired")
       yield* Deferred.await(closed)
