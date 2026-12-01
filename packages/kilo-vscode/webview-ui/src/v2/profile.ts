@@ -189,7 +189,7 @@ export function createProfile() {
     // A connect that has not returned owns no stored attempt yet; the new flow supersedes it so its
     // resolution cancels the exact returned ID instead of publishing a challenge.
     ++state.flow
-    if (state.pending) {
+    if (state.pending || attempt !== undefined) {
       state.pending = false
       setAuth({ status: "cancelled" })
     }

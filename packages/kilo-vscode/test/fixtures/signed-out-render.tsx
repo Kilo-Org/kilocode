@@ -342,11 +342,14 @@ const REJECTED_BODY = JSON.stringify({
   root.remove()
 }
 
-// 6. Cancel before connect returns cancels the exact returned attempt and publishes no challenge.
+// 6. Cancel both before and after connect returns; the active device card must offer Retry.
 {
   const gate = Promise.withResolvers<{
     data: { attemptID: string; url: string; instructions: string; time: { expires: number } }
   }>()
+  let connect = gate.promise
+  const polling = Promise.withResolvers<void>()
+  const pollResult = Promise.withResolvers<{ data: { status: string } }>()
   const cancels: unknown[] = []
   let polls = 0
   let profile: ReturnType<typeof createProfile> | undefined
@@ -366,13 +369,14 @@ const REJECTED_BODY = JSON.stringify({
       }),
       integration: {
         oauth: {
-          connect: () => gate.promise,
+          connect: () => connect,
           cancel: async (args: unknown) => {
             cancels.push(args)
           },
-          status: async () => {
+          status: () => {
             polls++
-            return { data: { status: "pending" } }
+            polling.resolve()
+            return pollResult.promise
           },
         },
       },
@@ -390,16 +394,32 @@ const REJECTED_BODY = JSON.stringify({
     },
   }
   const Probe = () => {
-    profile = createProfile()
-    return null
+    const account = createProfile()
+    profile = account
+    return (
+      <DeviceAuthCard
+        status={account.auth().status}
+        code={account.auth().code}
+        verificationUrl={account.auth().verificationUrl}
+        expiresIn={account.auth().expiresIn}
+        onCancel={account.cancel}
+        onRetry={account.login}
+      />
+    )
   }
   const root = document.createElement("div")
   document.body.append(root)
   const dispose = render(
     () => (
-      <V2Scope value={v2fake as never}>
-        <Probe />
-      </V2Scope>
+      <VSCodeProvider>
+        <LanguageProvider>
+          <DialogProvider>
+            <V2Scope value={v2fake as never}>
+              <Probe />
+            </V2Scope>
+          </DialogProvider>
+        </LanguageProvider>
+      </VSCodeProvider>
     ),
     root,
   )
@@ -417,11 +437,38 @@ const REJECTED_BODY = JSON.stringify({
     },
   })
   await window.happyDOM.waitUntilComplete()
-  await new Promise((resolve) => setTimeout(resolve, 20))
 
   assert.deepEqual(cancels, [{ integrationID: "kilo", attemptID: "attempt-late", location: { directory: "/d" } }])
   assert.equal(profile.auth().status, "cancelled")
   assert.equal(polls, 0, "a superseded connect must not start polling")
+
+  connect = Promise.resolve({
+    data: {
+      attemptID: "attempt-active",
+      url: "https://example.test/device",
+      instructions: "Open URL and enter code: ABCD-1234",
+      time: { expires: Date.now() + 600000 },
+    },
+  })
+  profile.login()
+  await polling.promise
+  assert.equal(profile.auth().status, "pending")
+  const button = (label: string) =>
+    [...root.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === label)
+  const cancel = button("Cancel")
+  assert.ok(cancel, "the active device card shows Cancel")
+  assert.equal(button("Try Again"), undefined)
+  cancel.click()
+  assert.equal(profile.auth().status, "cancelled", "cancel must replace the active waiting card")
+  assert.ok(root.textContent?.includes("Login cancelled"))
+  const retry = button("Try Again")
+  assert.ok(retry && !retry.disabled, "the cancelled card offers a retry")
+  assert.deepEqual(cancels[1], { integrationID: "kilo", attemptID: "attempt-active", location: { directory: "/d" } })
+  pollResult.resolve({ data: { status: "complete" } })
+  await Promise.resolve()
+  assert.equal(profile.auth().status, "cancelled", "late poll completion cannot reopen the cancelled attempt")
+  assert.equal(polls, 1)
+
   dispose()
   root.remove()
 }
