@@ -43,6 +43,7 @@ function standin(options: { callbackStatus?: number; credentials?: boolean }) {
       }
       if (url.pathname === "/kilo/profile")
         return Response.json({ profile: { email: "user@example.test", name: "User" }, balance: null, kiloPass: null })
+      if (url.pathname === "/auth/kilo" && request.method === "DELETE") return Response.json(true)
       return new Response(null, { status: 404 })
     },
   })
@@ -140,23 +141,16 @@ describe("VS Code account sign-in stays on the CLI contract", () => {
     }
   })
 
-  test("logout removes the CLI credential through the same store", async () => {
+  test("logout removes the exact CLI credential route and clears the webview profile", async () => {
     const site = standin({})
     try {
-      const calls: string[] = []
-      const real = client(site.server.url.origin)
-      const { ctx } = context(real)
-      const auth = real.auth as { remove: (input: unknown, options?: unknown) => Promise<unknown> }
-      const remove = auth.remove.bind(auth)
-      auth.remove = async (input, options) => {
-        calls.push("auth.remove")
-        return remove(input, options)
-      }
+      const { ctx, posted } = context(client(site.server.url.origin))
 
       await handleLogout(ctx)
 
-      expect(calls).toEqual(["auth.remove"])
-      expect(site.requests.some((request) => request.pathname.startsWith("/auth/"))).toBe(true)
+      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual(["DELETE /auth/kilo"])
+      expect(posted).toContainEqual({ type: "profileData", data: null })
+      expect(posted.some((message) => isType(message, "error"))).toBe(false)
     } finally {
       site.server.stop(true)
     }
@@ -168,7 +162,7 @@ function isType(message: unknown, type: string): boolean {
 }
 
 describe("the managed CLI spawn passes the operator selector to the real child", () => {
-  test("the spawned process environment carries KILO_CLI_TOKEN_ISSUER", async () => {
+  test.skipIf(process.platform === "win32")("the spawned process receives KILO_CLI_TOKEN_ISSUER", async () => {
     const root = mkdtempSync(join(tmpdir(), "uts-spawn-"))
     mkdirSync(join(root, "bin"), { recursive: true })
     const cli = join(root, "bin", "kilo")
@@ -176,7 +170,7 @@ describe("the managed CLI spawn passes the operator selector to the real child",
       cli,
       [
         "#!/bin/sh",
-        `env > "${join(root, "child.env")}"`,
+        `echo "KILO_CLI_TOKEN_ISSUER=\${KILO_CLI_TOKEN_ISSUER}" > "${join(root, "child.selector")}"`,
         'echo "kilo server listening on http://127.0.0.1:43210"',
         "exec sleep 30",
         "",
@@ -202,10 +196,9 @@ describe("the managed CLI spawn passes the operator selector to the real child",
     try {
       const server = await manager.getServer()
       expect(server.port).toBe(43210)
-      const received = readFileSync(join(root, "child.env"), "utf8")
-      expect(received.split("\n").find((line) => line.startsWith("KILO_CLI_TOKEN_ISSUER="))).toBe(
-        "KILO_CLI_TOKEN_ISSUER=uts",
-      )
+      const received = readFileSync(join(root, "child.selector"), "utf8")
+      expect(received).toBe("KILO_CLI_TOKEN_ISSUER=uts\n")
+      expect(received).not.toContain("KILO_SERVER_PASSWORD")
     } finally {
       manager.dispose()
       if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
