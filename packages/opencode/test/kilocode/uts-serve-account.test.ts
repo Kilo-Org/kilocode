@@ -89,6 +89,36 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
 })
 
+test("enrollment waits for its own pending status store read", async () => {
+  const { account, issued, events, store, storeState } = fixture()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const read = store.read
+  store.read = async (signal) => {
+    store.read = read
+    entered.resolve()
+    await release.promise
+    return read(signal)
+  }
+  const status = account.read()
+  await entered.promise
+  expect(storeState.held).toBe(true)
+
+  const starting = account.start("device")
+  void starting.catch(() => undefined)
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  expect(events).toEqual([])
+  release.resolve()
+
+  const challenge = await starting
+  expect(challenge.instructions).toBe("Open URL and enter code: BCDF-GHJK")
+  expect(await status).toEqual({ state: { state: "pending" } })
+  const completed = account.complete(challenge.attemptID)
+  issued.resolve(grant)
+  await completed
+  expect(await account.read()).toMatchObject({ state: signedIn })
+})
+
 test("browser approval and an incorrect callback never activate a grant", async () => {
   const { account, issued, store, counts } = fixture()
   const recorded = Promise.withResolvers<void>()

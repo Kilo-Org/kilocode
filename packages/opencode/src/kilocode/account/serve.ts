@@ -28,6 +28,7 @@ type Snapshot = {
 }
 
 const staleRead = Symbol("stale managed account read")
+const STORE_READ_WAIT_MS = 3_000
 
 export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
@@ -49,6 +50,17 @@ export function managedAccount(
   let state: FlowState = { phase: "idle" }
   let cached: Snapshot | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
+  let storeReadReleased: Promise<void> | undefined
+
+  async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
+    try {
+      await waitForAccount(released, AbortSignal.any([signal, AbortSignal.timeout(STORE_READ_WAIT_MS)]))
+    } catch {
+      signal.throwIfAborted()
+      throw fail("store_unavailable")
+    }
+    signal.throwIfAborted()
+  }
 
   function retryRemaining(retryNotBefore: number) {
     return Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil((retryNotBefore - now()) / 1000))
@@ -70,6 +82,7 @@ export function managedAccount(
     const completion = Promise.resolve().then(async (): Promise<Completion> => {
       let result: Completion
       try {
+        if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
         return await run(async (store, oauth) => {
           const { grant, validated } = await enroll(
             store,
@@ -131,9 +144,14 @@ export function managedAccount(
 
   async function load(owner: Extract<FlowState, { phase: "idle" }>): Promise<Snapshot | AccountRead> {
     const signal = AbortSignal.timeout(40_000)
-    const local = await run(async (store, oauth) => ({
+    while (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
+    if (owner !== state) throw staleRead
+    const reading = run(async (store, oauth) => ({
       record: await store.read(signal), version: store.version(), oauth,
     }))
+    const clear = () => { storeReadReleased = undefined }
+    storeReadReleased = reading.then(clear, clear)
+    const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
