@@ -90,7 +90,11 @@ describe("VS Code account sign-in stays on the CLI contract", () => {
 
     await handleLogin(ctx, 1, () => 1)
 
-    expect(calls.map((call) => call.name)).toEqual(["provider.oauth.authorize", "provider.oauth.callback", "kilo.profile"])
+    expect(calls.map((call) => call.name)).toEqual([
+      "provider.oauth.authorize",
+      "provider.oauth.callback",
+      "kilo.profile",
+    ])
     expect(calls[0].input).toEqual({ providerID: "kilo", method: 0, directory: "/workspace" })
     expect(disposed).toEqual(["global"])
     expect(posted[0]).toMatchObject({
@@ -125,7 +129,8 @@ describe("VS Code account sign-in stays on the CLI contract", () => {
     expect(calls.filter((call) => call.name === "provider.oauth.authorize")).toHaveLength(1)
     expect(posted).toContainEqual({ type: "deviceAuthFailed", error: "sign-in was refused" })
     const completed = posted.some(
-      (message) => typeof message === "object" && message !== null && "type" in message && message.type === "deviceAuthComplete",
+      (message) =>
+        typeof message === "object" && message !== null && "type" in message && message.type === "deviceAuthComplete",
     )
     expect(completed).toBe(false)
   })
