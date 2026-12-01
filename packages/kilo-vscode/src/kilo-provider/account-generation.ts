@@ -10,6 +10,8 @@ let generation = 0
 let signOutSerial = 0
 /** Whether the account's last transition was a completed sign-out rather than a commit. */
 let signedOut = false
+/** Completed sign-outs: a sign-in must outlive none of them, while a failed request changes nothing. */
+let signedOutWins = 0
 
 /** The generation a publication starts from. */
 export function accountGeneration() {
@@ -33,18 +35,25 @@ export function beginSignOut() {
 }
 
 /**
- * Reconcile a sign-out outcome. A failure restores the account, but only while no newer sign-out has started:
- * an older failure must not undo the protection a newer sign-out asked for.
+ * Reconcile a sign-out outcome. A completed sign-out always supersedes what came before it, whichever request it
+ * belongs to. A failure restores the account only while no newer sign-out has started, so an older failure cannot
+ * undo the protection a newer one asked for.
  */
 export function finishSignOut(serial: number, signedOutNow: boolean) {
-  if (serial !== signOutSerial || signedOutNow) return
+  if (signedOutNow) {
+    generation++
+    signedOut = true
+    signedOutWins++
+    return
+  }
+  if (serial !== signOutSerial) return
   generation++
   signedOut = false
 }
 
-/** The serial of the newest sign-out request, so an enrollment can tell whether one interrupted it. */
-export function currentSignOutSerial() {
-  return signOutSerial
+/** The count of completed sign-outs, so an enrollment can tell whether one interrupted it. */
+export function signedOutCount() {
+  return signedOutWins
 }
 
 /** True when the account's last transition was a sign-out, not a commit. */

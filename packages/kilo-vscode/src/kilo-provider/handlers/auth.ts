@@ -40,8 +40,8 @@ export interface AuthContext {
   accountCurrent?(generation: number): boolean
   /** True when the account's last transition was a sign-out, so a discarded sign-in is not reported as success. */
   accountSignedOut?(): boolean
-  /** The newest sign-out serial: a change during the enrollment means a sign-out interrupted it. */
-  signOutSerial?(): number
+  /** The count of completed sign-outs: a change during the enrollment means a sign-out interrupted it. */
+  signedOutSerial?(): number
 }
 
 /**
@@ -59,7 +59,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
   // The generation this sign-in starts from; a sign-out or a newer commit supersedes any publication it makes.
   const start = ctx.accountGeneration?.() ?? 0
   // A sign-out that starts while this enrollment is in flight owns the account; one that happened before it does not.
-  const signOuts = ctx.signOutSerial?.() ?? 0
+  const signOuts = ctx.signedOutSerial?.() ?? 0
   // Set once the callback commits: the failure path then belongs to this commit's generation, not the older one.
   let claimed: number | undefined
 
@@ -129,7 +129,7 @@ async function commitLogin(
   // A sign-out that started while this enrollment was in flight owns the account: this answer must not re-claim
   // it or republish the account the person just signed out of. One that happened earlier does not block a new
   // enrollment — claiming clears its marker.
-  if ((ctx.signOutSerial?.() ?? 0) !== signOuts) {
+  if ((ctx.signedOutSerial?.() ?? 0) !== signOuts) {
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
     return
   }
@@ -186,7 +186,7 @@ async function failLogin(
   }
   if (attempt !== getAttempt()) return
   // A sign-out that interrupted this enrollment is a cancellation, not a failed sign-in.
-  if ((ctx.signOutSerial?.() ?? 0) !== signOuts) {
+  if ((ctx.signedOutSerial?.() ?? 0) !== signOuts) {
     ctx.postMessage({ type: "deviceAuthCancelled" })
     return
   }
