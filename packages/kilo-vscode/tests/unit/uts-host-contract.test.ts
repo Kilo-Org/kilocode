@@ -29,7 +29,6 @@ const CREDENTIAL_VALUE = /^(ey[A-Za-z0-9_-]{10,}\.|Bearer\s|kilo_pat_|sk-)/
 const CLI_CREDENTIALS = {
   access_token: ["ey" + "JhbGciOiJIUzI1NiJ9", "synthetic", "access"].join("."),
   refresh_token: "kilo_pat_" + "synthetic_refresh",
-  token_type: "Bearer",
 }
 
 function context(client: unknown) {
