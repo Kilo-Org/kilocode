@@ -104,6 +104,6 @@ it.live("keeps the original MCP pool key if the configured cwd cannot be resolve
     })
     yield* mcp.add("fixture", config)
     yield* Effect.exit(mcp.callTool({ server: "fixture", name: "echo" }))
-    expect(keys).toEqual([McpPool.key({ config: { ...config, protocol: "auto" }, cwd: path.join(root, "missing") })])
+    expect(keys).toEqual([McpPool.key({ config, cwd: path.join(root, "missing") })])
   }),
 )

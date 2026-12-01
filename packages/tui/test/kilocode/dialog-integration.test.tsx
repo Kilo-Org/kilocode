@@ -26,8 +26,11 @@ const integration = (id: string, name: string, metadata?: IntegrationInfo["metad
   ...(metadata ? { metadata } : {}),
 })
 
-const services = [
-  integration("opencode-go", "OpenCode Go"),
+const services: IntegrationInfo[] = [
+  {
+    ...integration("opencode-go", "OpenCode Go"),
+    connections: [{ type: "credential", method: "key", id: "cred_go", label: "Go key" }],
+  },
   integration("mistral", "Mistral"),
   integration("openai", "OpenAI"),
   integration("opencode", "OpenCode Console"),
@@ -159,7 +162,7 @@ test("maps each Kilo catalog failure to the v1 message", () => {
 function lines(frame: string, names: string[]) {
   return frame
     .split("\n")
-    .map((line) => line.trim())
+    .map((line) => line.trim().replace(/^✓\s*/, ""))
     .flatMap((line) => names.find((name) => line === name || line.startsWith(`${name} `)) ?? [])
 }
 

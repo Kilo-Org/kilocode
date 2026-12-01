@@ -273,7 +273,7 @@ test("native watchers activate and remove installed skills and MCPs without loca
             items: [
               {
                 id: "watcher-mcp",
-                content: JSON.stringify({ type: "remote", url: `${url.origin}/mcp`, oauth: false }),
+                content: JSON.stringify({ type: "remote", url: `${url.origin}/mcp`, oauth: false, protocol: "legacy" }),
               },
             ],
           }),
