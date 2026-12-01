@@ -19,7 +19,7 @@ import {
   accountGeneration,
   accountSignedOut,
   claimAccount,
-  signOutToken,
+  restoreAccount,
   supersedeAccount,
 } from "./kilo-provider/account-generation"
 import { type KiloConnectionService, ServerStartupError } from "./services/cli-backend"
@@ -1498,9 +1498,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         }
         case "logout":
-          // A sign-out supersedes every publication that started before it, in every surface.
-          supersedeAccount()
-          await handleLogout(this.authCtx)
+          await this.handleSignOut()
           break
         case "setOrganization": {
           const requestID =
@@ -5338,6 +5336,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   // Auth handlers extracted to kilo-provider/handlers/auth.ts
 
+  /**
+   * Sign out. The sign-out is recorded before the RPC so an in-flight sign-in cannot republish the account; a
+   * failed sign-out leaves the grant in place, so its state is reconciled instead of hiding the account.
+   */
+  private async handleSignOut(): Promise<void> {
+    supersedeAccount()
+    if (!(await handleLogout(this.authCtx))) restoreAccount()
+  }
+
   private get authCtx(): AuthContext {
     return {
       client: this.client,
@@ -5359,7 +5366,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       accountGeneration,
       claimAccount,
       accountCurrent,
-      signOutToken,
       accountSignedOut,
     }
   }

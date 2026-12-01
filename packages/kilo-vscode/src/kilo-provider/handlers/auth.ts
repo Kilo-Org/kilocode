@@ -38,8 +38,6 @@ export interface AuthContext {
   claimAccount?(): number
   /** True while `generation` still owns the account. */
   accountCurrent?(generation: number): boolean
-  /** The sign-out count a sign-in must outlive: a sign-out during its enrollment owns the account. */
-  signOutToken?(): number
   /** True when the account's last transition was a sign-out, so a discarded sign-in is not reported as success. */
   accountSignedOut?(): boolean
 }
@@ -60,7 +58,6 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
   const start = ctx.accountGeneration?.() ?? 0
   // Set once the callback commits: the failure path then belongs to this commit's generation, not the older one.
   let claimed: number | undefined
-  const signOuts = ctx.signOutToken?.() ?? 0
 
   try {
     const dir = ctx.getWorkspaceDirectory()
@@ -104,11 +101,11 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
       ctx.clearManagedAttempt?.(attemptID)
     }
 
-    await commitLogin(ctx, client, attempt, getAttempt, start, signOuts, (generation) => {
+    await commitLogin(ctx, client, attempt, getAttempt, start, (generation) => {
       claimed = generation
     })
   } catch (error) {
-    await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start, signOuts)
+    await failLogin(ctx, client, error, attempt, getAttempt, claimed ?? start)
   }
 }
 
@@ -122,12 +119,11 @@ async function commitLogin(
   attempt: number,
   getAttempt: () => number,
   start: number,
-  signOuts: number,
   onClaim: (generation: number) => void,
 ): Promise<void> {
-  // A sign-out that landed while the callback was in flight owns the account: this late answer must not
-  // re-claim it or republish the account the person just signed out of.
-  if ((ctx.signOutToken?.() ?? 0) !== signOuts) {
+  // A completed sign-out owns the account: this late answer must not re-claim it or republish the account the
+  // person just signed out of. A sign-out that failed was reconciled, so the grant is still there to claim.
+  if (ctx.accountSignedOut?.() === true) {
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
     return
   }
@@ -167,14 +163,13 @@ async function failLogin(
   attempt: number,
   getAttempt: () => number,
   generation: number,
-  signOuts: number,
 ): Promise<void> {
   const committed = await client.kilo.profile(undefined).catch(() => undefined)
   if (committed?.data) {
     // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
     // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and a
     // sign-out settles it without reporting success for the account it dropped.
-    const signedOut = (ctx.signOutToken?.() ?? 0) !== signOuts || ctx.accountSignedOut?.() === true
+    const signedOut = ctx.accountSignedOut?.() === true
     if (ctx.accountCurrent?.(generation) !== false && !signedOut)
       ctx.postMessage({ type: "profileData", data: committed.data })
     if (attempt === getAttempt()) {
@@ -183,6 +178,11 @@ async function failLogin(
     return
   }
   if (attempt !== getAttempt()) return
+  // A sign-out that ended this enrollment is a cancellation, not a failed sign-in.
+  if (ctx.accountSignedOut?.() === true) {
+    ctx.postMessage({ type: "deviceAuthCancelled" })
+    return
+  }
   const seconds = retryDelay(error)
   const failure: DeviceAuthFailedMessage =
     seconds === undefined
@@ -210,8 +210,8 @@ function retryDelay(error: unknown) {
 }
 
 /** Handle logout: remove auth credentials and clear profile. */
-export async function handleLogout(ctx: AuthContext): Promise<void> {
-  if (!ctx.client) return
+export async function handleLogout(ctx: AuthContext): Promise<boolean> {
+  if (!ctx.client) return false
 
   try {
     console.log("[Kilo New] KiloProvider: 🚪 Logging out...")
@@ -224,12 +224,14 @@ export async function handleLogout(ctx: AuthContext): Promise<void> {
     await ctx.disposeGlobal()
 
     await ctx.fetchAndSendProviders()
+    return true
   } catch (error) {
     console.error("[Kilo New] KiloProvider: ❌ Logout failed:", error)
     ctx.postMessage({
       type: "error",
       message: getErrorMessage(error) || "Failed to logout",
     })
+    return false
   }
 }
 
