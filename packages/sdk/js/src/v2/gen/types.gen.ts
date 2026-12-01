@@ -14404,7 +14404,8 @@ export type ProviderOauthConfirmKiloResponses = {
   200: KiloReconnectProjection
 }
 
-export type ProviderOauthConfirmKiloResponse = ProviderOauthConfirmKiloResponses[keyof ProviderOauthConfirmKiloResponses]
+export type ProviderOauthConfirmKiloResponse =
+  ProviderOauthConfirmKiloResponses[keyof ProviderOauthConfirmKiloResponses]
 
 export type ProviderOauthCancelKiloData = {
   body?: never

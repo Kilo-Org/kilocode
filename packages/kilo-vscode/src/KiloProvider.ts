@@ -268,6 +268,15 @@ const MCP_MESSAGE_TYPES = new Set([
   "requestMcpBundles",
 ])
 
+/** Account actions handled ahead of the message switch, so its dispatch stays within the lint complexity budget. */
+const ACCOUNT_ACTION_TYPES = new Set([
+  "login",
+  "cancelLogin",
+  "reconnectKilo",
+  "confirmReconnect",
+  "requestReconnectAvailability",
+])
+
 function feedbackMessage(message: { text: string; review?: unknown; browserFeedback?: unknown }) {
   return parseFeedback({ review: message.review, browserFeedback: message.browserFeedback }, message.text)
 }
@@ -1410,6 +1419,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       if (await this.handleProfileDataMessage(message)) return
       if (this.handleMigrationMessage(message)) return
       if (this.handleNotificationSettingsMessage(message)) return
+      if (ACCOUNT_ACTION_TYPES.has(message.type)) return this.handleAccountAction(message.type)
       switch (message.type) {
         case "requestWorkspaceScope":
           this.sendWorkspaceScope()
@@ -1505,13 +1515,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         case "requestSessionModelUsage":
           void this.fetchAndSendSessionModelUsage(message.sessionID, message.requestID)
-          break
-        case "login":
-        case "cancelLogin":
-        case "reconnectKilo":
-        case "confirmReconnect":
-        case "requestReconnectAvailability":
-          await this.handleAccountAction(message.type)
           break
         case "logout":
           await this.handleSignOut()
