@@ -40,6 +40,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
       if (action === "login") {
         const reconnect = legacyKiloPresent()
+        const prior = store.verifiedSubject()
         if (reconnect) console.log("Legacy Kilo account found; reconnecting through the managed sign-in")
         await enroll(
           store,
@@ -52,8 +53,24 @@ export async function runAccount(args: string[], binary: string): Promise<number
           openAccountBrowser,
           signal,
           async (grant) => {
-            await oauth.profile(grant, signal)
-            return { result: undefined, subject: grant.sub }
+            const validated = await oauth.profile(grant, signal)
+            // The hosted rule: publish only a subject this store already verified, or one the user approves.
+            if (prior !== null && grant.sub !== prior)
+              throw new AccountError(
+                "That Kilo account does not match the account saved on this device. Sign out first to switch accounts.",
+                "account_mismatch",
+              )
+            if (prior === null) {
+              if (!process.stdin.isTTY) throw new AccountError("Approve the Kilo account in an interactive terminal", "cancelled")
+              const prompt = createInterface({ input: process.stdin, output: process.stderr })
+              try {
+                const answer = await prompt.question("Reconnect as " + validated.profile.email + "? [y/N] ")
+                if (!/^y(es)?$/i.test(answer.trim())) throw new AccountError("Kilo reconnect was cancelled", "cancelled")
+              } finally {
+                prompt.close()
+              }
+            }
+            return { result: validated.profile.email, subject: grant.sub }
           },
           true,
         )

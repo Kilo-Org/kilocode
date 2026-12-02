@@ -5,7 +5,7 @@ import { lstat, mkdir, open } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
-import { keyring } from "./keyring"
+import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
 import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
 const Record = z.discriminatedUnion("phase", [
@@ -79,14 +79,20 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
 
-export function accountBackend(dir: string, env: Environment): "native" | "file" | null {
-  const file = join(dir, env + ".keyring.sqlite")
-  if (!lstatSync(file, { throwIfNoEntry: false })) return null
-  using metadata = new Database(file, { readonly: true })
-  try {
-    return Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get()).backend
-  } catch {
-    return null
+
+async function privateMetadata(path: string) {
+  if (process.platform === "win32") {
+    windowsAccountFile(path)
+    return
+  }
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return
+  if (
+    stat.isSymbolicLink() ||
+    !stat.isFile() ||
+    (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
+  ) {
+    throw new AccountError("Kilo account metadata is not private", "store_unavailable")
   }
 }
 
@@ -95,7 +101,7 @@ export async function withAccountStore<T>(
   env: Environment,
   fn: (store: AccountStore) => Promise<T>,
   native = keyring,
-  backend: "native" | "file" = "native",
+  select?: (saved: AccountBackend | null) => Promise<{ name: AccountBackend; factory: KeyringFactory }>,
 ) {
   if (process.platform === "win32") windowsAccountDirectory(dir, true)
   else {
@@ -119,6 +125,7 @@ export async function withAccountStore<T>(
   try {
     // Keep the lifetime lock separate from metadata so pointer commits never release it.
     const metadataPath = join(dir, env + ".keyring.sqlite")
+    await privateMetadata(metadataPath)
     await protect(metadataPath)
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
@@ -136,8 +143,20 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
     }
-    metadata.run("UPDATE account SET backend = ? WHERE id = 1 AND backend IS NULL", [backend])
-    return await fn(credentialStore(metadata, env, native))
+    let factory = native
+    if (select) {
+      const row = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
+      // Pre-upgrade handles were written to the native store; never infer that from a probe.
+      let saved = row.backend
+      if (row.handle && saved === null) {
+        saved = "native"
+        metadata.run("UPDATE account SET backend = ? WHERE id = 1", [saved])
+      }
+      const chosen = await select(saved)
+      factory = chosen.factory
+      if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
+    }
+    return await fn(credentialStore(metadata, env, factory))
   } finally {
     lock.run("ROLLBACK")
   }

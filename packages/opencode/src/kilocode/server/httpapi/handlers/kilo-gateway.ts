@@ -124,7 +124,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
         )
         // Presence only: never decode or read the legacy entry; the host uses it to gate the reconnect CTA.
-        const legacyAccount = (yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false))) || legacyKiloPresent()
+        const legacyAccount = legacyKiloPresent()
         if (uts.state === "signed_in") return { authenticated: true, type: "oauth" as const, uts, legacyAccount }
         const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
         return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
