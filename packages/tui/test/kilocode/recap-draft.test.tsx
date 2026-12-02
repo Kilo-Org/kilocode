@@ -16,7 +16,7 @@ test.each(["draft text", ""])("opening a session checks for a recap only without
       fetch(url) {
         if (url.pathname === `/api/session/${sessionID}`) return json({ data: session(sessionID) })
         if (url.pathname.endsWith("/message") || url.pathname.endsWith("/inbox")) return json({ data: [], cursor: {} })
-        if (url.pathname === "/api/rpc/kilocode.recap/get") return json({ output: checks ? recap : null })
+        if (url.pathname === "/api/rpc/kilocode.recap/get") return json({ output: recap })
         if (url.pathname === "/api/rpc/kilocode.recap/check") {
           checks++
           return json({ output: recap })
@@ -24,9 +24,15 @@ test.each(["draft text", ""])("opening a session checks for a recap only without
       },
     })
     await app.ready
-    await app.waitForFrame((frame) => frame.includes(draft || "Automatic recap"))
+    const frame = await app.waitForFrame((frame) => frame.includes(draft || recap.text))
     expect(app.renderer.currentFocusedEditor?.plainText).toBe(draft)
     expect(checks).toBe(draft ? 0 : 1)
+    if (draft) {
+      expect(frame).not.toContain(recap.text)
+      for (const _ of draft) app.mockInput.pressBackspace()
+      await app.waitForFrame((frame) => frame.includes(recap.text))
+      expect(checks).toBe(0)
+    }
   } finally {
     takeDraft(sessionID)
   }
