@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createManagedAccount } from "../src/account/managed"
+import { createManagedAccount, type LocalAccount } from "../src/account/managed"
 import { accountMetadata, withAccountStore } from "../src/account/store"
 import { client } from "../src/account/uts"
 
@@ -23,7 +23,7 @@ function keychainFixture(dir: string, handle: string, refresh: string) {
     CFRelease: { args: ["ptr"], returns: "void" },
   })
   const result = Buffer.alloc(8)
-  const path = Buffer.from(join(dir, "fixture.keychain") + "\0")
+  const path = Buffer.from(join(dir, handle + ".keychain") + "\0")
   const password = Buffer.from(randomBytes(32).toString("hex"))
   const service = Buffer.from("ai.kilo.cli.uts")
   const account = Buffer.from("development:" + handle)
@@ -93,11 +93,14 @@ function keychainFixture(dir: string, handle: string, refresh: string) {
   }
 }
 
-for (const missing of [false, true]) {
+for (const [scenario, title] of Object.entries({
+  "non-default": "revokes and deletes the grant even when its Keychain is not the default",
+  missing: "retains the account pointer when its original Keychain item cannot be read",
+  "interrupted live delete": "resumes logout after the live Keychain item was deleted without revoking again",
+  "interrupted retired delete": "resumes logout after a retired Keychain item was deleted without revoking again",
+})) {
   test.skipIf(process.platform !== "darwin")(
-    missing
-      ? "retains the account pointer when its original Keychain item cannot be read"
-      : "revokes and deletes the grant even when its Keychain is not the default",
+    title,
     async () => {
       const dir = await mkdtemp(join(tmpdir(), "kilo-keychain-"))
       const handle = randomUUID()
@@ -121,24 +124,61 @@ for (const missing of [false, true]) {
       const oauth = client("development", (url, init) => fetch(new URL(new URL(url).pathname, issuer.url), init))
       try {
         await withAccountStore(dir, "development", (store) => store.metadata())
+        const dbPath = join(dir, "development.keyring.sqlite")
+        const retiredHandle = randomUUID()
+        using retired = scenario === "interrupted retired delete" ? keychainFixture(dir, retiredHandle, refresh) : null
         using keychain = keychainFixture(dir, handle, refresh)
         expect(keychain.lookup()).toBe(0)
-        if (missing) keychain.remove()
-        const local = createManagedAccount({
+        const local: LocalAccount = {
           run: (work) => withAccountStore(dir, "development", (store) => work(store, oauth)),
           handle: () => accountMetadata(dir, "development"),
-        })
-        await expect(local.logout(signal)).rejects.toThrow()
-        expect((await accountMetadata(dir, "development")).handle).toBe(handle)
-        expect(revoked).toBe(missing ? 0 : 1)
-        if (!missing) {
+        }
+        if (scenario === "missing") keychain.remove()
+        if (scenario === "missing" || scenario === "non-default") {
+          await expect(createManagedAccount(local).logout(signal)).rejects.toThrow()
+          expect((await accountMetadata(dir, "development")).handle).toBe(handle)
+          expect(revoked).toBe(scenario === "missing" ? 0 : 1)
+          if (scenario === "missing") return
           expect(keychain.lookup()).toBe(0)
+        } else {
+          using db = new Database(dbPath)
+          if (retired) db.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, 'mac-keychain')", [retiredHandle])
+          const interrupted = retired ? retiredHandle : handle
+          db.run(`CREATE TRIGGER interrupt_delete BEFORE INSERT ON mac_keychain_items
+            WHEN NEW.handle = '${interrupted}' AND NEW.reference IS NULL
+            BEGIN SELECT RAISE(ABORT, 'Interrupted after native deletion'); END`)
           permitted = true
-          await local.logout(signal)
-          expect(revoked).toBe(2)
+          await expect(createManagedAccount(local).logout(signal)).rejects.toThrow()
+          expect((retired ?? keychain).lookup()).toBe(-25300)
+          expect(await accountMetadata(dir, "development")).toMatchObject({ handle, revoking: true })
+          expect(revoked).toBe(1)
+          db.run("DROP TRIGGER interrupt_delete")
+          permitted = false
+          const child = Bun.spawn([
+            process.execPath,
+            "-e",
+            `import { createManagedAccount } from ${JSON.stringify(import.meta.resolve("../src/account/managed.ts"))};
+            import { accountMetadata, withAccountStore } from ${JSON.stringify(import.meta.resolve("../src/account/store.ts"))};
+            import { client } from ${JSON.stringify(import.meta.resolve("../src/account/uts.ts"))};
+            const [dir, endpoint] = process.argv.slice(-2);
+            const oauth = client("development", (url, init) => fetch(new URL(new URL(url).pathname, endpoint), init));
+            await createManagedAccount({
+              run: (work) => withAccountStore(dir, "development", (store) => work(store, oauth)),
+              handle: () => accountMetadata(dir, "development"),
+            }).logout(AbortSignal.timeout(5000));`,
+            "--", dir, issuer.url.origin,
+          ], { stdout: "ignore", stderr: "inherit", signal })
+          expect(await child.exited).toBe(0)
+          expect(revoked).toBe(1)
           expect((await accountMetadata(dir, "development")).handle).toBeNull()
           expect(keychain.lookup()).toBe(-25300)
+          return
         }
+        permitted = true
+        await createManagedAccount(local).logout(signal)
+        expect(revoked).toBe(2)
+        expect((await accountMetadata(dir, "development")).handle).toBeNull()
+        expect(keychain.lookup()).toBe(-25300)
       } finally {
         await rm(dir, { recursive: true, force: true })
       }

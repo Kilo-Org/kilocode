@@ -155,6 +155,8 @@ export function keyring(env: Environment, handle: string) {
 }
 
 const ITEM_NOT_FOUND = -25300
+const INVALID_ITEM_REFERENCE = -25304
+const KEYCHAIN_UNLOCKED = 1
 type MacReference = {
   get(): Uint8Array | null | undefined
   set(reference: Uint8Array | null): void
@@ -165,7 +167,7 @@ type MacKeychain = {
   credential(name: string, location: MacReference): {
     read(signal?: AbortSignal): Promise<string | undefined>
     write(value: string, signal?: AbortSignal): Promise<void>
-    clear(signal?: AbortSignal): Promise<boolean>
+    clear(signal?: AbortSignal, issuerRevoked?: boolean): Promise<boolean>
   }
 }
 let mac: MacKeychain | undefined
@@ -179,6 +181,8 @@ function macKeychain(): MacKeychain {
     SecKeychainItemCreatePersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainItemCopyFromPersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainItemCopyContent: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+    SecKeychainItemCopyKeychain: { args: ["ptr", "ptr"], returns: "i32" },
+    SecKeychainGetStatus: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainItemFreeContent: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainItemDelete: { args: ["ptr"], returns: "i32" },
   })
@@ -236,7 +240,9 @@ function macKeychain(): MacKeychain {
     credential(name, location) {
       const account = Buffer.from(name)
 
-      function resolve(reference: Uint8Array | undefined) {
+      function resolve(reference: Uint8Array | undefined): bigint
+      function resolve(reference: Uint8Array, allowMissing: true): bigint | undefined
+      function resolve(reference: Uint8Array | undefined, allowMissing?: true) {
         const result = Buffer.alloc(8)
         if (!reference) {
           // Upgrade a previously unbound handle by searching the user's Keychains, not just today's default.
@@ -258,10 +264,27 @@ function macKeychain(): MacKeychain {
         const data = cf.CFDataCreate(null, ptr(reference), reference.byteLength)
         if (!data) throw unavailable()
         try {
-          if (api.SecKeychainItemCopyFromPersistentReference(data, ptr(result)) !== 0) throw unavailable()
+          const status = api.SecKeychainItemCopyFromPersistentReference(data, ptr(result))
+          if (allowMissing && status === ITEM_NOT_FOUND) return undefined
+          if (status !== 0) throw unavailable()
           return result.readBigUInt64LE()
         } finally {
           cf.CFRelease(data)
+        }
+      }
+
+      function missingFromKeychain(item: bigint) {
+        const result = Buffer.alloc(8)
+        if (api.SecKeychainItemCopyKeychain(item, ptr(result)) !== 0) return false
+        const chain = result.readBigUInt64LE()
+        try {
+          if (api.SecKeychainGetStatus(chain, ptr(result)) !== 0 || !(result.readUInt32LE() & KEYCHAIN_UNLOCKED))
+            return false
+          return api.SecKeychainFindGenericPassword(
+            chain, service.length, ptr(service), account.length, ptr(account), null, null, null,
+          ) === ITEM_NOT_FOUND
+        } finally {
+          cf.CFRelease(chain)
         }
       }
 
@@ -300,13 +323,20 @@ function macKeychain(): MacKeychain {
             }
           })) throw unavailable()
         },
-        async clear(signal) {
+        async clear(signal, issuerRevoked) {
           signal?.throwIfAborted()
           const reference = location.get()
           if (reference === null) return true
-          const item = resolve(reference)
+          const allowMissing = issuerRevoked && reference !== undefined
+          const item = allowMissing ? resolve(reference, true) : resolve(reference)
+          if (item === undefined) return true
           try {
-            if (api.SecKeychainItemDelete(item) !== 0) throw unavailable()
+            const status = api.SecKeychainItemDelete(item)
+            // Legacy Keychain can resolve a deleted item's reference but reject it when deletion looks up the row.
+            if (status !== 0 && (!allowMissing ||
+              (status !== ITEM_NOT_FOUND && (status !== INVALID_ITEM_REFERENCE || !missingFromKeychain(item))))) {
+              throw unavailable()
+            }
             location.set(null)
             return true
           } finally {

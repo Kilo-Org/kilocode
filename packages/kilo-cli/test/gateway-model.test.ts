@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import { Routing } from "@opencode/core/kilocode/managed-gateway-transport"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Provider } from "@opencode/core/provider"
 import { Model } from "@opencode/schema/model"
@@ -36,7 +37,7 @@ it.effect("delegates configured media providers it does not own without changing
   }),
 )
 
-it.effect("builds Kilo image models from the provider settings instead of a provider package", () =>
+it.effect("uses the Kilo image route for native images and managed aliases of chat-capable models", () =>
   Effect.gen(function* () {
     const calls: string[] = []
     const base = Layer.succeed(ModelResolver.Service, {
@@ -48,6 +49,27 @@ it.effect("builds Kilo image models from the provider settings instead of a prov
       resolveDecision: (ref) => Effect.sync(() => calls.push(`decision:${ref.providerID}`)).pipe(Effect.as(undefined)),
     })
     const providers = yield* Provider.Service
+    const native = Model.Info.make({
+      id: Model.ID.make("google/image"),
+      modelID: Model.ID.make("google/image"),
+      providerID: kilo,
+      type: "image",
+      name: "Image",
+      package: "@kilocode/gateway-images",
+      settings: { baseURL: "https://gateway.test/v1", kiloManagedAccountVersion: "image-selected-version" },
+      capabilities: { tools: false, input: ["text"], output: ["image"] },
+      variants: [],
+      time: { released: 0 },
+      cost: [],
+      status: "active",
+      enabled: true,
+      limit: { context: 0, output: 0 },
+    })
+    const alias = Model.Info.make({
+      ...native,
+      id: Model.ID.make("google/image-alias"),
+      package: "@opencode/ai/providers/openrouter",
+    })
     yield* providers.transform((editor) =>
       editor.add({
         info: {
@@ -57,32 +79,21 @@ it.effect("builds Kilo image models from the provider settings instead of a prov
           package: "@opencode/ai/providers/openrouter",
           settings: { baseURL: "https://gateway.test/v1" },
         },
-        models: [
-          Model.Info.make({
-            id: Model.ID.make("google/image"),
-            modelID: Model.ID.make("google/image"),
-            providerID: kilo,
-            type: "image",
-            name: "Image",
-            package: "@kilocode/gateway-images",
-            settings: { baseURL: "https://gateway.test/v1", kiloManagedAccountVersion: "image-selected-version" },
-            capabilities: { tools: false, input: ["text"], output: ["image"] },
-            variants: [],
-            time: { released: 0 },
-            cost: [],
-            status: "active",
-            enabled: true,
-            limit: { context: 0, output: 0 },
-          }),
-        ],
+        models: [native, alias],
       }),
     )
-    const model = yield* Effect.gen(function* () {
-      const resolver = yield* ModelResolver.Service
-      return yield* resolver.resolveImage(Model.Ref.make({ providerID: kilo, id: Model.ID.make("google/image") }))
-    }).pipe(Effect.provide(KiloGatewayModel.resolverLayer(base)))
-    expect(String(model?.model.provider)).toBe("kilo")
-    expect(model?.settings?.kiloManagedAccountVersion).toBe("image-selected-version")
-    expect(calls).toEqual([])
+    const resolve = (id: Model.ID, managed: boolean) =>
+      Effect.gen(function* () {
+        const resolver = yield* ModelResolver.Service
+        return yield* resolver.resolveImage(Model.Ref.make({ providerID: kilo, id }))
+      }).pipe(Effect.provide(KiloGatewayModel.resolverLayer(base)), Effect.provideService(Routing, managed))
+
+    expect(String((yield* resolve(native.id, false))?.model.id)).toBe("google/image")
+    const resolved = yield* resolve(alias.id, true)
+    expect(String(resolved?.model.provider)).toBe("kilo")
+    expect(String(resolved?.model.id)).toBe("google/image")
+    expect(resolved?.settings?.kiloManagedAccountVersion).toBe("image-selected-version")
+    expect(yield* resolve(alias.id, false)).toBeUndefined()
+    expect(calls).toEqual(["image:kilo"])
   }),
 )

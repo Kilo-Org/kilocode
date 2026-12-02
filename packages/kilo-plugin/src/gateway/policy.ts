@@ -6,10 +6,14 @@ import { Effect, Option, Stream } from "effect"
 import { ManagedAccount, managedCatalogSnapshot, type ManagedCatalogSnapshot } from "./managed"
 import * as GatewayPrivacy from "./privacy"
 
-interface Rules {
-  readonly hidden: ReadonlySet<string>
+interface ManagedRules {
   readonly chat: ReadonlySet<string>
   readonly image: ReadonlySet<string>
+  readonly recommended?: string
+}
+
+interface LegacyRules {
+  readonly hidden: ReadonlySet<string>
   readonly recommended?: string
 }
 
@@ -27,9 +31,9 @@ export const KiloGatewayPolicyPlugin = define({
     let hide = false
     // A legacy transport lists every row through its in-memory RPC, which never reloads the provider. The managed
     // inventory arrives as a snapshot from its owner; see below.
-    let legacy: Rules | undefined
+    let legacy: LegacyRules | undefined
     let cache:
-      | { readonly snapshot: ManagedCatalogSnapshot; readonly hide: boolean; readonly rules: Rules }
+      | { readonly snapshot: ManagedCatalogSnapshot; readonly hide: boolean; readonly rules: ManagedRules }
       | undefined
 
     // Read at transform time from the snapshot the send boundary itself validates, so no catalog request happens
@@ -42,17 +46,10 @@ export const KiloGatewayPolicyPlugin = define({
       // The owner filters the inventory with its published decision. Until it observes a newer one, hide whichever
       // decision hides more, so an alias can never outlive the rows it names.
       const hideTraining = hide || snapshot.hideTraining
-      // The provider publishes an image row under its own id only when image generation is on and the chat catalog
-      // does not already carry it; the send boundary refuses image media otherwise, so its allowlist is empty then.
-      const images = snapshot.imageGeneration
-        ? snapshot.images.filter((image) => !snapshot.models.some((chat) => chat.id === image.id))
-        : []
+      const images = snapshot.imageGeneration ? snapshot.images : []
       const visible = (model: { readonly mayTrainOnYourPrompts?: boolean }) =>
         GatewayPrivacy.visible(model, hideTraining)
-      const rules: Rules = {
-        hidden: new Set(
-          [...snapshot.models, ...images].filter((model) => !visible(model)).map((model) => model.id),
-        ),
+      const rules: ManagedRules = {
         chat: new Set(snapshot.models.filter(visible).map((model) => model.id)),
         image: new Set(images.filter(visible).map((model) => model.id)),
         recommended: snapshot.models
@@ -91,8 +88,6 @@ export const KiloGatewayPolicyPlugin = define({
         GatewayPrivacy.visible(model, hide)
       legacy = {
         hidden: new Set(models.filter((model) => !visible(model)).map((model) => model.id)),
-        chat: new Set(models.filter(visible).map((model) => model.id)),
-        image: new Set(),
         recommended: models.find((model) => model.recommended)?.id,
       }
       yield* ctx.model.reload()
@@ -109,11 +104,7 @@ export const KiloGatewayPolicyPlugin = define({
       const type = (model: { type?: string }) => model.type ?? "chat"
       const refused = (model: { id: string; modelID?: string; type?: string }) => {
         const outbound = model.modelID ?? model.id
-        if (current.hidden.has(outbound)) return true
-        // The managed send fence accepts only an id the account catalog publishes for its media type. An image alias
-        // is no exception: the image catalog comes from the same snapshot, so an alias to a hidden training image
-        // cannot stay selectable; image generation then falls back to a model the catalog does publish.
-        if (!managed) return false
+        if ("hidden" in current) return current.hidden.has(outbound)
         return !(type(model) === "image" ? current.image : current.chat).has(outbound)
       }
       // Resolve the selection before removals: an alias can only be rejected by the catalog model it names.
@@ -123,9 +114,7 @@ export const KiloGatewayPolicyPlugin = define({
         if (refused(model)) editor.remove("kilo", model.id)
       }
       if (selected?.providerID !== "kilo") return
-      const rejected = selectedModel
-        ? refused(selectedModel)
-        : current.hidden.has(selected.modelID) || (managed && !current.chat.has(selected.modelID))
+      const rejected = refused(selectedModel ?? { id: selected.modelID })
       if (!rejected) return
       const allowed = editor
         .list("kilo")

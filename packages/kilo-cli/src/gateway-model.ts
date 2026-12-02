@@ -1,6 +1,7 @@
 export * as KiloGatewayModel from "./gateway-model"
 
 import { KiloErrors } from "@kilocode/gateway-core"
+import { accountVersion, Routing } from "@opencode/core/kilocode/managed-gateway-transport"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Rpc } from "@opencode/core/rpc"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
@@ -15,12 +16,14 @@ const imageResolverLayer = Layer.effect(
   Effect.gen(function* () {
     const resolver = yield* ModelResolver.Service
     const models = yield* Model.Service
+    const managed = yield* Routing
     return ModelResolver.Service.of({
       ...resolver,
       resolveImage: (ref) => Effect.gen(function* () {
         if (ref.providerID !== "kilo") return yield* resolver.resolveImage(ref)
         const info = (yield* models.available(["image"], ref.providerID)).find((model) => model.id === ref.id)
-        if (info?.package !== "@kilocode/gateway-images") return yield* resolver.resolveImage(ref)
+        if (!info || (info.package !== "@kilocode/gateway-images" && !(managed && accountVersion(info.settings))))
+          return yield* resolver.resolveImage(ref)
         const selected = yield* ModelResolver.withVariant(info, ref.variant)
         const settings = selected.settings
         if (typeof settings?.baseURL !== "string") return undefined

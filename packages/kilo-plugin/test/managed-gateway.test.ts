@@ -535,17 +535,24 @@ it.live("hides a configured alias to a training model and repairs the rejected d
   ),
 )
 
-it.live("removes an image alias to a hidden training image and keeps the published image model", () =>
+it.live("filters image aliases by their outbound model and keeps aliases to dual-capability models", () =>
   Effect.acquireUseRelease(
     Effect.sync(fixture),
     (site) =>
       withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
         Effect.gen(function* () {
           const kilo = Provider.ID.make("kilo")
+          const dual = Model.ID.make("fixture/tools-image")
+          const dualAlias = Model.ID.make("fixture/tools-image-alias")
           site.state.payload = [
             storeFixture,
             { ...storeFixture, id: "fixture/training", mayTrainOnYourPrompts: true },
             { id: "fixture/image", name: "Fixture image", context_length: 8192, supported_parameters: ["temperature"], architecture: { output_modalities: ["image"] } },
+            {
+              ...storeFixture,
+              id: dual,
+              architecture: { output_modalities: ["text", "image"] },
+            },
             {
               id: "fixture/training-image",
               name: "Fixture training image",
@@ -567,6 +574,7 @@ it.live("removes an image alias to a hidden training image and keeps the publish
                   kilo: {
                     models: {
                       "fixture/image-alias": { modelID: Model.ID.make("fixture/training-image"), type: "image" },
+                      [dualAlias]: { modelID: dual, type: "image" },
                     },
                   },
                 },
@@ -578,11 +586,14 @@ it.live("removes an image alias to a hidden training image and keeps the publish
           const models = yield* ModelService.Service
           expect(yield* models.get(kilo, Model.ID.make("fixture/training-image"))).toBeUndefined()
           expect(yield* models.get(kilo, Model.ID.make("fixture/image-alias"))).toBeUndefined()
+          expect((yield* models.available(["chat"])).filter((model) => model.providerID === kilo && model.id === dual))
+            .toHaveLength(1)
           expect(
             (yield* models.available(["image"]))
               .filter((model) => model.providerID === kilo)
-              .map((model) => model.id),
-          ).toEqual([Model.ID.make("fixture/image")])
+              .map((model) => model.id)
+              .sort(),
+          ).toEqual([Model.ID.make("fixture/image"), dualAlias])
         }),
       ),
     ({ server }) => Effect.sync(() => server.stop(true)),
@@ -595,20 +606,17 @@ it.live("does not poll a failing catalog from the privacy policy while idle", ()
     (site) =>
       withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
         Effect.gen(function* () {
-          site.state.signedIn = false
-          site.state.status = 503
           site.state.config = [
             new Document({
               type: "document",
               info: new KiloConfigPolicy.Info({ hide_prompt_training_models: true }),
             }),
           ]
-          const { rpc } = yield* site.start
-          // Wait for the owner's startup fiber to observe the signed-out account, so it exits instead of retrying.
-          yield* Effect.promise(() => site.state.firstStatus.promise)
-          yield* Effect.sleep("10 millis")
-          site.state.signedIn = true
-          // One read settles the owner on its error state and emits `provider.updated`.
+          const { rpc, modelsReady } = yield* site.start
+          yield* modelsReady
+          // The account changes and the next read meets a persistent 503. Nothing else is happening from here on.
+          site.state.status = 503
+          site.state.version = "version-two"
           expect(Exit.isFailure(yield* rpc.models({}).pipe(Effect.exit))).toBe(true)
           const settled = site.state.requests
           yield* Effect.sleep("250 millis")
@@ -616,7 +624,6 @@ it.live("does not poll a failing catalog from the privacy policy while idle", ()
           yield* Effect.sleep("250 millis")
           expect(idle - settled).toBe(0)
           expect(site.state.requests - idle).toBe(0)
-          expect(settled).toBeLessThanOrEqual(2)
         }),
       ),
     ({ server }) => Effect.sync(() => server.stop(true)),

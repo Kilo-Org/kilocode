@@ -111,7 +111,7 @@ export interface AccountStore {
   fenceRevocation(): Promise<void>
   read(signal?: AbortSignal): Promise<StoredAccountRecord | undefined>
   write(record: StoredAccountRecord, signal?: AbortSignal, legacyCleanup?: LegacyCleanup): Promise<string>
-  clear(signal?: AbortSignal): Promise<void>
+  clear(signal?: AbortSignal, completed?: "issuer_revoked"): Promise<void>
   clearCleanupPending(): Promise<void>
 }
 
@@ -333,7 +333,7 @@ export function createManagedAccount(
         throw new ManagedAccountError("revocation_pending")
       }
       try {
-        await store.clear()
+        await store.clear(undefined, "issuer_revoked")
       } catch {
         throw new ManagedAccountError("revocation_pending")
       }
@@ -473,7 +473,7 @@ export function createManagedAccount(
           } catch {
             throw new ManagedAccountError("revocation_pending")
           }
-          await store.clear()
+          await store.clear(undefined, "issuer_revoked")
           return
         }
         // The held grant is no longer the live record. Revoke that exact refresh at the issuer only.
@@ -833,7 +833,7 @@ export function createManagedAccount(
             throw new ManagedAccountError("revocation_pending")
           }
         }
-        await store.clear(signal)
+        await store.clear(signal, refresh ? "issuer_revoked" : undefined)
       })
     })
     promise = work

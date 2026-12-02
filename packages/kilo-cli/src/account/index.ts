@@ -38,19 +38,10 @@ export async function runAccount(args: string[], binary: string): Promise<number
     const database = action === "login" ? await selectLegacyDatabase() : undefined
     return await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
-      if (action === "logout") {
-        if (record && record.phase !== "enrolling") {
-          const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
-          if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
-          await oauth.revoke(refresh, signal)
-        }
-        await store.clear(signal)
-        console.log("Signed out of the Kilo personal account")
-        return 0
-      }
+      if (action === "logout") return signOut()
       if (record?.phase === "verifying")
         throw new AccountError("A Kilo sign-in is pending revocation; run " + binary + " account logout")
-      if (record?.phase === "revoking")
+      if (record?.phase === "revoking" || (!record && (await store.metadata()).revoking))
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
       if (action === "login") return record?.phase === "active" ? alreadySignedIn(record.grant) : signIn()
       const grant = record?.phase === "active" ? record.grant : undefined
@@ -68,6 +59,19 @@ export async function runAccount(args: string[], binary: string): Promise<number
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
       await written.promise
       return 0
+
+      async function signOut() {
+        if (!record || record.phase === "enrolling") {
+          await store.clear(signal)
+        } else {
+          const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
+          if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
+          await oauth.revoke(refresh, signal)
+          await store.clear(signal, "issuer_revoked")
+        }
+        console.log("Signed out of the Kilo personal account")
+        return 0
+      }
 
       function requireConfirmationTerminal() {
         if (!process.stdin.isTTY || !process.stdout.isTTY)
@@ -174,11 +178,12 @@ export async function runAccount(args: string[], binary: string): Promise<number
           if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
             await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
-            await store.clear()
           } catch {
             if (!verifying) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
             console.error("Kilo could not finish revoking the unsaved grant; revoke the device from your account.")
+            throw error
           }
+          await store.clear(undefined, "issuer_revoked")
           throw error
         }
         if (cleanup && !await finishCleanup(cleanup)) return 1
