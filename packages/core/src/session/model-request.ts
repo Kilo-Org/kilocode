@@ -63,6 +63,7 @@ const ESTIMATE_ERROR = 0.15
 // tokens more than we do (chat template, tool schemas), and strict ones reject input plus output past the window.
 // Compaction sizes its summary against its own reserve instead.
 const WINDOW_HEADROOM = 0.01
+const managedFetch = { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } } as const // kilocode_change
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
 const OUTPUT_TOKEN_MIN = 1_024
 
@@ -409,9 +410,7 @@ export const layer = Layer.effect(
               // kilocode_change start
               const response = handler(sent)
               const res = yield* managedGateway
-                ? response.pipe(Effect.provideService(FetchHttpClient.RequestInit, {
-                    redirect: "error", verbose: false, tls: { rejectUnauthorized: true },
-                  } satisfies BunFetchRequestInit))
+                ? response.pipe(Effect.provideService(FetchHttpClient.RequestInit, managedFetch))
                 : response
               // kilocode_change end
               const after = yield* hooks.trigger("session", "http.response", {

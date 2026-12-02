@@ -14,7 +14,9 @@ import { Agent } from "@opencode/schema/agent"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
-import { DateTime, Effect, Exit } from "effect"
+import { DateTime, Effect, Exit, Schedule } from "effect"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
@@ -37,7 +39,7 @@ const transport = SessionModelTransport.Service.of({
 })
 
 function fixture() {
-  const state = { status: 200, version: "version-one", requests: 0 }
+  const state = { status: 200, version: "version-one", requests: 0, reauthorize: false }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -67,6 +69,7 @@ function fixture() {
         balance: unexpected,
         logout: unexpected,
         authorizeGateway: async (version, request) => {
+          if (state.reauthorize) throw Object.assign(new Error("Missing scope"), { reason: "reauthorize_required" })
           if (version !== state.version || !request.url.startsWith(`${baseURL}/`))
             throw new Error("Unexpected destination")
           request.headers.set("authorization", bearer)
@@ -74,6 +77,10 @@ function fixture() {
       }),
     )
     const rpc = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+    const modelsReady = rpc.models({}).pipe(
+      Effect.flatMap((models) => (models.length > 0 ? Effect.succeed(models) : Effect.fail("catalog loading"))),
+      Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 40 }),
+    )
     const session = Session.Info.make({
       id: Session.ID.make("ses_managed_gateway_fixture"),
       projectID: Project.ID.global,
@@ -97,11 +104,14 @@ function fixture() {
         agent: Agent.ID.make("build"),
         system: [],
         messages: [],
-        model,
+        model: {
+          ...model,
+          ref: Model.Ref.make({ providerID: Provider.ID.make("kilo"), id: Model.ID.make(storeFixture.id) }),
+        },
       })
       return prepared.options.http
     })
-    return { rpc, run }
+    return { rpc, run, modelsReady }
   })
   return { server, state, baseURL, start }
 }
@@ -111,8 +121,8 @@ it.live("attaches managed credentials after configured request hooks and never e
     Effect.sync(fixture),
     (site) =>
       Effect.gen(function* () {
-        const { rpc, run } = yield* site.start
-        yield* rpc.models({})
+        const { run, modelsReady } = yield* site.start
+        yield* modelsReady
         const hooks = yield* PluginHooks.Service
         const seen: (string | null)[] = []
         let foreign = false
@@ -155,8 +165,8 @@ it.live("hides training models and sends data_collection deny on managed turns",
     (site) =>
       withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
         Effect.gen(function* () {
-          const { rpc, run } = yield* site.start
-          expect((yield* rpc.models({})).map((model) => model.id)).toEqual([storeFixture.id])
+          const { run, modelsReady } = yield* site.start
+          expect((yield* modelsReady).map((model) => model.id)).toEqual([storeFixture.id])
           const http = yield* run()
           if (!http) throw new Error("No model transport")
           const outbound = HttpClientRequest.post(`${site.baseURL}/chat/completions`).pipe(
@@ -194,6 +204,21 @@ it.live("reports failed discovery and coalesces a managed retry when the next re
         site.state.version = "version-two"
         expect((yield* rpc.models({}))[0]?.id).toBe(storeFixture.id)
         expect(site.state.requests - previous).toBe(2)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("a profile-only login exposes the catalog sign-in action without calling the Gateway", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.reauthorize = true
+        const { rpc } = yield* site.start
+        expect(yield* rpc["catalog.status"]({})).toEqual({ failure: { kind: "unauthorized" } })
+        expect(Exit.isFailure(yield* rpc.models({}).pipe(Effect.exit))).toBe(true)
+        expect(site.state.requests).toBe(0)
       }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),

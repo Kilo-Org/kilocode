@@ -12,7 +12,6 @@ import {
   KiloNotifications,
   KiloProfile,
   KiloProject,
-  KiloRequests,
   KiloServer,
   KiloStream,
   KiloTranscription,
