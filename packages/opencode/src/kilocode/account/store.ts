@@ -279,7 +279,8 @@ function credentialStore(
       const { handle } = Metadata.parse(pointer.get())
       if (handle) {
         await native(env, handle).clear(signal)
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
+        // With no active record there is no custody to remember: the next enrollment probes for its backend again.
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0, backend = NULL WHERE id = 1")
       }
       await cleanupUncertain(signal)
     },

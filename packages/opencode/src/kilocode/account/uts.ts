@@ -35,13 +35,33 @@ const locations = {
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
     ingest: undefined,
   },
-  development: {
-    issuer: "http://localhost:8800",
-    profile: "http://localhost:3000/api/profile",
-    gateway: "http://localhost:3010/api/v1",
-    ingest: "http://localhost:8821",
-  },
 } as const
+
+/**
+ * The development endpoints are loopback-only and may be moved to private ports by the owner of the process, so a
+ * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
+ */
+function development(source: Record<string, string | undefined> = process.env) {
+  const loopback = (value: string | undefined, fallback: string) => {
+    if (value === undefined) return fallback
+    const url = new URL(value)
+    if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+      throw new AccountError("Invalid development endpoint override")
+    }
+    return value
+  }
+  return {
+    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
+    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
+    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+    ingest: "http://localhost:8821",
+  }
+}
+
+function location(env: Environment) {
+  return env === "development" ? development() : locations[env]
+}
+
 const Environment = z.enum(["production", "staging", "development"])
 export type Environment = z.infer<typeof Environment>
 export function environment(input: string | undefined): Environment {
@@ -51,11 +71,11 @@ export function environment(input: string | undefined): Environment {
 }
 
 export function managedGatewayBase(env: Environment): string {
-  return locations[env].gateway
+  return location(env).gateway
 }
 
 export function managedSessionIngestBase(env: Environment): string | undefined {
-  return locations[env].ingest
+  return location(env).ingest
 }
 
 export class AccountError extends Error {
@@ -267,7 +287,7 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
-  const where = locations[env]
+  const where = location(env)
   const grantScope = where.ingest ? `${GRANT_SCOPE} ${INGEST_SCOPE}` : GRANT_SCOPE
   type Destination = "profile" | "balance" | "gateway" | "ingest"
   type ScopedToken = { access: string; expiresAt: number }

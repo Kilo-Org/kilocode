@@ -265,9 +265,6 @@ export function managedAccount(
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
-    // A committed managed account makes any leftover legacy credential obsolete. A publish may have failed to
-    // remove a read-only file, so a later status read retries that cleanup rather than leaving it stranded.
-    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { grant } = local.record
     const { oauth } = local
     const check = () => {
@@ -276,6 +273,9 @@ export function managedAccount(
     check()
     if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
     check()
+    // Only a grant the issuer still proves active, and that still owns this read, may retire a leftover legacy
+    // credential from a publish whose cleanup failed.
+    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth },
