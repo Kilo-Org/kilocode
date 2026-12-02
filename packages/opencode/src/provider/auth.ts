@@ -149,6 +149,7 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
     const decode = Schema.decodeUnknownSync(Methods)
     const methods = Effect.fn("ProviderAuth.methods")(function* () {
       const hooks = (yield* InstanceState.get(state)).hooks
+      // kilocode_change start
       return managedKiloMethods(decode(
         Record.map(hooks, (item) =>
           item.methods.map((method) => ({
@@ -177,6 +178,7 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
           })),
         ),
       ))
+      // kilocode_change end
     })
 
     const authorize = Effect.fn("ProviderAuth.authorize")(function* (
