@@ -61,9 +61,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
       return 0
 
       async function signOut() {
-        if (!record || record.phase === "enrolling") {
-          await store.clear(signal)
-        } else {
+        if (!record) await store.clear(signal)
+        else if (record.phase === "enrolling") await store.clear(signal, "enrollment_abandoned")
+        else {
           const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
           if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
           await oauth.revoke(refresh, signal)
@@ -163,7 +163,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
             signal,
           )
           .catch(async (error: unknown) => {
-            await store.clear()
+            await store.clear(undefined, "enrollment_abandoned")
             throw error
           })
         let verifying = false

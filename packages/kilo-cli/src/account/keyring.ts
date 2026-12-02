@@ -167,7 +167,7 @@ type MacKeychain = {
   credential(name: string, location: MacReference): {
     read(signal?: AbortSignal): Promise<string | undefined>
     write(value: string, signal?: AbortSignal): Promise<void>
-    clear(signal?: AbortSignal, issuerRevoked?: boolean): Promise<boolean>
+    clear(signal?: AbortSignal, safeToDelete?: boolean): Promise<boolean>
   }
 }
 let mac: MacKeychain | undefined
@@ -323,11 +323,11 @@ function macKeychain(): MacKeychain {
             }
           })) throw unavailable()
         },
-        async clear(signal, issuerRevoked) {
+        async clear(signal, safeToDelete) {
           signal?.throwIfAborted()
           const reference = location.get()
           if (reference === null) return true
-          const allowMissing = issuerRevoked && reference !== undefined
+          const allowMissing = safeToDelete && reference !== undefined
           const item = allowMissing ? resolve(reference, true) : resolve(reference)
           if (item === undefined) return true
           try {

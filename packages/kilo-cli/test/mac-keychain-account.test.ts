@@ -5,11 +5,11 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createManagedAccount, type LocalAccount } from "../src/account/managed"
+import { createManagedAccount, type LocalAccount, type StoredAccountRecord } from "../src/account/managed"
 import { accountMetadata, withAccountStore } from "../src/account/store"
 import { client } from "../src/account/uts"
 
-function keychainFixture(dir: string, handle: string, refresh: string) {
+function keychainFixture(dir: string, handle: string, record: StoredAccountRecord) {
   const api = dlopen("/System/Library/Frameworks/Security.framework/Versions/A/Security", {
     SecKeychainCreate: { args: ["ptr", "u32", "ptr", "bool", "ptr", "ptr"], returns: "i32" },
     SecKeychainAddGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
@@ -27,7 +27,7 @@ function keychainFixture(dir: string, handle: string, refresh: string) {
   const password = Buffer.from(randomBytes(32).toString("hex"))
   const service = Buffer.from("ai.kilo.cli.uts")
   const account = Buffer.from("development:" + handle)
-  const data = Buffer.from(JSON.stringify({ phase: "revoking", refresh }))
+  const data = Buffer.from(JSON.stringify(record))
   const check = (status: number) => expect(status).toBe(0)
   check(api.symbols.SecKeychainCreate(ptr(path), password.length, ptr(password), false, null, ptr(result)))
   const chain = result.readBigUInt64LE()
@@ -97,21 +97,25 @@ for (const [scenario, title] of Object.entries({
   "non-default": "revokes and deletes the grant even when its Keychain is not the default",
   missing: "retains the account pointer when its original Keychain item cannot be read",
   "interrupted live delete": "resumes logout after the live Keychain item was deleted without revoking again",
+  "interrupted enrollment delete": "clears an interrupted enrolling Keychain record on restart without contacting the issuer",
   "interrupted retired delete": "resumes logout after a retired Keychain item was deleted without revoking again",
 })) {
   test.skipIf(process.platform !== "darwin")(
     title,
     async () => {
       const dir = await mkdtemp(join(tmpdir(), "kilo-keychain-"))
+      const abandoned = scenario === "interrupted enrollment delete"
       const handle = randomUUID()
       const refresh = "kilo_rt_" + randomBytes(16).toString("base64url") + randomBytes(32).toString("base64url")
       const signal = AbortSignal.timeout(10_000)
       let permitted = false
       let revoked = 0
+      let issuerRequests = 0
       using issuer = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
         async fetch(request) {
+          issuerRequests++
           if (request.method !== "POST" || new URL(request.url).pathname !== "/revoke")
             return new Response(null, { status: 404 })
           const body = new URLSearchParams(await request.text())
@@ -126,8 +130,9 @@ for (const [scenario, title] of Object.entries({
         await withAccountStore(dir, "development", (store) => store.metadata())
         const dbPath = join(dir, "development.keyring.sqlite")
         const retiredHandle = randomUUID()
-        using retired = scenario === "interrupted retired delete" ? keychainFixture(dir, retiredHandle, refresh) : null
-        using keychain = keychainFixture(dir, handle, refresh)
+        const revoking = { phase: "revoking", refresh } as const
+        using retired = scenario === "interrupted retired delete" ? keychainFixture(dir, retiredHandle, revoking) : null
+        using keychain = keychainFixture(dir, handle, abandoned ? { phase: "enrolling", key: "fixture-key" } : revoking)
         expect(keychain.lookup()).toBe(0)
         const local: LocalAccount = {
           run: (work) => withAccountStore(dir, "development", (store) => work(store, oauth)),
@@ -151,7 +156,7 @@ for (const [scenario, title] of Object.entries({
           await expect(createManagedAccount(local).logout(signal)).rejects.toThrow()
           expect((retired ?? keychain).lookup()).toBe(-25300)
           expect(await accountMetadata(dir, "development")).toMatchObject({ handle, revoking: true })
-          expect(revoked).toBe(1)
+          expect(revoked).toBe(abandoned ? 0 : 1)
           db.run("DROP TRIGGER interrupt_delete")
           permitted = false
           const child = Bun.spawn([
@@ -169,7 +174,8 @@ for (const [scenario, title] of Object.entries({
             "--", dir, issuer.url.origin,
           ], { stdout: "ignore", stderr: "inherit", signal })
           expect(await child.exited).toBe(0)
-          expect(revoked).toBe(1)
+          expect(revoked).toBe(abandoned ? 0 : 1)
+          if (abandoned) expect(issuerRequests).toBe(0)
           expect((await accountMetadata(dir, "development")).handle).toBeNull()
           expect(keychain.lookup()).toBe(-25300)
           return

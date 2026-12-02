@@ -11,7 +11,7 @@ import {
   type Grant,
 } from "./uts"
 import { accountLocation } from "./location"
-import { accountMetadata, withAccountStore, type AccountMetadata, type LegacyCleanup } from "./store"
+import { accountMetadata, withAccountStore, type AccountMetadata, type CleanupReason, type LegacyCleanup } from "./store"
 
 export type ManagedFailure =
   | "already_signed_in"
@@ -111,7 +111,7 @@ export interface AccountStore {
   fenceRevocation(): Promise<void>
   read(signal?: AbortSignal): Promise<StoredAccountRecord | undefined>
   write(record: StoredAccountRecord, signal?: AbortSignal, legacyCleanup?: LegacyCleanup): Promise<string>
-  clear(signal?: AbortSignal, completed?: "issuer_revoked"): Promise<void>
+  clear(signal?: AbortSignal, completed?: CleanupReason): Promise<void>
   clearCleanupPending(): Promise<void>
 }
 
@@ -340,7 +340,7 @@ export function createManagedAccount(
       if (!durable) throw new ManagedAccountError("store_unavailable")
       return
     }
-    if (held.enrolling) await store.clear().catch(() => undefined)
+    if (held.enrolling) await store.clear(undefined, "enrollment_abandoned").catch(() => undefined)
   }
 
   // Enrolls the device or browser flow and publishes the grant, or holds it for an explicit confirmation.
@@ -833,7 +833,8 @@ export function createManagedAccount(
             throw new ManagedAccountError("revocation_pending")
           }
         }
-        await store.clear(signal, refresh ? "issuer_revoked" : undefined)
+        const completed = record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
+        await store.clear(signal, completed)
       })
     })
     promise = work

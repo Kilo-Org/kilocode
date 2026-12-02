@@ -21,10 +21,12 @@ const Backend = z.literal(["keyring", "file", "mac-keychain", "windows-credentia
 type Backend = z.infer<typeof Backend>
 const LegacyCleanup = z.object({ database: z.string().min(1), ids: z.array(z.string().min(1)).min(1) })
 export type LegacyCleanup = z.infer<typeof LegacyCleanup>
+const DurableCleanup = { issuer_revoked: 2, enrollment_abandoned: 3 } as const
+export type CleanupReason = keyof typeof DurableCleanup
 const Metadata = z.object({
   handle: Handle.nullable(),
-  // 1 fences use of the grant; 2 records issuer acknowledgement while macOS custody cleanup is pending.
-  revoking: z.literal([0, 1, 2]).default(0),
+  // 1 fences grant use; either durable cleanup state applies only to the current handle.
+  revoking: z.literal([0, 1, DurableCleanup.issuer_revoked, DurableCleanup.enrollment_abandoned]).default(0),
   verified_sub: z.string().min(1).nullable().default(null),
   // Which custody holds the live record. A restored keyring must not read a file-backed grant as absent.
   backend: Backend.default("keyring"),
@@ -65,7 +67,7 @@ async function protect(file: string) {
 type Keyring = {
   read(signal?: AbortSignal): Promise<string | undefined>
   write(value: string, signal?: AbortSignal): Promise<void>
-  clear(signal?: AbortSignal, issuerRevoked?: boolean): Promise<boolean>
+  clear(signal?: AbortSignal, allowMissing?: boolean): Promise<boolean>
 }
 type KeyringFactory = (env: Environment, handle: string) => Keyring
 type KeyringFor = (backend: Backend) => KeyringFactory
@@ -284,7 +286,7 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
     },
     async read(signal?: AbortSignal) {
       const parsed = Metadata.parse(pointer.get())
-      if (!parsed.handle || parsed.revoking === 2) return undefined
+      if (!parsed.handle || parsed.revoking >= DurableCleanup.issuer_revoked) return undefined
       const raw = await factory(parsed.backend)(env, parsed.handle).read(signal)
       if (raw === undefined) return undefined
       let value: unknown
@@ -315,27 +317,29 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
     },
-    async clear(signal?: AbortSignal, completed?: "issuer_revoked") {
+    async clear(signal?: AbortSignal, completed?: CleanupReason) {
       signal?.throwIfAborted()
       const live = Metadata.parse(pointer.get())
-      const issuerRevoked = live.backend === "mac-keychain" && live.handle !== null &&
-        (live.revoking === 2 || completed === "issuer_revoked")
-      if (issuerRevoked && live.revoking !== 2)
-        metadata.run("UPDATE account SET revoking = 2 WHERE id = 1")
+      const cleanup = live.revoking >= DurableCleanup.issuer_revoked
+        ? live.revoking
+        : completed && DurableCleanup[completed]
+      const resumable = live.backend === "mac-keychain" && live.handle !== null && cleanup !== undefined
+      if (resumable && cleanup !== live.revoking)
+        metadata.run("UPDATE account SET revoking = ? WHERE id = 1 AND handle = ?", [cleanup, live.handle])
       if (live.handle) {
         // Keep the pointer through native cleanup so an interrupted logout can resume against the same item.
-        await factory(live.backend)(env, live.handle).clear(signal, issuerRevoked)
+        await factory(live.backend)(env, live.handle).clear(signal, resumable)
         signal?.throwIfAborted()
       }
-      if (!issuerRevoked) clearPointer(live.handle, live.backend)
+      if (!resumable) clearPointer(live.handle, live.backend)
       const retired = Retired.parse(
         metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 OR backend = 'file' ORDER BY checked, handle LIMIT 8").all(),
       )
-      await cleanupRetired(retired, signal, issuerRevoked)
+      await cleanupRetired(retired, signal, resumable && cleanup === DurableCleanup.issuer_revoked)
       if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 OR backend = 'file' LIMIT 1").get()) {
         throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")
       }
-      if (issuerRevoked) clearPointer(live.handle, live.backend)
+      if (resumable) clearPointer(live.handle, live.backend)
       await cleanupUncertain(signal)
     },
   }
