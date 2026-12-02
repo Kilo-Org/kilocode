@@ -685,6 +685,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Venter på godkendelse...",
   "deviceAuth.status.success": "Login vellykket!",
   "deviceAuth.status.failed": "Login mislykkedes",
+  "deviceAuth.error.rateLimited": "For mange loginforsøg. Prøv igen om {{delay}}.",
   "deviceAuth.error.detailsTitle": "Login-fejldetaljer",
   "deviceAuth.status.cancelled": "Login annulleret",
   "deviceAuth.action.tryAgain": "Prøv igen",
@@ -817,6 +818,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Ingen udbydere",
   "dialog.model.unavailable": "Kilo-modeller er ikke tilgængelige",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) er ikke tilgængelig. Forbind til udbyderen igen, eller vælg en anden model.",
   "dialog.model.loadFailed": "Kunne ikke indlæse udbydere for dette projekt.",
 
   "prompt.placeholder.connecting": "Opretter forbindelse til server...",

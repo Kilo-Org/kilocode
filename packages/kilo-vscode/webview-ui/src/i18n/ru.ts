@@ -683,6 +683,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Ожидание авторизации...",
   "deviceAuth.status.success": "Вход выполнен успешно!",
   "deviceAuth.status.failed": "Ошибка входа",
+  "deviceAuth.error.rateLimited": "Слишком много попыток входа. До следующей попытки: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Подробности ошибки входа",
   "deviceAuth.status.cancelled": "Вход отменён",
   "deviceAuth.action.tryAgain": "Попробовать снова",
@@ -816,6 +817,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Нет провайдеров",
   "dialog.model.unavailable": "Модели Kilo недоступны",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) недоступна. Подключитесь к провайдеру снова или выберите другую модель.",
   "dialog.model.loadFailed": "Не удалось загрузить провайдеров для этого проекта.",
 
   "prompt.placeholder.connecting": "Подключение к серверу...",

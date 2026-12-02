@@ -481,10 +481,9 @@ export interface DeviceAuthCompleteMessage {
   type: "deviceAuthComplete"
 }
 
-export interface DeviceAuthFailedMessage {
-  type: "deviceAuthFailed"
-  error: string
-}
+export type DeviceAuthFailedMessage =
+  | { type: "deviceAuthFailed"; error: string }
+  | { type: "deviceAuthFailed"; retryAfterSeconds: number }
 
 export interface DeviceAuthCancelledMessage {
   type: "deviceAuthCancelled"

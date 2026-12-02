@@ -680,6 +680,7 @@ export const dict = {
   "deviceAuth.status.waiting": "認証を待っています...",
   "deviceAuth.status.success": "ログイン成功！",
   "deviceAuth.status.failed": "ログイン失敗",
+  "deviceAuth.error.rateLimited": "ログインの試行回数が多すぎます。{{delay}}後にもう一度お試しください。",
   "deviceAuth.error.detailsTitle": "ログインエラーの詳細",
   "deviceAuth.status.cancelled": "ログインがキャンセルされました",
   "deviceAuth.action.tryAgain": "再試行",
@@ -813,6 +814,8 @@ export const dict = {
 
   "dialog.model.noProviders": "プロバイダーなし",
   "dialog.model.unavailable": "Kilo モデルを利用できません",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) を利用できません。プロバイダーに再接続するか、別のモデルを選択してください。",
   "dialog.model.loadFailed": "このプロジェクトのプロバイダーを読み込めませんでした。",
 
   "prompt.placeholder.connecting": "サーバーに接続中...",

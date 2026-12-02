@@ -638,6 +638,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Wachten op autorisatie...",
   "deviceAuth.status.success": "Inloggen succesvol!",
   "deviceAuth.status.failed": "Inloggen mislukt",
+  "deviceAuth.error.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{delay}} opnieuw.",
   "deviceAuth.status.cancelled": "Inloggen geannuleerd",
   "deviceAuth.action.copyError": "Kopieer fout",
   "deviceAuth.action.showDetails": "Bekijk details",
@@ -807,6 +808,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Geen providers",
   "dialog.model.unavailable": "Kilo-modellen niet beschikbaar",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is niet beschikbaar. Maak opnieuw verbinding met de provider of kies een ander model.",
   "dialog.model.loadFailed": "Kan de providers voor dit project niet laden.",
 
   "prompt.placeholder.connecting": "Verbinden met server...",

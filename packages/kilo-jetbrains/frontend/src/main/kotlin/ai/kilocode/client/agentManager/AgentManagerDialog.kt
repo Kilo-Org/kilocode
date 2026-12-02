@@ -31,8 +31,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.ColoredListCellRenderer
-import com.intellij.ui.components.JBLabel
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.awt.Component
+import java.awt.GridBagConstraints
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
 import javax.swing.JList
@@ -111,20 +112,16 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
         @RequiresEdt get() = (picker.selectedItem as? AgentManagerLayout.Section)?.key
 
     @RequiresEdt
-    protected fun sectioned(
-        body: JComponent,
-        sections: List<AgentManagerLayout.Section>,
-        section: String?,
-    ): JComponent {
+    protected fun sectionPicker(sections: List<AgentManagerLayout.Section>, section: String?): ComboBox<Any> {
         picker.model = DefaultComboBoxModel((listOf(None) + sections).toTypedArray())
         picker.selectedItem = sections.firstOrNull { it.key == section } ?: None
-        val row = BorderLayoutPanel(UiStyle.Gap.md(), 0).apply {
-            border = JBUI.Borders.empty(UiStyle.Gap.sm())
-            addToLeft(JBLabel(KiloBundle.message("agentManager.section.label")).apply { labelFor = picker })
-            addToCenter(picker)
-        }
-        return BorderLayoutPanel().addToCenter(body).addToBottom(row)
+        return picker
     }
+
+    @RequiresEdt
+    protected fun form(): FormBuilder = object : FormBuilder() {
+        override fun getFill(component: JComponent) = GridBagConstraints.HORIZONTAL
+    }.setVerticalGap(UiStyle.Gap.LG)
 
     @RequiresEdt
     protected fun content(above: JComponent?, below: JComponent, draft: PendingPrompt? = null): JComponent {
@@ -168,7 +165,10 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
             border = JBUI.Borders.empty(UiStyle.Gap.sm())
             above?.let(::addToTop)
             addToCenter(prompt)
-            addToBottom(below)
+            addToBottom(BorderLayoutPanel().apply {
+                border = JBUI.Borders.emptyTop(UiStyle.Gap.PAD)
+                addToCenter(below)
+            })
         }
     }
 

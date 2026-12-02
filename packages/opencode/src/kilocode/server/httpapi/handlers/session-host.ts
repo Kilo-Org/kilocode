@@ -21,7 +21,9 @@ import {
   type RemoteSessionID,
   type WorkspaceID,
   type WorkspaceChangeScope,
+  type WorkspaceListInput,
   type WorkspaceProfileDefaultInput,
+  type WorkspaceRepositoryCatalogInput,
   type WorkspaceRepositoryListInput,
   WorkspaceChangeFileResult,
   WorkspaceChanges,
@@ -132,7 +134,7 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
 
     const require = (id: ProviderID) => host.registry.require(id).pipe(Effect.mapError(mapFailure))
 
-    const resolveDefault: Effect.Effect<Provider, HostedFailure> = Effect.gen(function* () {
+    const defaultProvider: Effect.Effect<Provider, HostedFailure> = Effect.gen(function* () {
       const provider = host.registry.providers.find((item) => item.default === true)
       if (!provider) {
         return yield* Effect.fail(
@@ -143,6 +145,11 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
           }),
         )
       }
+      return provider
+    })
+
+    const resolveDefault = Effect.gen(function* () {
+      const provider = yield* defaultProvider
       const availability = yield* provider.availability
       if (availability.state === "available") return provider
       return yield* Effect.fail(
@@ -278,24 +285,10 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     })
 
     const listWorkspaces = Effect.fn("SessionHostHttpApi.listWorkspaces")(function* (ctx: {
-      query: {
-        limit?: number
-        sessionLimit?: number
-        cursor?: string
-        repositoryUrl?: string
-        organizationID?: OrganizationID
-      }
+      query: WorkspaceListInput
     }) {
       const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
-      return yield* provider
-        .listWorkspaces({
-          ...(ctx.query.limit === undefined ? {} : { limit: ctx.query.limit }),
-          ...(ctx.query.sessionLimit === undefined ? {} : { sessionLimit: ctx.query.sessionLimit }),
-          ...(ctx.query.cursor === undefined ? {} : { cursor: ctx.query.cursor }),
-          ...(ctx.query.repositoryUrl === undefined ? {} : { repositoryUrl: ctx.query.repositoryUrl }),
-          ...(ctx.query.organizationID === undefined ? {} : { organizationID: ctx.query.organizationID }),
-        })
-        .pipe(Effect.mapError(mapFailure))
+      return yield* provider.listWorkspaces(ctx.query).pipe(Effect.mapError(mapFailure))
     })
 
     const listWorkspaceProfiles = Effect.fn("SessionHostHttpApi.listWorkspaceProfiles")(function* (ctx: {
@@ -320,6 +313,19 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       }
       return yield* provider.listWorkspaceRepositories(ctx.query).pipe(Effect.mapError(repositoryFailure))
     })
+
+    const listWorkspaceRepositoryCatalog = Effect.fn("SessionHostHttpApi.listWorkspaceRepositoryCatalog")(
+      function* (ctx: { query: WorkspaceRepositoryCatalogInput }) {
+        // The catalog resolves credentials for the requested scope, not the default organization.
+        const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
+        if (!provider.listWorkspaceRepositoryCatalog) {
+          return yield* Effect.fail(
+            repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+          )
+        }
+        return yield* provider.listWorkspaceRepositoryCatalog(ctx.query).pipe(Effect.mapError(repositoryFailure))
+      },
+    )
 
     const setWorkspacePersonalDefaultProfile = Effect.fn("SessionHostHttpApi.setWorkspacePersonalDefaultProfile")(
       function* (ctx: { payload: WorkspaceProfileDefaultInput }) {
@@ -692,6 +698,7 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       .handle("listWorkspaces", listWorkspaces)
       .handle("listWorkspaceProfiles", listWorkspaceProfiles)
       .handle("listWorkspaceRepositories", listWorkspaceRepositories)
+      .handle("listWorkspaceRepositoryCatalog", listWorkspaceRepositoryCatalog)
       .handle("setWorkspacePersonalDefaultProfile", setWorkspacePersonalDefaultProfile)
       .handle("clearWorkspacePersonalDefaultProfile", clearWorkspacePersonalDefaultProfile)
       .handle("createWorkspace", createWorkspace)

@@ -108,7 +108,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import java.awt.Component
 import java.awt.Container
-import java.awt.Cursor
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
@@ -674,7 +673,9 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
         } })
         val count = edtWait { descendants(header).size }
         edtWait {
-            assertEquals("Sleeping", badge().segments.single().text)
+            val status = badge().segments.single()
+            assertEquals("Sleeping", status.text)
+            assertSame(HostedWorkspaceStatus.SLEEPING.badge().style, status.style)
             assertTrue(descendants(header).filterIsInstance<JBLabel>().none { it.text.orEmpty().endsWith("/h") })
             assertTrue(descendants(header).filterIsInstance<JButton>().none { it.text == "Open" || it.text.contains("Build/Run") })
         }
@@ -772,23 +773,26 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
         } })
     }
 
-    fun testUnavailableSavedSnapshotKeepsBothDirectDiffControls() {
-        val before = rpc.workspaceChangesCalls
-        rpc.changes = HostedWorkspaceChangesDto(ref, "not_captured", null, null, false, null)
-        edtWait { hosted.refresh("/empty") }
-        assertTrue(coroutines.pumpUntil { rpc.workspaceChangesCalls > before })
-        edtWait {
+    fun testHeaderHidesBothDiffControlsWithoutSavedChanges() {
+        val changes = edtWait {
             val header = descendants(panel).filterIsInstance<WorkspaceSessionHeader>().single()
-            val changes = descendants(header).filterIsInstance<ChangesPanel>().single()
-            assertTrue(changes.isVisible)
-            assertEquals(listOf("Unknown", "Unknown"), descendants(changes).filterIsInstance<JBLabel>()
-                .filter { it.isVisible }.mapNotNull { it.text })
-            val tooltip = KiloBundle.message("diff.editor.hosted.notCaptured")
-            assertTrue(descendants(changes).filterIsInstance<JComponent>().filter { it.isVisible }
-                .all { it.toolTipText == null || it.toolTipText.contains(tooltip) })
-            assertEquals(2, descendants(changes).filterIsInstance<JComponent>()
-                .count { it.isVisible && it.isFocusable && it.cursor.type == Cursor.HAND_CURSOR })
+            descendants(header).filterIsInstance<ChangesPanel>().single()
         }
+        val saved = rpc.changes
+        for (snapshot in listOf(
+            HostedWorkspaceChangesDto(ref, "not_captured", null, null, false, null),
+            saved.copy(comparisons = emptyList()),
+        )) {
+            assertTrue(coroutines.pumpUntil { edtWait { changes.isVisible } })
+            rpc.changes = snapshot
+            edtWait { hosted.refresh("/empty") }
+            assertTrue(coroutines.pumpUntil { edtWait {
+                !changes.isVisible && descendants(changes).filterIsInstance<JComponent>().none { it.isFocusable }
+            } })
+            rpc.changes = saved
+            edtWait { hosted.refresh("/saved") }
+        }
+        assertTrue(coroutines.pumpUntil { edtWait { changes.isVisible } })
         assertEquals(0, rpc.refreshWorkspaceChangesCalls)
         assertEquals(0, rpc.starts)
     }
@@ -914,7 +918,7 @@ class HostedWorkspaceEditorPanelTest : BasePlatformTestCase() {
             assertNull(status.action)
             val changes = descendants(descendants(panel).filterIsInstance<WorkspaceSessionHeader>().single())
                 .filterIsInstance<ChangesPanel>().single()
-            changes.isVisible && descendants(changes).filterIsInstance<JComponent>().none { it.isFocusable }
+            !changes.isVisible && descendants(changes).filterIsInstance<JComponent>().none { it.isFocusable }
         } })
 
         rpc.list = HostedWorkspaceListDto(items = listOf(HostedWorkspaceDto(ref)))

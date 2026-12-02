@@ -8,6 +8,7 @@
 
 import { createKilo, type KiloProvider, AI_SDK_PROVIDERS, PROMPTS } from "@kilocode/kilo-gateway"
 import { DEFAULT_HEADERS } from "@/kilocode/const"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { optionalOmitUndefined } from "@opencode-ai/core/schema"
@@ -355,6 +356,7 @@ export function hasKiloCredentials(
   auth: unknown,
   env: Record<string, string | undefined>,
 ) {
+  if (usesManagedKiloAccount()) return false
   if (env.KILO_API_KEY) return true
   if (auth) return true
   if (cfg.provider?.["kilo"]?.options?.apiKey) return true

@@ -25,6 +25,7 @@ const mockUri = {
 
 const mockVscode = {
   Uri: mockUri,
+  ExtensionMode: { Production: 0, Development: 1, Test: 2 },
   extensions: {
     getExtension: (id: string) => {
       if (id === "vscode.git") return undefined

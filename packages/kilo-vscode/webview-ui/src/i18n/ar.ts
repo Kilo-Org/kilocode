@@ -631,6 +631,7 @@ export const dict = {
   "deviceAuth.status.waiting": "في انتظار التفويض...",
   "deviceAuth.status.success": "تم تسجيل الدخول بنجاح!",
   "deviceAuth.status.failed": "فشل تسجيل الدخول",
+  "deviceAuth.error.rateLimited": "محاولات تسجيل الدخول كثيرة جدًا. يُرجى الانتظار {{delay}} قبل إعادة المحاولة.",
   "deviceAuth.error.detailsTitle": "تفاصيل خطأ تسجيل الدخول",
   "deviceAuth.status.cancelled": "تم إلغاء تسجيل الدخول",
   "deviceAuth.action.tryAgain": "حاول مرة أخرى",
@@ -801,6 +802,7 @@ export const dict = {
 
   "dialog.model.noProviders": "لا يوجد موفرون",
   "dialog.model.unavailable": "نماذج Kilo غير متاحة",
+  "dialog.model.selectedUnavailable": "{{model}} ({{provider}}) غير متاح. أعد الاتصال بالموفر أو اختر نموذجًا آخر.",
   "dialog.model.loadFailed": "تعذّر تحميل الموفرين لهذا المشروع.",
 
   "prompt.placeholder.connecting": "جارٍ الاتصال بالخادم...",
