@@ -280,13 +280,14 @@ export type AccountClient = {
   forget: (sid?: string) => void
 }
 
+export const utsFetchOptions = { verbose: false, tls: { rejectUnauthorized: true } } as const
+
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
 export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
-  const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
   const grantScope = where.ingest ? `${GRANT_SCOPE} ${INGEST_SCOPE}` : GRANT_SCOPE
   type Destination = "profile" | "balance" | "gateway" | "ingest"
@@ -318,7 +319,7 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
-      ...secureFetch,
+      ...utsFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
     } satisfies BunFetchRequestInit)
@@ -573,7 +574,7 @@ export function client(
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
-      ...secureFetch,
+      ...utsFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     } satisfies BunFetchRequestInit)
     if (!response.ok) {
@@ -632,7 +633,7 @@ export function client(
       headers,
       redirect: "error",
       signal,
-      ...secureFetch,
+      ...utsFetchOptions,
     } satisfies BunFetchRequestInit)
     try {
       check()

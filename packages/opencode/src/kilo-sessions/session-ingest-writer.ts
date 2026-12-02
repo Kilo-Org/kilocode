@@ -2,20 +2,21 @@ import {
   AccountError,
   SessionIngestReauthorizationRequired,
   managedSessionIngestBase,
+  utsFetchOptions,
   type Environment,
 } from "@/kilocode/account/uts"
 import type { IngestQueue } from "./ingest-queue"
 
-type Credential = { token: string; isCurrent: () => boolean }
+type Credential = { token: string; owner: string; isCurrent: () => boolean }
 
 export function createSessionIngestWriter(options: {
-  credential: () => Promise<Credential | undefined>
+  credential: (owner: string) => Promise<Credential | undefined>
   notice: (message: string) => void
-  request?: (url: string, init: RequestInit) => Promise<Response>
+  request?: (url: string, init: BunFetchRequestInit) => Promise<Response>
 }) {
   let notice: string | undefined
   return {
-    async client(environment: Environment, configured: string | undefined): Promise<IngestQueue.Client | undefined> {
+    async client(environment: Environment, configured: string | undefined, owner: string): Promise<IngestQueue.Client | undefined> {
       const url = managedSessionIngestBase(environment)
       const notify = (message: string) => {
         if (message === notice) return
@@ -32,13 +33,13 @@ export function createSessionIngestWriter(options: {
       }
       let credential: Credential | undefined
       try {
-        credential = await options.credential()
+        credential = await options.credential(owner)
       } catch (error) {
         if (!(error instanceof SessionIngestReauthorizationRequired)) throw error
         notify(error.message)
         return undefined
       }
-      if (!credential) return undefined
+      if (!credential || credential.owner !== owner || !credential.isCurrent()) return undefined
       notice = undefined
       const { token, isCurrent } = credential
       const client: IngestQueue.Client = {
@@ -55,7 +56,7 @@ export function createSessionIngestWriter(options: {
             throw new AccountError("Session sync request has an unexpected destination")
           if (!isCurrent()) throw new AccountError("The active Kilo account changed", "inactive")
           const headers = new Headers({ "Content-Type": "application/json", Authorization: `Bearer ${token}` })
-          return (options.request ?? fetch)(target.href, { ...init, headers, redirect: "error" })
+          return (options.request ?? fetch)(target.href, { ...init, headers, redirect: "error", ...utsFetchOptions })
         },
       }
       return client

@@ -335,6 +335,7 @@ test("old consent prompts once and reconnect sends the retained diff with the wr
       const lease = active
       return {
         token: await oauth.ingestCredential(lease, signal),
+        owner: "fixture-owner",
         isCurrent: () => active === lease,
       }
     },
@@ -351,15 +352,15 @@ test("old consent prompts once and reconnect sends the retained diff with the wr
     },
   })
   const data = [{ type: "session_diff", data: [{ file: "offline.ts", additions: 1, deletions: 0 }] }]
-  expect(await writer.client("development", undefined)).toBeUndefined()
-  expect(await writer.client("development", undefined)).toBeUndefined()
+  expect(await writer.client("development", undefined, "fixture-owner")).toBeUndefined()
+  expect(await writer.client("development", undefined, "fixture-owner")).toBeUndefined()
   expect(mints).toEqual(["old"])
   expect(notices).toHaveLength(1)
   expect(notices[0]).toContain("reconnect session sync")
   expect(sent).toEqual([])
 
   active = renewed
-  const established = await writer.client("development", undefined)
+  const established = await writer.client("development", undefined, "fixture-owner")
   if (!established) throw new Error("fresh grant did not enable ingest")
   await established.fetch(`${established.url}/api/session/fixture/ingest`, {
     method: "POST",

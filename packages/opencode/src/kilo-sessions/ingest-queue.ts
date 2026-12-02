@@ -88,7 +88,7 @@ export namespace IngestQueue {
 
   export type Options = {
     getShare: (sessionId: string) => Promise<Share | undefined>
-    getClient: () => Promise<Client | undefined>
+    getClient: (sessionId: string) => Promise<Client | undefined>
     prepare?: (client: Client, items: Data[]) => Promise<Data[]>
     onAuthError?: () => void
     log: {
@@ -129,7 +129,7 @@ export namespace IngestQueue {
 
     // Last successfully resolved client and per-session share. Drain falls back to these when
     // getClient/getShare fail during teardown (e.g. authValid HTTP check).
-    let cached: Client | undefined
+    const clients = new Map<string, Client>()
     const shares = new Map<string, Share>()
 
     // Shutdown mode: one attempt per item, no re-enqueue, use cached client/share on resolution failure.
@@ -268,34 +268,29 @@ export namespace IngestQueue {
       return fresh ?? (shutting ? shares.get(sessionId) : undefined)
     }
 
-    async function resolveClient() {
+    async function resolveClient(sessionId: string) {
       // Preserve normal-path throw → outer catch logging; only swallow during shutdown so the
       // cached client can be used.
-      const fresh = await options.getClient().catch((error) => {
+      const fresh = await options.getClient(sessionId).catch((error) => {
         if (!shutting) throw error
         return undefined
       })
-      if (fresh) cached = fresh
-      return fresh ?? (shutting ? cached : undefined)
+      if (fresh) clients.set(sessionId, fresh)
+      return fresh ?? (shutting ? clients.get(sessionId) : undefined)
     }
 
     async function run(sessionId: string, items: Data[]) {
       try {
+        const client = await resolveClient(sessionId)
+        if (!client) {
+          outcome.set(sessionId, "failed")
+          if (shutting) options.log.error("ingest drain skipped", { sessionId, reason: "no client" })
+          return
+        }
         const share = await resolveShare(sessionId)
         if (!share) {
           outcome.set(sessionId, "failed")
-          if (shutting) {
-            options.log.error("ingest drain skipped", { sessionId, reason: "no share" })
-          }
-          return
-        }
-
-        const client = await resolveClient()
-        if (!client) {
-          outcome.set(sessionId, "failed")
-          if (shutting) {
-            options.log.error("ingest drain skipped", { sessionId, reason: "no client" })
-          }
+          if (shutting) options.log.error("ingest drain skipped", { sessionId, reason: "no share" })
           return
         }
 
@@ -421,11 +416,12 @@ export namespace IngestQueue {
       // - A batch containing session_close is terminal: flush ASAP (respecting backoff only).
       // Returns true when the item was queued, false when skipped (no client) so
       // callers can defer dedupe bookkeeping until the item is actually accepted.
-      const client = await options.getClient()
+      const client = await options.getClient(sessionId)
       if (!client) {
         outcome.set(sessionId, "failed")
         return false
       }
+      clients.set(sessionId, client)
 
       if (options.log.info) {
         const types = data.map((d) => d.type).join(",")

@@ -39,12 +39,16 @@ function install() {
       else process.env[key] = original
     })
   }
-  const lease = {
-    token: "scoped-uts-fixture",
-    isCurrent: () => true,
-    currentSubject: () => "fixture-subject",
+  let activeOwner: string | undefined = "a".repeat(64)
+  const setOwner = (owner: string | undefined) => {
+    activeOwner = owner
   }
-  const mint = spyOn(serveAccount, "sessionIngestCredential").mockResolvedValue(lease)
+  const selection = spyOn(serveAccount, "sessionIngestOwner").mockImplementation(async () => activeOwner)
+  restore.push(() => selection.mockRestore())
+  const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async () => {
+    const owner = activeOwner
+    return owner ? { token: "scoped-uts-fixture", owner, isCurrent: () => activeOwner === owner } : undefined
+  })
   restore.push(() => mint.mockRestore())
   const Envelope = z.object({ sessionId: z.string().optional(), data: z.array(z.unknown()).optional() })
   const requests: Array<{ path: string; authorization: string | null; body?: z.infer<typeof Envelope> }> = []
@@ -64,7 +68,7 @@ function install() {
     ),
   )
   restore.push(() => http.mockRestore())
-  return { requests, mint }
+  return { requests, mint, setOwner }
 }
 
 it.instance("syncs shared worktree diff bytes with the scoped token and no client provenance", () => {
@@ -119,5 +123,22 @@ it.instance("share, unshare, title reporting and cloud deletion refuse before mi
     })
     expect(mint).not.toHaveBeenCalled()
     expect(requests).toEqual([])
+  }).pipe(Effect.provide(layer))
+})
+
+it.instance("does not bootstrap another account's session or claim unbound local history", () => {
+  const { requests, setOwner } = install()
+  return Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const owned = yield* sessions.create({})
+    setOwner(undefined)
+    const local = yield* sessions.create({})
+    setOwner("b".repeat(64))
+    yield* Effect.promise(() => KiloSessions.bootstrap(owned.id))
+    yield* Effect.promise(() => KiloSessions.bootstrap(local.id))
+    expect(requests).toEqual([])
+    setOwner("a".repeat(64))
+    yield* Effect.promise(() => KiloSessions.bootstrap(owned.id))
+    expect(requests).toMatchObject([{ path: "/api/session", body: { sessionId: owned.id } }])
   }).pipe(Effect.provide(layer))
 })

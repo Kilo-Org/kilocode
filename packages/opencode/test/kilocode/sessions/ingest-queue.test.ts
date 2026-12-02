@@ -55,6 +55,42 @@ describe("share ingest queue", () => {
     clock.now = 0
   })
 
+  test("checks the queued session before creating its cloud copy after an account switch", async () => {
+    const sched = scheduler(() => clock.now)
+    const bootstrapped: string[] = []
+    const uploads: string[] = []
+    let switched = false
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async (sessionId) => {
+        bootstrapped.push(sessionId)
+        return { ingestPath: `/api/session/${sessionId}/ingest` }
+      },
+      getClient: async (sessionId) => {
+        if (sessionId === "first-account" && switched) return undefined
+        return {
+          url: "https://ingest.test",
+          fetch: async (input) => {
+            uploads.push(String(input))
+            return new Response(null, { status: 200 })
+          },
+        }
+      },
+    })
+    const event = { type: "session_status", data: { status: "idle" } } as const
+    expect(await q.sync("first-account", [event])).toBe(true)
+    switched = true
+    expect(await q.sync("second-account", [event])).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await q.settle(["first-account", "second-account"])
+    expect(bootstrapped).toEqual(["second-account"])
+    expect(uploads).toEqual(["https://ingest.test/api/session/second-account/ingest?v=2"])
+  })
+
   test("throttles flush scheduling: later sync does not reschedule", async () => {
     const calls: unknown[] = []
     const sched = scheduler(() => clock.now)

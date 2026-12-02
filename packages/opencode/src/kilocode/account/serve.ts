@@ -9,7 +9,7 @@ import {
 } from "./local"
 import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
-import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
+import { AccountError, environment, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -434,16 +434,28 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
-  async function sessionIngestCredential() {
-    const owner = state
+  async function ingestAccountLease() {
+    const stateAtRead = state
     const { state: status } = await read()
     if (status.state !== "signed_in" || !status.version || !cached) return undefined
     const { grant, oauth, version: stamp } = cached.lease
-    const isCurrent = () => state === owner && version() === stamp
+    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+    const isCurrent = () => state === stateAtRead && version() === stamp && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env
     if (!isCurrent()) return undefined
-    const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
-    if (!isCurrent()) return undefined
-    return { token, isCurrent }
+    const owner = createHash("sha256").update(JSON.stringify(["session-ingest", env, grant.sub])).digest("hex")
+    return { grant, oauth, owner, isCurrent }
+  }
+
+  async function sessionIngestOwner() {
+    return (await ingestAccountLease())?.owner
+  }
+
+  async function sessionIngestCredential(expectedOwner: string) {
+    const lease = await ingestAccountLease()
+    if (!lease || lease.owner !== expectedOwner) return undefined
+    const token = await lease.oauth.ingestCredential(lease.grant, AbortSignal.timeout(25_000))
+    if (!lease.isCurrent()) return undefined
+    return { token, owner: lease.owner, isCurrent: lease.isCurrent }
   }
 
   function logout() {
@@ -487,6 +499,7 @@ export function managedAccount(
     read,
     gateway,
     sessionIngestCredential,
+    sessionIngestOwner,
     complete,
     confirm,
     cancelEnrollment,

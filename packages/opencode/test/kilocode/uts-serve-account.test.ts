@@ -98,13 +98,16 @@ test("missing and unreadable accounts cannot upload; switching accounts retires 
     started.resolve()
     return token.promise
   }
-  expect(await account.sessionIngestCredential()).toBeUndefined()
+  expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
   faults.locked = true
-  expect(await account.sessionIngestCredential()).toBeUndefined()
+  expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
   faults.locked = false
   storeState.record = { phase: "active", grant }
   storeState.version = randomUUID()
-  const minting = account.sessionIngestCredential()
+  const owner = await account.sessionIngestOwner()
+  if (!owner) throw new Error("missing fixture account")
+  expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
+  const minting = account.sessionIngestCredential(owner)
   await started.promise
   storeState.version = randomUUID()
   token.resolve("fixture-write-token")
@@ -119,7 +122,9 @@ test("profile cache expiry does not retire an unchanged upload lease", async () 
     clock.now += 101
     return "fixture-write-token"
   }
-  const lease = await account.sessionIngestCredential()
+  const owner = await account.sessionIngestOwner()
+  if (!owner) throw new Error("missing fixture account")
+  const lease = await account.sessionIngestCredential(owner)
   expect(lease?.token).toBe("fixture-write-token")
   expect(lease?.isCurrent()).toBe(true)
   storeState.version = randomUUID()

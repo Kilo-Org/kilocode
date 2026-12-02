@@ -48,6 +48,7 @@ import { Config } from "@/config/config"
 import { Storage } from "@/storage/storage"
 import * as SandboxPolicy from "@/kilocode/sandbox/policy"
 import { carryForkDiff } from "@/kilocode/session-portability/cumulative-diff" // kilocode_change
+import { bindIngestOwner } from "@/kilocode/session/ingest-owner" // kilocode_change
 // kilocode_change end
 import { Effect, Layer, Option, Context, Schema, Types } from "effect"
 import { NonNegativeInt, optionalOmitUndefined } from "@opencode-ai/core/schema"
@@ -673,6 +674,9 @@ export const layer: Layer.Layer<
         ? SessionVisibility.organization(storage, source)
         : SessionVisibility.capture(auth, config)
       yield* SessionVisibility.remember(storage, result.id, org)
+      if (org === null && input.metadata?.orgId === undefined) {
+        yield* bindIngestOwner(storage, result.id, source)
+      }
       // kilocode_change end
 
       result.metadata = GoalState.project(result.id, result.metadata) // kilocode_change

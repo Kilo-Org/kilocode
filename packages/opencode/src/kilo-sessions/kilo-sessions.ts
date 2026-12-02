@@ -23,6 +23,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { Config } from "@/config/config"
 import { serveAccount } from "@/kilocode/account/serve"
+import { readIngestOwner } from "@/kilocode/session/ingest-owner"
 import { AccountError, environment } from "@/kilocode/account/uts"
 import { TuiEvent } from "@/server/tui-event"
 import { createSessionIngestWriter } from "./session-ingest-writer"
@@ -271,10 +272,13 @@ export namespace KiloSessions {
     })
   }
 
-  const writer = createSessionIngestWriter({ credential: () => serveAccount.sessionIngestCredential(), notice })
+  const writer = createSessionIngestWriter({ credential: (owner) => serveAccount.sessionIngestCredential(owner), notice })
 
-  async function getClient(): Promise<Client | undefined> {
-    return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL)
+  async function getClient(sessionId: string): Promise<Client | undefined> {
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const owner = await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, sessionId)))
+    if (!owner) return undefined
+    return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL, owner)
   }
 
   const shareDisabled = process.env["KILO_DISABLE_SHARE"] === "true" || process.env["KILO_DISABLE_SHARE"] === "1"
@@ -364,13 +368,11 @@ export namespace KiloSessions {
       }
     }
 
-    // Auth/client resolution is part of the acknowledged wait.
-    const client = await bound(getClient())
-    if (!client.ok) return { ok: false, reason: "failed" }
-    if (!client.value) return { ok: false, reason: "signed_out" }
-
     const unique = [...new Set(sessionIDs)]
     for (const id of unique) {
+      const client = await bound(getClient(id))
+      if (!client.ok) return { ok: false, reason: "failed" }
+      if (!client.value) return { ok: false, reason: "signed_out" }
       const existing = await bound(get(id).catch(() => undefined))
       if (!existing.ok) return { ok: false, reason: existing.timedOut ? "failed" : "no_share" }
       if (existing.value?.ingestPath) continue
@@ -1489,7 +1491,7 @@ export namespace KiloSessions {
       return
     }
 
-    const client = await getClient()
+    const client = await getClient(sessionId)
     if (!client) {
       log.info("session bootstrap skipped: no client", { sessionId })
       return
@@ -1583,7 +1585,7 @@ export namespace KiloSessions {
   async function resolveReadiness(
     sessionID: string,
   ): Promise<{ ok: true; client: Client; ingestPath: string } | { ok: false; reason: string }> {
-    const client = await getClient()
+    const client = await getClient(sessionID)
     if (!client) return { ok: false, reason: "not_connected" }
 
     const existing = await readShare(sessionID)
