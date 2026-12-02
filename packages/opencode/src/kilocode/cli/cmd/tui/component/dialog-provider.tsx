@@ -10,6 +10,49 @@ import type { RGBA } from "@opentui/core"
 import type { ProviderAuthAuthorization, ProviderFailure } from "@kilocode/sdk/v2"
 import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
 export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
+export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
+
+const MANAGED_FAILURE_REASONS: Record<string, true> = {
+  already_signed_in: true,
+  account_busy: true,
+  account_mismatch: true,
+  cancelled: true,
+  denied: true,
+  expired: true,
+  inactive: true,
+  invalid_request: true,
+  revocation_pending: true,
+  store_unavailable: true,
+  unavailable: true,
+  sign_in_in_progress: true,
+  not_available_in_this_mode: true,
+  rate_limited: true,
+}
+
+/**
+ * The managed Kilo wire marks every authorize failure with a typed `data.reason`; the legacy
+ * wire never sets one. That marker identifies a managed response even when this client was not
+ * started with the opt-in, such as a legacy TUI attached to a managed server.
+ */
+export function isManagedKiloFailure(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("data" in error)) return false
+  const { data } = error
+  if (typeof data !== "object" || data === null || !("reason" in data)) return false
+  return typeof data.reason === "string" && MANAGED_FAILURE_REASONS[data.reason] === true
+}
+
+
+/**
+ * The managed Kilo wire refuses an authorize request while another attempt owns the sign-in with
+ * `sign_in_in_progress`. That refusal belongs to the new attempt, so the caller keeps the running
+ * attempt's dialog instead of clearing the stack. The legacy wire never answers this way.
+ */
+export function isSignInInProgress(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("data" in error)) return false
+  const { data } = error
+  if (typeof data !== "object" || data === null || !("reason" in data)) return false
+  return data.reason === "sign_in_in_progress"
+}
 
 // ---------------------------------------------------------------------------
 // Failed-state gutter/description helpers

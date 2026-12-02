@@ -6,7 +6,7 @@ import { fileURLToPath } from "url"
 import { UI } from "@/cli/ui"
 import { errorMessage } from "@opencode-ai/tui/util/error"
 import { withTimeout } from "@/util/timeout"
-import { withNetworkOptions, resolveNetworkOptionsNoConfig, hasArg } from "@/cli/network"
+import { withNetworkOptions, resolveNetworkOptionsNoConfig, hasArg, explicitNetworkOptions } from "@/cli/network" // kilocode_change
 import { Filesystem } from "@/util/filesystem"
 import type { GlobalEvent } from "@kilocode/sdk/v2"
 import type { EventSource } from "@opencode-ai/tui/context/sdk"
@@ -25,6 +25,7 @@ import {
 import type { RemoteExitBridgeClient } from "@/kilocode/cli/cmd/tui/remote-exit-bridge" // kilocode_change - runtime import deferred
 import type { Exit } from "@opencode-ai/tui/context/exit" // kilocode_change
 import { KiloRpc } from "@/kilocode/util/rpc" // kilocode_change - gates requests on worker readiness
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 
 declare global {
   const KILO_WORKER_PATH: string
@@ -219,6 +220,14 @@ export const TuiThreadCommand = cmd({
         hidden: true,
       }),
   handler: async (args) => {
+    // kilocode_change start - managed sign-in needs the full TUI and a private loopback peer
+    const managedAccount = usesManagedKiloAccount()
+    if (managedAccount && (args.mini || explicitNetworkOptions().length > 0)) {
+      UI.error("Managed Kilo sign-in requires the full TUI without network options.")
+      process.exitCode = 1
+      return
+    }
+    // kilocode_change end
     if (args.replay === true) {
       UI.error("--replay is not supported; replay is enabled by default")
       process.exitCode = 1
@@ -314,10 +323,12 @@ export const TuiThreadCommand = cmd({
         return
       }
       const cwd = Filesystem.resolve(process.cwd())
-      // kilocode_change start - default TUI sessions attach to the daemon unless explicitly disabled
-      if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start })) return
+      // kilocode_change start - managed sign-in must not attach implicitly to a potentially legacy daemon
+      if (!managedAccount && (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start }))) {
+        return
+      }
       // kilocode_change end
-      const auth = KiloTuiThreadDaemon.workerAuth() // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
+      const auth = KiloTuiThreadDaemon.workerAuth(managedAccount) // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
       // kilocode_change start - propagate stable run metadata and an explicit worker role
       const env = sanitizedProcessEnv({
         [KILO_PROCESS_ROLE]: "worker",
@@ -427,34 +438,42 @@ export const TuiThreadCommand = cmd({
       }
       // kilocode_change end
 
-      const prompt = await input(args.prompt)
-      const { TuiConfig } = await import("@/config/tui") // kilocode_change
-      const config = await TuiConfig.get()
-
-      const network = resolveNetworkOptionsNoConfig(args)
-      const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
-
-      const transport = external
-        ? {
-            url: (await client.call("server", network)).url,
-            fetch: undefined,
-            headers: auth.headers, // kilocode_change
-            events: undefined,
-          }
-        : {
-            url: "http://kilo.internal",
-            fetch: createWorkerFetch(client),
-            headers: auth.headers, // kilocode_change
-            events: createEventSource(client),
-          }
-
-      // kilocode_change - upstream validates here, but --cloud-fork's session id is only local after
-      // the import below; the guarded validateSession further down covers both paths.
-      setTimeout(() => {
-        client.call("checkUpgrade", { directory: cwd }).catch((err) => console.error("Upgrade check failed", err))
-      }, 1000).unref?.()
-
       try {
+        // kilocode_change start - listener startup belongs to the same teardown as the TUI
+        const prompt = await input(args.prompt)
+        const { TuiConfig } = await import("@/config/tui")
+        const config = await TuiConfig.get()
+
+        const network = resolveNetworkOptionsNoConfig(args)
+        const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
+        let listener: { url: string } | undefined
+        if (managedAccount) {
+          try {
+            listener = await client.call("managedAccountServer", undefined)
+          } catch (error) {
+            // A listener that never bound must leave the user with a retry, not a dead TUI. Set the
+            // exit code and return: the finally below awaits the worker teardown once, then the
+            // normal process exit honors this code.
+            UI.error("Kilo sign-in could not start its local listener. Retry the command.")
+            console.error("Kilo managed listener failed to start", error)
+            process.exitCode = 1
+            return
+          }
+        } else if (external) {
+          listener = await client.call("server", network)
+        }
+        const transport = {
+          url: listener?.url ?? "http://kilo.internal",
+          fetch: listener ? undefined : createWorkerFetch(client),
+          headers: auth.headers,
+          events: !listener || managedAccount ? createEventSource(client) : undefined,
+        }
+
+        // --cloud-fork's session id is only local after the import below.
+        setTimeout(() => {
+          client.call("checkUpgrade", { directory: cwd }).catch((err) => console.error("Upgrade check failed", err))
+        }, 1000).unref?.()
+        // kilocode_change end
         // kilocode_change start - import cloud session before TUI renders
         if (args.cloudFork && args.session) {
           UI.println("Importing session from cloud...")

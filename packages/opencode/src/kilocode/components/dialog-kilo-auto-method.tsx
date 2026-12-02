@@ -5,7 +5,7 @@
  * before completing authentication.
  */
 
-import { createSignal, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import { useDialog } from "@tui/ui/dialog"
@@ -14,11 +14,10 @@ import { useToast } from "@tui/ui/toast"
 import { Link } from "@tui/ui/link"
 import * as Clipboard from "@tui/clipboard"
 import { DialogKiloOrganization } from "./dialog-kilo-organization.js"
+import type { KiloClient, ProviderAuthAuthorization } from "@kilocode/sdk/v2"
 
 // These types are OpenCode-internal and imported at runtime
-type UseSDK = any
 type UseTheme = any
-type ProviderAuthAuthorization = any
 type DialogModel = any
 
 interface KiloAutoMethodProps {
@@ -26,9 +25,13 @@ interface KiloAutoMethodProps {
   providerID: string
   title: string
   authorization: ProviderAuthAuthorization
-  useSDK: () => UseSDK
+  useSDK: () => { readonly client: KiloClient }
   useTheme: () => UseTheme
   DialogModel: DialogModel
+}
+
+export function cancelKiloDeviceAuthorization(client: KiloClient, attemptID: string) {
+  void client.provider.oauth.cancelKilo({ attemptID }, { signal: AbortSignal.timeout(5_000) }).catch(() => {})
 }
 
 export function KiloAutoMethod(props: KiloAutoMethodProps) {
@@ -38,7 +41,15 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   const sync = useSync()
   const toast = useToast()
   const [status, setStatus] = createSignal<"waiting" | "fetching" | "error">("waiting")
-  const [tokenForOrgSelection, setTokenForOrgSelection] = createSignal<string | null>(null)
+  const attemptID = props.authorization.attemptID
+  const managedCallback = attemptID ? new AbortController() : undefined
+  let completed = false
+
+  onCleanup(() => {
+    if (!attemptID || !managedCallback || completed) return
+    managedCallback.abort()
+    cancelKiloDeviceAuthorization(sdk.client, attemptID)
+  })
 
   useKeyboard((evt: any) => {
     if (evt.name === "c" && !evt.ctrl && !evt.meta) {
@@ -50,6 +61,21 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   })
 
   onMount(async () => {
+    if (attemptID && managedCallback) {
+      const result = await sdk.client.provider.oauth
+        .callback({ providerID: props.providerID, method: props.index, attemptID }, { signal: managedCallback.signal })
+        .catch(() => undefined)
+      if (managedCallback.signal.aborted) return
+      completed = result?.data === true
+      toast.show(
+        completed
+          ? { variant: "success", message: "Signed in to your Kilo personal account" }
+          : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
+      )
+      dialog.clear()
+      return
+    }
+
     try {
       // Step 1: Poll for OAuth completion
       const result = await sdk.client.provider.oauth.callback({
