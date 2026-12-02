@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import type { KilocodeProfile } from "../types.js"
+import { readBoundedJson } from "./bounded-json.js"
 import { HEADER_ORGANIZATIONID } from "./constants.js"
 
 const TTL = 30_000
@@ -89,32 +90,6 @@ function freeze<T>(value: T): T {
   return value
 }
 
-async function json(response: Response) {
-  if (!response.body || Number(response.headers.get("content-length")) > BYTES) {
-    void response.body?.cancel().catch(() => undefined)
-    return undefined
-  }
-  const reader = response.body.getReader()
-  try {
-    const bytes = new Uint8Array(BYTES)
-    let length = 0
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      if (length + chunk.value.byteLength > BYTES) return undefined
-      bytes.set(chunk.value, length)
-      length += chunk.value.byteLength
-    }
-    try {
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))) as unknown
-    } catch {
-      return undefined
-    }
-  } finally {
-    void reader.cancel().catch(() => undefined)
-  }
-}
-
 // Undefined signals a transient result; malformed or authoritative refusals do not retry.
 async function request(url: URL, headers: Headers, scope: string | undefined, abort: AbortSignal) {
   try {
@@ -132,7 +107,7 @@ async function request(url: URL, headers: Headers, scope: string | undefined, ab
       return unavailable("context_invalid")
     }
 
-    const data = await json(response)
+    const data = await readBoundedJson(response, BYTES)
     if (response.status === 409) {
       const parsed = conflict.safeParse(data)
       if (!parsed.success) return unavailable("context_invalid")

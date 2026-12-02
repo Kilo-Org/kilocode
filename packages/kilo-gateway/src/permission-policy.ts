@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
+import { readBoundedJson } from "./api/bounded-json.js"
 
 // Cloud b5f22944f226443780a767f9222efc38f8fe6124:
 // packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
@@ -180,32 +181,6 @@ const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["r
   reason,
 })
 
-async function body(response: Response) {
-  if (!response.body || Number(response.headers.get("content-length")) > BYTES) {
-    void response.body?.cancel().catch(() => undefined)
-    return undefined
-  }
-  const reader = response.body.getReader()
-  try {
-    const bytes = new Uint8Array(BYTES)
-    let length = 0
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      if (length + chunk.value.byteLength > BYTES) return undefined
-      bytes.set(chunk.value, length)
-      length += chunk.value.byteLength
-    }
-    try {
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))) as unknown
-    } catch {
-      return undefined
-    }
-  } finally {
-    void reader.cancel().catch(() => undefined)
-  }
-}
-
 function future(value: unknown, path: PropertyKey[]) {
   const version = path.reduce(
     (value, key) => (typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined),
@@ -271,7 +246,7 @@ export function createPolicyClient(opts: Options = {}) {
           void response.body?.cancel().catch(() => undefined)
           return undefined
         }
-        const data = await body(response)
+        const data = await readBoundedJson(response, BYTES)
         if (future(data, ["schema_version"])) return "unsupported-version"
         const parsed = MemberPolicySchema.safeParse(data)
         if (!parsed.success) {

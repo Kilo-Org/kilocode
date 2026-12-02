@@ -27377,7 +27377,7 @@
             }
           },
           "409": {
-            "description": "ConflictError | KiloAccountContextError",
+            "description": "ConflictError | KiloPromptAccountContextError",
             "content": {
               "application/json": {
                 "schema": {
@@ -27386,7 +27386,7 @@
                       "$ref": "#/components/schemas/ConflictError"
                     },
                     {
-                      "$ref": "#/components/schemas/KiloAccountContextError"
+                      "$ref": "#/components/schemas/KiloPromptAccountContextError"
                     }
                   ]
                 }
@@ -50012,6 +50012,26 @@
           }
         },
         "required": ["text"],
+        "additionalProperties": false
+      },
+      "KiloPromptAccountContextError": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["KiloPromptAccountContextError"]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/KiloAccountReason"
+          },
+          "message": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/KiloClientContext"
+          }
+        },
+        "required": ["_tag", "reason", "message"],
         "additionalProperties": false
       },
       "MessageNotFoundError": {

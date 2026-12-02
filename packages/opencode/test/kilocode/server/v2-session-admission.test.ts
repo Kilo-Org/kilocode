@@ -116,7 +116,10 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
     const blocked = yield* test.prompt("msg_v2_blocked", false)
     for (const response of [resumed, blocked]) {
       expect(response.status).toBe(409)
-      expect(yield* response.json).toMatchObject({ reason: "execution_unavailable" })
+      expect(yield* response.json).toMatchObject({
+        _tag: "KiloPromptAccountContextError",
+        reason: "execution_unavailable",
+      })
     }
     expect((yield* test.input("msg_v2_signedout"))?.promotedSeq).toBeUndefined()
     expect(yield* test.input("msg_v2_blocked")).toBeUndefined()
@@ -124,7 +127,11 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
     process.env.KILO_API_KEY = "v2-lock-fixture"
     const locked = yield* test.prompt("msg_v2_locked")
     expect(locked.status).toBe(409)
-    expect(yield* locked.json).toMatchObject({ reason: "locked_elsewhere" })
+    expect(yield* locked.json).toMatchObject({
+      _tag: "KiloPromptAccountContextError",
+      reason: "locked_elsewhere",
+      context: { status: "locked_elsewhere" },
+    })
     expect(yield* test.input("msg_v2_locked")).toBeUndefined()
 
     // Reusing the V1 history pin closes the signed-out path to account-owned sessions.

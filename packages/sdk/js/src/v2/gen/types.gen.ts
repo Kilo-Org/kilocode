@@ -5727,6 +5727,13 @@ export type PromptInput = {
   agents?: Array<PromptAgentAttachment>
 }
 
+export type KiloPromptAccountContextError = {
+  _tag: "KiloPromptAccountContextError"
+  reason: KiloAccountReason
+  message: string
+  context?: KiloClientContext
+}
+
 export type MessageNotFoundError = {
   _tag: "MessageNotFoundError"
   sessionID: string
@@ -22730,9 +22737,9 @@ export type V2SessionPromptErrors = {
    */
   404: SessionNotFoundError
   /**
-   * ConflictError | KiloAccountContextError
+   * ConflictError | KiloPromptAccountContextError
    */
-  409: ConflictError | KiloAccountContextError
+  409: ConflictError | KiloPromptAccountContextError
 }
 
 export type V2SessionPromptError = V2SessionPromptErrors[keyof V2SessionPromptErrors]

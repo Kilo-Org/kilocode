@@ -71,3 +71,9 @@ export type WorkDenied = typeof WorkDenied.Type
 export class AccountContextError extends Schema.ErrorClass<AccountContextError>("KiloAccountContextError")(Fields, {
   httpApiStatus: 409,
 }) {}
+
+export class PromptAccountContextError extends Schema.TaggedErrorClass<PromptAccountContextError>()(
+  "KiloPromptAccountContextError",
+  Fields,
+  { httpApiStatus: 409 },
+) {}
