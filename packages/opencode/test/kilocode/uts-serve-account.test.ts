@@ -77,6 +77,7 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async ingestCredential() { throw new Error("unexpected Session Ingest call") },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
@@ -86,6 +87,24 @@ function fixture(timeout?: number) {
   }, store.version, () => clock.now, timeout)
   return { account: create(), create, issued, events, faults, store, storeState, issuer, counts, clock }
 }
+
+test("missing and unreadable accounts cannot upload; switching accounts retires an in-flight mint", async () => {
+  const { account, issuer, storeState, faults } = fixture()
+  const started = Promise.withResolvers<void>()
+  const token = Promise.withResolvers<string>()
+  issuer.ingestCredential = async () => { started.resolve(); return token.promise }
+  expect(await account.sessionIngestCredential()).toBeUndefined()
+  faults.locked = true
+  expect(await account.sessionIngestCredential()).toBeUndefined()
+  faults.locked = false
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  const minting = account.sessionIngestCredential()
+  await started.promise
+  storeState.version = randomUUID()
+  token.resolve("fixture-write-token")
+  expect(await minting).toBeUndefined()
+})
 
 test("refuses concurrent enrollment and correlates authorize, callback, and cancellation", async () => {
   const { account, issued, events } = fixture()

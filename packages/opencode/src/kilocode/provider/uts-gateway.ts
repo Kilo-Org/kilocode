@@ -62,6 +62,10 @@ export function recordModel(model: Model, version: string) {
   versions.set(model, version)
 }
 
+export function sessionModelAccountVersion(model: Model): string | undefined {
+  return versions.get(model)
+}
+
 export function languageModel(model: Model, denyTraining: boolean) {
   const stamp = versions.get(model)
   if (stamp === undefined) throw new Error("Select a Kilo model from the signed-in account’s catalog.")

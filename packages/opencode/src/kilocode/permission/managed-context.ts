@@ -125,13 +125,21 @@ function scoped(url?: URL | null) {
 const select = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
-  override?: string,
+  override?: unknown,
 ): Effect.fn.Return<Selection> {
-  // UTS currently supports personal accounts only and must not use legacy credentials.
-  if (usesManagedKiloAccount()) return override ? unavailable(override, "unauthorized") : { status: "personal" }
+  if (override !== undefined && (typeof override !== "string" || !normalize(override))) {
+    return unavailable("unknown", "invalid")
+  }
   const provider = (yield* config.get()).provider?.kilo as ScopeProvider | undefined
-  const saved = yield* auth.get("kilo").pipe(Effect.result)
   const env = process.env.KILO_ORG_ID || undefined
+  // The managed client only has a personal grant. Refused organization selections are not personal evidence.
+  if (usesManagedKiloAccount()) {
+    const requested = resolveScope({ provider, env, override })
+    return requested.kind === "personal"
+      ? { status: "personal" }
+      : unavailable(requested.organization ?? requested.current ?? "unknown", "unauthorized")
+  }
+  const saved = yield* auth.get("kilo").pipe(Effect.result)
   if (saved._tag === "Failure") return unavailable(override ?? normalize(env) ?? "unknown", "unavailable")
   const info = saved.success
   const resolved = resolveScope({ provider, info, env, override })
@@ -173,8 +181,8 @@ const select = Effect.fnUntraced(function* (
   }
 })
 
-export const sessionOrganization = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface) {
-  const selection = yield* select(auth, config)
+export const sessionOrganization = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface, override?: unknown) {
+  const selection = yield* select(auth, config, override)
   if (selection.status === "personal") return null
   return selection.status === "selected" ? selection.organization : undefined
 })

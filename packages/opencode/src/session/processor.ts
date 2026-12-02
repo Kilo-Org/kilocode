@@ -32,6 +32,11 @@ import { KiloResponseMetadata } from "@/kilocode/session/response-metadata"
 import { KiloGeneratedFile } from "@/kilocode/session/generated-file"
 import { KiloReasoningReplay } from "@/kilocode/session/reasoning-replay"
 import { Suggestion } from "@/kilocode/suggestion"
+import { Auth } from "@/auth"
+import { serveAccount } from "@/kilocode/account/serve"
+import { sessionOrganization } from "@/kilocode/permission/managed-context"
+import { sessionModelAccountVersion } from "@/kilocode/provider/uts-gateway"
+import { personalDiffProducer } from "@/kilocode/session-portability/diff-provenance"
 // kilocode_change end
 import { errorMessage } from "@/util/error"
 import { isRecord } from "@/util/record"
@@ -115,6 +120,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const session = yield* Session.Service
     const config = yield* Config.Service
+    const auth = yield* Auth.Service // kilocode_change
     const snapshot = yield* Snapshot.Service
     const agents = yield* Agent.Service
     const llm = yield* LLM.Service
@@ -133,6 +139,16 @@ const layer = Layer.effect(
       // may execute tools internally before emitting start-step events,
       // so capturing inside the event handler can be too late.
       // kilocode_change start - pass turn context for slow-snapshot UI/policy handling
+      const accountVersion = sessionModelAccountVersion(input.model)
+      const readDiffProducer = Effect.fnUntraced(function* () {
+        if (accountVersion === undefined) return undefined
+        const info = yield* session.get(input.sessionID).pipe(Effect.orElseSucceed(() => undefined))
+        if (!info || (yield* sessionOrganization(auth, config, info.metadata?.orgId)) !== null) return undefined
+        return yield* Effect.try(() => serveAccount.sessionSubject(accountVersion)).pipe(
+          Effect.orElseSucceed(() => undefined),
+        )
+      })
+      let snapshotProducer = yield* readDiffProducer()
       const initialSnapshot = yield* snapshot.track({
         sessionID: input.sessionID,
         messageID: input.assistantMessage.id,
@@ -593,12 +609,14 @@ const layer = Layer.effect(
             ctx.stepStart = performance.now()
             ctx.stepStartDate = Date.now()
             ctx.step = { reasoning: false, text: false, tool: false }
-            if (!ctx.snapshot)
+            if (!ctx.snapshot) {
+              snapshotProducer = yield* readDiffProducer()
               ctx.snapshot = yield* snapshot.track({
                 sessionID: ctx.sessionID,
                 messageID: ctx.assistantMessage.id,
                 snapshotInitialization: input.snapshotInitialization,
               })
+            }
             // kilocode_change end
             yield* session.updatePart({
               id: PartID.ascending(),
@@ -720,6 +738,12 @@ const layer = Layer.effect(
             // kilocode_change end
             ctx.assistantMessage.cost += usage.cost
             ctx.assistantMessage.tokens = usage.tokens
+            // kilocode_change start
+            const from = ctx.snapshot
+            const diffProducer = from && completedSnapshot && snapshotProducer && (yield* readDiffProducer()) === snapshotProducer
+              ? { sessionID: ctx.sessionID, from, subject: personalDiffProducer(snapshotProducer) }
+              : undefined
+            // kilocode_change end
             yield* session.updatePart({
               id: PartID.ascending(),
               reason: value.reason,
@@ -727,6 +751,7 @@ const layer = Layer.effect(
               messageID: ctx.assistantMessage.id,
               sessionID: ctx.assistantMessage.sessionID,
               type: "step-finish",
+              ...(diffProducer && { diffProducer }), // kilocode_change
               time: { start: startDate, end: endDate, elapsed: elapsedMs }, // kilocode_change
               ...(model ? { model } : {}), // kilocode_change
               ...(generationID ? { generationID } : {}), // kilocode_change
@@ -1150,6 +1175,7 @@ export const node = LayerNode.make({
   deps: [
     Session.node,
     Config.node,
+    Auth.node, // kilocode_change
     Snapshot.node,
     Agent.node,
     LLM.node,

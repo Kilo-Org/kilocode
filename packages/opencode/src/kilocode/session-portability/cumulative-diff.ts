@@ -4,6 +4,7 @@ import { Storage } from "@/storage/storage"
 import { makeRuntime } from "@opencode-ai/core/effect/runtime"
 import type { SessionID } from "@/session/schema"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
+import { readStoredSessionDiff } from "./diff-provenance"
 
 export type PortableDiff = Snapshot.FileDiff & {
   after?: string
@@ -43,11 +44,14 @@ export function appendSessionDiffs(input: { existing: PortableDiff[]; next: Port
 }
 
 export function readSessionDiffBase(storage: Storage.Interface, id: SessionID | string) {
-  return storage.read<PortableDiff[]>(baseKey(id)).pipe(Effect.catch(() => Effect.succeed([] as PortableDiff[])))
+  return storage.read<PortableDiff[]>(baseKey(id)).pipe(
+    Effect.map((files) => Array.isArray(files) ? { files, known: true } : { files: [], known: false }),
+    Effect.catch((error) => Effect.succeed({ files: [], known: Storage.NotFoundError.isInstance(error) })),
+  )
 }
 
 export function cumulativeSessionDiff(storage: Storage.Interface, id: SessionID | string, local: PortableDiff[]) {
-  return readSessionDiffBase(storage, id).pipe(Effect.map((base) => mergeSessionDiffs({ base, local })))
+  return readSessionDiffBase(storage, id).pipe(Effect.map(({ files: base }) => mergeSessionDiffs({ base, local })))
 }
 
 // Self-contained Storage runtime so shared callers (Session.fork) can carry fork diffs without taking a
@@ -62,9 +66,7 @@ export function carryForkDiff(sourceID: SessionID | string, targetID: SessionID 
   return Effect.promise(() =>
     runtime.runPromise((storage) =>
       Effect.gen(function* () {
-        const local = yield* storage
-          .read<PortableDiff[]>(["session_diff", String(sourceID)])
-          .pipe(Effect.orElseSucceed((): PortableDiff[] => []))
+        const { files: local } = yield* readStoredSessionDiff(storage, sourceID)
         const base = yield* cumulativeSessionDiff(storage, sourceID, local)
         if (base.length === 0) return
         yield* storage.write(baseKey(targetID), base).pipe(Effect.ignore)

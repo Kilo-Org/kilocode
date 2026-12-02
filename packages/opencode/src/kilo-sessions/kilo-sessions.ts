@@ -3,6 +3,7 @@ import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { GlobalBus } from "@/bus/global"
 import { Provider } from "@/provider/provider"
+import type { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Session } from "@/session/session"
 import { KiloSession } from "@/kilocode/session"
 import { SessionID } from "@/session/schema"
@@ -22,7 +23,11 @@ import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { Config } from "@/config/config"
-import * as KiloCatalog from "@/kilocode/provider/catalog"
+import { sessionOrganization } from "@/kilocode/permission/managed-context"
+import { serveAccount } from "@/kilocode/account/serve"
+import { environment } from "@/kilocode/account/uts"
+import { TuiEvent } from "@/server/tui-event"
+import { createSessionIngestWriter } from "./session-ingest-writer"
 import { InstanceState } from "@/effect/instance-state"
 import { Instance } from "@/kilocode/instance"
 import { iife } from "@/util/iife"
@@ -62,7 +67,8 @@ import { Question } from "@/question"
 import { Permission } from "@/permission"
 import { withTimeout } from "@/util/timeout"
 import { Snapshot } from "@/snapshot"
-import { cumulativeSessionDiff } from "@/kilocode/session-portability/cumulative-diff"
+import { mergeSessionDiffs, readSessionDiffBase } from "@/kilocode/session-portability/cumulative-diff"
+import { readStoredSessionDiff } from "@/kilocode/session-portability/diff-provenance"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
@@ -110,7 +116,6 @@ export namespace KiloSessions {
 
   const tokenKey = "kilo-sessions:token"
   const orgKey = "kilo-sessions:org"
-  const clientKey = "kilo-sessions:client"
   const gitUrlKeyPrefix = "kilo-sessions:git-url:"
   const gitBranchKeyPrefix = "kilo-sessions:git-branch:"
 
@@ -190,7 +195,6 @@ export namespace KiloSessions {
   function clearCache() {
     clearInFlightCache(tokenKey)
     clearInFlightCache(tokenValidKey)
-    clearInFlightCache(clientKey)
     clearInFlightCache(orgKey)
     // The git-url and per-directory branch caches are keyed per directory
     // (`<prefix><directory>`); only the launch-directory entry is cleared here.
@@ -264,7 +268,6 @@ export namespace KiloSessions {
   }
 
   type Client = IngestQueue.Client
-  const clientTokens = new WeakMap<Client, string>()
 
   function transport(info: Session.Info): SDK.Session {
     return {
@@ -280,33 +283,19 @@ export namespace KiloSessions {
     }
   }
 
+  const writer = createSessionIngestWriter({
+    credential: () => serveAccount.sessionIngestCredential(),
+    notice: (message) => {
+      log.warn(message)
+      GlobalBus.emit("event", {
+        directory: launchDirectory() ?? "global",
+        payload: { type: TuiEvent.ToastShow.type, properties: { message, variant: "warning", duration: 10_000 } },
+      })
+    },
+  })
+
   async function getClient(): Promise<Client | undefined> {
-    return withInFlightCache(clientKey, ttlMs, async () => {
-      const token = await kilocodeToken()
-      if (!token) return undefined
-
-      const valid = await authValid(token)
-      if (!valid) return undefined
-
-      const base = process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai"
-      const baseHeaders: Record<string, string> = {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      }
-
-      const withHeaders = (init?: RequestInit) => {
-        const headers = new Headers(init?.headers)
-        for (const [k, v] of Object.entries(baseHeaders)) headers.set(k, v)
-        return {
-          ...init,
-          headers,
-        } satisfies RequestInit
-      }
-
-      const client: Client = { url: base, fetch: (input, init) => fetch(input, withHeaders(init)) }
-      clientTokens.set(client, token)
-      return client
-    })
+    return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL)
   }
 
   const shareDisabled = process.env["KILO_DISABLE_SHARE"] === "true" || process.env["KILO_DISABLE_SHARE"] === "1"
@@ -316,7 +305,12 @@ export namespace KiloSessions {
     process.env["KILO_DEBUG_SESSION_INGEST"] === "true" || process.env["KILO_DEBUG_SESSION_INGEST"] === "1"
 
   const ingest = IngestQueue.create({
-    getShare: async (sessionId) => get(sessionId).catch(() => undefined),
+    getShare: async (sessionId) => {
+      const existing = await get(sessionId).catch(() => undefined)
+      if (existing?.ingestPath) return existing
+      await ensureSharedSession(sessionId)
+      return get(sessionId).catch(() => undefined)
+    },
     getClient,
     prepare: prepareDiffProvenance,
     log: {
@@ -752,145 +746,51 @@ export namespace KiloSessions {
     return /(?:^|[\s;&|(])git\s+push(?:\s|$)/.test(command)
   }
 
-  async function cumulative(sessionId: string, local: Snapshot.FileDiff[]) {
-    const { AppRuntime } = await import("@/effect/app-runtime")
-    return AppRuntime.runPromise(
-      Storage.Service.use((storage) => cumulativeSessionDiff(storage, SessionID.make(sessionId), local)),
-    )
+  function ingestPart(part: SessionV1.Part): IngestQueue.Data {
+    if (part.type === "step-finish" && part.diffProducer) {
+      const { diffProducer: _localProof, ...data } = part
+      return { type: "part", data }
+    }
+    return { type: "part", data: part }
   }
 
-  type AccountSnapshot = {
-    token: string
-    account: string | null | undefined
-    organization: string | null | undefined
-    directory: string
-    override: string | undefined
-    kind: "meta" | "diff"
-  }
-  const itemAccounts = new WeakMap<IngestQueue.Data, AccountSnapshot>()
-
-  function metaOrganization(override: string | undefined, scope: KiloCatalog.ScopeBindings) {
-    if (override) return override
-    const env = process.env["KILO_ORG_ID"]
-    if (isUuid(env)) return env
-    return scope.kind === "selected" ? scope.organization : scope.kind === "personal" ? null : undefined
-  }
-
-  async function readAccountSnapshot(
-    directory: string,
-    override: string | undefined,
-    kind: "meta" | "diff",
-    afterConfig?: () => Promise<void>,
-  ): Promise<AccountSnapshot | undefined> {
-    const state = await provide({
-      directory,
-      fn: async () => {
-        const { AppRuntime } = await import("@/effect/app-runtime")
-        return AppRuntime.runPromise(
-          Effect.gen(function* () {
-            const provider = (yield* (yield* Config.Service).get()).provider?.kilo as
-              | KiloCatalog.ScopeProvider
-              | undefined
-            if (afterConfig) yield* Effect.promise(afterConfig)
-            const content = process.env["KILO_AUTH_CONTENT"]
-            if (content !== undefined) {
-              try {
-                JSON.parse(content)
-              } catch {
-                return { provider, info: undefined, unreadable: true }
-              }
-            }
-            const info = yield* (yield* Auth.Service).get("kilo").pipe(Effect.catch(() => Effect.succeed(undefined)))
-            return { provider, info, unreadable: false }
-          }),
-        )
-      },
-    }).catch(() => undefined)
-    if (!state || state.unreadable) return undefined
-    const token = credentialToken(state.info)
-    if (!token) return undefined
-    const account =
-      state.info?.type === "oauth" && state.info.access.length > 0 ? (state.info.accountId ?? null) : undefined
-    const scope = KiloCatalog.resolveScope({
-      provider: state.provider,
-      info: state.info,
-      env: process.env["KILO_ORG_ID"],
-      override,
-    })
-    const organization =
-      kind === "meta"
-        ? metaOrganization(override, scope)
-        : scope.kind === "selected"
-          ? scope.organization
-          : scope.kind === "personal"
-            ? null
-            : undefined
-    return { token, account, organization, directory, override, kind }
-  }
-
-  function bindItem(item: IngestQueue.Data, snapshot: AccountSnapshot | undefined): IngestQueue.Data {
-    if (snapshot) itemAccounts.set(item, snapshot)
-    return item
-  }
+  const diffOrigins = new WeakMap<IngestQueue.Data, { directory: string; sessionId: SessionID; producer: string }>()
 
   async function prepareDiffProvenance(client: Client, items: IngestQueue.Data[]) {
-    let current: AccountSnapshot | undefined
-    let lane: string | undefined
-    let payload = items
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index]
-      if (
-        !item ||
-        !(
-          (item.type === "session_diff" && item.orgId !== undefined) ||
-          (item.type === "kilo_meta" && item.data.orgId !== undefined)
-        )
-      )
-        continue
-      const bound = itemAccounts.get(item)
-      if (bound && bound.token === clientTokens.get(client) && bound.directory !== undefined) {
-        const key = `${bound.directory}\u0000${bound.override ?? ""}\u0000${bound.kind}`
-        if (lane !== key) {
-          lane = key
-          current = await readAccountSnapshot(bound.directory, bound.override, bound.kind)
-        }
-        if (
-          current?.token === bound.token &&
-          current.account === bound.account &&
-          current.organization === bound.organization
-        )
-          continue
-      }
-      itemAccounts.delete(item)
-      if (payload === items) payload = items.slice()
-      if (item.type === "session_diff") payload[index] = { type: "session_diff", data: item.data }
-      if (item.type === "kilo_meta") {
-        const { orgId: _staleOrganization, ...data } = item.data
-        payload[index] = { type: "kilo_meta", data }
-      }
-    }
+    const index = items.findIndex((item) => item.type === "session_diff" && diffOrigins.has(item))
+    const item = items[index]
+    if (item?.type !== "session_diff") return items
+    const binding = diffOrigins.get(item)
+    if (!binding) return items
+    const authorized = await writer.authorizesPersonalDiff(client, binding.producer, () => provide({
+      directory: binding.directory,
+      fn: async () => {
+        // This runtime includes the session stack that initializes KiloSessions.
+        const { AppRuntime } = await import("@/effect/app-runtime")
+        return AppRuntime.runPromise(Effect.gen(function* () {
+          const session = yield* (yield* Session.Service).get(binding.sessionId)
+          return yield* sessionOrganization(yield* Auth.Service, yield* Config.Service, session.metadata?.orgId)
+        }))
+      },
+    }).catch(() => undefined))
+    if (!authorized) return items
+    const payload = items.slice()
+    payload[index] = { ...item, orgId: null }
     return payload
   }
 
-  function sessionOverride(session: Session.Info | undefined) {
-    const reported = session?.metadata?.orgId
-    return typeof reported === "string" && isUuid(reported) ? reported : undefined
+  async function diffItem(sessionId: SessionID, local: Snapshot.FileDiff[], session?: Session.Info, producer?: string) {
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const { files: base, known } = await AppRuntime.runPromise(Storage.Service.use((storage) => readSessionDiffBase(storage, sessionId)))
+    const item: IngestQueue.Data = { type: "session_diff", data: mergeSessionDiffs({ base, local }) }
+    if (session && producer && known && base.length === 0) {
+      diffOrigins.set(item, { directory: session.directory, sessionId, producer })
+    }
+    return item
   }
 
-  async function diffItem(
-    sessionId: string,
-    local: Snapshot.FileDiff[],
-    session: Session.Info | undefined,
-    snapshot: AccountSnapshot | undefined,
-  ): Promise<IngestQueue.Data> {
-    const data = await cumulative(sessionId, local)
-    const orgId = snapshot?.organization
-    return bindItem({ type: "session_diff", data, ...(orgId !== undefined && { orgId }) }, snapshot)
-  }
-
-  async function metadataItem(session: Session.Info, snapshot: AccountSnapshot | undefined) {
-    const organization = snapshot?.organization ?? undefined
-    return bindItem({ type: "kilo_meta", data: await meta(session.id, session, organization) }, snapshot)
+  async function metadataItem(session: Session.Info): Promise<IngestQueue.Data> {
+    return { type: "kilo_meta", data: await meta(session.id, session) }
   }
 
   export const layer: Layer.Layer<Service, never, Config.Service | Session.Service> = Layer.effect(
@@ -984,10 +884,7 @@ export namespace KiloSessions {
             knownTitles.set(sessionID, session.title)
             try {
               await ingest.sync(sessionID, [
-                await metadataItem(
-                  session,
-                  await readAccountSnapshot(session.directory, sessionOverride(session), "meta"),
-                ),
+                await metadataItem(session),
                 { type: "session", data: transport(session) },
               ])
             } catch (error) {
@@ -1050,7 +947,7 @@ export namespace KiloSessions {
           })
           watch(MessageV2.Event.PartUpdated, async (evt) => {
             const part = evt.properties.part
-            await ingest.sync(part.sessionID, [{ type: "part", data: part }])
+            await ingest.sync(part.sessionID, [ingestPart(part)])
             if (!prEnabled()) return
             // kilocode_change - A PR is linked only on the session's own hard
             // evidence: the session ran a create command whose output returned
@@ -1073,12 +970,11 @@ export namespace KiloSessions {
               await syncPrLinkForSession(part.sessionID)
             }
           })
-          watch(Session.Event.Diff, async ({ properties: { sessionID, diff } }) => {
-            const session = await Effect.runPromise(sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined)))
-            const snapshot = session
-              ? await readAccountSnapshot(session.directory, sessionOverride(session), "diff")
+          watch(Session.Event.Diff, async ({ properties: { sessionID, diff, producer } }) => {
+            const session = producer
+              ? await Effect.runPromise(sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined)))
               : undefined
-            return ingest.sync(sessionID, [await diffItem(sessionID, diff, session, snapshot)])
+            return ingest.sync(sessionID, [await diffItem(sessionID, diff, session, producer)])
           })
           watch(Session.Event.TurnOpen, (evt) => {
             const sessionID = evt.properties.sessionID
@@ -2018,21 +1914,15 @@ export namespace KiloSessions {
     log.info("full sync", { sessionId })
 
     const { AppRuntime } = await import("@/effect/app-runtime")
+    const id = SessionID.make(sessionId)
     const [session, local] = await AppRuntime.runPromise(
       Effect.gen(function* () {
         const sessions = yield* Session.Service
         const storage = yield* Storage.Service
-        return yield* Effect.all([
-          sessions.get(SessionID.make(sessionId)),
-          storage
-            .read<Snapshot.FileDiff[]>(["session_diff", sessionId])
-            .pipe(Effect.orElseSucceed((): Snapshot.FileDiff[] => [])),
-        ])
+        return yield* Effect.all([sessions.get(id), readStoredSessionDiff(storage, id)])
       }),
     )
-    const override = sessionOverride(session)
-    const scope = await readAccountSnapshot(session.directory, override, "diff")
-    const diff = await diffItem(sessionId, local, session, scope)
+    const diff = await diffItem(id, local.files, session, local.producer)
     const messages = await AppRuntime.runPromise(MessageV2.stream(SessionID.make(sessionId)))
     messages.reverse()
     const mdls = await models(
@@ -2040,7 +1930,7 @@ export namespace KiloSessions {
     )
 
     await ingest.sync(sessionId, [
-      await metadataItem(session, await readAccountSnapshot(session.directory, override, "meta")),
+      await metadataItem(session),
       {
         type: "session",
         data: transport(session),
@@ -2049,7 +1939,7 @@ export namespace KiloSessions {
         type: "message" as const,
         data: x.info,
       })),
-      ...messages.flatMap((x) => x.parts.map((y) => ({ type: "part" as const, data: y }))),
+      ...messages.flatMap((x) => x.parts.map(ingestPart)),
       diff,
       {
         type: "model",
@@ -2133,7 +2023,7 @@ export namespace KiloSessions {
     }
   }
 
-  async function meta(sessionId: string | undefined, info: Session.Info | null | undefined, orgId: string | undefined) {
+  async function meta(sessionId: string | undefined, info: Session.Info | null | undefined) {
     const override = sessionId ? KiloSession.resolvePlatform(sessionId) : undefined
     const platform = override || process.env["KILO_PLATFORM"] || "cli"
     // Repository metadata follows the session's own directory (a `kilo remote`
@@ -2146,26 +2036,10 @@ export namespace KiloSessions {
 
     return {
       platform,
-      ...(orgId ? { orgId } : {}),
       ...(gitUrl ? { gitUrl } : {}),
       ...(gitBranch ? { gitBranch } : {}),
     }
   }
-
-  /** Test seam: meta() without preloaded info (Session.get failure → env/auth fallback). */
-  export async function _metaForTests(sessionId?: string, info?: Session.Info | null) {
-    return meta(sessionId, info, await getOrgId(sessionId, info))
-  }
-
-  /** Test seam: the dispatch-time account snapshot, with an optional switch after config resolution. */
-  export async function _accountSnapshotForTests(
-    directory: string,
-    override?: string,
-    afterConfig?: () => Promise<void>,
-  ) {
-    return readAccountSnapshot(directory, override, "diff", afterConfig)
-  }
-
   async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
     if (usesManagedKiloAccount()) return undefined
     // Per-session org from metadata (remote create_session) wins over process-global env/auth.
