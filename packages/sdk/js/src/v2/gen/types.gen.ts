@@ -272,6 +272,30 @@ export type InvalidRequestError = {
   field?: string
 }
 
+export type KiloAccountUnavailable = {
+  error: "not_available_in_this_mode"
+}
+
+export type KiloManagedAccountError = {
+  error:
+    | "already_signed_in"
+    | "account_busy"
+    | "account_mismatch"
+    | "cancelled"
+    | "denied"
+    | "expired"
+    | "inactive"
+    | "invalid_request"
+    | "revocation_pending"
+    | "store_unavailable"
+    | "unavailable"
+    | "sign_in_in_progress"
+    | "not_available_in_this_mode"
+    | "rate_limited"
+    | "pending"
+  retryAfterSeconds?: number
+}
+
 export type MoveSessionError = {
   name: "MoveSessionError"
   data: {
@@ -1933,6 +1957,12 @@ export type GlobalEvent = {
             messageID: string
             callID: string
           }
+          /**
+           * Requires an interactive, one-time approval under the organization policy.
+           */
+          managed?: {
+            revision: number
+          }
         }
       }
     | {
@@ -3263,6 +3293,12 @@ export type PermissionRequest = {
     messageID: string
     callID: string
   }
+  /**
+   * Requires an interactive, one-time approval under the organization policy.
+   */
+  managed?: {
+    revision: number
+  }
 }
 
 export type PermissionNotFoundError = {
@@ -3270,6 +3306,28 @@ export type PermissionNotFoundError = {
   requestID: string
   message: string
 }
+
+export type PermissionManagedState =
+  | {
+      status: "personal"
+    }
+  | {
+      status: "disabled" | "active"
+      organization: string
+      revision: number
+      unrestricted: boolean
+      client_configuration?: {
+        disable_auto_approve?: true
+        disable_telemetry?: true
+        hide_session_dollar_values?: true
+        disable_client_byok?: true
+      }
+    }
+  | {
+      status: "unavailable"
+      organization: string
+      reason: "unavailable" | "unauthorized" | "invalid" | "update-required"
+    }
 
 export type ProviderFailure = {
   providerID: string
@@ -3314,6 +3372,7 @@ export type ProviderAuthAuthorization = {
   url: string
   method: "auto" | "code"
   instructions: string
+  attemptID?: string
 }
 
 export type ProviderAuthError1 = {
@@ -3328,7 +3387,34 @@ export type ProviderAuthError1 = {
     field?: string
     message?: string
     kind?: string
+    reason?:
+      | "already_signed_in"
+      | "account_busy"
+      | "account_mismatch"
+      | "cancelled"
+      | "denied"
+      | "expired"
+      | "inactive"
+      | "invalid_request"
+      | "revocation_pending"
+      | "store_unavailable"
+      | "unavailable"
+      | "sign_in_in_progress"
+      | "not_available_in_this_mode"
+      | "rate_limited"
   }
+}
+
+export type KiloAuthorizeRateLimited = {
+  name: "BadRequest"
+  data: {
+    reason: "rate_limited"
+    retryAfterSeconds: number
+  }
+}
+
+export type EffectHttpApiErrorForbidden = {
+  _tag: "Forbidden"
 }
 
 export type Session1 = {
@@ -5017,6 +5103,7 @@ export type SessionHostWorkspace = {
   id: SessionHostWorkspaceIdentity
   name?: string
   repository: SessionHostWorkspaceRepository
+  organizationID?: null
   profileID?: string
   deletionState: "active" | "deleting" | "deleted"
   created: number
@@ -5058,6 +5145,7 @@ export type SessionHostCreateWorkspaceInput = {
   operationKey: string
   messageID?: string
   organizationID?: SessionHostOrganizationId
+  personal?: true
   additionalRepositoryIDs?: Array<number>
   integrationID?: string
 }
@@ -5148,6 +5236,17 @@ export type SessionHostWorkspaceRepositoryPage = {
     private: boolean
   }>
   nextPage?: number
+}
+
+export type SessionHostWorkspaceRepositoryCatalog = {
+  organizationID?: SessionHostOrganizationId
+  repositories: Array<{
+    id: number
+    fullName: string
+    private: boolean
+  }>
+  hasIntegration: boolean
+  partial: boolean
 }
 
 export type SessionHostWorkspaceProfileDefaultInput = {
@@ -5479,6 +5578,7 @@ export type SessionHostWorkspaceSessionStartBody = {
   operationKey: string
   messageID: string
   organizationID?: SessionHostOrganizationId
+  personal?: true
 }
 
 export type SessionHostWorkspaceSessionStartResult = {
@@ -5493,6 +5593,18 @@ export type KilocodeSessionImportResult = {
   id: string
   skipped?: boolean
 }
+
+export type SessionDollarVisibility =
+  | {
+      status: "visible"
+      expiresAt?: number
+    }
+  | {
+      status: "restricted"
+    }
+  | {
+      status: "unavailable"
+    }
 
 export type MemoryApiClientError = {
   name: "MemoryApiClientError"
@@ -5801,10 +5913,6 @@ export type ProjectCopyError = {
     message: string
     forceRequired?: boolean
   }
-}
-
-export type EffectHttpApiErrorForbidden = {
-  _tag: "Forbidden"
 }
 
 export type CredentialValue = CredentialOAuth | CredentialKey
@@ -7012,6 +7120,12 @@ export type EventPermissionAsked = {
     tool?: {
       messageID: string
       callID: string
+    }
+    /**
+     * Requires an interactive, one-time approval under the organization policy.
+     */
+    managed?: {
+      revision: number
     }
   }
 }
@@ -9849,6 +9963,12 @@ export type PermissionAsked = {
       messageID: string
       callID: string
     }
+    /**
+     * Requires an interactive, one-time approval under the organization policy.
+     */
+    managed?: {
+      revision: number
+    }
   }
 }
 
@@ -11130,6 +11250,12 @@ export type EventPermissionAsked1 = {
       messageID: string
       callID: string
     }
+    /**
+     * Requires an interactive, one-time approval under the organization policy.
+     */
+    managed?: {
+      revision: number
+    }
   }
 }
 
@@ -11617,6 +11743,10 @@ export type AuthRemoveErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
 }
 
 export type AuthRemoveError = AuthRemoveErrors[keyof AuthRemoveErrors]
@@ -11644,6 +11774,10 @@ export type AuthSetErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type AuthSetError = AuthSetErrors[keyof AuthSetErrors]
@@ -14052,12 +14186,40 @@ export type PermissionReplyError = PermissionReplyErrors[keyof PermissionReplyEr
 
 export type PermissionReplyResponses = {
   /**
-   * Permission processed successfully
+   * True if the request is settled; false if the reply was refused and it remains pending
    */
   200: boolean
 }
 
 export type PermissionReplyResponse = PermissionReplyResponses[keyof PermissionReplyResponses]
+
+export type PermissionPolicyData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/permission/policy"
+}
+
+export type PermissionPolicyErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type PermissionPolicyError = PermissionPolicyErrors[keyof PermissionPolicyErrors]
+
+export type PermissionPolicyResponses = {
+  /**
+   * Managed permission policy state
+   */
+  200: PermissionManagedState
+}
+
+export type PermissionPolicyResponse = PermissionPolicyResponses[keyof PermissionPolicyResponses]
 
 export type PermissionSaveAlwaysRulesData = {
   body?: {
@@ -14090,7 +14252,7 @@ export type PermissionSaveAlwaysRulesError = PermissionSaveAlwaysRulesErrors[key
 
 export type PermissionSaveAlwaysRulesResponses = {
   /**
-   * Always-rules saved
+   * True if processed; false if permanent approval is not permitted
    */
   200: boolean
 }
@@ -14210,6 +14372,8 @@ export type ProviderOauthAuthorizeData = {
     inputs?: {
       [key: string]: string
     }
+    flow?: "device" | "loopback"
+    reconnect?: boolean
   }
   path: {
     providerID: string
@@ -14226,6 +14390,10 @@ export type ProviderOauthAuthorizeErrors = {
    * ProviderAuthError | InvalidRequestError
    */
   400: ProviderAuthError1 | InvalidRequestError
+  /**
+   * Managed Kilo device authorization is rate limited. The Retry-After header gives the wait in seconds.
+   */
+  429: KiloAuthorizeRateLimited
 }
 
 export type ProviderOauthAuthorizeError = ProviderOauthAuthorizeErrors[keyof ProviderOauthAuthorizeErrors]
@@ -14246,6 +14414,7 @@ export type ProviderOauthCallbackData = {
      */
     method: number
     code?: string
+    attemptID?: string
   }
   path: {
     providerID: string
@@ -14270,10 +14439,107 @@ export type ProviderOauthCallbackResponses = {
   /**
    * OAuth callback processed successfully
    */
-  200: boolean
+  200:
+    | boolean
+    | {
+        displayName: string
+        account: {
+          email: string
+          name: string
+        }
+        confirmationRequired: boolean
+      }
 }
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
+
+export type ProviderOauthCancelKiloData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    attemptID?: string
+  }
+  url: "/provider/kilo/oauth"
+}
+
+export type ProviderOauthCancelKiloErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Forbidden
+   */
+  403: EffectHttpApiErrorForbidden
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+}
+
+export type ProviderOauthCancelKiloError = ProviderOauthCancelKiloErrors[keyof ProviderOauthCancelKiloErrors]
+
+export type ProviderOauthCancelKiloResponses = {
+  /**
+   * Pending managed enrollment canceled
+   */
+  200: boolean
+}
+
+export type ProviderOauthCancelKiloResponse = ProviderOauthCancelKiloResponses[keyof ProviderOauthCancelKiloResponses]
+
+export type ProviderOauthConfirmKiloData = {
+  body?: {
+    attemptID: string
+  }
+  path?: never
+  query?: never
+  url: "/provider/kilo/oauth/confirm"
+}
+
+export type ProviderOauthConfirmKiloErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Forbidden
+   */
+  403: EffectHttpApiErrorForbidden
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+}
+
+export type ProviderOauthConfirmKiloError = ProviderOauthConfirmKiloErrors[keyof ProviderOauthConfirmKiloErrors]
+
+export type ProviderOauthConfirmKiloResponses = {
+  /**
+   * Managed reconnect confirmed
+   */
+  200: {
+    displayName: string
+    account: {
+      email: string
+      name: string
+    }
+    confirmationRequired: boolean
+  }
+}
+
+export type ProviderOauthConfirmKiloResponse =
+  ProviderOauthConfirmKiloResponses[keyof ProviderOauthConfirmKiloResponses]
 
 export type SessionListData = {
   body?: never
@@ -17109,6 +17375,10 @@ export type IndexingModelsErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type IndexingModelsError = IndexingModelsErrors[keyof IndexingModelsErrors]
@@ -17199,6 +17469,14 @@ export type KiloProfileErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
 }
 
 export type KiloProfileError = KiloProfileErrors[keyof KiloProfileErrors]
@@ -17229,6 +17507,7 @@ export type KiloProfileResponses = {
       nextBillingAt?: string | null
     } | null
     currentOrgId: string | null
+    accountVersion?: string | null
   }
 }
 
@@ -17261,6 +17540,40 @@ export type KiloAuthStatusResponses = {
     authenticated: boolean
     type?: "api" | "oauth"
     organizationId?: string
+    uts?:
+      | {
+          state: "pending"
+        }
+      | {
+          state: "signed_in"
+          displayName: string
+          version?: string
+        }
+      | {
+          state: "signed_out"
+          version?: null
+        }
+      | {
+          state: "failed"
+          reason:
+            | "already_signed_in"
+            | "account_busy"
+            | "account_mismatch"
+            | "cancelled"
+            | "denied"
+            | "expired"
+            | "inactive"
+            | "invalid_request"
+            | "revocation_pending"
+            | "store_unavailable"
+            | "unavailable"
+            | "sign_in_in_progress"
+            | "not_available_in_this_mode"
+            | "rate_limited"
+          retryAfterSeconds?: number
+          version?: null
+        }
+    legacyAccount?: boolean
   }
 }
 
@@ -17281,6 +17594,10 @@ export type KiloModesErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloModesError = KiloModesErrors[keyof KiloModesErrors]
@@ -17342,6 +17659,10 @@ export type KiloFimErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloFimError = KiloFimErrors[keyof KiloFimErrors]
@@ -17391,6 +17712,10 @@ export type KiloAudioTranscriptionsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloAudioTranscriptionsError = KiloAudioTranscriptionsErrors[keyof KiloAudioTranscriptionsErrors]
@@ -17422,6 +17747,10 @@ export type KiloModelsImagesErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloModelsImagesError = KiloModelsImagesErrors[keyof KiloModelsImagesErrors]
@@ -17454,6 +17783,10 @@ export type KiloModelsTranscriptionsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloModelsTranscriptionsError = KiloModelsTranscriptionsErrors[keyof KiloModelsTranscriptionsErrors]
@@ -17486,6 +17819,10 @@ export type KiloNotificationsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloNotificationsError = KiloNotificationsErrors[keyof KiloNotificationsErrors]
@@ -17526,6 +17863,10 @@ export type KiloOrganizationSetErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloOrganizationSetError = KiloOrganizationSetErrors[keyof KiloOrganizationSetErrors]
@@ -17557,6 +17898,10 @@ export type KiloCloudSessionsErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
 }
 
 export type KiloCloudSessionsError = KiloCloudSessionsErrors[keyof KiloCloudSessionsErrors]
@@ -17596,6 +17941,10 @@ export type KiloCloudSessionGetErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
   /**
    * Not found
    */
@@ -17656,6 +18005,10 @@ export type KiloCloudSessionImportErrors = {
    * BadRequest | InvalidRequestError
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
   /**
    * Not found
    */
@@ -18198,6 +18551,10 @@ export type KilocodeProviderUsageGetErrors = {
    */
   400: BadRequestError
   /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
+  /**
    * ServiceUnavailable
    */
   503: EffectHttpApiErrorServiceUnavailable
@@ -18230,6 +18587,10 @@ export type KilocodeProviderUsageRefreshErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * KiloAccountUnavailable
+   */
+  403: KiloAccountUnavailable
   /**
    * ServiceUnavailable
    */
@@ -19627,6 +19988,7 @@ export type SessionHostListWorkspacesData = {
     cursor?: string
     repositoryUrl?: string
     organizationID?: SessionHostOrganizationId
+    personal?: "true"
   }
   url: "/kilocode/session-host/workspace"
 }
@@ -19871,6 +20233,60 @@ export type SessionHostListWorkspaceRepositoriesResponses = {
 
 export type SessionHostListWorkspaceRepositoriesResponse =
   SessionHostListWorkspaceRepositoriesResponses[keyof SessionHostListWorkspaceRepositoriesResponses]
+
+export type SessionHostListWorkspaceRepositoryCatalogData = {
+  body?: never
+  path?: never
+  query?: {
+    organizationID?: string
+    personal?: "true"
+  }
+  url: "/kilocode/session-host/workspace/repositories/catalog"
+}
+
+export type SessionHostListWorkspaceRepositoryCatalogErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * SessionHostPaymentRequiredError
+   */
+  402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+  /**
+   * UpstreamError
+   */
+  502: UpstreamError
+  /**
+   * ServiceUnavailableError
+   */
+  503: ServiceUnavailableError
+}
+
+export type SessionHostListWorkspaceRepositoryCatalogError =
+  SessionHostListWorkspaceRepositoryCatalogErrors[keyof SessionHostListWorkspaceRepositoryCatalogErrors]
+
+export type SessionHostListWorkspaceRepositoryCatalogResponses = {
+  /**
+   * GitHub repositories in the resolved scope
+   */
+  200: SessionHostWorkspaceRepositoryCatalog
+}
+
+export type SessionHostListWorkspaceRepositoryCatalogResponse =
+  SessionHostListWorkspaceRepositoryCatalogResponses[keyof SessionHostListWorkspaceRepositoryCatalogResponses]
 
 export type SessionHostSetWorkspacePersonalDefaultProfileData = {
   body?: SessionHostWorkspaceProfileDefaultInput
@@ -20902,6 +21318,70 @@ export type KilocodeSessionImportPartResponses = {
 
 export type KilocodeSessionImportPartResponse =
   KilocodeSessionImportPartResponses[keyof KilocodeSessionImportPartResponses]
+
+export type SessionVisibilityData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/visibility"
+}
+
+export type SessionVisibilityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionVisibilityError = SessionVisibilityErrors[keyof SessionVisibilityErrors]
+
+export type SessionVisibilityResponses = {
+  /**
+   * Presentation-only dollar visibility for the local session tree
+   */
+  200: SessionDollarVisibility
+}
+
+export type SessionVisibilityResponse = SessionVisibilityResponses[keyof SessionVisibilityResponses]
+
+export type SessionCloudVisibilityData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/kilocode/session-visibility/cloud/{sessionID}"
+}
+
+export type SessionCloudVisibilityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type SessionCloudVisibilityError = SessionCloudVisibilityErrors[keyof SessionCloudVisibilityErrors]
+
+export type SessionCloudVisibilityResponses = {
+  /**
+   * Presentation-only dollar visibility for authenticated Cloud history
+   */
+  200: SessionDollarVisibility
+}
+
+export type SessionCloudVisibilityResponse = SessionCloudVisibilityResponses[keyof SessionCloudVisibilityResponses]
 
 export type SuggestionListData = {
   body?: never

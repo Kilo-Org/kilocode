@@ -80,7 +80,6 @@ internal class HostedWorkspaceEditorPanel @RequiresEdt constructor(
         onLocal = { openDiff(HostedDiffComparison.UNCOMMITTED) },
         openPull = { openDiff(HostedDiffComparison.PULL_REQUEST) },
         pullHint = KiloBundle.message("hosted.diff.pr.tooltip"),
-        persistentChanges = true,
         openDiff = { openDiff(HostedDiffComparison.COMMITTED) },
     )
     private val workspace = hostedWorkspaceRoot(project)
@@ -371,8 +370,8 @@ internal class HostedWorkspaceEditorPanel @RequiresEdt constructor(
             val summary = hosted.workspaceChanges(ref).headerChanges()
             withContext(Dispatchers.Main) {
                 if (Disposer.isDisposed(this@HostedWorkspaceEditorPanel) || generation != changesGeneration) return@withContext
-                stats = summary.stats
-                dirty = summary.dirty
+                stats = summary?.stats
+                dirty = summary?.dirty
                 syncHeader()
             }
         } catch (e: CancellationException) {
