@@ -89,6 +89,7 @@ export namespace IngestQueue {
   export type Options = {
     getShare: (sessionId: string) => Promise<Share | undefined>
     getClient: () => Promise<Client | undefined>
+    prepare?: (client: Client, items: Data[]) => Promise<Data[]>
     onAuthError?: () => void
     log: {
       info?: (message: string, data: Record<string, unknown>) => void
@@ -298,6 +299,8 @@ export namespace IngestQueue {
           return
         }
 
+        const payload = options.prepare ? await options.prepare(client, items) : items
+
         if (options.log.info) {
           const types = items.map((d) => d.type).join(",")
           options.log.info("ingest flush", {
@@ -312,7 +315,7 @@ export namespace IngestQueue {
           .fetch(`${client.url}${share.ingestPath}?v=2`, {
             method: "POST",
             body: JSON.stringify({
-              data: items,
+              data: payload,
             }),
           })
           .catch(() => undefined)

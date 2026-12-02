@@ -223,17 +223,18 @@ export namespace KiloSessions {
     })
   }
 
+  function credentialToken(auth: Auth.Info | undefined) {
+    if (auth?.type === "api" && auth.key.length > 0) return auth.key
+    if (auth?.type === "oauth" && auth.access.length > 0) return auth.access
+    if (auth?.type === "wellknown" && auth.token.length > 0) return auth.token
+    return process.env["KILO_API_KEY"]?.trim() || undefined
+  }
+
   async function kilocodeToken() {
     if (usesManagedKiloAccount()) return undefined
     return withInFlightCache(tokenKey, ttlMs, async () => {
       const auth = await runtime.runPromise((svc) => svc.get("kilo"))
-      if (auth?.type === "api" && auth.key.length > 0) return auth.key
-      if (auth?.type === "oauth" && auth.access.length > 0) return auth.access
-      if (auth?.type === "wellknown" && auth.token.length > 0) return auth.token
-
-      const key = process.env["KILO_API_KEY"]?.trim()
-      if (key) return key
-      return undefined
+      return credentialToken(auth)
     })
   }
 
@@ -261,10 +262,8 @@ export namespace KiloSessions {
     )
   }
 
-  type Client = {
-    url: string
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-  }
+  type Client = IngestQueue.Client
+  const clientTokens = new WeakMap<Client, string>()
 
   function transport(info: Session.Info): SDK.Session {
     return {
@@ -303,10 +302,9 @@ export namespace KiloSessions {
         } satisfies RequestInit
       }
 
-      return {
-        url: base,
-        fetch: (input, init) => fetch(input, withHeaders(init)),
-      }
+      const client: Client = { url: base, fetch: (input, init) => fetch(input, withHeaders(init)) }
+      clientTokens.set(client, token)
+      return client
     })
   }
 
@@ -319,6 +317,7 @@ export namespace KiloSessions {
   const ingest = IngestQueue.create({
     getShare: async (sessionId) => get(sessionId).catch(() => undefined),
     getClient,
+    prepare: prepareDiffProvenance,
     log: {
       ...(debugIngest ? { info: log.info.bind(log) } : {}),
       error: log.error.bind(log),
@@ -373,9 +372,7 @@ export namespace KiloSessions {
     // Bound a promise by the shared deadline. A rejection and a missed deadline
     // are distinct failures (`timedOut`), and the timer is always cleared so a
     // settled wait leaves no pending timer.
-    const bound = async <T>(
-      task: Promise<T>,
-    ): Promise<{ ok: true; value: T } | { ok: false; timedOut: boolean }> => {
+    const bound = async <T>(task: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; timedOut: boolean }> => {
       let timer: ReturnType<typeof setTimeout> | undefined
       const timeout = new Promise<{ ok: false; timedOut: boolean }>((resolve) => {
         timer = setTimeout(() => resolve({ ok: false, timedOut: true }), Math.max(0, deadline - Date.now()))
@@ -761,23 +758,73 @@ export namespace KiloSessions {
     )
   }
 
+  type DiffCredential = { token: string; account: string | null | undefined; configuredOrg: string | undefined }
+  const diffCredentials = new WeakMap<IngestQueue.Data, DiffCredential>()
+
+  async function readDiffCredential(): Promise<DiffCredential | undefined> {
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const result = await AppRuntime.runPromise(Auth.readKiloCredential()).catch(() => undefined)
+    if (!result || result.kind === "unavailable") return undefined
+    const auth = result.kind === "credential" ? result.value : undefined
+    const token = credentialToken(auth)
+    if (!token) return undefined
+    const account =
+      auth?.type === "oauth" && auth.access.length > 0
+        ? auth.accountId === undefined
+          ? null
+          : isUuid(auth.accountId)
+            ? auth.accountId
+            : undefined
+        : undefined
+    return { token, account, configuredOrg: process.env["KILO_ORG_ID"] }
+  }
+
+  async function prepareDiffProvenance(client: Client, items: IngestQueue.Data[]) {
+    const index = items.findIndex((item) => item.type === "session_diff" && item.orgId !== undefined)
+    const item = items[index]
+    if (!item || item.type !== "session_diff") return items
+    const bound = diffCredentials.get(item)
+    const current = bound && clientTokens.get(client) === bound.token ? await readDiffCredential() : undefined
+    if (
+      bound &&
+      current &&
+      current.token === bound.token &&
+      current.account === bound.account &&
+      current.configuredOrg === bound.configuredOrg
+    ) {
+      return items
+    }
+    diffCredentials.delete(item)
+    const prepared = items.slice()
+    prepared[index] = { type: "session_diff", data: item.data }
+    return prepared
+  }
+
   async function diffItem(
     sessionId: string,
     local: Snapshot.FileDiff[],
     session: Session.Info | undefined,
   ): Promise<IngestQueue.Data> {
-    let orgId: string | null | undefined
-    if (session) {
-      const reported = session.metadata?.orgId
-      if (typeof reported === "string" && isUuid(reported)) orgId = reported
-      else if (reported == null) {
-        orgId = await getOrgId(sessionId, session, "current")
-          .then((org) => org ?? null)
-          .catch(() => undefined)
-      }
-    }
+    const credential = session ? await readDiffCredential() : undefined
     const data = await cumulative(sessionId, local)
-    return { type: "session_diff", data, ...(orgId === undefined ? {} : { orgId }) }
+    const item: IngestQueue.Data = { type: "session_diff", data }
+    if (!credential) return item
+    const reported = session?.metadata?.orgId
+    const configured = credential.configuredOrg
+    const orgId =
+      reported != null
+        ? isUuid(reported)
+          ? reported
+          : undefined
+        : configured !== undefined
+          ? isUuid(configured)
+            ? configured
+            : undefined
+          : credential.account
+    if (orgId === undefined) return item
+    item.orgId = orgId
+    diffCredentials.set(item, credential)
+    return item
   }
 
   export const layer: Layer.Layer<Service, never, Config.Service | Session.Service> = Layer.effect(
@@ -2040,11 +2087,7 @@ export namespace KiloSessions {
     return meta(sessionId, info)
   }
 
-  async function getOrgId(
-    sessionId?: string,
-    info?: Session.Info | null,
-    authRead: "cached" | "current" = "cached",
-  ): Promise<Uuid | undefined> {
+  async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
     if (usesManagedKiloAccount()) return undefined
     // Per-session org from metadata (remote create_session) wins over process-global env/auth.
     const fromMeta = await resolveSessionOrg(sessionId, info)
@@ -2053,12 +2096,11 @@ export namespace KiloSessions {
     const env = process.env["KILO_ORG_ID"]
     if (isUuid(env)) return env
 
-    const readAuthOrg = async () => {
+    return withInFlightCache(orgKey, ttlMs, async () => {
       const auth = await runtime.runPromise((svc) => svc.get("kilo"))
       if (auth?.type === "oauth" && isUuid(auth.accountId)) return auth.accountId
       return undefined
-    }
-    return authRead === "current" ? readAuthOrg() : withInFlightCache(orgKey, ttlMs, readAuthOrg)
+    })
   }
 
   async function resolveSessionOrg(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {

@@ -30,10 +30,9 @@ const KiloSessions = (await import("../../../src/kilo-sessions/kilo-sessions")).
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(CrossSpawnSpawner.node), AppNodeBuilder.build(Auth.node)))
 
 function layer(overrides: Partial<Config.Interface> = {}) {
-  return AppNodeBuilder.build(
-    LayerNode.group([KiloSessions.node, Session.node, SessionProjector.node]),
-    [[Config.node, TestConfig.layer(overrides)]],
-  )
+  return AppNodeBuilder.build(LayerNode.group([KiloSessions.node, Session.node, SessionProjector.node]), [
+    [Config.node, TestConfig.layer(overrides)],
+  ])
 }
 
 function reset(...tokens: string[]) {
@@ -49,6 +48,7 @@ const ORG_AUTH = "99999999-8888-4777-8666-555555555555"
 
 const ENV_KEYS = [
   "KILO_API_KEY",
+  "KILO_AUTH_CONTENT",
   "KILO_SESSION_INGEST_URL",
   "KILO_ORG_ID",
   "KILO_AGENT_NOTIFICATION_TIMEOUT_MS",
@@ -209,65 +209,111 @@ const drainIngest = Effect.gen(function* () {
 })
 
 // kilocode_change start - exercise the normal live diff envelope, including explicit personal scope
-it.instance("a live edit sends the diff with the session's organization provenance", () => {
-  const requests: Req[] = []
-  installFetch(mockFetch(requests))
-  patchEnv({ KILO_API_KEY: "test-token", KILO_SESSION_INGEST_URL: "http://127.0.0.1:8821" })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const instance = yield* TestInstance
-    const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    const auth = yield* Auth.Service
-    yield* kilo.init()
-
-    function* assertDiff(sessionID: SessionID, file: string, orgId: string | null) {
-      const diff = [{ file, additions: 1, deletions: 0, patch: "+export {}" }]
-      GlobalBus.emit("event", {
-        directory: instance.directory,
-        payload: { id: crypto.randomUUID(), type: Session.Event.Diff.type, properties: { sessionID, diff } },
-      })
-      const observed = yield* pollWithTimeout(
-        Effect.sync(() =>
-          requests
-            .flatMap((request) => request.body?.data ?? [])
-            .find(
-              (item) =>
-                item.type === "session_diff" && item.data.some((entry: { file: string }) => entry.file === file),
-            ),
+for (const scenario of ["unavailable", "retry after account switch"] as const)
+  it.instance(
+    `a live diff omits its organization binding: ${scenario}`,
+    () => {
+      const requests: Req[] = []
+      const baseFetch = mockFetch(requests)
+      let pendingRetry = false
+      let switchedTransport = false
+      const oauth = { type: "oauth", access: "test-token", refresh: "fixture-refresh", expires: Date.now() + 60_000 }
+      const retryFile = "retry-after-switch.ts"
+      installFetch(
+        Object.assign(
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            const response = await baseFetch(input, init)
+            const sent = requests.at(-1)
+            const diff = sent?.body?.data?.find((item: { type: string }) => item.type === "session_diff")
+            if (diff?.data.some((entry: { file: string }) => entry.file === retryFile)) {
+              if (!pendingRetry) {
+                pendingRetry = true
+                patchEnv({
+                  KILO_AUTH_CONTENT: JSON.stringify({
+                    kilo: { ...oauth, access: "other-fixture-token", accountId: ORG_AUTH },
+                  }),
+                })
+                reset("test-token", "other-fixture-token")
+                return new Response(null, { status: 503 })
+              }
+              switchedTransport = new Headers(init?.headers).get("authorization") === "Bearer other-fixture-token"
+            }
+            return response
+          },
+          { preconnect: globalThis.fetch.preconnect },
         ),
-        "live diff was not ingested",
-        "5 seconds",
       )
-      expect(observed).toEqual({ type: "session_diff", data: diff, orgId })
-    }
-
-    yield* Effect.gen(function* () {
-      yield* auth.remove("kilo")
-      const personal = yield* sessions.create({})
-      yield* Effect.promise(() => KiloSessions.bootstrap(personal.id))
-      yield* assertDiff(personal.id, "personal.ts", null)
-
-      yield* auth.set("kilo", {
-        type: "oauth",
-        access: "fixture-access",
-        refresh: "fixture-refresh",
-        expires: Date.now() + 60_000,
-        accountId: ORG_AUTH,
+      patchEnv({
+        KILO_API_KEY: "test-token",
+        KILO_AUTH_CONTENT: JSON.stringify({ kilo: oauth }),
+        KILO_SESSION_INGEST_URL: "http://127.0.0.1:8821",
       })
-      // Warm the legacy cache before the account switches back to personal.
-      const cached = yield* Effect.promise(() => KiloSessions._metaForTests(personal.id, personal))
-      expect(cached.orgId).toBe(ORG_AUTH)
-      yield* auth.remove("kilo")
-      yield* assertDiff(personal.id, "after-account-switch.ts", null)
+      reset("test-token")
 
-      const organization = yield* sessions.create({ metadata: { orgId: ORG_META } })
-      yield* Effect.promise(() => KiloSessions.bootstrap(organization.id))
-      yield* assertDiff(organization.id, "organization.ts", ORG_META)
-    }).pipe(Effect.ensuring(auth.remove("kilo").pipe(Effect.orDie)))
-  }).pipe(Effect.provide(layer()))
-})
+      return Effect.gen(function* () {
+        const instance = yield* TestInstance
+        const kilo = yield* KiloSessions.Service
+        const sessions = yield* Session.Service
+        const personal = yield* sessions.create({})
+        yield* kilo.init()
+
+        function emitDiff(sessionID: SessionID, file: string) {
+          const diff = [{ file, additions: 1, deletions: 0, patch: "+export {}" }]
+          GlobalBus.emit("event", {
+            directory: instance.directory,
+            payload: { id: crypto.randomUUID(), type: Session.Event.Diff.type, properties: { sessionID, diff } },
+          })
+          return diff
+        }
+
+        function* assertDiff(sessionID: SessionID, file: string, orgId: string | null | undefined, attempt = 1) {
+          const diff = emitDiff(sessionID, file)
+          const observed = yield* pollWithTimeout(
+            Effect.sync(
+              () =>
+                requests
+                  .flatMap((request) => request.body?.data ?? [])
+                  .filter(
+                    (item) =>
+                      item.type === "session_diff" && item.data.some((entry: { file: string }) => entry.file === file),
+                  )[attempt - 1],
+            ),
+            "live diff was not ingested",
+            "5 seconds",
+          )
+          expect(observed).toEqual({ type: "session_diff", data: diff, ...(orgId === undefined ? {} : { orgId }) })
+          if (orgId === undefined) expect(observed).not.toHaveProperty("orgId")
+        }
+
+        yield* Effect.promise(() => KiloSessions.bootstrap(personal.id))
+        yield* assertDiff(personal.id, "personal.ts", null)
+
+        patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: { ...oauth, accountId: ORG_AUTH } }) })
+        yield* assertDiff(personal.id, "account-org.ts", ORG_AUTH)
+
+        if (scenario === "unavailable") {
+          patchEnv({ KILO_AUTH_CONTENT: '{"kilo":' })
+          yield* assertDiff(personal.id, "unavailable.ts", undefined)
+          return
+        }
+        patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: oauth }) })
+        yield* assertDiff(personal.id, retryFile, undefined, 2)
+        expect(switchedTransport).toBe(true)
+        const first = requests
+          .flatMap((request) => request.body?.data ?? [])
+          .find(
+            (item) =>
+              item.type === "session_diff" && item.data.some((entry: { file: string }) => entry.file === retryFile),
+          )
+        expect(first).toHaveProperty("orgId", null)
+
+        const organization = yield* sessions.create({ metadata: { orgId: ORG_META } })
+        yield* Effect.promise(() => KiloSessions.bootstrap(organization.id))
+        yield* assertDiff(organization.id, "organization.ts", ORG_META)
+      }).pipe(Effect.provide(layer()))
+    },
+    15_000,
+  )
 // kilocode_change end
 
 it.instance("meta org precedence: session metadata > KILO_ORG_ID > auth accountId", () => {

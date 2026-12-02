@@ -64,7 +64,8 @@ const layer = Layer.effect(
         try {
           const content = JSON.parse(process.env.KILO_AUTH_CONTENT) // kilocode_change
           if (!usesManagedKiloAccount()) return content // kilocode_change
-          if (content && typeof content === "object" && !Array.isArray(content)) // kilocode_change
+          if (content && typeof content === "object" && !Array.isArray(content))
+            // kilocode_change
             return Record.filterMap(content, decodeEntry) // kilocode_change
         } catch (err) {}
       }
@@ -108,7 +109,8 @@ const layer = Layer.effect(
 
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
       const norm = key.replace(/\/+$/, "")
-      if (usesManagedKiloAccount() && isKiloAuthKey(norm)) // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(norm))
+        // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
       if (norm !== key) delete data[key]
@@ -120,7 +122,8 @@ const layer = Layer.effect(
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
       const norm = key.replace(/\/+$/, "")
-      if (usesManagedKiloAccount() && isKiloAuthKey(norm)) // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(norm))
+        // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
       delete data[key]
@@ -138,6 +141,26 @@ const layer = Layer.effect(
     return Service.of({ get, present, all, set, remove }) // kilocode_change - present
   }),
 )
+
+// kilocode_change start
+export const readKiloCredential = Effect.fn("Auth.readKiloCredential")(function* () {
+  if (usesManagedKiloAccount()) return { kind: "unavailable" } as const
+  const fsys = yield* FSUtil.Service
+  const content = process.env.KILO_AUTH_CONTENT
+  const source: unknown = content
+    ? yield* Effect.try({ try: (): unknown => JSON.parse(content), catch: fail("Invalid auth data") })
+    : yield* fsys.readJson(file).pipe(
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed({})),
+        Effect.mapError(fail("Failed to read auth data")),
+      )
+  if (!source || typeof source !== "object" || Array.isArray(source)) return { kind: "unavailable" } as const
+  if (!("kilo" in source)) return { kind: "missing" } as const
+  const credential = Schema.decodeUnknownOption(Info)(source.kilo)
+  return credential._tag === "Some"
+    ? ({ kind: "credential", value: credential.value } as const)
+    : ({ kind: "unavailable" } as const)
+})
+// kilocode_change end
 
 export const node = LayerNode.make({ service: Service, layer: layer, deps: [FSUtil.node] })
 export const defaultLayer = layer.pipe(Layer.provide(FSUtil.defaultLayer)) // kilocode_change - legacy Kilo runtime compatibility
