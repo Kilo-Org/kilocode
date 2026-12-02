@@ -1,3 +1,4 @@
+// kilocode_change - new file
 import { Database } from "bun:sqlite"
 import { chmod, mkdir } from "node:fs/promises"
 import { join } from "node:path"
