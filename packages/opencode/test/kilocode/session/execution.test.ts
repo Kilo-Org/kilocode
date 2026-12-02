@@ -17,7 +17,7 @@ const it = testEffect(Layer.mergeAll(httpApiLayer, LayerNode.compile(LayerNode.g
 const org = "3b359483-18de-4a46-adcf-ae11a609810c"
 const other = "fa973648-1258-4037-907a-d99830df96b8"
 
-it.instance("guards fresh and resumed local execution and keeps fork and child billing immutable", () =>
+const check = () =>
   Effect.gen(function* () {
     const instance = yield* TestInstance
     const server = yield* Effect.acquireRelease(
@@ -206,5 +206,19 @@ it.instance("guards fresh and resumed local execution and keeps fork and child b
     expect((yield* request(`/session/${known}/message`, prompt)).status).toBe(200)
     process.env.KILO_ORG_ID = other
     yield* deny(`/session/${known}/message`, prompt, "session_scope_changed")
-  }),
-)
+  })
+
+it.instance("guards fresh and resumed local execution and keeps fork and child billing immutable", check, {
+  // Persisted prompts need model metadata even though this test never requests inference.
+  config: {
+    model: "test/model",
+    enabled_providers: ["test"],
+    provider: {
+      test: {
+        npm: "@ai-sdk/openai-compatible",
+        options: { baseURL: "http://127.0.0.1:0", apiKey: "test-key" },
+        models: { model: { name: "Test", limit: { context: 100000, output: 10000 } } },
+      },
+    },
+  },
+})

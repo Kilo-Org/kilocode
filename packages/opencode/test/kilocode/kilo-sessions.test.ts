@@ -31,6 +31,7 @@ import { InstanceStore } from "../../src/project/instance-store"
 import { TestInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { RemoteProtocol } from "../../src/kilo-sessions/remote-protocol"
 import { MessageV2 } from "../../src/session/message-v2"
+import { profile, profilePath } from "./fixture/client-context"
 
 const it = testEffect(AppNodeBuilder.build(CrossSpawnSpawner.node))
 const multi = testEffect(Layer.merge(AppNodeBuilder.build(CrossSpawnSpawner.node), testInstanceStoreLayer))
@@ -981,6 +982,7 @@ describe("KiloSessions heartbeat attention status (DEF-3)", () => {
     const fetch: typeof globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
         const url = String(input)
+        if (url.endsWith(profilePath)) return profile("kilo-sessions-heartbeat")
         if (url.endsWith("/api/user")) return new Response(null, { status: 200 })
         if (url.endsWith("/api/session")) {
           return Response.json({ id: "remote-test", ingestPath: "/api/ingest/test" })
