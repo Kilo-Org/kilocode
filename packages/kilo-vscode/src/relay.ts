@@ -6,6 +6,7 @@ export type Target = { url: string; authorization: string }
 
 const WEB = ["http:", "https:"]
 const KILO_CONNECT = "/api/integration/kilo/connect/oauth"
+const CONNECT_TIMEOUT = 15_000
 
 function guidedReconnect(message: Request, path: string) {
   if (path !== KILO_CONNECT || message.method !== "POST" || message.body === undefined) return false
@@ -41,9 +42,15 @@ export function bridge(input: {
     }).then((response) => response.body?.cancel()).catch(() => undefined)
   }
 
-  const trackReconnect = (message: Request, request: URL, response: Response, authorization: string) => {
+  const trackReconnect = (
+    method: string,
+    request: URL,
+    response: Response,
+    authorization: string,
+    connectOwner: AbortSignal | undefined,
+  ) => {
     if (!response.ok) return
-    if (guidedReconnect(message, request.pathname)) {
+    if (connectOwner) {
       return response
         .clone()
         .json()
@@ -54,13 +61,13 @@ export function bridge(input: {
           const exact = new URL(request)
           exact.pathname += `/${id}`
           const owned = { url: exact.href, authorization }
-          if (disposed) release(owned)
+          if (connectOwner.aborted) release(owned)
           else reconnect = owned
         })
     }
     if (!reconnect) return
-    if (message.method === "DELETE" && request.href === reconnect.url) reconnect = undefined
-    else if (message.method === "POST" && request.pathname.endsWith("/confirm")) {
+    if (method === "DELETE" && request.href === reconnect.url) reconnect = undefined
+    else if (method === "POST" && request.pathname.endsWith("/confirm")) {
       const exact = new URL(reconnect.url)
       exact.pathname += "/confirm"
       if (request.href === exact.href) reconnect = undefined
@@ -82,16 +89,25 @@ export function bridge(input: {
       request.search = url.search
       const headers = new Headers(message.headers)
       headers.set("authorization", routed.authorization)
+      if (abort.signal.aborted) return
+      const ownedConnect = input.releaseProfileReconnect === true && guidedReconnect(message, request.pathname)
       const result = await run(request.href, {
         method: message.method,
         headers,
         body: message.body,
-        signal: abort.signal,
+        // Only this connect may outlive the panel, so the host can still learn the exact ID to release.
+        signal: ownedConnect ? AbortSignal.timeout(CONNECT_TIMEOUT) : abort.signal,
       })
-      const tracking = input.releaseProfileReconnect && trackReconnect(message, request, result, routed.authorization)
+      const tracking =
+        input.releaseProfileReconnect &&
+        trackReconnect(message.method, request, result, routed.authorization, ownedConnect ? abort.signal : undefined)
       if (tracking) await tracking
-      if (abort.signal.aborted) return
+      if (abort.signal.aborted) {
+        if (ownedConnect) await result.body?.cancel()
+        return
+      }
       const response = (await input.response?.(url, result)) ?? result
+      if (abort.signal.aborted) return
       input.post({
         type: "response",
         id: message.id,
@@ -100,7 +116,10 @@ export function bridge(input: {
         headers: [...response.headers.entries()],
       })
       if (!response.body) return
-      for await (const data of response.body) input.post({ type: "chunk", id: message.id, data })
+      for await (const data of response.body) {
+        if (abort.signal.aborted) break
+        input.post({ type: "chunk", id: message.id, data })
+      }
     })().then(
       () => undefined,
       (error: unknown) => error,
@@ -113,6 +132,7 @@ export function bridge(input: {
 
   return {
     receive(message: ToHost) {
+      if (disposed) return
       if (message.type === "fetch") return void send(message)
       if (message.type === "abort") return requests.get(message.id)?.abort()
       // Tool metadata and external form fields come from the model or a server: open web links only, as main does.

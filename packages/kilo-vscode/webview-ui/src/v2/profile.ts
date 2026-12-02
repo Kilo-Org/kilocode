@@ -188,9 +188,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
     held = action === "hold"
     updateOffer(current)
     if (action !== "refresh" && action !== "clear") {
-      // A certified sign-out can invalidate a candidate even when the panel already shows no account.
-      if (refreshing === readGeneration && current.uts?.state === "signed_out" && current.uts.version === null)
-        ++readGeneration
+      // A newer managed transition can invalidate the incoming snapshot without changing the painted account.
+      const signedOut = current.uts?.state === "signed_out" && current.uts.version === null
+      if (refreshing === readGeneration && (signedOut || managedBusy(current))) ++readGeneration
       return
     }
     if (current.uts) setData(null)

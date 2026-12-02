@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { createServer } from "node:http"
 import * as vscode from "vscode"
 import { wire } from "../src/chat"
 import { profile } from "../src/profile-panel"
@@ -155,6 +156,72 @@ describe("profile panel auto-login", () => {
       abort.abort()
       panel.dispose()
       owner.dispose()
+    }
+  })
+
+  it("releases a reconnect decoded after close without reviving other panel requests", async () => {
+    const prefix = "/api/integration/kilo/connect/oauth"
+    const query = "?directory=%2Ftmp%2Fproject"
+    const authorization = "Basic synthetic-panel-proof"
+    const connect = Promise.withResolvers<void>()
+    const generic = Promise.withResolvers<void>()
+    const genericClosed = Promise.withResolvers<void>()
+    const finishBody = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<{ path: string | undefined; authorized: boolean }>()
+    const server = createServer((request, response) => {
+      if (request.method === "POST" && request.url === `${prefix}${query}`) {
+        request.resume()
+        response.writeHead(200, { "content-type": "application/json" })
+        response.write('{"data":{"attemptID":"')
+        connect.resolve()
+        void finishBody.promise.then(() => response.end('con_late"}}'))
+      } else if (request.url === "/api/info") {
+        response.once("close", () => genericClosed.resolve())
+        generic.resolve()
+      } else if (request.method === "DELETE") {
+        released.resolve({ path: request.url, authorized: request.headers.authorization === authorization })
+        response.writeHead(204).end()
+      } else {
+        response.writeHead(404).end()
+      }
+    })
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, "127.0.0.1", () => listening.resolve())
+    await listening.promise
+    const address = server.address()
+    if (typeof address !== "object" || !address) throw new Error("Fixture did not bind a loopback port")
+    const manager = { get: async () => ({ url: `http://127.0.0.1:${address.port}`, authorization }) } as Manager
+    const owner = profile({ context, server: manager, directory: "/tmp/project" })
+    owner.open()
+    const panel = state.created[0]
+    const deadline = Promise.withResolvers<never>()
+    AbortSignal.timeout(3_000).addEventListener(
+      "abort",
+      () => deadline.reject(new Error("Expected host to release late exact attempt")),
+      { once: true },
+    )
+    try {
+      panel.receive({
+        type: "fetch",
+        id: 1,
+        method: "POST",
+        headers: [],
+        path: `${prefix}${query}`,
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+      panel.receive({ type: "fetch", id: 2, method: "GET", headers: [], path: "/api/info" })
+      await Promise.race([Promise.all([connect.promise, generic.promise]), deadline.promise])
+      panel.dispose()
+      await Promise.race([genericClosed.promise, deadline.promise])
+      finishBody.resolve()
+      expect(await Promise.race([released.promise, deadline.promise])).toEqual({ path: `${prefix}/con_late${query}`, authorized: true })
+      expect(panel.posted.filter((message) => "id" in message && (message.id === 1 || message.id === 2))).toEqual([])
+    } finally {
+      finishBody.resolve()
+      panel.dispose()
+      owner.dispose()
+      server.closeAllConnections()
+      server.close()
     }
   })
 

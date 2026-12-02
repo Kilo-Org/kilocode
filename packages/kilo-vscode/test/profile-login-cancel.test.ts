@@ -421,6 +421,36 @@ describe("guided v2 reconnect", () => {
       expect(profile.offer()).toBeDefined()
     }))
 
+  for (const managed of [{ state: "pending" }, { state: "failed", reason: "revocation_pending" }] as const) {
+    for (const painted of [false, true]) {
+      const transition = managed.state === "pending" ? managed.state : managed.reason
+      it(`fences an in-flight account on ${transition} with ${painted ? "a painted account" : "no painted account"}`, () =>
+        run(async (profile, site) => {
+          Object.assign(site.account, { legacy: true, signedIn: painted, version: "same", balance: 17 })
+          profile.refresh()
+          await flush()
+          const shown = profile.data()
+          if (painted) expect(shown?.balance?.balance).toBe(17)
+          else expect(shown).toBeNull()
+          const delayed = site.authReads() + (painted ? 2 : 3)
+          const release = site.deferAuthRead(delayed)
+          Object.assign(site.account, { signedIn: true, balance: 23 })
+          if (painted) profile.refresh()
+          else site.event()
+          await flush()
+          expect(site.authReads()).toBe(delayed)
+          site.account.managed = managed
+          site.event()
+          await flush()
+          expect(site.authReads()).toBeGreaterThan(delayed)
+          release()
+          await flush()
+          expect(profile.data()).toBe(shown)
+          expect(profile.offer()).toBeUndefined()
+        }))
+    }
+  }
+
   it("keeps a manual balance refresh valid across same-version catalog activity", () =>
     run(async (profile, site) => {
       Object.assign(site.account, { legacy: true, signedIn: true, version: "same", balance: 17 })
