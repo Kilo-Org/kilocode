@@ -152,14 +152,14 @@ linux("managed native credential mutations leave injected Kilo credentials isola
   })
 }, 20_000)
 
-linux("legacy native credential mutations still update and remove a Kilo credential", async () => {
+linux("managed native credential mutations leave the imported Kilo row unchanged", async () => {
   await withServe("legacy", undefined, async ({ rows, file, mutate }) => {
     const [kilo] = rows("kilo")
     if (!kilo) throw new Error("Expected the server to import a Kilo credential")
-    expect(await mutate("PATCH", kilo.id)).toEqual(ok)
-    expect(rows("kilo")).toMatchObject([{ id: kilo.id, label: "Renamed" }])
-    expect(await mutate("DELETE", kilo.id)).toEqual(ok)
-    expect(rows("kilo")).toEqual([])
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ anthropic: persisted.anthropic, unknown: persisted.unknown })
+    const original = await readFile(file, "utf8")
+    expect(await mutate("PATCH", kilo.id)).toEqual(refusal)
+    expect(await mutate("DELETE", kilo.id)).toEqual(refusal)
+    expect(rows("kilo")).toMatchObject([{ id: kilo.id }])
+    expect(await readFile(file, "utf8")).toBe(original)
   })
 }, 20_000)
