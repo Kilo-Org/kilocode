@@ -11,10 +11,8 @@ function accountDirectory() {
 }
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
-  if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
-    console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
-    return 1
-  }
+  // The dispatcher resolves this command from the native store readiness; the account itself reports the store
+  // state, so the command must not re-read the startup selector.
   const [command, action, option, ...rest] = args
   const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | logout"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
