@@ -41,7 +41,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { ModelCache } from "@/provider/model-cache"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { selectsManagedKiloAccount, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
@@ -118,16 +118,14 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* () {
-      if (usesManagedKiloAccount()) {
-        const { state: uts } = yield* managedAccountOperation((account) => account.read()).pipe(
-          Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
-        )
-        // Presence only: never decode or read the legacy entry; the host uses it to gate the reconnect CTA.
-        const legacyAccount = yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false))
-        if (uts.state === "signed_in") return { authenticated: true, type: "oauth" as const, uts, legacyAccount }
-        const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
-        return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
-      }
+      const managed = selectsManagedKiloAccount()
+      const uts = managed
+        ? (yield* managedAccountOperation((account) => account.read()).pipe(
+            Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
+          )).state
+        : undefined
+      if (uts?.state === "signed_in") return { authenticated: true, type: "oauth" as const, uts, legacyAccount: false }
+      if (uts && usesManagedKiloAccount()) return { authenticated: false, uts, legacyAccount: false }
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       const cfg = yield* config.get()
       const organizationId = catalogOrganization(cfg.provider?.kilo?.options, info)
@@ -136,6 +134,10 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         authenticated: !!type,
         ...(type ? { type } : {}),
         ...(organizationId == null ? {} : { organizationId }),
+        ...(uts && {
+          uts: uts.state === "signed_out" ? { ...uts, version: null } : uts,
+          legacyAccount: type !== undefined,
+        }),
       }
     })
 

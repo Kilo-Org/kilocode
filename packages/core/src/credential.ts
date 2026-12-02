@@ -234,8 +234,8 @@ export const layer = Layer.effect(
     const fs = Option.getOrUndefined(yield* Effect.serviceOption(FSUtil.Service))
     const global = Option.getOrUndefined(yield* Effect.serviceOption(Global.Service))
     // kilocode_change start - managed Kilo credentials are unavailable through the legacy store
-    const managed = usesManagedKiloAccount()
-    const protectedIntegration = (integrationID: Integration.ID) => managed && isKiloAuthKey(integrationID)
+    const protectedIntegration = (integrationID: Integration.ID) =>
+      isKiloAuthKey(integrationID) && usesManagedKiloAccount()
     const lookup = (id: ID) =>
       db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
     // kilocode_change end

@@ -38,6 +38,7 @@ import {
 } from "@/kilocode/cli/lazy-commands"
 // kilocode_change end
 import { probeSecretService } from "@/kilocode/account/keyring" // kilocode_change
+import { selectsManagedKiloAccount, setManagedKiloAccountGrantProbe } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 
 const args = hideBin(process.argv)
 
@@ -68,6 +69,11 @@ if (issuer !== undefined && issuer !== "legacy") {
     const { runAccount } = await import("@/kilocode/account")
     process.exit(await runAccount(args, "kilo"))
   }
+}
+if (selectsManagedKiloAccount()) {
+  // Only a Linux managed serve needs the native account store in its startup graph.
+  const { localAccountOwnsGateway } = await import("@/kilocode/account/local")
+  setManagedKiloAccountGrantProbe(localAccountOwnsGateway)
 }
 // kilocode_change end
 

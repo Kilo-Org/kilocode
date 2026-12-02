@@ -2111,8 +2111,11 @@ const layer = Layer.effect(
               )
             : sdk.languageModel(model.api.id)
           // kilocode_change start - a cached handle has no authority to start a new request
-          const wrapped = ManagedInference.wrap(language, (args) =>
-            bridge.promise(
+          const wrapped = ManagedInference.wrap(language, async (args) => {
+            if (model.providerID === "kilo" && usesManagedKiloAccount()) {
+              throw new Error("The Kilo account changed before inference. Select a model again.")
+            }
+            return bridge.promise(
               checkInference({
                 credential,
                 headers: args.headers,
@@ -2123,8 +2126,8 @@ const layer = Layer.effect(
                     ? ManagedInference.verify(modelsDevSvc, route?.choice ?? model.api.id)
                     : undefined,
               }),
-            ),
-          )
+            )
+          })
           if (!route) s.models.set(key, wrapped)
           return wrapped
           // kilocode_change end

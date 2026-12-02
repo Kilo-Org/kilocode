@@ -21,6 +21,7 @@ const Metadata = z.object({
   handle: Handle.nullable(),
   revoking: z.literal([0, 1]).default(0),
   verified_sub: z.string().min(1).nullable().default(null),
+  published: z.literal([0, 1]).nullable().default(null),
 })
 
 function accountVersion(row: unknown): string | null {
@@ -55,7 +56,7 @@ async function protect(file: string) {
   }
 }
 
-export function accountStoreVersion(dir: string, env: Environment): string | null {
+function readMetadata(dir: string, env: Environment) {
   const file = join(dir, env + ".keyring.sqlite")
   const stat = lstatSync(file, { throwIfNoEntry: false })
   if (!stat) return null
@@ -63,7 +64,17 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
     throw new AccountError("Kilo account metadata is not private", "store_unavailable")
   }
   using metadata = new Database(file, { readonly: true })
-  return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
+  return Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
+}
+
+export function accountStoreVersion(dir: string, env: Environment) {
+  const row = readMetadata(dir, env)
+  return row && accountVersion(row)
+}
+
+export function accountStoreOwnsGateway(dir: string, env: Environment) {
+  const row = readMetadata(dir, env)
+  return !!row?.handle && (row.published === null ? row.verified_sub !== null : row.published === 1)
 }
 
 export async function withAccountStore<T>(
@@ -95,7 +106,7 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, published INTEGER) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
@@ -104,6 +115,9 @@ export async function withAccountStore<T>(
     }
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'published'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN published INTEGER")
     }
     return await fn(credentialStore(metadata, env, native))
   } finally {
@@ -119,7 +133,10 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
   const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
     const { handle: previous } = Metadata.parse(pointer.get())
     if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
-    metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0, published = ? WHERE id = 1", [
+      next,
+      verified === undefined ? 0 : 1,
+    ])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
@@ -193,7 +210,7 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       const { handle } = Metadata.parse(pointer.get())
       if (handle) {
         await native(env, handle).clear(signal)
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0, published = 0 WHERE id = 1")
       }
       await cleanupUncertain(signal)
     },
