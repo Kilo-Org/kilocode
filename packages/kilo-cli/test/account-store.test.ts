@@ -334,6 +334,30 @@ test("refuses a macOS grant whose ACL grants a second user access despite mode 0
   }
 })
 
+test("rejects Windows credential records with a foreign owner, foreign ACE, or absent DACL", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-dacl-"))
+  const record = join(dir, "development.secrets", "fixture.json")
+  const owner = "S-1-5-21-100-100-100-1001"
+  const other = "S-1-5-21-100-100-100-1002"
+  let invalid: string | undefined
+  const run: Run = async (command, _args, env) => {
+    if (command === "whoami") return { stdout: '"Fixture","' + owner + '"' }
+    if (command === "powershell") {
+      return { stdout: (env?.KILO_ACL_PATH === record ? invalid : undefined) ?? owner + "\n" + owner }
+    }
+    return { stdout: "" }
+  }
+  try {
+    const key = fileKeyring(dir, "development", "fixture", run, "win32")
+    await key.write("fixture")
+    for (invalid of [other + "\n" + owner, owner + "\n" + owner + "," + other, owner + "\n"]) {
+      await expect(key.read()).rejects.toThrow(/not private/)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("does not leave an unpublished file when the credential write fails after opening it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-account-failed-write-"))
   const root = join(dir, "development.secrets")

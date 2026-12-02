@@ -72,7 +72,7 @@ async function windowsVerify(path: string, run: Run) {
   const [owner, ids = ""] = stdout.trim().split(/\r?\n/)
   const entries = ids.split(",").filter(Boolean)
   // The owner must be this user, and no other principal may hold an entry (inherited or explicit).
-  if (owner?.trim() !== sid || entries.some((entry) => entry.trim() !== sid))
+  if (owner?.trim() !== sid || !entries.length || entries.some((entry) => entry.trim() !== sid))
     throw new AccountError("Kilo account store is not private")
 }
 
@@ -112,6 +112,8 @@ export async function ensurePrivateDirectory(
   platform: NodeJS.Platform = process.platform,
 ) {
   await mkdir(dir, { recursive: true, mode: 0o700 })
+  if ((platform === "darwin" || platform === "win32") && !(await lstat(dir)).isDirectory())
+    throw new AccountError("Kilo account directory is not private")
   // The ACL is tightened before anything is written inside it.
   await establish(dir, true, run, platform)
   await privateDirectory(dir, run, platform)
@@ -122,6 +124,8 @@ function recordPath(dir: string, env: string, handle: string) {
 }
 
 async function privateFile(file: string, run: Run, platform: NodeJS.Platform) {
+  if (platform === "win32" && !(await lstat(file)).isFile())
+    throw new AccountError("Kilo account credential is not private")
   const fd = await open(file, constants.O_RDONLY | NOFOLLOW)
   try {
     const stat = await fd.stat()

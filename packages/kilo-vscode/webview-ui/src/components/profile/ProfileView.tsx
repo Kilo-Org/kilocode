@@ -236,7 +236,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                         margin: "0 0 12px 0",
                       }}
                     >
-                      {props.profile.auth().confirmation?.name || props.profile.auth().confirmation?.email}
+                      {props.profile.auth().confirmation?.name && props.profile.auth().confirmation?.name + " · "}
+                      {props.profile.auth().confirmation?.email}
                     </p>
                     <div style={{ display: "flex", gap: "8px" }}>
                       <Button variant="primary" onClick={() => props.profile.confirmReconnect()}>

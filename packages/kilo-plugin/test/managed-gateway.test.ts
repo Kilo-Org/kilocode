@@ -44,6 +44,7 @@ function fixture() {
     status: 200,
     version: "version-one",
     signedIn: true,
+    firstStatus: Promise.withResolvers<void>(),
     requests: 0,
     reauthorize: false,
     payload: undefined as unknown[] | undefined,
@@ -75,9 +76,12 @@ function fixture() {
     yield* KiloManagedGatewayPlugin.effect(host).pipe(
       Effect.provideService(ManagedAccount, {
         gatewayBase: () => baseURL,
-        status: async () => state.signedIn
-          ? { state: "signed_in", displayName: "Fixture", version: state.version }
-          : { state: "signed_out" },
+        status: async () => {
+          state.firstStatus.resolve()
+          return state.signedIn
+            ? { state: "signed_in", displayName: "Fixture", version: state.version }
+            : { state: "signed_out" }
+        },
         authorize: unexpected,
         reconnect: unexpected,
         profile: unexpected,
@@ -321,6 +325,7 @@ it.live("ordinary model discovery picks up a grant published by another process"
     (site) => Effect.gen(function* () {
       site.state.signedIn = false
       yield* site.start
+      yield* Effect.promise(() => site.state.firstStatus.promise)
       const models = yield* ModelService.Service
       expect((yield* models.available()).some((model) => model.providerID === "kilo")).toBe(false)
       expect(site.state.requests).toBe(0)

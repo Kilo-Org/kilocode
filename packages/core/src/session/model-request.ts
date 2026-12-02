@@ -381,7 +381,8 @@ export const layer = Layer.effect(
       }
       // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
       // account version and evicts the exact refused bearer. A Kilo request with no sender is refused by it.
-      const managedGateway = ManagedGatewaySend.middleware({
+      const managedGateway = model.ref.providerID === "kilo"
+      const gatewayInput = {
         // kilocode_change start
         location: session.location,
         ref: model.ref,
@@ -389,17 +390,31 @@ export const layer = Layer.effect(
         outboundModelID: model.model.id,
         accountVersion: ManagedGatewayTransport.accountVersion(model.settings),
         // kilocode_change end
-      })
+      }
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
-      const hooksHttp: StreamOptions["http"] = hasHttpHooks
+      const http: StreamOptions["http"] = hasHttpHooks
         ? (req, handler) =>
             Effect.gen(function* () {
               const request = yield* HttpClientRequest.toWeb(req)
               const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
-              const forwarded = before.request === request && !managedGateway ? req : HttpClientRequest.fromWeb(before.request)
-              const res = yield* handler(forwarded)
+              const res = yield* (managedGateway
+                ? ManagedGatewaySend.send(gatewayInput, before.request, handler)
+                : Effect.gen(function* () {
+                    const outgoing = before.request
+                    const target = HttpClientRequest.fromWeb(outgoing)
+                    const sent = outgoing === request
+                      ? HttpClientRequest.setBody(target, req.body)
+                      : outgoing.body
+                        ? HttpClientRequest.bodyUint8Array(
+                            target,
+                            new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer())),
+                            outgoing.headers.get("content-type") ?? undefined,
+                          )
+                        : target
+                    return yield* handler(sent)
+                  }))
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,
                 request: before.request,
@@ -410,11 +425,7 @@ export const layer = Layer.effect(
               })
               return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response)
             })
-        : undefined
-      const http: StreamOptions["http"] =
-        managedGateway && hooksHttp
-          ? (req, handler) => hooksHttp(req, (forwarded) => managedGateway(forwarded, handler))
-          : (managedGateway ?? hooksHttp)
+        : ManagedGatewaySend.middleware(gatewayInput)
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =
