@@ -11,7 +11,7 @@
  * back and the next run re-collects those PRs.
  *
  * Env: EDIT_MODEL (provider/model), DOCS_SYNC_VARIANT (reasoning effort, default max),
- * KILO_API_KEY + KILO_ORG_ID (set by workflow; read natively by the kilo provider).
+ * CI_INFERENCE_ORIGIN (local inference transport when run in GitHub Actions).
  * Budgets: EDIT_BUDGET_MINUTES (default 50), EDIT_BATCH_TIMEOUT_MINUTES (default 15).
  * Test hook: DOCS_SYNC_BACKOFF_MS replaces every retry wait when set.
  */

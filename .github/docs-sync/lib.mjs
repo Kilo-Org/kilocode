@@ -8,6 +8,7 @@
 
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import { fileURLToPath } from "node:url"
 import { env as policyEnv } from "./agent-policy.mjs"
 
 // Test hook: DOCS_SYNC_API_BASE points the API at a local stub server. The workflow
@@ -265,7 +266,10 @@ const STDERR_LOG_MAX_CHARS = 8 * 1024 * 1024
  */
 export function runKilo({ args, timeoutMs, streamStdout = false, label = "kilo", mode }) {
   if (!mode) throw new Error(`runKilo: mode is required (agent-policy MODE) for ${label}`)
-  const result = spawnSync("kilo", args, {
+  const isolated = process.env.CI_INFERENCE_ISOLATED === "1"
+  const command = isolated ? process.execPath : "kilo"
+  const commandArgs = isolated ? [fileURLToPath(new URL("../ci-inference/container.mjs", import.meta.url)), ...args] : args
+  const result = spawnSync(command, commandArgs, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: timeoutMs,

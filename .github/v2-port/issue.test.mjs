@@ -165,10 +165,9 @@ function mktemp() {
   return dir
 }
 
-function writeDraft(dir, { title, body, skip, pr }) {
+function writeDraft(dir, { title, body, skip }) {
   const out = path.join(dir, "v2-port-out")
   fs.mkdirSync(out, { recursive: true })
-  fs.writeFileSync(path.join(out, "pr.json"), JSON.stringify(pr ?? defaultPr()))
   if (skip !== undefined) fs.writeFileSync(path.join(out, "skip.txt"), skip)
   if (title !== undefined) fs.writeFileSync(path.join(out, "title.txt"), title)
   if (body !== undefined) fs.writeFileSync(path.join(out, "body.md"), body)
@@ -177,15 +176,14 @@ function writeDraft(dir, { title, body, skip, pr }) {
 function defaultPr(login = "octocat") {
   return {
     number: 1234,
-    url: "https://github.com/acme/repo/pull/1234",
-    title: "fix(cli): keep queued messages on abort",
-    mergedAt: "2026-10-16T00:00:00Z",
-    author: { login, is_bot: false },
+    merged_at: "2026-10-16T00:00:00Z",
+    base: { ref: "main" },
+    user: { login },
   }
 }
 
 /** In-process stub. Runs in this process, so the child is spawned async. */
-function startStub({ assignable = ["octocat"], issues = [], comments = [] } = {}) {
+function startStub({ assignable = ["octocat"], issues = [], comments = [], pr = defaultPr() } = {}) {
   const state = { assignable: new Set(assignable), issues: [...issues], comments: [...comments], log: [], nextIssue: 900 }
   const send = (res, status, data) => {
     if (data === undefined) {
@@ -204,6 +202,9 @@ function startStub({ assignable = ["octocat"], issues = [], comments = [] } = {}
       const p = url.pathname
       state.log.push({ method: req.method, path: p })
 
+      if (p === `/repos/${REPO}/pulls/1234` && req.method === "GET") {
+        return send(res, 200, pr)
+      }
       const assignee = p.match(/^\/repos\/acme\/repo\/assignees\/(.+)$/)
       if (assignee) {
         return send(res, state.assignable.has(decodeURIComponent(assignee[1])) ? 204 : 404, undefined)
@@ -309,8 +310,8 @@ async function integration() {
 
   await (async () => {
     const dir = mktemp()
-    writeDraft(dir, { title: "[v2-port] x", body: validBody(), pr: defaultPr("outsider") })
-    const { state } = await withStub({ assignable: [] }, async ({ state, port }) => {
+    writeDraft(dir, { title: "[v2-port] x", body: validBody() })
+    const { state } = await withStub({ assignable: [], pr: defaultPr("outsider") }, async ({ state, port }) => {
       const result = await runIssue(dir, port)
       assert.equal(result.status, 0, result.output)
       assert.match(result.output, /::warning::outsider is not assignable/)

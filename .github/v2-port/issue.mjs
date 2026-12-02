@@ -14,7 +14,7 @@
  * so re-running after a partial failure updates instead of duplicating.
  *
  * Env: GH_TOKEN, GITHUB_REPOSITORY, PR_NUMBER, DRY_RUN.
- * Reads v2-port-out/pr.json for the source PR metadata.
+ * Reads the source PR's provenance independently of the model's artifact.
  */
 
 import fs from "node:fs"
@@ -212,9 +212,12 @@ async function main() {
   // First non-empty line: models sometimes prefix the file with a blank line.
   const title = readRequired("title.txt").split("\n").map((l) => l.trim()).find(Boolean) ?? ""
   const body = readRequired("body.md")
-  const pr = JSON.parse(fs.readFileSync(path.join(OUT_DIR, "pr.json"), "utf8"))
-  const url = pr.url ?? `https://github.com/${repo()}/pull/${number}`
-  const author = pr.author?.login ?? ""
+  const pr = await api(`/repos/${repo()}/pulls/${number}`)
+  if (pr?.number !== number || typeof pr.merged_at !== "string" || pr.base?.ref !== "main") {
+    throw new Error(`PR #${number} is not a merged main pull request`)
+  }
+  const url = `https://github.com/${repo()}/pull/${number}`
+  const author = typeof pr.user?.login === "string" ? pr.user.login : ""
 
   if (title.length > MAX_TITLE) {
     console.warn(`::warning::title is ${title.length} chars; the skill asks for under ${MAX_TITLE}`)

@@ -12,8 +12,8 @@
  * back and the next run re-collects those PRs.
  *
  * Env: TRIAGE_MODEL (provider/model), DOCS_SYNC_VARIANT (reasoning effort, default max),
- * KILO_API_KEY + KILO_ORG_ID (gateway auth, set by
- * the workflow; the kilo provider reads them natively). Reads the prompt from triage-prompt.md next to this script.
+ * CI_INFERENCE_ORIGIN (local inference transport when run in GitHub Actions).
+ * Reads the prompt from triage-prompt.md next to this script.
  * Budget: TRIAGE_BUDGET_MINUTES (default 35). Test hook: DOCS_SYNC_BACKOFF_MS.
  */
 

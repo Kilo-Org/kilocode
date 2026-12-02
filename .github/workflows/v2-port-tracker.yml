@@ -10,10 +10,9 @@ name: v2-port tracker
 #   1. Runs on `push` to main: a merged PR lands as a push, and the checkout is
 #      the pushed main commit (history that already passed review). PR code
 #      never runs. `prs.mjs` maps each pushed commit to its merged PR.
-#   2. The agent step is steered by untrusted PR text, so it gets NO GitHub token
-#      and NO bash. The workflow pre-fetches pr.json + pr.diff, and the agent's
-#      only writes are scoped to v2-port-out/ via KILO_CONFIG_CONTENT. Every
-#      GitHub mutation is performed by deterministic scripts afterwards.
+#   2. The agent accepts untrusted PR text, so its container gets neither GitHub
+#      nor OIDC credentials. It can call only the local inference broker for
+#      its Gateway grant. Every GitHub mutation runs in the separate writer.
 #   3. PR runs (paths-limited to this workflow and .github/v2-port/**) execute
 #      branch code only in a read-only, secretless `selftest` job that never
 #      calls an LLM.
@@ -24,8 +23,11 @@ on:
     branches: [main]
     paths:
       - "packages/opencode/**"
+      - ".github/ci-inference/**"
+      - ".github/workflows/v2-port-tracker.yml"
   pull_request:
     paths:
+      - ".github/ci-inference/**"
       - ".github/v2-port/**"
       - ".github/workflows/v2-port-tracker.yml"
   workflow_dispatch:
@@ -43,6 +45,7 @@ permissions:
   contents: read
 
 env:
+  CI_INFERENCE_SOURCE: ${{ vars.CI_INFERENCE_SOURCE || 'legacy' }}
   V2_PORT_MODEL: ${{ vars.V2_PORT_MODEL || 'kilo/anthropic/claude-sonnet-4.6' }}
   V2_PORT_VARIANT: ${{ vars.V2_PORT_VARIANT || 'high' }}
 
@@ -56,6 +59,8 @@ jobs:
       - name: Checkout repository
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
         env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -64,12 +69,14 @@ jobs:
           package-manager-cache: false
 
       - name: Run v2-port tests
-        run: for f in .github/v2-port/*.test.mjs; do echo "--- $f"; node "$f"; done
+        run: |
+          node --test .github/ci-inference/broker.test.mjs
+          for f in .github/v2-port/*.test.mjs; do echo "--- $f"; node "$f"; done
 
   # One entry per merged PR: a push can carry several commits of one PR (rebase
   # merge) or several PRs (merge queue), and each PR must get one issue.
   prs:
-    if: github.repository == 'Kilo-Org/kilocode' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: blacksmith-4vcpu-ubuntu-2404
     # prs.mjs makes at most 50 commit lookups plus 50 PR reads, aborts each
     # request after 20 seconds, waits at most 30 seconds per rate limit, and
@@ -110,16 +117,11 @@ jobs:
       fail-fast: false
       matrix:
         pr: ${{ fromJSON(needs.prs.outputs.prs) }}
-    # Serializes runs for one PR (a push and a manual replay), so the marker
-    # dedup in issue.mjs always sees an issue filed by the other run.
-    concurrency:
-      group: v2-port-${{ matrix.pr }}
-      cancel-in-progress: false
+    environment: agent
     permissions:
       contents: read
-      issues: write
-      # issue.mjs posts the back-link comment on the source PR.
-      pull-requests: write
+      pull-requests: read
+      id-token: write
     steps:
       # The pushed main commit, or the dispatched ref for a manual replay; never PR code.
       - name: Checkout
@@ -131,7 +133,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -146,8 +148,8 @@ jobs:
       - name: Install Kilo CLI
         if: steps.gate.outputs.qualifies == 'true'
         run: |
-          npm install -g @kilocode/cli
-          kilo --version
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm install -g --ignore-scripts @kilocode/cli@7.8.40
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN kilo --version
 
       # No GH_TOKEN here on purpose: the agent analyzes untrusted PR text, so it
       # must not hold a credential that can write to the repository.
@@ -160,8 +162,8 @@ jobs:
       - name: Draft the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_API_KEY: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_API_KEY || '' }}
+          KILO_ORG_ID: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_ORG_ID || '' }}
           KILO_CONFIG_CONTENT: |
             {
               "permission": {
@@ -182,7 +184,7 @@ jobs:
           prompt="$(cat .github/v2-port/prompt.md)"
           attempt=1
           while :; do
-            if kilo run "$prompt" \
+            if node .github/ci-inference/broker.mjs kilo run "$prompt" \
               -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
               --dir "$GITHUB_WORKSPACE" \
               -f v2-port-out/pr.json -f v2-port-out/pr.diff \
@@ -198,19 +200,105 @@ jobs:
             attempt=$((attempt + 1))
           done
 
+      - name: Mark unqualified pull requests
+        if: steps.gate.outputs.qualifies != 'true'
+        run: |
+          mkdir -p v2-port-out
+          printf '%s\n' 'The pull request does not qualify for tracking.' > v2-port-out/skip.txt
+
+      - name: Validate the draft handoff
+        run: |
+          set -euo pipefail
+          test -d v2-port-out && test ! -L v2-port-out
+          if [[ -f v2-port-out/skip.txt ]]; then
+            files=(skip.txt)
+          else
+            files=(title.txt body.md)
+          fi
+          mkdir "$RUNNER_TEMP/v2-port-draft"
+          for file in "${files[@]}"; do
+            test -f "v2-port-out/$file" && test ! -L "v2-port-out/$file"
+            test "$(wc -c < "v2-port-out/$file")" -le 262144
+            install -m 0600 "v2-port-out/$file" "$RUNNER_TEMP/v2-port-draft/$file"
+          done
+
+      - name: Upload issue draft
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: v2-port-draft-${{ matrix.pr }}
+          path: ${{ runner.temp }}/v2-port-draft/
+          retention-days: 1
+          if-no-files-found: error
+
+  file:
+    needs: [prs, track]
+    if: ${{ !cancelled() && needs.prs.result == 'success' && needs.track.result != 'skipped' && github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    environment: automation
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.prs.outputs.prs) }}
+    concurrency:
+      group: v2-port-${{ matrix.pr }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out writer
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Download this run's issue draft
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: v2-port-draft-${{ matrix.pr }}
+          path: v2-port-out
+
+      - name: Resolve whether to write
+        id: write
+        if: inputs.dry_run != true
+        run: |
+          if [[ ! -f v2-port-out/skip.txt ]]; then
+            echo 'issue=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read the STS bundle
+        id: creds
+        if: steps.write.outputs.issue == 'true' && env.CI_INFERENCE_SOURCE == 'org-bot'
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-app-key
+          secrets: KILOCODE_MAINTAINER_APP_KEY
+
+      - name: Mint the repository issue token
+        id: issue-token
+        if: steps.write.outputs.issue == 'true' && env.CI_INFERENCE_SOURCE == 'org-bot'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
+          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
+          owner: Kilo-Org
+          repositories: kilocode
+          permission-issues: write
+          permission-pull-requests: write
+
       - name: Create the tracking issue
-        if: steps.gate.outputs.qualifies == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ (env.CI_INFERENCE_SOURCE != 'org-bot' || steps.write.outputs.issue != 'true') && github.token || steps.issue-token.outputs.token }}
           PR_NUMBER: ${{ matrix.pr }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: node .github/v2-port/issue.mjs
-
-      - name: Upload run artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: v2-port-out-${{ matrix.pr }}
-          path: v2-port-out/
-          retention-days: 14
-          if-no-files-found: ignore

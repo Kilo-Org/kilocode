@@ -159,7 +159,7 @@ check("workflow fix step runs kilo under the committed policy without --auto", (
 check('workflow fix step passes --variant "$DOCS_SYNC_VARIANT"', () => {
   const block = stepBlock("Fix verify failures")
   assert.ok(block, "Fix verify failures step not found")
-  assert.ok(block.includes("kilo run"), "fix step no longer runs `kilo run`")
+  assert.match(block, /ci-inference\/broker\.mjs kilo run/)
   assert.ok(block.includes('--variant "$DOCS_SYNC_VARIANT"'), 'fix step is missing --variant "$DOCS_SYNC_VARIANT"')
 })
 
