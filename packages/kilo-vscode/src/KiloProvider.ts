@@ -498,7 +498,7 @@ const managedCancellations = new WeakMap<KiloConnectionService, ManagedCancellat
  * replaced while the same CLI keeps running, so a client object cannot own an in-flight enrollment. Both slots are
  * claimed rather than overwritten, and stay until authoritative settlement or the process itself is replaced.
  */
-type ServerEnrollmentGate = { pending?: Promise<void>; settlement?: Promise<void> }
+type ServerEnrollmentGate = { pending?: Promise<void>; pendingOwner?: object; settlement?: Promise<void> }
 const serverGates = new WeakMap<object, ServerEnrollmentGate>()
 
 function serverGate(server: object): ServerEnrollmentGate {
@@ -510,11 +510,24 @@ function serverGate(server: object): ServerEnrollmentGate {
   return gate
 }
 
-function claimGate(gate: ServerEnrollmentGate, slot: "pending" | "settlement", promise: Promise<void>): boolean {
-  if (gate[slot]) return false
-  gate[slot] = promise
+function claimPending(gate: ServerEnrollmentGate, promise: Promise<void>, owner: object): boolean {
+  if (gate.pending) return false
+  gate.pending = promise
+  gate.pendingOwner = owner
   const release = () => {
-    if (gate[slot] === promise) gate[slot] = undefined
+    if (gate.pending !== promise) return
+    gate.pending = undefined
+    gate.pendingOwner = undefined
+  }
+  void promise.then(release, release)
+  return true
+}
+
+function claimSettlement(gate: ServerEnrollmentGate, promise: Promise<void>): boolean {
+  if (gate.settlement) return false
+  gate.settlement = promise
+  const release = () => {
+    if (gate.settlement === promise) gate.settlement = undefined
   }
   void promise.then(release, release)
   return true
@@ -5506,15 +5519,18 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     // A Cancel before the CLI named the attempt cannot DELETE it yet. Gate a replacement on this live CLI until the
     // in-flight start returns and the CLI reports the enrollment settled, for both flows.
     const server = this.serverKey()
-    const pending = serverGate(server).pending
+    const gate = serverGate(server)
+    const pending = gate.pending
     const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
     if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
       // The gate stays registered until authoritative settlement; a UI timeout below ends only the user's wait.
-      claimGate(
-        serverGate(server),
-        "settlement",
-        pending.then(() => this.awaitEnrollmentSettled(server)),
-      )
+      claimSettlement(gate, pending.then(() => this.awaitEnrollmentSettled(server)))
+    }
+    // A cancelled enrollment no longer owns the next start. Releasing the claim lets the retry it starts take over
+    // while a later answer from the retired start cannot release the retry's claim.
+    if (enrollment.kind !== "idle" && gate.pendingOwner === enrollment.owner) {
+      gate.pending = undefined
+      gate.pendingOwner = undefined
     }
     this.retireEnrollment()
     this.postMessage({ type: "deviceAuthCancelled" })
@@ -5582,7 +5598,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "login", owner }
     const current = () => this.ownsEnrollment(owner) && this.client === owner.client
     const authorizeSettled = Promise.withResolvers<void>()
-    if (!claimGate(serverGate(this.serverKey()), "pending", authorizeSettled.promise)) {
+    if (!claimPending(serverGate(this.serverKey()), authorizeSettled.promise, owner)) {
       // Another surface owns this CLI's in-flight start; never overwrite it or its Cancel would find nothing.
       this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
       return
@@ -5797,7 +5813,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "reconnect", owner, flow }
     this.postMessage({ type: "reconnectAvailability", available: false })
     const started = Promise.withResolvers<void>()
-    if (!claimGate(serverGate(this.serverKey()), "pending", started.promise)) {
+    if (!claimPending(serverGate(this.serverKey()), started.promise, owner)) {
       this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
       return
     }
