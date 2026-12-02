@@ -35,11 +35,25 @@ export function buildRequestHeaders(defaultHeaders: Record<string, string>, requ
  * ```
  */
 export function createKilo(options: KiloProviderOptions = {}): KiloProvider {
-  // Get API key from options or environment
   const apiKey = getApiKey(options)
+  return createProvider(resolveKiloOpenRouterBaseUrl({ baseURL: options.baseURL, token: apiKey }), options, apiKey)
+}
 
-  const openRouterUrl = resolveKiloOpenRouterBaseUrl({ baseURL: options.baseURL, token: apiKey })
+type GatewayFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
+export function createManagedKilo(options: {
+  baseURL: string
+  fetch: GatewayFetch
+  dataCollection?: "allow" | "deny"
+}) {
+  return createProvider(options.baseURL, options)
+}
+
+function createProvider(
+  openRouterUrl: string,
+  options: Omit<KiloProviderOptions, "fetch"> & { fetch?: GatewayFetch },
+  apiKey?: string,
+): KiloProvider {
   // Merge custom headers with defaults
   const customHeaders = {
     ...getDefaultHeaders(),

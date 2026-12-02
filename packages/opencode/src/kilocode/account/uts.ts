@@ -12,11 +12,16 @@ const SIGN_IN_TIMEOUT = 600_000
 const HTTP_TIMEOUT = 10_000
 const PROFILE_SCOPE = "kilo-api:profile.read"
 const PROFILE_AUDIENCE = "kilo-api"
+const GATEWAY_SCOPE = "kilo-gateway:inference"
+const GATEWAY_AUDIENCE = "kilo-gateway"
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
+const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
-  production: { issuer: "https://uts.kiloapps.io", profile: "https://app.kilo.ai/api/profile" },
-  staging: { issuer: "https://uts-staging.kiloapps.io", profile: "https://staging-app.kilo.ai/api/profile" },
-  development: { issuer: "http://localhost:8800", profile: "http://localhost:3000/api/profile" },
+  production: { issuer: "https://uts.kiloapps.io", profile: "https://app.kilo.ai/api/profile", gateway: "https://ai-gateway.kilo.ai/api/v1" },
+  staging: { issuer: "https://uts-staging.kiloapps.io", profile: "https://staging-app.kilo.ai/api/profile", gateway: "https://staging-ai-gateway.kilo.ai/api/v1" },
+  development: { issuer: "http://localhost:8800", profile: "http://localhost:3000/api/profile", gateway: "http://localhost:3010/api/v1" },
 } as const
 const Environment = z.enum(["production", "staging", "development"])
 export type Environment = z.infer<typeof Environment>
@@ -24,6 +29,10 @@ export function environment(input: string | undefined): Environment {
   const parsed = Environment.safeParse(input ?? "production")
   if (!parsed.success) throw new AccountError("Invalid KILO_CLI_UTS_ENVIRONMENT")
   return parsed.data
+}
+
+export function managedGatewayBase(env: Environment): string {
+  return locations[env].gateway
 }
 
 export class AccountError extends Error {
@@ -60,19 +69,19 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.literal(PROFILE_SCOPE),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.literal(PROFILE_AUDIENCE) })]),
+  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]) })]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.literal(PROFILE_AUDIENCE),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.literal(PROFILE_SCOPE),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -96,7 +105,7 @@ const Status = z.discriminatedUnion("active", [
     iss: z.string(),
     client_id: z.literal(CLIENT),
     token_type: z.literal("refresh_token"),
-    scope: z.literal(PROFILE_SCOPE),
+    scope: z.string().refine((scope) => scope.split(" ").includes(PROFILE_SCOPE)),
     exp: z.number().int().positive(),
   }),
 ])
@@ -166,8 +175,8 @@ function signer(key: string) {
   }
 }
 
-function tokenParams(fields: Record<string, string>) {
-  return new URLSearchParams({ ...fields, scope: PROFILE_SCOPE, resource: "urn:kilo:service:" + PROFILE_AUDIENCE })
+function tokenParams(fields: Record<string, string>, target = profileTarget) {
+  return new URLSearchParams({ ...fields, scope: target.scope, resource: `urn:kilo:service:${target.audience}` })
 }
 
 function retryAfter(value: string | null) {
@@ -210,6 +219,7 @@ export type AccountClient = {
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
+  gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
 }
 
@@ -220,7 +230,7 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = locations[env]
-  type Destination = "profile" | "balance"
+  type Destination = "profile" | "balance" | "gateway"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -252,11 +262,14 @@ export function client(
     return response
   }
 
-  async function tokens(params: URLSearchParams, device: ReturnType<typeof signer>, signal: AbortSignal) {
+  async function tokens(params: URLSearchParams, device: ReturnType<typeof signer>, signal: AbortSignal, target = profileTarget) {
     const requestedAt = Date.now()
     const answer = checked(TokenResponse, await json(await post("/token", params, signal, device)))
     const [issued] = answer.issued_tokens
-    if (issued.access_token !== answer.access_token || issued.expires_in !== answer.expires_in) {
+    if (
+      issued.access_token !== answer.access_token || issued.expires_in !== answer.expires_in ||
+      issued.audience !== target.audience || issued.scope !== target.scope || answer.scope !== target.scope
+    ) {
       throw new AccountError("Unexpected Kilo token selection")
     }
     // The pinned issuer delivers these routing claims over TLS; the receiver verifies the signature.
@@ -264,7 +277,8 @@ export function client(
       Claims,
       JSON.parse(Buffer.from(answer.access_token.split(".")[1] ?? "", "base64url").toString()),
     )
-    if (claims.iss !== where.issuer || claims.env !== env || claims.exp <= Date.now() / 1000) {
+    if (claims.iss !== where.issuer || claims.env !== env || claims.exp <= Date.now() / 1000 ||
+        claims.aud !== target.audience || claims.scope !== target.scope) {
       throw new AccountError("Unexpected Kilo token binding")
     }
     return {
@@ -308,7 +322,7 @@ export function client(
     const started = Date.now()
     const challenge = checked(
       Device,
-      await json(await post("/device_authorization", new URLSearchParams({ scope: PROFILE_SCOPE }), signal)),
+      await json(await post("/device_authorization", new URLSearchParams({ scope: GRANT_SCOPE }), signal)),
     )
     const verify = where.issuer + "/device"
     if (
@@ -376,9 +390,10 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, signal: AbortSignal): Promise<ScopedToken> {
-    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh })
-    const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal).catch((error: unknown) => {
+  async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+    const target = destination === "gateway" ? gatewayTarget : profileTarget
+    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
+    const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
       if (error instanceof OAuthError && error.code === "invalid_grant")
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
       throw error
@@ -409,7 +424,7 @@ export function client(
     if (previous?.state === "minting") mint = previous
     else {
       const cancel = new AbortController()
-      const result = mintScopedToken(grant, cancel.signal)
+      const result = mintScopedToken(grant, destination, cancel.signal)
       mint = { state: "minting", cancel, result, waiters: 0 }
       entries.set(destination, mint)
       const owner = entries
@@ -433,7 +448,7 @@ export function client(
     }
   }
 
-  async function personalReceiver(grant: Grant, destination: Destination, signal: AbortSignal, check?: () => void) {
+  async function personalReceiver(grant: Grant, destination: "profile" | "balance", signal: AbortSignal, check?: () => void) {
     const token = await scopedToken(grant, destination, signal)
     signal.throwIfAborted()
     check?.()
@@ -475,7 +490,35 @@ export function client(
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
-  return { acquire, status, revoke, profile, balance }
+  async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
+    const url = new URL(input)
+    if (url.origin !== new URL(where.gateway).origin || url.username || url.password || !url.pathname.startsWith("/api/v1/")) {
+      throw new AccountError("Kilo Gateway request has an unexpected destination")
+    }
+    const token = await scopedToken(grant, "gateway", signal)
+    signal.throwIfAborted()
+    check()
+    const headers = new Headers(init.headers)
+    headers.delete("x-api-key")
+    headers.delete("proxy-authorization")
+    headers.delete("cookie")
+    headers.set("Authorization", `Bearer ${token.access}`)
+    const response = await request(url.href, { ...init, headers, redirect: "error", signal })
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    if (response.status === 401 || response.status === 403) {
+      const entries = scoped.get(grant.sid)?.entries
+      const current = entries?.get("gateway")
+      if (current?.state === "ready" && current.token === token) entries?.delete("gateway")
+    }
+    return response
+  }
+
+  return { acquire, status, revoke, profile, balance, gateway }
 }
 
 export type Display = (
@@ -535,7 +578,8 @@ async function loopback(
     if (!address || typeof address === "string") throw new AccountError("Kilo callback listener has no port")
     host = LOOPBACK + ":" + address.port
     const redirect = "http://" + host + CALLBACK
-    const params = tokenParams({
+    const params = new URLSearchParams({
+      scope: GRANT_SCOPE,
       client_id: CLIENT,
       response_type: "code",
       redirect_uri: redirect,

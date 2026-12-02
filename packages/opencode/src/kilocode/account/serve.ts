@@ -405,6 +405,21 @@ export function managedAccount(
     return finished
   }
 
+  async function gateway(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    const owner = state
+    const { state: status } = await read()
+    const snapshot = cached
+    if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
+    const { grant, oauth, version: stamp } = snapshot.lease
+    const check = () => {
+      if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
+        throw fail("inactive")
+      }
+    }
+    check()
+    return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
@@ -440,6 +455,7 @@ export function managedAccount(
       return start(flow, reconnect)
     },
     read,
+    gateway,
     complete,
     confirm,
     cancelEnrollment,

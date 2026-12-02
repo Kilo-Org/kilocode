@@ -6,6 +6,7 @@ import { client } from "../../src/kilocode/account/uts"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
+const gatewayScope = "kilo-gateway:inference"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -16,23 +17,24 @@ const refreshOf = (id: string) =>
 const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
-function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
+function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
+  const tokenScope = audience === "kilo-gateway" ? gatewayScope : scope
   const claims = {
     iss: issuer,
     env: "development",
     client_id: "kilo-cli",
     sub,
     sid,
-    aud: "kilo-api",
-    scope,
+    aud: audience,
+    scope: tokenScope,
     exp: Math.floor(Date.now() / 1000) + 600,
     ...extra,
   }
   const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
-  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope }
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: tokenScope }
   return Response.json({
     ...standard,
-    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    issued_tokens: [{ ...standard, audience }],
     ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
   })
 }
@@ -130,6 +132,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -160,7 +163,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")).toBe(scope)
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -467,6 +470,40 @@ test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }
     expect(called).toEqual([issuer + "/token"])
   },
 )
+
+test("the Gateway receives only its own scoped token and a denial is not retried anonymously", async () => {
+  const requests: string[] = []
+  const answer = tokens(undefined, {}, "kilo-gateway")
+  const { access_token: access } = await answer.clone().json()
+  const oauth = client("development", transport(async (request) => {
+    requests.push(request.url)
+    if (request.url === `${issuer}/token`) {
+      proof(request)
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe(gatewayScope)
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-gateway")
+      return answer.clone()
+    }
+    expect(request.headers.get("Authorization")).toBe(`Bearer ${access}`)
+    expect(request.redirect).toBe("error")
+    return new Response(null, { status: 401 })
+  }))
+  const target = "http://localhost:3010/api/v1/models"
+  await rejects(oauth.gateway(grant, "https://foreign.invalid/api/v1/models", {}, signal, () => {}))
+  const result = await oauth.gateway(grant, target, { headers: { Authorization: "Bearer legacy-fixture" } }, signal, () => {})
+  expect(result.status).toBe(401)
+  expect(requests).toEqual([`${issuer}/token`, target])
+})
+
+test("does not send a profile-scoped token to the Gateway", async () => {
+  const called: string[] = []
+  const oauth = client("development", transport((request) => {
+    called.push(request.url)
+    return tokens()
+  }))
+  await rejects(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {}))
+  expect(called).toEqual([`${issuer}/token`])
+})
 
 test("does not replay an ambiguous browser exchange failure", async () => {
   let exchanges = 0
