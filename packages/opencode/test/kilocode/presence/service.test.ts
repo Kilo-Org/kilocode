@@ -156,10 +156,14 @@ describe("KiloViewers.Service", () => {
   test("invalidateAuth retries a refusal after a fresh sign-in", async () => {
     connects.length = 0
     credential = async () => Promise.reject(new EventsReauthorizationRequired())
-    await run((v) => v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] }))
-    expect(connects).toEqual([])
-    credential = async () => ({ token: "tok", owner: "acct-b", isCurrent: () => true })
-    await run((v) => v.invalidateAuth())
+    await run((v) =>
+      Effect.gen(function* () {
+        yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
+        expect(connects).toEqual([])
+        credential = async () => ({ token: "tok", owner: "acct-b", isCurrent: () => true })
+        yield* v.invalidateAuth()
+      }),
+    )
     expect(connects).toEqual(["connect"])
   })
 })

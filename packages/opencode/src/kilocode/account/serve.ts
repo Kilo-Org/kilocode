@@ -447,7 +447,7 @@ export function managedAccount(
   async function presenceCredential() {
     const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
     const stamp = version()
-    if (stamp === null) throw fail("store_unavailable")
+    if (stamp === null) return undefined
     const { state: status } = await read()
     if (status.state === "signed_out") return undefined
     if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
