@@ -6,7 +6,6 @@ import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
 import { SessionID, MessageID } from "./schema"
 import { appendSessionDiffs, readSessionDiffBase } from "@/kilocode/session-portability/cumulative-diff" // kilocode_change
-import { cumulativeDiffProducer, readStoredSessionDiff } from "@/kilocode/session-portability/diff-provenance" // kilocode_change
 import { Storage } from "@/storage/storage" // kilocode_change
 import { Config } from "@/config/config"
 
@@ -112,7 +111,7 @@ const layer = Layer.effect(
       if ((yield* config.get()).snapshot === false) return // kilocode_change - respect snapshot config toggle
 
       // kilocode_change start - preserve imported cumulative diffs when summarizing cloud-forked sessions
-      const { files: base, known: baseKnown } = yield* readSessionDiffBase(storage, input.sessionID)
+      const base = yield* readSessionDiffBase(storage, input.sessionID)
       const messages = all.filter(
         (m) => m.info.id === input.messageID || (m.info.role === "assistant" && m.info.parentID === input.messageID),
       )
@@ -120,8 +119,11 @@ const layer = Layer.effect(
       const local = base.length > 0 && target?.info.role === "user" ? yield* computeDiff({ messages }) : []
       const diffs =
         base.length > 0
-          ? yield* readStoredSessionDiff(storage, input.sessionID).pipe(
-              Effect.map(({ files }) => appendSessionDiffs({ existing: files.length > 0 ? files : base, next: local })),
+          ? yield* storage.read<Snapshot.FileDiff[]>(["session_diff", input.sessionID]).pipe(
+              Effect.orElseSucceed((): Snapshot.FileDiff[] => base),
+              Effect.map((existing) =>
+                appendSessionDiffs({ existing: existing.length > 0 ? existing : base, next: local }),
+              ),
             )
           : yield* computeDiff({ messages: all })
       // kilocode_change end
@@ -133,17 +135,8 @@ const layer = Layer.effect(
           files: diffs.length,
         },
       })
-      // kilocode_change start
-      const producer = baseKnown && base.length === 0 ? cumulativeDiffProducer(input.sessionID, all) : undefined
-      const stored = yield* storage
-        .write(["session_diff", input.sessionID], { files: diffs, producer })
-        .pipe(Effect.result)
-      yield* events.publish(Session.Event.Diff, {
-        sessionID: input.sessionID,
-        diff: diffs,
-        ...(stored._tag === "Success" && producer && { producer }),
-      })
-      // kilocode_change end
+      yield* storage.write(["session_diff", input.sessionID], diffs).pipe(Effect.ignore) // kilocode_change
+      yield* events.publish(Session.Event.Diff, { sessionID: input.sessionID, diff: diffs })
 
       if (!target || target.info.role !== "user") return
       const msgDiffs = base.length > 0 ? local : yield* computeDiff({ messages }) // kilocode_change
@@ -180,7 +173,9 @@ const layer = Layer.effect(
       // kilocode_change end
       // kilocode_change start - retain cumulative diffs for legacy TUI and VS Code consumers
       if (!input.messageID) {
-        const { files: diffs, producer } = yield* readStoredSessionDiff(storage, input.sessionID)
+        const diffs = yield* storage
+          .read<Snapshot.FileDiff[]>(["session_diff", input.sessionID])
+          .pipe(Effect.catch(() => Effect.succeed([] as Snapshot.FileDiff[])))
         const next = diffs.map((item) => {
           const file = item.file === undefined ? undefined : unquoteGitPath(item.file)
           const oversized = item.patch !== undefined && Buffer.byteLength(item.patch) > Snapshot.MAX_DIFF_SIZE
@@ -188,7 +183,7 @@ const layer = Layer.effect(
           return { ...item, ...(file === undefined ? {} : { file }), ...(oversized ? { patch: "" } : {}) }
         })
         if (next.some((item, index) => item !== diffs[index])) {
-          yield* storage.write(["session_diff", input.sessionID], { files: next, producer }).pipe(Effect.ignore)
+          yield* storage.write(["session_diff", input.sessionID], next).pipe(Effect.ignore)
         }
         return next
       }

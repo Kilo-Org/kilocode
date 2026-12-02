@@ -335,7 +335,7 @@ test("old consent prompts once and reconnect sends the retained diff with the wr
       const lease = active
       return {
         token: await oauth.ingestCredential(lease, signal),
-        currentSubject: () => (active === lease ? sub : undefined),
+        isCurrent: () => active === lease,
       }
     },
     notice: (message) => {

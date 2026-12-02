@@ -434,24 +434,16 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
-  function sessionSubject(accountVersion: string): string | undefined {
-    if (state.phase !== "idle" || cached?.projection.state.version !== accountVersion) return undefined
-    const lease = cached.lease
-    if (lease.version !== version() || cached.expiresAt <= now()) return undefined
-    return lease.grant.sub
-  }
-
   async function sessionIngestCredential() {
     const owner = state
     const { state: status } = await read()
     if (status.state !== "signed_in" || !status.version || !cached) return undefined
-    const { grant, oauth } = cached.lease
-    const accountVersion = status.version
-    const currentSubject = () => (state === owner ? sessionSubject(accountVersion) : undefined)
-    if (currentSubject() !== grant.sub) return undefined
+    const { grant, oauth, version: stamp } = cached.lease
+    const isCurrent = () => state === owner && version() === stamp
+    if (!isCurrent()) return undefined
     const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
-    if (currentSubject() !== grant.sub) return undefined
-    return { token, currentSubject }
+    if (!isCurrent()) return undefined
+    return { token, isCurrent }
   }
 
   function logout() {
@@ -494,7 +486,6 @@ export function managedAccount(
     },
     read,
     gateway,
-    sessionSubject,
     sessionIngestCredential,
     complete,
     confirm,

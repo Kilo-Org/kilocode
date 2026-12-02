@@ -1,226 +1,69 @@
-import { afterEach, beforeEach, expect, spyOn } from "bun:test"
+import { afterEach, expect, spyOn } from "bun:test"
+import { createHash } from "node:crypto"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
-import { Effect, Layer } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { SessionProjector } from "@opencode-ai/core/session/projector"
+import { Effect, Layer } from "effect"
 import { Auth } from "../../../src/auth"
-import { Bus } from "../../../src/bus"
+import { z } from "zod"
 import { GlobalBus } from "../../../src/bus/global"
 import { Config } from "../../../src/config/config"
+import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { serveAccount } from "../../../src/kilocode/account/serve"
-import { clearInFlightCache } from "../../../src/kilo-sessions/inflight-cache"
-import {
-  clearAll as clearRenameMarks,
-  consumeAutoTitle,
-  consumeRenameAdoption,
-  markAutoTitle,
-  markRenameAdopted,
-} from "../../../src/kilo-sessions/rename-adoptions"
 import { Session } from "../../../src/session/session"
-import { SessionID } from "../../../src/session/schema"
-import { ProjectV2 } from "@opencode-ai/core/project"
-import { SessionProjector } from "@opencode-ai/core/session/projector"
 import { TestConfig } from "../../fixture/config"
-import { pollWithTimeout, testEffect } from "../../lib/effect"
 import { TestInstance } from "../../fixture/fixture"
+import { pollWithTimeout, testEffect } from "../../lib/effect"
 
-const KiloSessions = (await import("../../../src/kilo-sessions/kilo-sessions")).KiloSessions
-
-// Session must be provideMerged so yield* Session.Service and the
-// KiloSessions Updated handler share one store (otherwise get() misses creates).
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(CrossSpawnSpawner.node), AppNodeBuilder.build(Auth.node)))
+const layer = AppNodeBuilder.build(LayerNode.group([KiloSessions.node, Session.node, SessionProjector.node]), [
+  [Config.node, TestConfig.layer({})],
+])
 
-function layer(overrides: Partial<Config.Interface> = {}) {
-  return AppNodeBuilder.build(LayerNode.group([KiloSessions.node, Session.node, SessionProjector.node]), [
-    [Config.node, TestConfig.layer(overrides)],
-  ])
-}
-
-function reset(...tokens: string[]) {
-  clearInFlightCache("kilo-sessions:token")
-  clearInFlightCache("kilo-sessions:client")
-  clearInFlightCache("kilo-sessions:org")
-  for (const token of tokens) clearInFlightCache(`kilo-sessions:token-valid:${token}`)
-}
-
-const ENV_KEYS = [
-  "KILO_API_KEY",
-  "KILO_AUTH_CONTENT",
-  "KILO_SESSION_INGEST_URL",
-  "KILO_CLI_UTS_ENVIRONMENT",
-  "KILO_ORG_ID",
-  "KILO_AGENT_NOTIFICATION_TIMEOUT_MS",
-] as const
-
-/** Snapshot env keys we patch so afterEach can restore even if layer build fails. */
-const envSnap = new Map<string, string | undefined>()
-let fetchSpy: ReturnType<typeof spyOn> | undefined
-let restoreCredential: (() => void) | undefined
-
-function snapEnv() {
-  for (const key of ENV_KEYS) {
-    if (!envSnap.has(key)) envSnap.set(key, process.env[key])
-  }
-}
-
-function restoreEnv() {
-  for (const [key, value] of envSnap) {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
-  envSnap.clear()
-}
-
-function restoreFetch() {
-  fetchSpy?.mockRestore()
-  fetchSpy = undefined
-}
-
-beforeEach(() => {
-  delete process.env.KILO_ORG_ID
-  clearRenameMarks()
-})
-
-// Safety net: restore fetch + env even when Effect.provide / layer construction fails
-// before Effect.ensuring runs (finding 7).
+const restore: Array<() => void> = []
 afterEach(() => {
-  restoreFetch()
-  restoreCredential?.()
-  restoreCredential = undefined
-  restoreEnv()
-  delete process.env.KILO_ORG_ID
-  clearRenameMarks()
-  reset("test-token")
+  for (const reset of restore.splice(0).reverse()) reset()
 })
 
-type Req = { method: string; path: string; body?: any }
-
-function titlePosts(requests: Req[]) {
-  return requests.filter((r) => r.method === "POST" && r.path.endsWith("/title"))
-}
-
-function mockFetch(requests: Req[]) {
-  return Object.assign(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      const req = new Request(input, init)
-      const body = req.method === "POST" ? await req.json().catch(() => undefined) : undefined
-      requests.push({ method: req.method, path: new URL(url).pathname, body })
-      if (url.endsWith("/api/user")) return new Response("{}", { status: 200 })
-      if (url.endsWith("/api/session")) {
-        const id = "remote-" + requests.length
-        return Response.json({ id, ingestPath: `/api/session/${id}/ingest` })
-      }
-      if (new URL(url).pathname.endsWith("/ingest")) return new Response("{}", { status: 200 })
-      if (new URL(url).pathname.endsWith("/title")) return Response.json({ title: "ok", applied: true })
-      return new Response("{}", { status: 200 })
-    },
-    { preconnect: globalThis.fetch.preconnect },
-  ) as typeof globalThis.fetch
-}
-
-/** Create a fetch stub that routes /user, /session, /ingest, and /title endpoints.
- *  Title status is resolved from `titleStatuses` keyed by session id. */
-function titleTestFetch(requests: Req[], titleStatuses: Map<string, number>, sessionId: string) {
-  return Object.assign(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      const path = new URL(url).pathname
-      if (url.endsWith("/api/user")) return new Response("{}", { status: 200 })
-      if (url.endsWith("/api/session")) {
-        requests.push({ method: "POST", path })
-        return Response.json({ id: sessionId, ingestPath: `/api/session/${sessionId}/ingest` })
-      }
-      if (path.endsWith("/ingest")) return new Response("{}", { status: 200 })
-      if (path.endsWith("/title")) {
-        const sid = path.split("/api/session/")[1]?.split("/title")[0]
-        const status = titleStatuses.get(sid ?? "") ?? 200
-        requests.push({ method: "POST", path, body: init?.body ? JSON.parse(init.body as string) : undefined })
-        return new Response(status === 200 ? '{"ok":true}' : "fail", { status })
-      }
-      return new Response("{}", { status: 200 })
-    },
-    { preconnect: globalThis.fetch.preconnect },
-  ) as typeof globalThis.fetch
-}
-
-function emitUpdated(directory: string, sessionID: string, title: string) {
-  GlobalBus.emit("event", {
-    directory,
-    payload: {
-      id: `evt-${Date.now()}-${Math.random()}`,
-      type: Session.Event.Updated.type,
-      properties: { sessionID, info: { title } },
-    },
-  })
-}
-
-function patchEnv(values: Record<string, string | undefined>) {
-  snapEnv()
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
-}
-
-function installFetch(impl: typeof globalThis.fetch) {
-  restoreFetch()
-  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(impl)
-  return fetchSpy
-}
-
-/** Wait until title POSTs reach at least `n`. */
-function waitTitlePosts(requests: Req[], n: number, message: string) {
-  return pollWithTimeout(
-    Effect.sync(() => (titlePosts(requests).length >= n ? titlePosts(requests) : undefined)),
-    message,
-    "5 seconds",
-  )
-}
-
-/** After expecting `n` title POSTs, hold briefly and assert the count stays `n`. */
-function holdTitlePosts(requests: Req[], n: number) {
-  return Effect.gen(function* () {
-    const start = Date.now()
-    while (Date.now() - start < 200) {
-      expect(titlePosts(requests)).toHaveLength(n)
-      yield* Effect.sleep(20)
-    }
-    expect(titlePosts(requests)).toHaveLength(n)
-  })
-}
-
-it.instance("syncs unaffiliated local diff bytes without relabeling them or using legacy auth", () => {
-  const requests: Req[] = []
-  const route = mockFetch(requests)
-  const seen = new Map<Req, string | null>()
-  patchEnv({
+function install() {
+  for (const [key, value] of Object.entries({
     KILO_API_KEY: "legacy-fixture",
     KILO_CLI_UTS_ENVIRONMENT: "development",
     KILO_SESSION_INGEST_URL: "http://localhost:8821",
-  })
-  if (typeof serveAccount.sessionIngestCredential === "function") {
-    const spy = spyOn(serveAccount, "sessionIngestCredential").mockResolvedValue({
-      token: "scoped-uts-fixture",
-      currentSubject: () => "fixture-subject",
+  })) {
+    const original = process.env[key]
+    process.env[key] = value
+    restore.push(() => {
+      if (original === undefined) delete process.env[key]
+      else process.env[key] = original
     })
-    restoreCredential = () => {
-      spy.mockRestore()
-    }
   }
-  reset("legacy-fixture")
-  installFetch(
-    Object.assign(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const response = await route(input, init)
-        const request = requests.at(-1)
-        if (request) seen.set(request, new Headers(init?.headers).get("authorization"))
-        return response
-      },
-      { preconnect: globalThis.fetch.preconnect },
-    ),
-  )
+  const lease = {
+    token: "scoped-uts-fixture",
+    isCurrent: () => true,
+    currentSubject: () => "fixture-subject",
+  }
+  const mint = spyOn(serveAccount, "sessionIngestCredential").mockResolvedValue(lease)
+  restore.push(() => mint.mockRestore())
+  const Envelope = z.object({ sessionId: z.string().optional(), data: z.array(z.unknown()).optional() })
+  const requests: Array<{ path: string; authorization: string | null; body?: z.infer<typeof Envelope> }> = []
+  const http = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    const body = request.method === "POST" ? Envelope.parse(await request.json()) : undefined
+    requests.push({ path, authorization: request.headers.get("authorization"), body })
+    if (path === "/api/session") {
+      return Response.json({ id: body?.sessionId, ingestPath: `/api/session/${body?.sessionId}/ingest` })
+    }
+    return new Response(null, { status: 200 })
+  })
+  restore.push(() => http.mockRestore())
+  return { requests, mint }
+}
 
+it.instance("syncs shared worktree diff bytes with the scoped token and no client provenance", () => {
+  const { requests } = install()
   return Effect.gen(function* () {
     const instance = yield* TestInstance
     const kilo = yield* KiloSessions.Service
@@ -228,630 +71,46 @@ it.instance("syncs unaffiliated local diff bytes without relabeling them or usin
     const session = yield* sessions.create({})
     yield* kilo.init()
     yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
-    const diff = [{ file: "older-edit.ts", additions: 1, deletions: 0, patch: "+export {}" }]
+    const diff = [{ file: "shared-worktree.ts", additions: 1, deletions: 0, patch: "+export {}" }]
+    const producer = createHash("sha256").update("kilo-session-diff:fixture-subject").digest("hex")
     GlobalBus.emit("event", {
       directory: instance.directory,
-      payload: { type: Session.Event.Diff.type, properties: { sessionID: session.id, diff } },
+      payload: { type: Session.Event.Diff.type, properties: { sessionID: session.id, diff, producer } },
     })
+    const Diff = z.object({ type: z.literal("session_diff"), data: z.array(z.object({ file: z.string() })) })
     const request = yield* pollWithTimeout(
       Effect.sync(() =>
         requests.find((entry) =>
-          entry.body?.data?.some(
-            (item: { type: string; data: { file?: string }[] }) =>
-              item.type === "session_diff" && item.data.some((file) => file.file === "older-edit.ts"),
-          ),
+          entry.body?.data?.some((item) => Diff.safeParse(item).data?.data.some((file) => file.file === "shared-worktree.ts")),
         ),
       ),
       "diff was not sent",
       "5 seconds",
     )
-    expect(request.body.data).toContainEqual({ type: "session_diff", data: diff })
-    expect(seen.get(request)).toBe("Bearer scoped-uts-fixture")
-  }).pipe(Effect.provide(layer()))
+    expect(request.body?.data).toContainEqual({ type: "session_diff", data: diff })
+    expect(request.authorization).toBe("Bearer scoped-uts-fixture")
+  }).pipe(Effect.provide(layer))
 })
 
-it.instance("title broadcast: auto-title posts generated true; custom posts generated false; adoption skips", () => {
-  const requests: Req[] = []
-  installFetch(mockFetch(requests))
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
+it.instance("share, unshare, title reporting and cloud deletion refuse before minting an upload token", () => {
+  const { requests, mint } = install()
   return Effect.gen(function* () {
-    const instance = yield* TestInstance
     const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    yield* kilo.init()
-
-    const created = yield* sessions.create({})
-    const id = created.id
-    yield* Effect.promise(() => KiloSessions.bootstrap(id))
-    yield* Effect.sleep(50)
+    const session = yield* (yield* Session.Service).create({})
+    yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
     requests.length = 0
-
-    const defaultTitle = created.title
-    expect(Session.isDefaultTitle(defaultTitle)).toBe(true)
-
-    // Created seeds knownTitles; same-title Updated is a no-op POST-wise.
-    emitUpdated(instance.directory, id, defaultTitle)
-    yield* holdTitlePosts(requests, 0)
-
-    // Auto-title: mark then setTitle so Updated consumer sees generated:true.
-    const auto = "Auto generated title"
-    markAutoTitle(id, auto)
-    yield* sessions.setTitle({ sessionID: id, title: auto })
-    {
-      const posts = yield* waitTitlePosts(requests, 1, "auto-title never POSTed")
-      expect(posts[posts.length - 1].body).toEqual({ title: auto, generated: true })
-      expect(posts[posts.length - 1].path).toBe(`/api/session/${id}/title`)
-    }
-    expect(consumeAutoTitle(id, auto)).toBe(false)
-
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Custom A" })
-    {
-      const posts = yield* waitTitlePosts(requests, 1, "custom A never POSTed")
-      expect(posts[posts.length - 1].body).toEqual({ title: "Custom A", generated: false })
-    }
-
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Custom B" })
-    {
-      const posts = yield* waitTitlePosts(requests, 1, "custom B never POSTed")
-      expect(posts[posts.length - 1].body).toEqual({ title: "Custom B", generated: false })
-    }
-
-    requests.length = 0
-    markRenameAdopted(id, "From cloud")
-    yield* sessions.setTitle({ sessionID: id, title: "From cloud" })
-    yield* holdTitlePosts(requests, 0)
-    expect(consumeRenameAdoption(id, "From cloud")).toBe(false)
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance(
-  "title broadcast: same-title Updated consumes rename adoption (double session.renamed)",
-  () => {
-    const requests: Req[] = []
-    installFetch(mockFetch(requests))
-    patchEnv({
-      KILO_API_KEY: "test-token",
-      KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-      KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
+    mint.mockClear()
+    yield* Effect.promise(async () => {
+      const unavailable = { reason: "not_available_in_this_mode" }
+      await expect(KiloSessions.share(session.id)).rejects.toMatchObject(unavailable)
+      await expect(KiloSessions.unshare(session.id)).rejects.toMatchObject(unavailable)
+      await expect(KiloSessions.remove(session.id)).rejects.toMatchObject(unavailable)
     })
-    reset("test-token")
-
-    return Effect.gen(function* () {
-      const kilo = yield* KiloSessions.Service
-      const sessions = yield* Session.Service
-      yield* kilo.init()
-
-      const created = yield* sessions.create({})
-      const id = created.id
-      yield* Effect.promise(() => KiloSessions.bootstrap(id))
-      yield* Effect.sleep(50)
-      requests.length = 0
-
-      markRenameAdopted(id, "From cloud")
-      yield* sessions.setTitle({ sessionID: id, title: "From cloud" })
-      yield* holdTitlePosts(requests, 0)
-      expect(consumeRenameAdoption(id, "From cloud")).toBe(false)
-
-      markRenameAdopted(id, "From cloud")
-      yield* sessions.setTitle({ sessionID: id, title: "From cloud" })
-      yield* holdTitlePosts(requests, 0)
-      expect(consumeRenameAdoption(id, "From cloud")).toBe(false)
-
-      requests.length = 0
-      yield* sessions.setTitle({ sessionID: id, title: "Local rename away" })
-      yield* waitTitlePosts(requests, 1, "local rename away never POSTed")
-      yield* sessions.setTitle({ sessionID: id, title: "From cloud" })
-      const posts = yield* waitTitlePosts(requests, 2, "local rename back never POSTed")
-      expect(posts.some((p) => p.body?.title === "From cloud" && p.body?.generated === false)).toBe(true)
-    }).pipe(Effect.provide(layer()))
-  },
-  15_000,
-)
-
-it.instance("title broadcast: first rename after create (rename-before-prompt) POSTs", () => {
-  const requests: Req[] = []
-  installFetch(mockFetch(requests))
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    yield* kilo.init()
-
-    const created = yield* sessions.create({})
-    const id = created.id
-    yield* Effect.promise(() => KiloSessions.bootstrap(id))
-    yield* Effect.sleep(50)
-    requests.length = 0
-
-    yield* sessions.setTitle({ sessionID: id, title: "Renamed before prompt" })
-    const posts = yield* waitTitlePosts(requests, 1, "rename-before-prompt never POSTed")
-    expect(posts[posts.length - 1].body).toEqual({ title: "Renamed before prompt", generated: false })
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance("title broadcast: first rename after restart seeds from list and POSTs", () => {
-  const requests: Req[] = []
-  installFetch(mockFetch(requests))
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const sessions = yield* Session.Service
-    const existing = yield* sessions.create({})
-    const id = existing.id
-    const priorTitle = existing.title
-
-    const kilo = yield* KiloSessions.Service
-    yield* kilo.init()
-    yield* Effect.promise(() => KiloSessions.bootstrap(id))
-    yield* Effect.sleep(50)
-    requests.length = 0
-
-    yield* sessions.setTitle({ sessionID: id, title: "First rename after restart" })
-    const posts = yield* waitTitlePosts(requests, 1, "first rename after restart never POSTed")
-    expect(posts[posts.length - 1].body).toEqual({ title: "First rename after restart", generated: false })
-    expect(priorTitle).not.toBe("First rename after restart")
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance("reportSessionTitle goes through readiness and tolerates POST failure", () => {
-  const requests: Req[] = []
-  let titleStatus = 500
-  const fetch: typeof globalThis.fetch = Object.assign(
-    async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const path = new URL(url).pathname
-      if (url.endsWith("/api/user")) return new Response("{}", { status: 200 })
-      if (url.endsWith("/api/session")) {
-        requests.push({ method: "POST", path })
-        return Response.json({ id: "remote-r", ingestPath: "/api/session/remote-r/ingest" })
-      }
-      if (path.endsWith("/title")) {
-        requests.push({ method: "POST", path })
-        return new Response("fail", { status: titleStatus })
-      }
-      return new Response("{}", { status: 200 })
-    },
-    { preconnect: globalThis.fetch.preconnect },
-  )
-  installFetch(fetch)
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    const created = yield* sessions.create({})
-    yield* Effect.promise(() => KiloSessions.bootstrap(created.id))
-
-    const failed = yield* kilo.reportSessionTitle(created.id, "X", { generated: false })
-    expect(failed).toEqual({ ok: false, reason: "http_500" })
-    expect(requests.some((r) => r.path.endsWith("/title"))).toBe(true)
-
-    titleStatus = 200
-    const ok = yield* kilo.reportSessionTitle(created.id, "Y", { generated: true })
-    expect(ok).toEqual({ ok: true })
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance("reportSessionTitle reports not_connected when unauthenticated", () => {
-  patchEnv({ KILO_API_KEY: undefined })
-  delete process.env.KILO_API_KEY
-  reset()
-
-  return Effect.gen(function* () {
-    const kilo = yield* KiloSessions.Service
-    const result = yield* kilo.reportSessionTitle("ses_x", "T", { generated: false })
-    expect(result).toEqual({ ok: false, reason: "not_connected" })
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance("title report: permanent 4xx failure preserves title so same-title Updated does not re-POST", () => {
-  const requests: Req[] = []
-  const titleStatuses = new Map<string, number>()
-  installFetch(titleTestFetch(requests, titleStatuses, "remote-4xx"))
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const instance = yield* TestInstance
-    const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    yield* kilo.init()
-
-    const created = yield* sessions.create({})
-    const id = created.id
-    yield* Effect.promise(() => KiloSessions.bootstrap(id))
-    yield* Effect.sleep(50)
-    requests.length = 0
-
-    // First rename: server returns 4xx (permanent failure).
-    titleStatuses.set(id, 400)
-    yield* sessions.setTitle({ sessionID: id, title: "Custom Rename" })
-    const post1 = yield* waitTitlePosts(requests, 1, "first title POST never fired")
-    expect(post1[0].body).toEqual({ title: "Custom Rename", generated: false })
-
-    // Same title again: should NOT re-POST (knownTitles preserved the title
-    // because 4xx is permanent, so sameTitle is true).
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Custom Rename" })
-    yield* holdTitlePosts(requests, 0)
-
-    // Different title: should POST again (title changed).
-    titleStatuses.set(id, 200)
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Second Rename" })
-    const post2 = yield* waitTitlePosts(requests, 1, "second title POST never fired")
-    expect(post2[0].body).toEqual({ title: "Second Rename", generated: false })
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance("title report: transient 5xx failure restores title so same-title Updated retries", () => {
-  const requests: Req[] = []
-  const titleStatuses = new Map<string, number>()
-  installFetch(titleTestFetch(requests, titleStatuses, "remote-5xx"))
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const instance = yield* TestInstance
-    const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    yield* kilo.init()
-
-    const created = yield* sessions.create({})
-    const id = created.id
-    yield* Effect.promise(() => KiloSessions.bootstrap(id))
-    yield* Effect.sleep(50)
-    requests.length = 0
-
-    // First rename: server returns 5xx (transient failure).
-    titleStatuses.set(id, 500)
-    yield* sessions.setTitle({ sessionID: id, title: "Will retry" })
-    const post1 = yield* waitTitlePosts(requests, 1, "first title POST never fired")
-    expect(post1[0].body).toEqual({ title: "Will retry", generated: false })
-
-    // Same title again: SHOULD re-POST because 5xx is transient (title was
-    // rolled back, so the watcher treats this as a new title change).
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Will retry" })
-    const post2 = yield* waitTitlePosts(requests, 1, "retry POST never fired")
-    expect(post2[0].body).toEqual({ title: "Will retry", generated: false })
-
-    // Now succeed.
-    titleStatuses.set(id, 200)
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Will retry" })
-    const post3 = yield* waitTitlePosts(requests, 1, "success POST never fired")
-    expect(post3[0].body).toEqual({ title: "Will retry", generated: false })
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance("title report: transient 408/429 restores title so same-title Updated retries", () => {
-  const requests: Req[] = []
-  const titleStatuses = new Map<string, number>()
-  installFetch(titleTestFetch(requests, titleStatuses, "remote-4xxr"))
-  patchEnv({
-    KILO_API_KEY: "test-token",
-    KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-    KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-  })
-  reset("test-token")
-
-  return Effect.gen(function* () {
-    const instance = yield* TestInstance
-    const kilo = yield* KiloSessions.Service
-    const sessions = yield* Session.Service
-    yield* kilo.init()
-
-    const created = yield* sessions.create({})
-    const id = created.id
-    yield* Effect.promise(() => KiloSessions.bootstrap(id))
-    yield* Effect.sleep(50)
-    requests.length = 0
-
-    // 408 Request Timeout — transient, must restore + retry.
-    titleStatuses.set(id, 408)
-    yield* sessions.setTitle({ sessionID: id, title: "Retry 408" })
-    const post408 = yield* waitTitlePosts(requests, 1, "408 title POST never fired")
-    expect(post408[0].body).toEqual({ title: "Retry 408", generated: false })
-
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Retry 408" })
-    const post408b = yield* waitTitlePosts(requests, 1, "408 retry POST never fired")
-    expect(post408b[0].body).toEqual({ title: "Retry 408", generated: false })
-
-    // 429 Too Many Requests — transient, must restore + retry.
-    titleStatuses.set(id, 429)
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Retry 429" })
-    const post429 = yield* waitTitlePosts(requests, 1, "429 title POST never fired")
-    expect(post429[0].body).toEqual({ title: "Retry 429", generated: false })
-
-    requests.length = 0
-    yield* sessions.setTitle({ sessionID: id, title: "Retry 429" })
-    const post429b = yield* waitTitlePosts(requests, 1, "429 retry POST never fired")
-    expect(post429b[0].body).toEqual({ title: "Retry 429", generated: false })
-  }).pipe(Effect.provide(layer()))
-})
-
-it.instance(
-  "title report: stale handler A does not clobber handler B's knownTitles advance on A's POST failure",
-  () => {
-    const requests: Req[] = []
-    let releaseBlockedPost: (() => void) | undefined
-    let postCount = 0
-    const titleStatuses = new Map<string, number>()
-    const fetch: typeof globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        const path = new URL(url).pathname
-        if (url.endsWith("/api/user")) return new Response("{}", { status: 200 })
-        if (url.endsWith("/api/session")) {
-          requests.push({ method: "POST", path })
-          return Response.json({ id: "remote-race", ingestPath: "/api/session/remote-race/ingest" })
-        }
-        if (path.endsWith("/ingest")) return new Response("{}", { status: 200 })
-        if (path.endsWith("/title")) {
-          postCount++
-          const sid = path.split("/api/session/")[1]?.split("/title")[0]
-          const status = titleStatuses.get(sid ?? "") ?? 200
-          const body = init?.body ? JSON.parse(init.body as string) : undefined
-          requests.push({ method: "POST", path, body })
-          // Block the first title POST (handler A) on a promise gate.
-          // Second POST (handler B) proceeds immediately.
-          if (postCount === 1) {
-            await new Promise<void>((resolve) => {
-              releaseBlockedPost = resolve
-            })
-          }
-          return new Response(status === 200 ? '{"ok":true}' : "fail", { status })
-        }
-        return new Response("{}", { status: 200 })
-      },
-      { preconnect: globalThis.fetch.preconnect },
-    )
-    installFetch(fetch)
-    patchEnv({
-      KILO_API_KEY: "test-token",
-      KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-      KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
+    expect(yield* kilo.reportSessionTitle(session.id, "Updated", { generated: false })).toEqual({
+      ok: false,
+      reason: "not_available_in_this_mode",
     })
-    reset("test-token")
-
-    return Effect.gen(function* () {
-      const instance = yield* TestInstance
-      const kilo = yield* KiloSessions.Service
-      const sessions = yield* Session.Service
-      yield* kilo.init()
-
-      const created = yield* sessions.create({})
-      const id = created.id
-      yield* Effect.promise(() => KiloSessions.bootstrap(id))
-      yield* Effect.sleep(50)
-      requests.length = 0
-
-      // Handler A: setTitle("Title A") — POST blocks on the promise gate.
-      // knownTitles advances to "Title A" synchronously before the gate.
-      titleStatuses.set(id, 500) // A's POST will fail after release
-      yield* sessions.setTitle({ sessionID: id, title: "Title A" })
-
-      // Wait for handler A's POST to hit the blocked gate (its request is already pushed).
-      yield* waitTitlePosts(requests, 1, "title A POST never appeared")
-
-      // Handler B: setTitle("Title B") — knownTitles advances to "Title B",
-      // ingest.sync yields between knownTitles.set and the fetch call, letting
-      // B interleave. B's POST (postCount=2) proceeds unblocked.
-      titleStatuses.set(id, 200) // B's POST succeeds
-      yield* sessions.setTitle({ sessionID: id, title: "Title B" })
-
-      // Wait for B's unblocked POST.
-      yield* waitTitlePosts(requests, 2, "title B POST never appeared")
-      expect(requests.some((r) => r.path.endsWith("/title") && r.body?.title === "Title B")).toBe(true)
-
-      // Release handler A's blocked POST → returns 500.
-      // restoreTitleState guard: knownTitles.get(id) === "Title B" !== "Title A"
-      // (the session.title in A's closure), so no clobbering occurs.
-      releaseBlockedPost?.()
-      yield* Effect.sleep(200)
-
-      // Verify: same-title Updated for "Title B" should NOT re-POST
-      // because knownTitles still has "Title B" and was not clobbered.
-      requests.length = 0
-      yield* sessions.setTitle({ sessionID: id, title: "Title B" })
-      yield* holdTitlePosts(requests, 0)
-    }).pipe(Effect.provide(layer()))
-  },
-  15_000,
-)
-
-it.instance(
-  "title report: unseeded session (sessions.list() misses it, prev undefined) reports rename with generated:false",
-  () => {
-    const requests: Req[] = []
-    installFetch(mockFetch(requests))
-    patchEnv({
-      KILO_API_KEY: "test-token",
-      KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-      KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-    })
-    reset("test-token")
-
-    const mockSessionLayer = unseededMockSessionLayer("Renamed Title", "ses_unseeded_rename")
-    const customLayer = KiloSessions.layer.pipe(
-      Layer.provideMerge(Bus.layer),
-      Layer.provideMerge(mockSessionLayer),
-      Layer.provide(TestConfig.layer({})),
-    )
-
-    return Effect.gen(function* () {
-      const instance = yield* TestInstance
-      const sessions = yield* Session.Service
-      const kilo = yield* KiloSessions.Service
-      yield* kilo.init()
-
-      // Mock create() does not fire Session.Event.Created, so knownTitles is
-      // never seeded for this session. list() returns empty as well.
-      const created = yield* sessions.create({})
-      yield* Effect.promise(() => KiloSessions.bootstrap(created.id))
-      yield* Effect.sleep(50)
-      requests.length = 0
-
-      // Emit Updated — handler calls sessions.get(id) which returns "Renamed Title".
-      // knownTitles has no entry → prev === undefined → report, generated:false.
-      emitUpdated(instance.directory, created.id, "Renamed Title")
-      const posts = yield* waitTitlePosts(requests, 1, "title POST never fired for unseeded session")
-      expect(posts[posts.length - 1].body).toEqual({ title: "Renamed Title", generated: false })
-    }).pipe(Effect.provide(customLayer))
-  },
-  15_000,
-)
-
-// Helper: build a mock Session.Service layer with list() → empty, get() → session
-// with `title`. create() returns a session with a unique `id` per test so
-// Storage session_share records do not couple tests. setTitle() is a no-op.
-function unseededMockSessionLayer(title: string, id: string) {
-  return Layer.mock(Session.Service, {
-    list: () => Effect.succeed([]),
-    get: (sid: SessionID) =>
-      Effect.succeed({
-        id: sid,
-        title,
-        slug: "slug-unseeded",
-        projectID: ProjectV2.ID.make("proj-unseeded"),
-        directory: "/tmp/unseeded-test",
-        version: "test",
-        permission: {},
-        time: { created: 0, updated: 0 },
-      } as Session.Info),
-    create: () =>
-      Effect.succeed({
-        id: SessionID.make(id),
-        title: "Default Title",
-        slug: "slug-unseeded",
-        projectID: ProjectV2.ID.make("proj-unseeded"),
-        directory: "/tmp/unseeded-test",
-        version: "test",
-        permission: {},
-        time: { created: 0, updated: 0 },
-      } as Session.Info),
-    setTitle: () => Effect.void,
-  })
-}
-
-it.instance(
-  "title report: unseeded session consumes rename mark → adopted, no POST",
-  () => {
-    const requests: Req[] = []
-    installFetch(mockFetch(requests))
-    patchEnv({
-      KILO_API_KEY: "test-token",
-      KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-      KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-    })
-    reset("test-token")
-
-    const title = "Cloud Rename"
-    const mockSessionLayer = unseededMockSessionLayer(title, "ses_unseeded_adopt")
-    const customLayer = KiloSessions.layer.pipe(
-      Layer.provideMerge(Bus.layer),
-      Layer.provideMerge(mockSessionLayer),
-      Layer.provide(TestConfig.layer({})),
-    )
-
-    return Effect.gen(function* () {
-      const instance = yield* TestInstance
-      const sessions = yield* Session.Service
-      const kilo = yield* KiloSessions.Service
-      yield* kilo.init()
-
-      const created = yield* sessions.create({})
-      yield* Effect.promise(() => KiloSessions.bootstrap(created.id))
-      yield* Effect.sleep(50)
-      requests.length = 0
-
-      // Mark a rename adoption before the Update so the handler consumes it
-      // instead of falling through to a generated:false POST.
-      markRenameAdopted(created.id, title)
-
-      emitUpdated(instance.directory, created.id, title)
-      yield* holdTitlePosts(requests, 0)
-      expect(consumeRenameAdoption(created.id, title)).toBe(false)
-    }).pipe(Effect.provide(customLayer))
-  },
-  15_000,
-)
-
-it.instance(
-  "title report: unseeded session consumes auto-title mark → POST with generated:true",
-  () => {
-    const requests: Req[] = []
-    installFetch(mockFetch(requests))
-    patchEnv({
-      KILO_API_KEY: "test-token",
-      KILO_SESSION_INGEST_URL: "https://ingest.kilosessions.ai",
-      KILO_AGENT_NOTIFICATION_TIMEOUT_MS: "5000",
-    })
-    reset("test-token")
-
-    const title = "Auto Title"
-    const mockSessionLayer = unseededMockSessionLayer(title, "ses_unseeded_auto")
-    const customLayer = KiloSessions.layer.pipe(
-      Layer.provideMerge(Bus.layer),
-      Layer.provideMerge(mockSessionLayer),
-      Layer.provide(TestConfig.layer({})),
-    )
-
-    return Effect.gen(function* () {
-      const instance = yield* TestInstance
-      const sessions = yield* Session.Service
-      const kilo = yield* KiloSessions.Service
-      yield* kilo.init()
-
-      const created = yield* sessions.create({})
-      yield* Effect.promise(() => KiloSessions.bootstrap(created.id))
-      yield* Effect.sleep(50)
-      requests.length = 0
-
-      // Mark an auto-title before the Update so the handler consumes it and
-      // reports generated:true.
-      markAutoTitle(created.id, title)
-
-      emitUpdated(instance.directory, created.id, title)
-      const posts = yield* waitTitlePosts(requests, 1, "auto-title POST never fired for unseeded session")
-      expect(posts[posts.length - 1].body).toEqual({ title, generated: true })
-      expect(consumeAutoTitle(created.id, title)).toBe(false)
-    }).pipe(Effect.provide(customLayer))
-  },
-  15_000,
-)
+    expect(mint).not.toHaveBeenCalled()
+    expect(requests).toEqual([])
+  }).pipe(Effect.provide(layer))
+})

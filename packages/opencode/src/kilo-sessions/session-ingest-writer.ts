@@ -4,28 +4,17 @@ import {
   managedSessionIngestBase,
   type Environment,
 } from "@/kilocode/account/uts"
-import { personalDiffProducer } from "@/kilocode/session-portability/diff-provenance"
 import type { IngestQueue } from "./ingest-queue"
 
-type Credential = { token: string; currentSubject: () => string | undefined }
+type Credential = { token: string; isCurrent: () => boolean }
 
 export function createSessionIngestWriter(options: {
   credential: () => Promise<Credential | undefined>
   notice: (message: string) => void
   request?: (url: string, init: RequestInit) => Promise<Response>
 }) {
-  const subjects = new WeakMap<IngestQueue.Client, Credential["currentSubject"]>()
   let notice: string | undefined
   return {
-    async authorizesPersonalDiff(
-      client: IngestQueue.Client,
-      producer: string,
-      loadOrganization: () => Promise<string | null | undefined>,
-    ) {
-      const organization = await loadOrganization()
-      const subject = subjects.get(client)?.()
-      return organization === null && subject !== undefined && personalDiffProducer(subject) === producer
-    },
     async client(environment: Environment, configured: string | undefined): Promise<IngestQueue.Client | undefined> {
       const url = managedSessionIngestBase(environment)
       const notify = (message: string) => {
@@ -51,7 +40,7 @@ export function createSessionIngestWriter(options: {
       }
       if (!credential) return undefined
       notice = undefined
-      const { token, currentSubject } = credential
+      const { token, isCurrent } = credential
       const client: IngestQueue.Client = {
         url,
         fetch: async (input, init) => {
@@ -64,12 +53,11 @@ export function createSessionIngestWriter(options: {
             (target.pathname !== "/api/session" && !/^\/api\/session\/[^/]+\/ingest$/.test(target.pathname))
           )
             throw new AccountError("Session sync request has an unexpected destination")
-          if (!currentSubject()) throw new AccountError("The active Kilo account changed", "inactive")
+          if (!isCurrent()) throw new AccountError("The active Kilo account changed", "inactive")
           const headers = new Headers({ "Content-Type": "application/json", Authorization: `Bearer ${token}` })
           return (options.request ?? fetch)(target.href, { ...init, headers, redirect: "error" })
         },
       }
-      subjects.set(client, currentSubject)
       return client
     },
   }

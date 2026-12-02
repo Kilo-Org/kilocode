@@ -244,7 +244,6 @@ export const StepFinishPart = Schema.Struct({
   reason: Schema.String,
   snapshot: Schema.optional(Schema.String),
   // kilocode_change start
-  diffProducer: Schema.optional(Schema.Struct({ sessionID: SessionID, from: Schema.String, subject: Schema.String })),
   model: Schema.optional(
     Schema.Struct({
       providerID: Provider.ID,

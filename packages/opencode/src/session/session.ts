@@ -397,7 +397,6 @@ export const Event = {
     schema: {
       sessionID: SessionID,
       diff: Schema.Array(Snapshot.FileDiff),
-      producer: Schema.optional(Schema.String), // kilocode_change - local cumulative diff provenance
     },
   }),
   Error: EventV2.define({
