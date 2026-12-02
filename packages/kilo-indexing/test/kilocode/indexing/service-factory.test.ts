@@ -359,7 +359,6 @@ describe("CodeIndexServiceFactory", () => {
         embedderProvider: "kilo",
         openAiKey: undefined,
         modelId: "mistralai/mistral-embed-2312",
-        modelDimension: 1024,
       },
       async () => {
         const apiKey = tokens.length === 0 ? "uts-token-1" : "uts-token-2"
