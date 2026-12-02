@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
 import { CredentialFacilityAbsent, type NativeBackend } from "../../../src/kilocode/account/custody/types"
+import { fileCredentials } from "../../../src/kilocode/account/file"
 import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
@@ -480,6 +481,56 @@ test("signing out clears the custody tag so the next enrollment probes again", a
       select,
     )
     expect(selected).toEqual([null, null])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a retired handle is cleaned through the backend that wrote it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-retired-"))
+  const nativeVault = new Map<string, string>()
+  let lateHandle = ""
+  const native = nativeCredentials(() =>
+    backend(nativeVault, {
+      writeRefresh(name, value) {
+        // The native write lands, then the call reports a timeout: the handle stays retired without a publish.
+        nativeVault.set(name, value)
+        lateHandle = name
+        throw new Error("native write timed out after it landed")
+      },
+    }),
+  )
+  const file = fileCredentials(dir)
+  try {
+    await rejects(
+      withAccountStore(
+        dir,
+        "development",
+        (store) => store.write(enrolling),
+        undefined,
+        async () => ({ name: "native" as const, factory: native }),
+      ),
+      /store_unavailable|Kilo/,
+    )
+    expect(lateHandle).not.toBe("")
+    expect(nativeVault.has(lateHandle)).toBe(true)
+    // The next enrollment has no keyring and chooses file custody. The retired native write must still be removed
+    // through its own backend instead of being looked up in the file store.
+    const selected: Array<"native" | "file" | null> = []
+    await withAccountStore(
+      dir,
+      "development",
+      (store) => store.clear(),
+      undefined,
+      async (saved) => {
+        selected.push(saved)
+        return saved === "native"
+          ? { name: "native" as const, factory: native }
+          : { name: "file" as const, factory: file }
+      },
+    )
+    expect(nativeVault.has(lateHandle)).toBe(false)
+    expect(selected).toEqual([null, "native"])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
