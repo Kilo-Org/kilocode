@@ -50,9 +50,6 @@ outputs:
   KILOCODE_V2_SYNC_SLACK_WEBHOOK:
     description: "v2 sync Slack webhook (ci-kilocode-notify)"
     value: ${{ steps.bundle.outputs.KILOCODE_V2_SYNC_SLACK_WEBHOOK }}
-  KILOCODE_OPENCODE_WATCH_SLACK_WEBHOOK:
-    description: "opencode watch Slack webhook (ci-kilocode-opencode-watch)"
-    value: ${{ steps.bundle.outputs.KILOCODE_OPENCODE_WATCH_SLACK_WEBHOOK }}
 runs:
   using: "composite"
   steps:

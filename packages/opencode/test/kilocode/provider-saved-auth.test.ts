@@ -264,7 +264,7 @@ const scenarios: {
 ]
 
 for (const scenario of scenarios) {
-  inference.instance(`Kilo inference uses ${scenario.name}`, () =>
+  inference.instance(`Kilo resolves auth precedence for ${scenario.name} and verifies scope before inference`, () =>
     Effect.gen(function* () {
       yield* environment({
         KILO_API_KEY: scenario.env,
@@ -304,6 +304,11 @@ for (const scenario of scenarios) {
         const error = yield* Effect.tryPromise(() =>
           language.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "test" }] }] }),
         ).pipe(Effect.flip)
+        if (scenario.org) {
+          expect(error.cause).toMatchObject({ reason: "policy", isRetryable: false })
+          expect(calls).toHaveLength(0)
+          return
+        }
         expect(error.cause).toMatchObject({ message: "test inference response" })
         expect(calls).toHaveLength(1)
         expect(calls.at(0)?.get("authorization")).toBe(`Bearer ${scenario.key}`.trim())
@@ -313,7 +318,13 @@ for (const scenario of scenarios) {
         Effect.provide(
           AppNodeBuilder.build(Provider.node, [
             [Config.node, TestConfig.layer({ get: () => Effect.succeed(config) })],
-            [ModelsDev.node, Layer.mock(ModelsDev.Service)({ get: () => Effect.succeed({}) })],
+            [
+              ModelsDev.node,
+              Layer.mock(ModelsDev.Service)({
+                get: () => Effect.succeed({}),
+                member: () => Effect.succeed({ status: "personal" }),
+              }),
+            ],
           ]),
         ),
       )
@@ -325,7 +336,7 @@ inference.instance("non-Kilo inference keeps OAuth over environment and configur
   Effect.gen(function* () {
     yield* environment({
       KILO_API_KEY: "kilo-env-token",
-      KILO_ORG_ID: "kilo-env-org",
+      KILO_ORG_ID: undefined,
       OPENAI_API_KEY: "openai-env-token",
       KILO_AUTH_CONTENT: JSON.stringify({ openai: oauth }),
     })
@@ -381,7 +392,13 @@ inference.instance("non-Kilo inference keeps OAuth over environment and configur
       Effect.provide(
         AppNodeBuilder.build(Provider.node, [
           [Config.node, TestConfig.layer({ get: () => Effect.succeed(config) })],
-          [ModelsDev.node, Layer.mock(ModelsDev.Service)({ get: () => Effect.succeed({}) })],
+          [
+            ModelsDev.node,
+            Layer.mock(ModelsDev.Service)({
+              get: () => Effect.succeed({}),
+              member: () => Effect.succeed({ status: "personal" }),
+            }),
+          ],
         ]),
       ),
     )
