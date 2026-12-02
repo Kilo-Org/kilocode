@@ -1,0 +1,77 @@
+# kilocode_change - new file
+name: Kilo code review
+
+on:
+  # Fork PRs need base-repo credentials. The only checkout is the trusted base SHA;
+  # the PR is passed to the reviewer as diff text, never as code or configuration.
+  pull_request_target:
+    branches: [main]
+    types: [opened, ready_for_review, synchronize, reopened]
+
+concurrency:
+  group: kilo-code-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.repository == 'Kilo-Org/kilocode' && !github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot' && vars.KILO_ACTION_REVIEWER_ENABLED == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      KILO_ACTION_REVIEWER_MODEL: ${{ vars.KILO_ACTION_REVIEWER_MODEL }}
+    steps:
+      - name: Check out trusted review scripts
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          # Cone mode also includes root files, including the trusted REVIEW.md.
+          sparse-checkout: .github/kilo-review
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Collect the PR diff
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/kilo-review/review.mjs collect
+
+      - name: Install Kilo CLI
+        if: steps.collect.outputs.ready == 'true'
+        run: npm install --global @kilocode/cli@7.8.40
+
+      - name: Review the diff
+        if: steps.collect.outputs.ready == 'true'
+        working-directory: ${{ runner.temp }}/kilo-review
+        env:
+          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
+          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          MODEL: ${{ steps.collect.outputs.model }}
+          KILO_DISABLE_PROJECT_CONFIG: "1"
+          KILO_DISABLE_DEFAULT_PLUGINS: "1"
+          KILO_DISABLE_AUTOUPDATE: "1"
+          KILO_CONFIG_CONTENT: '{"share":"disabled","permission":{"*":"deny"}}'
+        run: |
+          if [ -z "$KILO_API_KEY" ]; then
+            echo '::error::KILO_API_KEY is not configured'
+            exit 1
+          fi
+          if ! kilo --pure run --title 'Kilo code review' --model "$MODEL" --format json < prompt.txt > review.jsonl 2> kilo.log; then
+            echo '::error::Kilo CLI failed; no review was published'
+            exit 1
+          fi
+
+      - name: Publish the advisory review
+        if: steps.collect.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/kilo-review/review.mjs publish

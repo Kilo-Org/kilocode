@@ -6,7 +6,8 @@ import { Provider } from "@/provider/provider"
 import { mapValues, pickBy } from "remeda" // kilocode_change
 import { ModelCache } from "@/provider/model-cache" // kilocode_change
 import { Auth } from "@/auth" // kilocode_change
-import { organization, recommend } from "@/kilocode/provider/catalog" // kilocode_change
+import { recommend } from "@/kilocode/provider/catalog" // kilocode_change
+import { sessionOrganization } from "@/kilocode/permission/managed-context" // kilocode_change
 import { ModelV2 } from "@opencode-ai/core/model" // kilocode_change
 import { Option } from "effect" // kilocode_change
 import {
@@ -16,11 +17,22 @@ import {
 import { providerMetadata } from "@/kilocode/provider/metadata" // kilocode_change
 import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" // kilocode_change
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
+import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
+import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
+import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
+import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
-import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
 import { InstanceHttpApi } from "../api"
-import { ProviderAuthApiError } from "../groups/provider"
+// kilocode_change start
+import {
+  OAuthAuthorizeInput,
+  OAuthCallbackInput,
+  ProviderAuthApiError,
+  type KiloAuthorizeRateLimited,
+} from "../groups/provider"
+// kilocode_change end
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
@@ -64,7 +76,11 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       // kilocode_change start
       const info = yield* access.get("kilo").pipe(Effect.option)
       const unavailable = Option.isNone(info) && ("kilo" in filtered || "kilo" in connected)
-      if (Option.isNone(info) || organization(config.provider?.kilo?.options, info.value)) delete filtered.kilo
+      const org =
+        Option.isSome(info) && ("kilo" in filtered || "kilo" in connected)
+          ? yield* sessionOrganization(access, cfg)
+          : undefined
+      if (org !== null) delete filtered.kilo
       const providers = filterPromptTrainingModels(
         Object.assign(
           mapValues(filtered, (item) => Provider.fromModelsDevProvider(item)),
@@ -115,14 +131,9 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         })
       }
       const defaults = Provider.defaultModelIDs(pickBy(validProviders, (item) => Object.keys(item.models).length > 0))
-      if (connected[ProviderV2.ID.kilo] && defaults[ProviderV2.ID.kilo]) {
+      if (org !== undefined && Option.isSome(info) && connected[ProviderV2.ID.kilo] && defaults[ProviderV2.ID.kilo]) {
         const model = yield* Effect.promise(() =>
-          recommend(
-            validProviders.kilo.models,
-            config.provider?.kilo?.options,
-            Option.getOrUndefined(info),
-            Option.isSome(info),
-          ),
+          recommend(validProviders.kilo.models, config.provider?.kilo?.options, info.value, org),
         )
         if (model) defaults[ProviderV2.ID.kilo] = ModelV2.ID.make(model)
       }
@@ -161,6 +172,46 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       request: HttpServerRequest.HttpServerRequest
     }) {
       const body = yield* Effect.orDie(ctx.request.text)
+      // kilocode_change start
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+        const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(OAuthAuthorizeInput))(body).pipe(
+          Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })),
+        )
+        if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        if (payload.reconnect === true && !(yield* access.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        const start = payload.reconnect === true
+          ? managedAccountOperation((account) => account.reconnect(payload.flow ?? "device"))
+          : managedAccountOperation((account) => account.start(payload.flow ?? "device"))
+        return yield* start.pipe(
+          Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
+          Effect.catch((error) => {
+            const seconds = error.retryAfterSeconds
+            if (error.error === "rate_limited" && seconds !== undefined) {
+              const body = {
+                name: "BadRequest",
+                data: { reason: "rate_limited", retryAfterSeconds: seconds },
+              } satisfies typeof KiloAuthorizeRateLimited.Type
+              return Effect.succeed(
+                HttpServerResponse.jsonUnsafe(body, {
+                  status: 429,
+                  headers: { "retry-after": String(seconds) },
+                }),
+              )
+            }
+            return Effect.fail(
+              new ProviderAuthApiError({
+                name: "BadRequest",
+                data: { reason: error.error === "pending" ? "unavailable" : error.error },
+              }),
+            )
+          }),
+        )
+      }
+      // kilocode_change end
       const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ProviderAuth.AuthorizeInput))(body).pipe(
         Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: {} })),
       )
@@ -173,8 +224,24 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
 
     const callback = Effect.fn("ProviderHttpApi.callback")(function* (ctx: {
       params: { providerID: ProviderV2.ID }
-      payload: ProviderAuth.CallbackInput
+      payload: typeof OAuthCallbackInput.Type // kilocode_change
     }) {
+      // kilocode_change start
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+        if (ctx.payload.method !== 0 || ctx.payload.code !== undefined || !ctx.payload.attemptID) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        const { attemptID } = ctx.payload
+        const completed = yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
+          Effect.mapError((error) => new ProviderAuthApiError({
+            name: "ProviderAuthOauthCallbackFailed",
+            data: { reason: error.error === "pending" ? "unavailable" : error.error },
+          })),
+        )
+        // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
+        return completed ?? true
+      }
+      // kilocode_change end
       yield* mapProviderAuthError(
         svc.callback({
           providerID: ctx.params.providerID,
@@ -189,10 +256,35 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       return true
     })
 
+    // kilocode_change start
+    const cancelKiloOAuth = Effect.fn("ProviderHttpApi.cancelKiloOAuth")(function* (ctx: {
+      query: { attemptID?: string }
+    }) {
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
+      const { attemptID } = ctx.query
+      if (!attemptID) return yield* new ManagedAccountApiError({ error: "invalid_request" })
+      yield* managedAccountOperation((account) => account.cancelEnrollment(attemptID))
+      return true
+    })
+    // kilocode_change end
+
+    // kilocode_change start
+    const confirmKiloOAuth = Effect.fn("ProviderHttpApi.confirmKiloOAuth")(function* (ctx: {
+      payload: { attemptID: string }
+    }) {
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
+      return yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
+    })
+    // kilocode_change end
+
     return handlers
       .handle("list", list)
       .handle("auth", auth)
       .handleRaw("authorize", authorizeRaw)
       .handle("callback", callback)
+      .handle("cancelKiloOAuth", cancelKiloOAuth) // kilocode_change
+      .handle("confirmKiloOAuth", confirmKiloOAuth) // kilocode_change
   }),
 )

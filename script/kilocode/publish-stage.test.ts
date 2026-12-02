@@ -121,7 +121,8 @@ test("every job has a timeout and no checkout keeps its credentials", () => {
     if (job.uses) continue
     expect([name, typeof job["timeout-minutes"]]).toEqual([name, "number"])
     for (const step of job.steps ?? []) {
-      if (!step.uses?.startsWith("actions/checkout@")) continue
+      if (!step.uses?.includes("/checkout@")) continue
+      expect(step.uses).toBe("useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b")
       expect([name, step.with?.["persist-credentials"]]).toEqual([name, false])
     }
   }

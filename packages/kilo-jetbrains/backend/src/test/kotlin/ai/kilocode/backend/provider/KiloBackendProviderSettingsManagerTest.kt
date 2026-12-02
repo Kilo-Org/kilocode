@@ -11,6 +11,7 @@ import ai.kilocode.rpc.dto.CustomProviderSaveDto
 import ai.kilocode.rpc.dto.ProviderConnectDto
 import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
+import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import kotlinx.coroutines.async
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -42,6 +43,23 @@ class KiloBackendProviderSettingsManagerTest {
     fun tearDown() {
         scope.cancel()
         mock.close()
+    }
+
+    @Test
+    fun `a failed oauth call never echoes the response body`() = runBlocking {
+        mock.authorizeStatus = 400
+        mock.authorizeResponse = """{"error":"invalid_grant","access_token":"eyJleak"}"""
+        val manager = manager()
+
+        val failure = assertFailsWith<IllegalStateException> {
+            manager.authorize(ProviderOAuthAuthorizeDto("/test", "openai", "auto"))
+        }
+
+        assertContains(failure.message.orEmpty(), "HTTP 400")
+        assertFalse(
+            failure.message.orEmpty().contains("eyJ"),
+            "the provider body must never reach the message",
+        )
     }
 
     @Test
