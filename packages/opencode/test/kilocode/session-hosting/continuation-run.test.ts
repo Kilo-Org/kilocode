@@ -18,12 +18,14 @@ import { AppRuntime } from "../../../src/effect/app-runtime"
 import { Git } from "../../../src/git"
 import { clearInFlightCache } from "../../../src/kilo-sessions/inflight-cache"
 import { provide } from "../../../src/kilocode/instance"
+import * as SessionVisibility from "../../../src/kilocode/session/visibility"
 import { Continuation } from "../../../src/kilocode/session-hosting/continuation"
 import { HostedFailure } from "../../../src/kilocode/session-hosting/types"
 import { Question } from "../../../src/question"
 import { MessageID, PartID } from "../../../src/session/schema"
 import { Session } from "../../../src/session/session"
 import { SessionStatus } from "../../../src/session/status"
+import { Storage } from "../../../src/storage/storage"
 import { TestConfig } from "../../fixture/config"
 import { tmpdir } from "../../fixture/fixture"
 
@@ -349,11 +351,15 @@ test("rejects a selected session that is not in the requested worktree", async (
 }, 30000)
 
 test("refuses organization-local continuation without dispatch", async () => {
-  process.env["KILO_ORG_ID"] = "11111111-1111-4111-8111-111111111111"
   await using only = await tmpdir({ git: true })
   await withInstance(only.path, async () => {
     await boot()
     const session = await newSession()
+    await AppRuntime.runPromise(
+      Storage.Service.use((storage) =>
+        SessionVisibility.remember(storage, session.id, "11111111-1111-4111-8111-111111111111"),
+      ),
+    )
     const capture = { bodies: [] }
     const out = await attempt({
       directory: only.path,
