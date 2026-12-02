@@ -80,6 +80,7 @@ export function createDialogProviderOptions() {
   const toast = useToast()
   const { theme } = useTheme()
   const onboarded = useConnected()
+  let kiloAuthorizationPending = false // kilocode_change
 
   async function promptCustomProviderID(): Promise<string | undefined> {
     const value = await DialogPrompt.show(dialog, "Other", {
@@ -114,6 +115,7 @@ export function createDialogProviderOptions() {
             description: provider.description,
             category: provider.category,
             async onSelect() {
+              if (kiloAuthorizationPending) return // kilocode_change
               const providerID = await promptCustomProviderID()
               if (!providerID) return
               return dialog.replace(() => <ApiMethod providerID={providerID} title="API key" custom />)
@@ -140,6 +142,7 @@ export function createDialogProviderOptions() {
           category: provider.category,
           gutter: failedGutter ?? (connected && onboarded() ? () => <text fg={theme.success}>✓</text> : undefined), // kilocode_change
           async onSelect() {
+            if (kiloAuthorizationPending) return // kilocode_change
             if (consoleManaged) return
             if (KiloProvider.selectProvider({ providerID, replace: dialog.replace, model: DialogModel })) return // kilocode_change
 
@@ -180,56 +183,54 @@ export function createDialogProviderOptions() {
                 inputs = value
               }
 
-              const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined // kilocode_change
-              const result = await sdk.client.provider.oauth.authorize({
-                providerID,
-                method: index,
-                inputs,
-              })
-              // kilocode_change start - discard and cancel a managed attempt if the user left while it was starting
-              if (kiloDialog && dialog.stack.at(-1) !== kiloDialog) {
-                if (result.data?.attemptID) KiloProvider.cancelKiloDeviceAuthorization(sdk.client, result.data.attemptID)
-                return
+              // kilocode_change start - the picker owns at most one pending Kilo authorization
+              if (kiloAuthorizationPending) return
+              const isKilo = providerID === "kilo"
+              const kiloDialog = isKilo ? dialog.stack.at(-1) : undefined
+              if (isKilo) kiloAuthorizationPending = true
+              try {
+                const result = await sdk.client.provider.oauth.authorize({ providerID, method: index, inputs })
+                const attemptID = result.data?.attemptID
+                if (kiloDialog && dialog.stack.at(-1) !== kiloDialog && (attemptID || result.error)) {
+                  if (attemptID) KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
+                  return
+                }
+                if (result.error) {
+                  toast.show({ variant: "error", message: errorMessage(result.error) })
+                  dialog.clear()
+                  return
+                }
+                if (result.data?.method === "code") {
+                  dialog.replace(() => (
+                    <CodeMethod providerID={providerID} title={method.label} index={index} authorization={result.data!} />
+                  ))
+                }
+                if (result.data?.method === "auto") {
+                  const kilo = KiloProvider.renderAutoMethod({
+                    providerID,
+                    title: method.label,
+                    index,
+                    authorization: result.data!,
+                    useSDK,
+                    useTheme,
+                    DialogModel,
+                  })
+                  dialog.replace(
+                    kilo ??
+                      (() => (
+                        <AutoMethod
+                          providerID={providerID}
+                          title={method.label}
+                          index={index}
+                          authorization={result.data!}
+                        />
+                      )),
+                  )
+                }
+              } finally {
+                if (isKilo) kiloAuthorizationPending = false
               }
               // kilocode_change end
-              if (result.error) {
-                toast.show({
-                  variant: "error",
-                  message: errorMessage(result.error), // kilocode_change
-                })
-                dialog.clear()
-                return
-              }
-              if (result.data?.method === "code") {
-                dialog.replace(() => (
-                  <CodeMethod providerID={providerID} title={method.label} index={index} authorization={result.data!} />
-                ))
-              }
-              if (result.data?.method === "auto") {
-                // kilocode_change start
-                const kilo = KiloProvider.renderAutoMethod({
-                  providerID,
-                  title: method.label,
-                  index,
-                  authorization: result.data!,
-                  useSDK,
-                  useTheme,
-                  DialogModel,
-                })
-                if (kilo) {
-                  dialog.replace(kilo)
-                } else {
-                  // kilocode_change end
-                  dialog.replace(() => (
-                    <AutoMethod
-                      providerID={providerID}
-                      title={method.label}
-                      index={index}
-                      authorization={result.data!}
-                    />
-                  ))
-                } // kilocode_change
-              }
             }
             if (method.type === "api") {
               let metadata: Record<string, string> | undefined

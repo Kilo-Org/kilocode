@@ -103,6 +103,13 @@ export const rpc = {
     server = await Server.listen(input)
     return { url: server.url.toString() }
   },
+  // kilocode_change start - private managed TUI RPC takes no caller-selected network options
+  async managedAccountServer() {
+    if (server) await server.stop(true)
+    server = await Server.listenEphemeralLoopback()
+    return { url: server.url.toString() }
+  },
+  // kilocode_change end
   async checkUpgrade(input: { directory: string }) {
     await InstanceRuntime.load({ directory: input.directory })
     await upgrade().catch(() => {})

@@ -23,8 +23,15 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { createFetch, directory, eventSource, json } from "../fixture/tui-sdk"
 
-for (const outcome of ["approved", "denied", "dismissed", "dismissed before challenge"] as const) {
-  test(`managed Kilo device sign-in: ${outcome}`, async () => {
+for (const outcome of [
+  "approved",
+  "denied",
+  "dismissed",
+  "dismissed before challenge",
+  "legacy after dismissing the picker",
+  "repeated selection before challenge",
+] as const) {
+  test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
     await Bun.write(`${tmp.path}/kv.json`, JSON.stringify({ animations_enabled: false }))
     const authorization = Promise.withResolvers<Response>()
@@ -36,6 +43,7 @@ for (const outcome of ["approved", "denied", "dismissed", "dismissed before chal
         return json({ all: [{ id: "kilo", name: "Kilo Gateway" }], default: {}, connected: [] })
       if (url.pathname === "/provider/auth")
         return json({ kilo: [{ type: "oauth", label: "Kilo Gateway (Device Authorization)" }] })
+      if (url.pathname === "/instance/dispose") return json(true)
       return undefined
     })
     async function fetch(input: RequestInfo | URL, init?: RequestInit) {
@@ -51,9 +59,22 @@ for (const outcome of ["approved", "denied", "dismissed", "dismissed before chal
         body: request.body ? await request.json() : undefined,
         signal: request.signal,
       })
-      if (url.pathname.endsWith("/authorize")) return authorization.promise
+      if (url.pathname.endsWith("/authorize")) {
+        if (wire.filter((item) => item.path.endsWith("/authorize")).length > 1) {
+          return json({ name: "BadRequest", data: { reason: "sign_in_in_progress" } }, { status: 400 })
+        }
+        return authorization.promise
+      }
       if (url.pathname.endsWith("/callback")) return callback.promise
       if (request.method === "DELETE") return json(true)
+      if (url.pathname === "/kilo/profile") {
+        return json({
+          profile: {
+            email: "test@example.invalid",
+            organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+          },
+        })
+      }
       throw new Error(`Unexpected request: ${url.pathname}`)
     }
     fetch.preconnect = globalThis.fetch.preconnect
@@ -121,13 +142,38 @@ for (const outcome of ["approved", "denied", "dismissed", "dismissed before chal
       app.mockInput.pressEnter()
       await wait(() => wire.length === 1)
       expect(wire[0]).toMatchObject({ path: "/provider/kilo/oauth/authorize", method: "POST", body: { method: 0 } })
-      if (outcome === "dismissed before challenge") {
+      const legacy = outcome === "legacy after dismissing the picker"
+      if (outcome === "dismissed before challenge" || legacy) {
         app.mockInput.pressEscape()
         await wait(() => !app.captureCharFrame().includes("Connect a provider"))
       }
+      if (outcome === "repeated selection before challenge") {
+        app.mockInput.pressEnter()
+        await app.flush()
+      }
       authorization.resolve(
-        json({ attemptID, method: "auto", url: "http://test/device", instructions: "Sign-in code" }),
+        json({
+          attemptID: legacy ? undefined : attemptID,
+          method: "auto",
+          url: "http://test/device",
+          instructions: "Sign-in code",
+        }),
       )
+      if (legacy) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        expect(wire.map((item) => [item.method, item.path])).toEqual([
+          ["POST", "/provider/kilo/oauth/authorize"],
+          ["POST", "/provider/kilo/oauth/callback"],
+          ["GET", "/kilo/profile"],
+        ])
+        expect(wire[1].body).toEqual({ method: 0 })
+        return
+      }
+      if (outcome === "repeated selection before challenge") {
+        await wait(() => wire.length >= 2)
+        expect(wire[1]).toMatchObject({ path: "/provider/kilo/oauth/callback", body: { method: 0, attemptID } })
+      }
       if (outcome !== "dismissed before challenge") {
         await wait(() => wire.length === 2 && app.captureCharFrame().includes("Waiting for authorization"))
         expect(wire[1]).toMatchObject({
@@ -136,7 +182,7 @@ for (const outcome of ["approved", "denied", "dismissed", "dismissed before chal
           body: { method: 0, attemptID },
         })
       }
-      if (outcome === "approved") {
+      if (outcome === "approved" || outcome === "repeated selection before challenge") {
         callback.resolve(json(true))
         await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
         expect(wire.map((item) => item.method)).toEqual(["POST", "POST"])
@@ -159,7 +205,7 @@ for (const outcome of ["approved", "denied", "dismissed", "dismissed before chal
       }
       await app.flush()
       expect(app.captureCharFrame()).not.toContain("Waiting for authorization")
-      if (outcome !== "approved")
+      if (outcome !== "approved" && outcome !== "repeated selection before challenge")
         expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
     } finally {
       authorization.resolve(json(null))

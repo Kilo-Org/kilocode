@@ -438,36 +438,31 @@ export const TuiThreadCommand = cmd({
       }
       // kilocode_change end
 
-      const prompt = await input(args.prompt)
-      const { TuiConfig } = await import("@/config/tui") // kilocode_change
-      const config = await TuiConfig.get()
-
-      const network = resolveNetworkOptionsNoConfig(args)
-      const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
-
-      // kilocode_change start - use the existing authenticated listener for managed account peer checks
-      const transport = external || managedAccount
-        ? {
-            url: (await client.call("server", managedAccount ? { port: 0, hostname: "127.0.0.1" } : network)).url,
-            fetch: undefined,
-            headers: auth.headers, // kilocode_change
-            events: managedAccount ? createEventSource(client) : undefined,
-            // kilocode_change end
-          }
-        : {
-            url: "http://kilo.internal",
-            fetch: createWorkerFetch(client),
-            headers: auth.headers, // kilocode_change
-            events: createEventSource(client),
-          }
-
-      // kilocode_change - upstream validates here, but --cloud-fork's session id is only local after
-      // the import below; the guarded validateSession further down covers both paths.
-      setTimeout(() => {
-        client.call("checkUpgrade", { directory: cwd }).catch((err) => console.error("Upgrade check failed", err))
-      }, 1000).unref?.()
-
       try {
+        // kilocode_change start - listener startup belongs to the same teardown as the TUI
+        const prompt = await input(args.prompt)
+        const { TuiConfig } = await import("@/config/tui")
+        const config = await TuiConfig.get()
+
+        const network = resolveNetworkOptionsNoConfig(args)
+        const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
+        const listener = managedAccount
+          ? await client.call("managedAccountServer", undefined)
+          : external
+            ? await client.call("server", network)
+            : undefined
+        const transport = {
+          url: listener?.url ?? "http://kilo.internal",
+          fetch: listener ? undefined : createWorkerFetch(client),
+          headers: auth.headers,
+          events: !listener || managedAccount ? createEventSource(client) : undefined,
+        }
+
+        // --cloud-fork's session id is only local after the import below.
+        setTimeout(() => {
+          client.call("checkUpgrade", { directory: cwd }).catch((err) => console.error("Upgrade check failed", err))
+        }, 1000).unref?.()
+        // kilocode_change end
         // kilocode_change start - import cloud session before TUI renders
         if (args.cloudFork && args.session) {
           UI.println("Importing session from cloud...")
