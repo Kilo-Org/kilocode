@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { seedManagedAccount } from "../fixture/uts-store"
 
 const entry = join(import.meta.dir, "../../src/index.ts")
 const persisted = {
@@ -35,6 +36,8 @@ async function withServe(
   await mkdir(join(data, "kilo"), { recursive: true })
   const original = JSON.stringify(persisted, null, 2) + "\n"
   await writeFile(file, original, { mode: 0o600 })
+  // A managed account pointer: the fence applies to a session that has moved.
+  await seedManagedAccount(root)
   const child = Bun.spawn([process.execPath, "--conditions=browser", entry, "serve", "--hostname", "127.0.0.1", "--port", "0"], {
     cwd: root,
     env: {

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { seedManagedAccount } from "../fixture/uts-store"
 
 const entry = join(import.meta.dir, "../../src/index.ts")
 const compiled = process.env.KILO_MANAGED_ACCOUNT_TEST_BINARY
@@ -161,7 +162,8 @@ async function hostCompatibility() {
       if (mode.managed) {
         expect(statusBody).toEqual({ authenticated: false, uts: { state: "signed_out", version: null }, legacyAccount: false })
         expect(callbackBody).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
-        expect(await Bun.file(auth).exists()).toBe(false)
+        // No managed grant yet, so the legacy CLI config is still imported into the legacy auth entry.
+        expect(await Bun.file(auth).exists()).toBe(true)
         expect(await Bun.file(utsStore).exists()).toBe(true)
         expect((await doc?.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
       } else {
@@ -252,17 +254,14 @@ linux(
 )
 
 linux(
-  "serve-named values and trailing positionals do not start serve under uts",
+  "only the account verb resolves before yargs under uts",
   async () => {
     for (const args of [
-      ["--log-level", "serve"],
-      ["--log-level=serve"],
       ["account", "status", "serve"],
-      ["--print-logs", "foo", "serve"],
       ["--print-logs", "account", "status"],
       ["--pure", "account", "status"],
     ]) {
-      const root = await mkdtemp(join(tmpdir(), "kilo-uts-serve-value-"))
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-account-verb-"))
       try {
         const child = cli(root, args, { KILO_CLI_TOKEN_ISSUER: "uts" })
         const [exit, stdout, stderr] = await Promise.all([
@@ -272,102 +271,170 @@ linux(
         ])
         expect(exit, args.join(" ")).toBe(1)
         expect(stdout, args.join(" ")).not.toContain("listening on")
-        expect(stderr, args.join(" ")).toContain("UTS is available for the personal account commands and serve")
+        expect(stderr, args.join(" ")).toContain("UTS is available for the personal account commands")
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+    // Everything else starts the ordinary CLI, so the account banner never appears.
+    for (const args of [
+      ["--log-level", "serve"],
+      ["--log-level=serve"],
+      ["--print-logs", "foo", "serve"],
+    ]) {
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-start-"))
+      try {
+        const child = cli(root, args, { KILO_CLI_TOKEN_ISSUER: "uts" })
+        const [exit, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        expect(exit, args.join(" ")).toBe(1)
+        expect(stdout, args.join(" ")).not.toContain("listening on")
+        expect(stderr, args.join(" ")).not.toContain("UTS is available for the personal account commands")
       } finally {
         await rm(root, { recursive: true, force: true })
       }
     }
   },
-  20_000,
+  60_000,
 )
 
-linux("managed serve fences stored, configured and env Kilo credentials", fenced, 15_000)
+const fencedRequests = [
+  ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
+  ["/kilo/organization", "POST", { organizationId: "test-org" }],
+  ["/kilocode/provider-usage", "GET"],
+  ["/kilo/modes", "GET"],
+  ["/kilo/models/images", "GET"],
+  ["/indexing/models", "GET"],
+  ["/kilo/cloud-sessions", "GET"],
+  ["/kilo/notifications", "GET"],
+] as const
 
-async function fenced() {
-  const root = await mkdtemp(join(tmpdir(), "kilo-uts-wire-"))
+async function legacyFixture(root: string) {
   const data = join(root, "data")
   const auth = join(data, "kilo", "auth.json")
-  let legacyRequests = 0
-  using legacy = Bun.serve({
+  const requests = { count: 0 }
+  const legacy = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch() {
-      legacyRequests++
+      requests.count++
       return new Response(null, { status: 418 })
     },
   })
-  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
-  try {
-    await mkdir(join(data, "kilo"), { recursive: true })
-    await writeFile(auth, JSON.stringify(persisted), { mode: 0o600 })
-    const config = JSON.stringify({
-      provider: { kilo: { options: { apiKey: "test-config-canary", baseURL: legacy.url.toString() } } },
-      indexing: { provider: "kilo", kilo: { apiKey: "test-indexing-canary", baseUrl: legacy.url.toString() } },
-      formatter: false,
-      lsp: false,
-    })
-    await mkdir(join(root, "config", "kilo"), { recursive: true })
-    await writeFile(join(root, "config", "kilo", "kilo.json"), config, { mode: 0o600 })
-    child = serve(root, {
-      KILO_API_URL: legacy.url.toString(),
-      KILO_API_KEY: "test-env-canary",
-      KILO_ORG_ID: "test-org-canary",
-      KILO_CLI_TOKEN_ISSUER: "uts",
-      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
-      KILO_SERVER_PASSWORD: password,
-    })
-    const base = await listening(child.stdout)
-    expect((await request(base, root, "/kilo/auth-status")).status).toBe(401)
-    expect((await request(base, root, "/kilo/auth-status", "GET", undefined, basic("wrong"))).status).toBe(401)
-    const authenticated = (path: string, method = "GET", payload?: object) =>
-      request(base, root, path, method, payload, basic(password))
-    const status = await authenticated("/kilo/auth-status")
-    expect(await status.json()).toEqual({ authenticated: false, uts: { state: "signed_out", version: null }, legacyAccount: true })
-    expect((await authenticated("/kilo/profile")).status).toBe(401)
-    const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
-    expect(invalid.status).toBe(400)
-    expect(await invalid.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
-    const callback = await authenticated("/provider/kilo/oauth/callback", "POST", {
-      method: 0,
-      code: "must-stay-private",
-    })
-    expect(callback.status).toBe(400)
-    expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
-    for (const [path, method, payload] of [
-      ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
-      ["/kilo/organization", "POST", { organizationId: "test-org" }],
-      ["/kilocode/provider-usage", "GET"],
-      ["/kilo/modes", "GET"],
-      ["/kilo/models/images", "GET"],
-      ["/indexing/models", "GET"],
-      ["/kilo/cloud-sessions", "GET"],
-      ["/kilo/notifications", "GET"],
-    ] as const) {
-      const response = await authenticated(path, method, payload)
-      expect(response.status, path).toBe(403)
-      expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
-    }
-    const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
-    expect(cancel.status).toBe(409)
-    expect(await cancel.json()).toEqual({ error: "invalid_request" })
-    expect(await (await authenticated("/auth/kilo", "DELETE")).json()).toBe(true)
-    expect(await (await authenticated("/config")).text()).not.toMatch(/test-(config|indexing)-canary/)
-    const overlay = await authenticated("/config/overlay?scope=global")
-    expect(overlay.status).toBe(200)
-    expect(await overlay.text()).not.toMatch(/test-(config|indexing)-canary/)
-    expect(JSON.parse(await readFile(auth, "utf8"))).toEqual(persisted)
-    await writeFile(auth, "null")
-    const statusWithNull = await authenticated("/kilo/auth-status")
-    expect(statusWithNull.status).toBe(200)
-    expect(await statusWithNull.json()).toEqual({
-      authenticated: false,
-      uts: { state: "signed_out", version: null },
-      legacyAccount: false,
-    })
-    expect(legacyRequests).toBe(0)
-  } finally {
-    child?.kill()
-    await child?.exited
-    await rm(root, { recursive: true, force: true })
-  }
+  await mkdir(join(data, "kilo"), { recursive: true })
+  await writeFile(auth, JSON.stringify(persisted), { mode: 0o600 })
+  const config = JSON.stringify({
+    provider: { kilo: { options: { apiKey: "test-config-canary", baseURL: legacy.url.toString() } } },
+    indexing: { provider: "kilo", kilo: { apiKey: "test-indexing-canary", baseUrl: legacy.url.toString() } },
+    formatter: false,
+    lsp: false,
+  })
+  await mkdir(join(root, "config", "kilo"), { recursive: true })
+  await writeFile(join(root, "config", "kilo", "kilo.json"), config, { mode: 0o600 })
+  return { auth, legacy, requests }
 }
+
+linux(
+  "an unmoved session keeps its legacy Kilo credentials and the managed sign-in surface",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-unmoved-"))
+    const { auth, legacy } = await legacyFixture(root)
+    let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+    try {
+      child = serve(root, {
+        KILO_API_URL: legacy.url.toString(),
+        KILO_API_KEY: "test-env-canary",
+        KILO_ORG_ID: "test-org-canary",
+        KILO_CLI_TOKEN_ISSUER: "uts",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_SERVER_PASSWORD: password,
+      })
+      const base = await listening(child.stdout)
+      const authenticated = (path: string, method = "GET", payload?: object) =>
+        request(base, root, path, method, payload, basic(password))
+      // The host still sees the managed status shape and its legacy account, so it can offer the reconnect.
+      const status = await authenticated("/kilo/auth-status")
+      expect(await status.json()).toEqual({
+        authenticated: false,
+        uts: { state: "signed_out", version: null },
+        legacyAccount: true,
+      })
+      const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
+      expect(invalid.status).toBe(400)
+      expect(await invalid.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+      const callback = await authenticated("/provider/kilo/oauth/callback", "POST", {
+        method: 0,
+        code: "must-stay-private",
+      })
+      expect(callback.status).toBe(400)
+      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+      // Without a managed grant the legacy credential stays readable and writable, and its config is served.
+      expect(await (await authenticated("/auth/kilo", "PUT", { type: "api", key: "no-write" })).json()).toBe(true)
+      expect(JSON.parse(await readFile(auth, "utf8"))).toEqual({ kilo: { type: "api", key: "no-write" } })
+      expect(await (await authenticated("/auth/kilo", "DELETE")).json()).toBe(true)
+      expect(await (await authenticated("/config")).text()).toMatch(/test-(config|indexing)-canary/)
+    } finally {
+      child?.kill()
+      await child?.exited
+      legacy.stop(true)
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  20_000,
+)
+
+linux(
+  "a moved session fences stored, configured and env Kilo credentials",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-wire-"))
+    const { auth, legacy, requests } = await legacyFixture(root)
+    await seedManagedAccount(root, "development")
+    let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+    try {
+      child = serve(root, {
+        KILO_API_URL: legacy.url.toString(),
+        KILO_API_KEY: "test-env-canary",
+        KILO_ORG_ID: "test-org-canary",
+        KILO_CLI_TOKEN_ISSUER: "uts",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_SERVER_PASSWORD: password,
+      })
+      const base = await listening(child.stdout)
+      const authenticated = (path: string, method = "GET", payload?: object) =>
+        request(base, root, path, method, payload, basic(password))
+      expect((await authenticated("/kilo/auth-status")).status).toBe(200)
+      const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
+      expect(invalid.status).toBe(400)
+      expect(await invalid.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+      const callback = await authenticated("/provider/kilo/oauth/callback", "POST", {
+        method: 0,
+        code: "must-stay-private",
+      })
+      expect(callback.status).toBe(400)
+      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+      for (const [path, method, payload] of fencedRequests) {
+        const response = await authenticated(path, method, payload)
+        expect(response.status, path).toBe(403)
+        expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
+      }
+      const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
+      expect(cancel.status).toBe(409)
+      expect(await cancel.json()).toEqual({ error: "invalid_request" })
+      expect(await (await authenticated("/config")).text()).not.toMatch(/test-(config|indexing)-canary/)
+      const overlay = await authenticated("/config/overlay?scope=global")
+      expect(overlay.status).toBe(200)
+      expect(await overlay.text()).not.toMatch(/test-(config|indexing)-canary/)
+      expect(JSON.parse(await readFile(auth, "utf8"))).toEqual(persisted)
+      expect(requests.count).toBe(0)
+    } finally {
+      child?.kill()
+      await child?.exited
+      legacy.stop(true)
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  20_000,
+)

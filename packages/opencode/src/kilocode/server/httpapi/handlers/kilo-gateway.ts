@@ -41,7 +41,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { ModelCache } from "@/provider/model-cache"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { selectsManagedKiloAccount, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
@@ -118,7 +118,9 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* () {
-      if (usesManagedKiloAccount()) {
+      // The host gates its reconnect on this shape, so a matched host reports the managed account even while the
+      // legacy credential still serves the session.
+      if (selectsManagedKiloAccount()) {
         const { state: uts } = yield* managedAccountOperation((account) => account.read()).pipe(
           Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
         )

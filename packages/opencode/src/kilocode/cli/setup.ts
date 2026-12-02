@@ -5,7 +5,7 @@ import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/in
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { selectsManagedKiloAccount, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import {
   AutoCommand,
   CloudCommand,
@@ -74,6 +74,13 @@ export namespace KiloCli {
     info = opts.help === true || opts.version === true
     if (info) return
     narrow = workerTui(opts)
+
+    // The managed account target keeps the legacy `kilo` credential usable until a managed grant exists.
+    // Install the store probe before any account-mode decision below or in a command handler.
+    if (selectsManagedKiloAccount()) {
+      const { installManagedKiloAccountGrantProbe } = await import("@/kilocode/account/grant")
+      installManagedKiloAccountGrantProbe()
+    }
 
     const { KiloLog } = await import("@/kilocode/log")
     await KiloLog.init()

@@ -1,4 +1,4 @@
-import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { isKiloAuthKey, selectsManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { resolveFimTarget } from "@kilocode/kilo-gateway/fim"
 
 // kilocode_change - routes whose account state belongs to the local CLI.
@@ -45,11 +45,11 @@ export function isLocalAccountRoute(method: string, pathname: string, matched?: 
       // The bare route is the cancel call; the confirm route exists only in managed mode but its 404 stays local.
       if (!oauth[2]) return verb === "DELETE"
       if (oauth[2] === "confirm") return verb === "POST"
-      return usesManagedKiloAccount() && verb === "POST"
+      return selectsManagedKiloAccount() && verb === "POST"
     }
   }
 
-  if (!usesManagedKiloAccount()) return false
+  if (!selectsManagedKiloAccount()) return false
 
   // The local management key cannot be written or revoked through a remote.
   const authProvider = matched
@@ -100,7 +100,7 @@ export function isLocalAccountRoute(method: string, pathname: string, matched?: 
 // its normal remote-workspace forwarding. Unknown providers fall back to the
 // default Kilo target inside resolveFimTarget and therefore stay local too.
 export function isManagedFimRoute(method: string, pathname: string, matched?: MatchedRoute): boolean {
-  if (!usesManagedKiloAccount()) return false
+  if (!selectsManagedKiloAccount()) return false
   const raw = matched?.path ?? pathname
   const path = raw.length > 1 && raw.endsWith("/") ? raw.replace(/\/+$/, "") : raw
   return method.toUpperCase() === "POST" && path === "/kilo/fim"

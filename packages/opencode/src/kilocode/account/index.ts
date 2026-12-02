@@ -3,7 +3,8 @@ import { AccountError } from "./uts"
 import { enroll, localAccount, revokeAccount } from "./local"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
-  if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
+  const issuer = process.env.KILO_CLI_TOKEN_ISSUER ?? "uts"
+  if (issuer !== "uts") {
     console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
     return 1
   }
@@ -25,7 +26,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     (option !== undefined && (action !== "login" || option !== "--device"))
   ) {
     console.error(
-      "UTS is available for the personal account commands and serve; unset KILO_CLI_TOKEN_ISSUER for ordinary CLI features.",
+      "UTS is available for the personal account commands; every other CLI feature starts normally.",
     )
     console.error(usage)
     return 1
