@@ -457,7 +457,7 @@ class KiloBackendAppService private constructor(
                 var cfg: ConfigDto? = null
                 var prof: KiloProfile200Response? = null
                 var signedOut = false
-                var profileSnapshot: ProfileSnapshot? = null
+                var profileVersion: CliAccountVersion.Active? = null
                 var profileAuthority: ManagedAuthStatus? = null
                 var notifs: List<KiloNotifications200ResponseInner> = emptyList()
                 val accountRead = synchronized(loadLock) { accounts.revision }
@@ -472,7 +472,10 @@ class KiloBackendAppService private constructor(
                             // A reload keeps the account it already holds whenever its own read did not
                             // produce one: a definitive signed-out answer alone may clear it.
                             val current = synchronized(loadLock) { accounts.canPublish(accountRead) }
-                            val keep = held != null && !result.signedOut
+                            if (current) profileAuthority = fetchProfileAuthority(result)
+                            val keep = held != null && (!signedOut || synchronized(loadLock) {
+                                !matchesProfile(version = null, signedOut = true, status = profileAuthority)
+                            })
                             val status = when {
                                 !current -> if (held != null) ProfileResult.LOADED else ProfileResult.NOT_LOGGED_IN
                                 result.error != null && !keep -> {
@@ -484,8 +487,7 @@ class KiloBackendAppService private constructor(
                                     ProfileResult.LOADED
                                 }
                                 result.value != null -> {
-                                    profileSnapshot = result.value
-                                    if (result.value.version != null) profileAuthority = fetchManagedAccount()
+                                    profileVersion = result.value.version
                                     prof = result.value.profile
                                     ProfileResult.LOADED
                                 }
@@ -544,7 +546,7 @@ class KiloBackendAppService private constructor(
                     synchronized(loadLock) {
                         if (accounts.canPublish(accountRead)) {
                             profileAuthority?.let(::updateManagedAccount)
-                            if (matchesProfile(profileSnapshot?.version, profileAuthority)) {
+                            if (matchesProfile(profileVersion, signedOut, profileAuthority)) {
                                 profile = prof
                                 profileSignedOut = signedOut
                                 accounts.observeProfile(prof != null, signedOut)
@@ -571,9 +573,9 @@ class KiloBackendAppService private constructor(
                     // capability off and flips once the probe answers.
                     cs.launch { refreshCapabilities() }
                     cs.launch { refreshTelemetry() }
-                    // Off the critical path: a legacy CLI answers without `uts`, and a probe that
-                    // cannot complete must never delay or fail the load.
-                    cs.launch { refreshManagedAccount() }
+                    // Unversioned positive profiles need no authority read. In that case fetch the
+                    // managed projection for the reconnect affordance after publishing Ready.
+                    if (profileAuthority == null) cs.launch { refreshManagedAccount() }
                 } catch (e: TimeoutCancellationException) {
                     val err = LoadError(
                         resource = "app",
@@ -1161,11 +1163,11 @@ class KiloBackendAppService private constructor(
         // still current. A global profile may publish independently even if the attempt did not survive.
         val requireReceipt = attempt != null && (reclaim != null || version != null)
         val exact = !requireReceipt || (result.value != null && verifyExactCompletion(checkNotNull(attempt)))
-        val status = if (probeManaged || version != null) fetchManagedAccount() else null
+        val status = fetchProfileAuthority(result, probeManaged)
         return synchronized(loadLock) {
             if (!accounts.canPublish(revision)) throw AccountSuperseded()
             status?.let(::publishManagedAccount)
-            if (!matchesProfile(version, status)) throw AccountSuperseded()
+            if (!matchesProfile(version, result.signedOut, status)) throw AccountSuperseded()
             if (strict) result.error?.let { if (reclaim == null) throw LoadFailure(it) else throw AccountSuperseded() }
             val fresh = result.value?.profile
             publishProfile(fresh, result.signedOut)
@@ -1175,8 +1177,21 @@ class KiloBackendAppService private constructor(
         }
     }
 
-    private fun matchesProfile(version: CliAccountVersion.Active?, status: ManagedAuthStatus?): Boolean =
-        version == null || (status?.phase != AccountPublication.Phase.SIGNED_OUT && accounts.matchesProfile(version))
+    private suspend fun fetchProfileAuthority(result: FetchResult<ProfileSnapshot?>, always: Boolean = false): ManagedAuthStatus? =
+        if (always || result.signedOut || result.value?.version != null) fetchManagedAccount() else null
+
+    private fun matchesProfile(version: CliAccountVersion.Active?, signedOut: Boolean, status: ManagedAuthStatus?): Boolean {
+        if (signedOut) {
+            // Legacy profile can reject a stored OAuth login even when auth-status reports it present.
+            // Managed status expresses whether the grant is usable now, independently of its version.
+            return when {
+                status?.managed == true -> status.phase == AccountPublication.Phase.SIGNED_OUT
+                status != null -> true
+                else -> managedAccount == null
+            }
+        }
+        return version == null || (status?.phase != AccountPublication.Phase.SIGNED_OUT && accounts.matchesProfile(version))
+    }
 
     private suspend fun verifyExactCompletion(attempt: ExactAttempt): Boolean = try {
         val body = postExactCallback(attempt, timeoutSeconds = 15)
@@ -1663,6 +1678,7 @@ internal data class ManagedAuthStatus(
     val legacyAccount: Boolean,
     val version: CliAccountVersion? = null,
     val legacySignedIn: Boolean = false,
+    val managed: Boolean = account != null,
 ) {
     val phase: AccountPublication.Phase get() = when {
         account?.state == "signed_in" || legacySignedIn -> AccountPublication.Phase.SIGNED_IN
@@ -1690,9 +1706,10 @@ internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
         // Older CLIs can report an active account without a version. A missing or false
         // legacy answer cannot override a refused removal.
         legacySignedIn = !obj.containsKey("uts") && obj["authenticated"] == JsonPrimitive(true),
+        managed = obj.containsKey("uts"),
     )
     val state = (uts["state"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        ?: return ManagedAuthStatus(account = null, legacyAccount = legacy)
+        ?: return ManagedAuthStatus(account = null, legacyAccount = legacy, managed = true)
     val rawVersion = uts["version"]
     val version = when {
         state == "signed_in" -> activeAccountVersion(rawVersion)

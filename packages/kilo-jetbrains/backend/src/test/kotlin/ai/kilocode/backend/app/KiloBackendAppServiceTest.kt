@@ -1426,8 +1426,78 @@ class KiloBackendAppServiceTest {
         mock.profileStatus = 200
         assertNotNull(svc.refreshProfile())
         mock.profileStatus = 401
+        mock.authStatusStatus = 404
         assertNull(svc.refreshProfile())
         assertTrue(appStateDto(svc.appState.value).profileSignedOut)
+    }
+
+    @Test
+    fun `a held unauthorized refresh does not clear a current managed account`() = runBlocking {
+        setVersionedAccount("bob")
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val rpc = KiloAppRpcApiImpl(svc)
+        assertEquals("bob@test.com", appStateDto(svc.appState.value).profile?.email)
+
+        for (strict in listOf(false, true)) {
+            mock.profileStatus = 401
+            mock.authStatus = """{"authenticated":false,"uts":{"state":"signed_out","version":null}}"""
+            withProfileHeld({
+                if (strict) assertTrue(rpc.refreshAccount().superseded) else assertNull(rpc.refreshProfile())
+            }) {
+                setVersionedAccount("bob")
+            }
+            val state = appStateDto(svc.appState.value)
+            assertEquals("bob@test.com", state.profile?.email)
+            assertFalse(state.profileSignedOut)
+            assertEquals("signed_in", state.managedAccount?.state)
+        }
+    }
+
+    @Test
+    fun `startup does not publish signed out for a held unauthorized profile once a managed account is active`() = runBlocking {
+        val svc = create()
+        mock.profileStatus = 401
+        mock.authStatus = """{"authenticated":false,"uts":{"state":"signed_out","version":null}}"""
+        val state = withProfileHeld({
+            svc.connect()
+            appStateDto(ready(svc))
+        }) {
+            setVersionedAccount("bob")
+        }
+
+        assertFalse(state.profileSignedOut)
+        assertEquals("signed_in", state.managedAccount?.state)
+        assertEquals("bob@test.com", svc.refreshProfile()?.profile?.email)
+    }
+
+    @Test
+    fun `unauthorized refresh distinguishes managed signed out from unknown status and legacy token rejection`() = runBlocking {
+        setVersionedAccount("bob")
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val rpc = KiloAppRpcApiImpl(svc)
+        val rows = listOf(
+            """{"authenticated":false,"uts":{"state":"pending"}}""" to false,
+            """{"authenticated":true,"uts":{"state":"signed_in"}}""" to false,
+            """{"authenticated":false,"uts":null}""" to false,
+            """{"authenticated":false,"uts":{"state":"failed","reason":"revocation_pending","version":null}}""" to false,
+            """{"authenticated":false,"uts":{"state":"signed_out","version":null}}""" to true,
+            """{"authenticated":false,"uts":{"state":"signed_out"}}""" to true,
+            """{"authenticated":true,"type":"oauth"}""" to true,
+        )
+        for ((status, cleared) in rows) {
+            setVersionedAccount("bob")
+            assertNotNull(svc.refreshProfile())
+            mock.profileStatus = 401
+            mock.authStatus = status
+            assertEquals(!cleared, rpc.refreshAccount().superseded, status)
+            val state = appStateDto(svc.appState.value)
+            assertEquals(cleared, state.profileSignedOut, status)
+            assertEquals(if (cleared) null else "bob@test.com", state.profile?.email, status)
+        }
     }
 
     @Test
