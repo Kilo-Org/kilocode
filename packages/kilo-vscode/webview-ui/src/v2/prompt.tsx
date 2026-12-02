@@ -561,8 +561,9 @@ export function PromptInput(props: {
     v2.connection.status() === "connected"
       ? language.t("prompt.placeholder.plain")
       : language.t("prompt.placeholder.connecting")
-  const busySend = () => props.running && !props.blocked && speech.state() !== "recording"
-  const sendAction = (keys = held()) => sendMode(keys, busySend(), runningDelivery(props.session))
+  const runningSend = () => props.running && !props.blocked && speech.state() !== "recording"
+  const busySend = () => runningSend() && !props.questioning
+  const sendAction = (keys = held()) => sendMode(keys, runningSend(), runningDelivery(props.session))
   const sendLabel = () => {
     if (props.blocked) return language.t("prompt.action.send.blocked")
     if (speech.state() === "recording") return language.t("prompt.action.send.recording")
@@ -585,7 +586,6 @@ export function PromptInput(props: {
         <Show when={sendDetail()}>{(detail) => <div>{detail()}</div>}</Show>
       </>
     ) : sendLabel()
-  // An empty composer offers Stop only when there is a run to interrupt.
   const showStop = () =>
     props.running &&
     !goalMode() &&
@@ -955,7 +955,7 @@ export function PromptInput(props: {
   // A keyboard-activated button can receive a synthetic click without the held modifiers.
   const clickSend = (event: MouseEvent) => send(sendAction(event.detail === 0 ? held() : event))
 
-  registerComposer(props.onComposerReady, {
+  registerComposer(props.onComposerReady, () => props.disabled, {
     attach: (items) => {
       setAttachments((current) => mergeAttachments(current, items))
       window.dispatchEvent(new CustomEvent("focusPrompt", { detail: { force: true, restore: true } }))

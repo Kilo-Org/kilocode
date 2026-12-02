@@ -1302,7 +1302,7 @@ export const dict = {
 
   "settings.display.preview.title": "미리보기",
   "settings.display.presets.title": "표시 프리셋",
-  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다. 적용하려면 저장하세요.",
+  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다.",
   "settings.display.preview.model": "샘플 모델",
   "settings.display.preview.prompt": "인사말에서 여분의 공백을 제거하고 테스트를 확인하세요.",
   "settings.display.preview.reasoning":

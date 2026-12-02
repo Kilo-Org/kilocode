@@ -1357,8 +1357,7 @@ export const dict = {
 
   "settings.display.preview.title": "Aperçu",
   "settings.display.presets.title": "Préréglages d'affichage",
-  "settings.display.presets.description":
-    "Modifie les options d'affichage ci-dessous, pas les autorisations. Enregistrez pour appliquer.",
+  "settings.display.presets.description": "Modifie les options d'affichage ci-dessous, pas les autorisations.",
   "settings.display.preview.model": "Modèle d'exemple",
   "settings.display.preview.prompt": "Supprimez les espaces superflus dans la salutation et vérifiez les tests.",
   "settings.display.preview.reasoning":

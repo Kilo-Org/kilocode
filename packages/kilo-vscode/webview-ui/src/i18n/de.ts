@@ -1353,8 +1353,7 @@ export const dict = {
 
   "settings.display.preview.title": "Vorschau",
   "settings.display.presets.title": "Anzeigevoreinstellungen",
-  "settings.display.presets.description":
-    "Ändert die Anzeigeoptionen unten, nicht die Berechtigungen. Zum Anwenden speichern.",
+  "settings.display.presets.description": "Ändert die Anzeigeoptionen unten, nicht die Berechtigungen.",
   "settings.display.preview.model": "Beispielmodell",
   "settings.display.preview.prompt": "Entferne überflüssige Leerzeichen aus der Begrüßung und prüfe die Tests.",
   "settings.display.preview.reasoning":

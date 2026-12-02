@@ -1339,7 +1339,7 @@ export const dict = {
 
   "settings.display.preview.title": "Prévia",
   "settings.display.presets.title": "Predefinições de exibição",
-  "settings.display.presets.description": "Altera as opções de exibição abaixo, não as permissões. Salve para aplicar.",
+  "settings.display.presets.description": "Altera as opções de exibição abaixo, não as permissões.",
   "settings.display.preview.model": "Modelo de exemplo",
   "settings.display.preview.prompt": "Remova os espaços extras da saudação e verifique os testes.",
   "settings.display.preview.reasoning":
