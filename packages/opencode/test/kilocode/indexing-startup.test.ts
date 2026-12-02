@@ -157,7 +157,7 @@ afterEach(async () => {
 })
 
 describe("indexing model catalog", () => {
-  test("ignores a project-scoped Kilo origin", async () => {
+  test("stays local and refuses the managed model catalog on a passwordless server", async () => {
     await using tmp = await tmpdir({
       git: true,
       init: async (dir) => {
@@ -190,10 +190,8 @@ describe("indexing model catalog", () => {
       headers: { "x-kilo-directory": tmp.extra.project },
     })
 
-    const catalogs = calls.filter((url) => url.includes("embedding-models"))
-    expect(response.status).toBe(200)
-    expect(catalogs).toHaveLength(1)
-    expect(catalogs[0]).not.toContain("127.0.0.1:4567")
+    expect(response.status).toBe(401)
+    expect(calls.filter((url) => url.includes("embedding-models"))).toHaveLength(0)
   })
 })
 
@@ -850,6 +848,7 @@ describe("indexing startup degradation", () => {
         directory: tmp.path,
         init: Effect.promise(() => KiloIndexing.init()),
         fn: async () => {
+          await wait(() => KiloIndexing.current(), "Complete")
           expect(credential).toEqual({ apiKey: "uts-token", baseUrl: gateway })
           expect((await KiloIndexing.current()).state).toBe("Complete")
         },
