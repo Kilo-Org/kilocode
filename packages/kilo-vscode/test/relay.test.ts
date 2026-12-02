@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { bridge } from "../src/relay"
 import type { ToHost, ToWebview } from "../src/protocol"
 import { transport } from "../webview-ui/src/v2/transport"
@@ -73,6 +73,53 @@ describe("bridge", () => {
     abort.abort()
     await aborted.promise
     await expect(reader.read()).rejects.toThrow()
+  })
+
+  test("starts the guided connect deadline only after detachment", async () => {
+    const expiry = new AbortController()
+    const timer = spyOn(AbortSignal, "timeout").mockReturnValue(expiry.signal)
+    const dispatched = Promise.withResolvers<AbortSignal>()
+    const aborted = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<Response>()
+    const messages: ToWebview[] = []
+    const host = bridge({
+      releaseProfileReconnect: true,
+      target: async () => ({ url: "http://127.0.0.1:4096", authorization: "Basic test" }),
+      post: (message) => messages.push(message),
+      fetch: (async (_input, init) => {
+        const signal = init?.signal
+        if (!signal) throw new Error("Expected the connect's lifetime signal")
+        signal.addEventListener("abort", () => aborted.resolve(), { once: true })
+        dispatched.resolve(signal)
+        return finish.promise
+      }) as typeof fetch,
+    })
+    try {
+      host.receive({
+        type: "fetch",
+        id: 1,
+        method: "POST",
+        path: "/api/integration/kilo/connect/oauth",
+        headers: [],
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+      const upstream = await dispatched.promise
+      expect(timer).not.toHaveBeenCalled()
+      expect(upstream.aborted).toBe(false)
+      host.dispose()
+      expect(timer).toHaveBeenCalledTimes(1)
+      expect(timer).toHaveBeenCalledWith(15_000)
+      expect(upstream.aborted).toBe(false)
+      expiry.abort()
+      await aborted.promise
+      expect(upstream.aborted).toBe(true)
+      expect(messages).toEqual([])
+    } finally {
+      host.dispose()
+      expiry.abort()
+      finish.resolve(new Response(null, { status: 503 }))
+      timer.mockRestore()
+    }
   })
 
   test("reports a failed server request as a fetch error", async () => {

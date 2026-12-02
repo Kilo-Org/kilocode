@@ -451,6 +451,32 @@ describe("guided v2 reconnect", () => {
     }
   }
 
+  it("keeps the refresh fenced at the snapshot publication microtask boundary", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      Object.assign(site.account, { signedIn: true, version: "candidate" })
+      const lastCandidateRead = site.authReads() + 3
+      const candidate = site.deferAuthRead(lastCandidateRead)
+      site.event()
+      await flush()
+      expect(site.authReads()).toBe(lastCandidateRead)
+
+      site.account.managed = { state: "failed", reason: "revocation_pending" }
+      const newer = site.deferAuthRead(lastCandidateRead + 1)
+      site.event()
+      expect(site.authReads()).toBe(lastCandidateRead + 1)
+      candidate()
+      // Land the event probe as the completed snapshot crosses from the read helper to the publisher.
+      for (let turn = 0; turn < 4; turn++) await Promise.resolve()
+      newer()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.offer()).toBeUndefined()
+    }))
+
   it("keeps a manual balance refresh valid across same-version catalog activity", () =>
     run(async (profile, site) => {
       Object.assign(site.account, { legacy: true, signedIn: true, version: "same", balance: 17 })

@@ -6,7 +6,7 @@ export type Target = { url: string; authorization: string }
 
 const WEB = ["http:", "https:"]
 const KILO_CONNECT = "/api/integration/kilo/connect/oauth"
-const CONNECT_TIMEOUT = 15_000
+const DETACHED_CONNECT_TIMEOUT = 15_000
 
 function guidedReconnect(message: Request, path: string) {
   if (path !== KILO_CONNECT || message.method !== "POST" || message.body === undefined) return false
@@ -15,6 +15,26 @@ function guidedReconnect(message: Request, path: string) {
     return typeof body === "object" && body !== null && "reconnect" in body && body.reconnect === true
   } catch {
     return false
+  }
+}
+
+type RetainedConnect = { signal: AbortSignal; dispose: () => void }
+
+function retainConnect(owner: AbortSignal): RetainedConnect {
+  const request = new AbortController()
+  let deadline: AbortSignal | undefined
+  const expire = () => request.abort(deadline?.reason)
+  const detach = () => {
+    deadline = AbortSignal.timeout(DETACHED_CONNECT_TIMEOUT)
+    deadline.addEventListener("abort", expire, { once: true })
+  }
+  owner.addEventListener("abort", detach, { once: true })
+  return {
+    signal: request.signal,
+    dispose() {
+      owner.removeEventListener("abort", detach)
+      deadline?.removeEventListener("abort", expire)
+    },
   }
 }
 
@@ -76,6 +96,7 @@ export function bridge(input: {
 
   const send = async (message: Request) => {
     const abort = new AbortController()
+    let retained: RetainedConnect | undefined
     requests.set(message.id, abort)
     const result = await (async () => {
       const target = await input.target()
@@ -90,20 +111,20 @@ export function bridge(input: {
       const headers = new Headers(message.headers)
       headers.set("authorization", routed.authorization)
       if (abort.signal.aborted) return
-      const ownedConnect = input.releaseProfileReconnect === true && guidedReconnect(message, request.pathname)
+      // Keep only the dispatched guided connect alive long enough to learn an exact release ID.
+      if (input.releaseProfileReconnect && guidedReconnect(message, request.pathname)) retained = retainConnect(abort.signal)
       const result = await run(request.href, {
         method: message.method,
         headers,
         body: message.body,
-        // Only this connect may outlive the panel, so the host can still learn the exact ID to release.
-        signal: ownedConnect ? AbortSignal.timeout(CONNECT_TIMEOUT) : abort.signal,
+        signal: retained?.signal ?? abort.signal,
       })
       const tracking =
         input.releaseProfileReconnect &&
-        trackReconnect(message.method, request, result, routed.authorization, ownedConnect ? abort.signal : undefined)
+        trackReconnect(message.method, request, result, routed.authorization, retained ? abort.signal : undefined)
       if (tracking) await tracking
       if (abort.signal.aborted) {
-        if (ownedConnect) await result.body?.cancel()
+        if (retained) await result.body?.cancel()
         return
       }
       const response = (await input.response?.(url, result)) ?? result
@@ -124,6 +145,7 @@ export function bridge(input: {
       () => undefined,
       (error: unknown) => error,
     )
+    retained?.dispose()
     requests.delete(message.id)
     if (abort.signal.aborted) return
     if (result === undefined) return input.post({ type: "end", id: message.id })

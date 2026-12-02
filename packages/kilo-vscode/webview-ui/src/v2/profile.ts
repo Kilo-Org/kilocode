@@ -161,12 +161,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     updateOffer(current)
   }
 
-  // All account display goes through this path, independently of which integration attempt completed.
-  const refresh = async () => {
-    if (disposed || signingOut) return
-    const phase = auth()
-    if (live(phase)) return
-    const read = (refreshing = ++readGeneration)
+  const readSnapshot = async () => {
     let current: KiloGatewayRpc.AuthStatus | undefined
     const next = await readProfile({
       authStatus: async () => {
@@ -176,11 +171,23 @@ export function createProfile(v2: V2 = useV2()): Profile {
       profile: () => rpc.profile({}, { location }),
       balance: () => rpc.balance({}, { location }),
       kiloPass: () => rpc.kiloPass({}, { location }),
-    }).finally(() => {
-      if (refreshing === read) refreshing = undefined
     })
-    if (disposed || read !== readGeneration || auth() !== phase || signingOut) return
-    showSnapshot(next, current, phase)
+    return { next, current }
+  }
+
+  // All account display goes through this path, independently of which integration attempt completed.
+  const refresh = async () => {
+    if (disposed || signingOut) return
+    const phase = auth()
+    if (live(phase)) return
+    const read = (refreshing = ++readGeneration)
+    try {
+      const { next, current } = await readSnapshot()
+      if (disposed || read !== readGeneration || auth() !== phase || signingOut) return
+      showSnapshot(next, current, phase)
+    } finally {
+      if (refreshing === read) refreshing = undefined
+    }
   }
 
   const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus) => {
