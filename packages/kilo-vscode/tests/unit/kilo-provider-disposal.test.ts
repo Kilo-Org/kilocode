@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import type { SessionStatus } from "@kilocode/sdk/v2/client"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
 import { claimAccount, cliAccountVersionIs } from "../../src/kilo-provider/account-generation"
@@ -18,6 +18,7 @@ type Internals = {
   trackedSessionIds: Set<string>
   cancelLogin: (attemptID?: string) => void
   cancelManagedLogin: (attemptID?: string) => Promise<void>
+  handleAccountAction: (type: string, attemptID?: string) => Promise<void>
   startReconnect: () => Promise<void>
   sendReconnectAvailability: () => Promise<void>
   managedAttempt: string | undefined
@@ -78,6 +79,7 @@ function createFixture(options?: {
   profile?: () => Promise<{ data: unknown }>
   authorize?: () => Promise<{ data: unknown }>
   callback?: () => Promise<{ data: unknown }>
+  confirm?: () => Promise<unknown>
   authStatus?: () => Promise<{ data: unknown }>
 }) {
   // The account generation is process-wide, so a sign-out left by another test must not hide this fixture's account.
@@ -118,6 +120,7 @@ function createFixture(options?: {
           options?.authorize ??
           (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
         callback: options?.callback ?? (async () => ({ data: true })),
+        confirmKilo: options?.confirm ?? (async () => true),
         cancelKilo: options?.cancel ?? (async () => true),
       },
     },
@@ -773,5 +776,112 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(calls).toBeGreaterThanOrEqual(2)
     expect(fixture.messages).toContainEqual({ type: "clearPendingPrompts" })
     expect(fixture.messages.filter((m) => m.type === "permissionRequest")).toEqual([])
+  })
+
+  it("does not treat a lost DELETE as settled until a status read proves the CLI settled", async () => {
+    const deletion = Promise.withResolvers<unknown>()
+    let status: unknown = { legacyAccount: true, uts: { state: "pending" } }
+    const fixture = createFixture({
+      cancel: () => deletion.promise,
+      authStatus: async () => ({ data: status }),
+    })
+    fixture.internal.managedAttempt = "managed-attempt"
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback) => schedule(callback, 0))
+    try {
+      fixture.internal.cancelLogin()
+      await fixture.internal.sendReconnectAvailability()
+    } finally {
+      deadline.mockRestore()
+    }
+
+    // The DELETE never answered, yet the wait was bounded. The CLI still reports the cancellation in
+    // progress, so the transport timeout alone must not reopen enrollment.
+    expect(fixture.messages).toContainEqual({ type: "reconnectAvailability", available: false })
+    expect(fixture.messages.some((m) => m.type === "reconnectAvailability" && m.available === true)).toBe(false)
+
+    status = { legacyAccount: true, uts: { state: "signed_out" } }
+    await fixture.internal.sendReconnectAvailability()
+    expect(fixture.messages).toContainEqual({ type: "reconnectAvailability", available: true })
+  })
+
+  it("settles the error card a lost settle reply left, without claiming that attempt succeeded", async () => {
+    const held = {
+      displayName: "Kept",
+      account: { email: "kept@example.test", name: "Kept" },
+      confirmationRequired: true,
+    }
+    const committed = { accountVersion: "kept-version", profile: { email: "kept@example.test" } }
+    let status: unknown = { legacyAccount: true, uts: { state: "signed_out" } }
+    let callbacks = 0
+    const fixture = createFixture({
+      authStatus: async () => ({ data: status }),
+      callback: async () => {
+        callbacks++
+        if (callbacks === 1) return { data: held }
+        throw new Error("proof response lost")
+      },
+      confirm: async () => true,
+      profile: async () => ({ data: committed }),
+    })
+
+    await fixture.internal.startReconnect()
+    expect(fixture.messages).toContainEqual(expect.objectContaining({ type: "reconnectConfirmRequired" }))
+    // The grant committed at the CLI, but the proof replay's reply is lost.
+    status = { legacyAccount: true, uts: { state: "signed_in", version: "kept-version" } }
+    await fixture.internal.handleAccountAction("confirmReconnect", "managed-attempt")
+    await until(() => fixture.messages.some((m) => m.type === "deviceAuthCancelled"))
+
+    expect(fixture.messages.map((m) => m.type)).toEqual([
+      "reconnectAvailability",
+      "deviceAuthStarted",
+      "reconnectConfirmRequired",
+      "deviceAuthFailed",
+      "deviceAuthCancelled",
+    ])
+    expect(fixture.broadcasts).toEqual([{ type: "profileData", data: committed }])
+    expect(fixture.messages.some((m) => m.type === "deviceAuthComplete")).toBe(false)
+  })
+
+  it("settles the preflight card it owns when the client is replaced", async () => {
+    const pending = Promise.withResolvers<{ data: unknown }>()
+    const owner = createFixture({ authStatus: () => pending.promise })
+    const replacement = createFixture()
+
+    const running = owner.internal.startReconnect()
+    owner.replaceClient(replacement.client)
+    pending.resolve({ data: { legacyAccount: true, uts: { state: "signed_out" } } })
+    await running
+
+    // The preflight's answer is fenced, and the card it opened does not stay on the spinner.
+    expect(owner.messages).toContainEqual({ type: "deviceAuthCancelled" })
+    expect(owner.messages.some((m) => m.type === "deviceAuthStarted")).toBe(false)
+  })
+
+  it("refuses a held Confirm against a replaced client and settles its card", async () => {
+    let confirms = 0
+    const owner = createFixture({
+      authStatus: async () => ({ data: { legacyAccount: true, uts: { state: "signed_out" } } }),
+      callback: async () => ({
+        data: {
+          displayName: "Kept",
+          account: { email: "kept@example.test", name: "Kept" },
+          confirmationRequired: true,
+        },
+      }),
+      confirm: async () => {
+        confirms++
+        return true
+      },
+    })
+
+    await owner.internal.startReconnect()
+    expect(owner.messages).toContainEqual(expect.objectContaining({ type: "reconnectConfirmRequired" }))
+    const replacement = createFixture()
+    owner.replaceClient(replacement.client)
+    await owner.internal.handleAccountAction("confirmReconnect", "managed-attempt")
+
+    expect(confirms).toBe(0)
+    expect(owner.messages.at(-1)).toEqual({ type: "deviceAuthCancelled" })
   })
 })

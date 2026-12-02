@@ -40,6 +40,7 @@ interface Standin {
   committed: number[]
   versions: string[]
   emails: string[]
+  failures: number
   callbackEntered: Promise<void>
   statusEntered: Promise<void>
   availabilityRefreshed: Promise<void>
@@ -51,6 +52,7 @@ function standin(options: {
   completeError?: unknown
   confirmError?: unknown
   loseInitialResponse?: boolean
+  loseProof?: boolean
   lifetimeMs?: number
   sharedPhase?: boolean
   hold?: {
@@ -82,6 +84,7 @@ function standin(options: {
       completed.push(attemptID)
       callbackEntered.resolve()
       if (options.completeError) throw options.completeError
+      if (options.loseProof && completed.length > 1) throw new Error("proof response lost")
       if (options.loseInitialResponse && completed.length === 1) throw new Error("initial response lost")
       if (options.hold?.complete) return options.hold.complete.promise
       // The CLI's replay answers for the state it is in now: once confirm committed, the terminal projection.
@@ -107,12 +110,16 @@ function standin(options: {
   const committed: number[] = []
   const versions: string[] = []
   const emails: string[] = []
+  let failures = 0
   let confirmedYet = false
   const flow = createReconnect(
     transport,
     {
       post: (message) => posted.push(message),
       refreshAvailability: () => availabilityRefreshed.resolve(),
+      reconcileAfterFailure: () => {
+        failures++
+      },
       commit: async (_attemptID, version, email) => {
         versions.push(version)
         emails.push(email ?? "")
@@ -140,6 +147,7 @@ function standin(options: {
     committed,
     versions,
     emails,
+    failures,
     callbackEntered: callbackEntered.promise,
     statusEntered: statusEntered.promise,
     availabilityRefreshed: availabilityRefreshed.promise,
@@ -457,6 +465,15 @@ describe("Reconnect Kilo keeps the same account", () => {
 
     expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
     expect(posted[1]).toMatchObject({ error: "profile unavailable" })
+  })
+
+  test("a lost proof reply asks the host to reconcile the account it may have committed", async () => {
+    const site = standin({ completion: PROJECTION, loseProof: true })
+    await site.flow.start()
+
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(site.committed).toHaveLength(0)
+    expect(site.failures).toBe(1)
   })
 
   test("a terminal confirm failure drops the attempt instead of stranding its chooser", async () => {

@@ -96,6 +96,8 @@ export const ServerProvider: ParentComponent = (props) => {
   // timer (or any late answer) from an earlier flow can never reset a newer flow's card.
   let deviceFlow = 0
   let successTimer: ReturnType<typeof setTimeout> | undefined
+  /** The flow that opened the reconnect preflight card: a lost connection settles only that card. */
+  let preflight: number | undefined
   const nextFlow = () => {
     deviceFlow++
     if (successTimer !== undefined) clearTimeout(successTimer)
@@ -190,6 +192,15 @@ export const ServerProvider: ParentComponent = (props) => {
             setErrorMessage(undefined)
             setErrorDetails(undefined)
           }
+          // A new connection means a replaced CLI client: a preflight that never named an attempt cannot
+          // outlive it. Only the flow that opened that card settles it, never a newer card.
+          if (message.state !== "connected" && preflight !== undefined && deviceFlow === preflight) {
+            if (deviceAuth().status === "initiating") {
+              nextFlow()
+              setDeviceAuth(initialDeviceAuth)
+            }
+            preflight = undefined
+          }
           break
 
         case "error":
@@ -280,6 +291,7 @@ export const ServerProvider: ParentComponent = (props) => {
     if (status === "initiating" || status === "pending") {
       return
     }
+    preflight = undefined
     nextFlow()
     setDeviceAuth({ status: "initiating" })
     vscode.postMessage({ type: "login" })
@@ -304,7 +316,8 @@ export const ServerProvider: ParentComponent = (props) => {
   const startReconnect = () => {
     const status = deviceAuth().status
     if (status === "initiating" || status === "pending") return
-    nextFlow()
+    // The card stays locally owned until the CLI names an attempt or a newer action replaces it.
+    preflight = nextFlow()
     setReconnectConfirm(undefined)
     setDeviceAuth({ status: "initiating", kind: "reconnect" })
     vscode.postMessage({ type: "reconnectKilo" })
@@ -313,6 +326,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const requestReconnectAvailability = () => vscode.postMessage({ type: "requestReconnectAvailability" })
 
   const confirmReconnect = (attemptID: string) => {
+    preflight = undefined
     nextFlow()
     setReconnectConfirm(undefined)
     setDeviceAuth({ status: "initiating", kind: "reconnect", attemptID })

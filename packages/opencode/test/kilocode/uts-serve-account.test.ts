@@ -688,6 +688,29 @@ test("cancelling a held reconnect revokes the fresh grant and leaves the current
   expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
 })
 
+test("reports a cancellation still settling as pending, and settles on the next read", async () => {
+  const { account, issued, issuer } = fixture()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const revoke = issuer.revoke.bind(issuer)
+  issuer.revoke = async (value) => {
+    entered.resolve()
+    await release.promise
+    return revoke(value)
+  }
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  const cancelling = account.cancelEnrollment(started.attemptID)
+  await entered.promise
+
+  // The DELETE has not settled at the CLI: enrollment is in progress, never a settled cancellation.
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  release.resolve()
+  await cancelling
+  expect((await account.read()).state.state).not.toBe("pending")
+})
+
 test("publishes the verified subject with the active grant and keeps it across sign-out", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-uts-subject-"))
   const values = new Map<string, string>()

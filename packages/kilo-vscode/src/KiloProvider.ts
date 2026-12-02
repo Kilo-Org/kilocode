@@ -483,8 +483,36 @@ function withGlobalSpeechToTextMessage(message: unknown): unknown {
 
 // All surfaces share the SDK client. Keep the latest entry after settlement so a
 // status read that straddled a DELETE cannot publish even after it finishes.
-const managedCancellations = new WeakMap<KiloClient, { settled: Promise<void>; pending: boolean }>()
-const noCancellation = Promise.resolve()
+/** How long a DELETE may keep enrollment closed before a status read decides whether it settled. */
+const MANAGED_CANCEL_ACK_MS = 10_000
+
+/**
+ * One cancellation: `cancelling` means the DELETE's acknowledgement is missing (a lost reply or a timeout),
+ * so only a later status read may prove the CLI settled. A transport timeout alone never reopens enrollment.
+ */
+type ManagedCancellation = { settled: Promise<void>; cancelling: boolean }
+const managedCancellations = new WeakMap<KiloClient, ManagedCancellation>()
+const noCancellation: Promise<void> = Promise.resolve()
+
+/** Wait for the CLI to acknowledge the request, bounded so a lost reply cannot hold a surface forever. */
+async function acknowledged(work: Promise<unknown>): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const timer = setTimeout(() => resolve(false), MANAGED_CANCEL_ACK_MS)
+  try {
+    return await Promise.race([work.then(() => true, () => false), promise])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Whether a status read proves the CLI is no longer enrolling or cancelling. */
+function cancellationSettled(status: unknown): boolean {
+  if (status === null || typeof status !== "object" || !("uts" in status)) return false
+  const uts = status.uts
+  if (uts === null || typeof uts !== "object" || !("state" in uts)) return false
+  if (uts.state === "pending") return false
+  return !(uts.state === "failed" && "reason" in uts && uts.reason === "unavailable")
+}
 
 export class KiloProvider implements vscode.WebviewViewProvider, TelemetryPropertiesProvider {
   public static readonly viewType = "kilo-code.SidebarProvider"
@@ -502,6 +530,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   /** The Reconnect Kilo flow and the CLI client it was built against. */
   private reconnectFlow: ReconnectFlow | undefined
   private reconnectFlowClient: KiloClient | null = null
+  /** The newest device-auth card this host opened; a retired flow may settle only a card it still owns. */
+  private deviceCard = 0
+  /** The card the running reconnect flow owns, so a lost settle settles that card and not a newer one. */
+  private reconnectCard: number | undefined
+  /** Silence a replaced reconnect flow's posts: its card is gone, and a newer one must not be reset. */
+  private reconnectFlowMute: (() => void) | undefined
   private isWebviewReady = false
   private readonly extensionVersion =
     vscode.extensions.getExtension("kilocode.kilo-code")?.packageJSON?.version ?? "unknown"
@@ -5377,11 +5411,23 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     return "attemptID" in message && typeof message.attemptID === "string" ? message.attemptID : undefined
   }
 
+  /** Take ownership of a device-auth card the webview just opened. */
+  private openDeviceCard(): number {
+    return ++this.deviceCard
+  }
+
+  /** Settle the card `card` still owns; a card a newer action opened is left untouched. */
+  private settleDeviceCard(card: number | undefined): void {
+    if (card === undefined || card !== this.deviceCard) return
+    this.postMessage({ type: "deviceAuthCancelled" })
+  }
+
   /** The account actions, dispatched from the message router as one arm so it stays within the lint complexity budget. */
   private async handleAccountAction(type: string, attemptID?: string): Promise<void> {
     switch (type) {
       case "login": {
         const attempt = ++this.loginAttempt
+        this.openDeviceCard()
         // A retry clicked the moment the card reset must not reach authorize before the Cancel it replaces
         // settled at the CLI, or the CLI refuses it as a second enrollment still in progress.
         await this.cancelManagedLogin(undefined)
@@ -5392,13 +5438,21 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         this.cancelLogin(attemptID)
         return
       case "reconnectKilo":
-        await this.startReconnect()
+        await this.startReconnect(this.openDeviceCard())
         return
-      case "confirmReconnect":
-        // Confirm only the flow already running, for exactly the attempt its chooser displayed:
-        // never create a flow (or re-read the current client) to satisfy a stale chooser.
-        if (attemptID !== undefined) await this.reconnectFlow?.confirm(attemptID)
+      case "confirmReconnect": {
+        if (attemptID === undefined) return
+        // Approve only the flow already running against the current CLI client: a replaced client's flow
+        // (or none at all) must not act, and its card settles instead of hanging on the confirmation.
+        const card = this.openDeviceCard()
+        this.reconnectCard = card
+        if (this.reconnectFlow === undefined || this.reconnectFlowClient !== this.client) {
+          this.settleDeviceCard(card)
+          return
+        }
+        await this.reconnectFlow.confirm(attemptID)
         return
+      }
       case "requestReconnectAvailability":
         void this.sendReconnectAvailability()
         return
@@ -5469,24 +5523,25 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * End the exact managed enrollment the CLI named, so a late approval cannot
    * publish a grant for a sign-in the user already cancelled. The legacy flow
    * has no managed attempt and sends no cancellation.
+   *
+   * A DELETE whose acknowledgement is lost leaves the record `cancelling`: waiting surfaces are released
+   * after a fixed bound, and only a later status read may prove the CLI settled.
    */
   private cancelManagedLogin(attemptID: string | undefined, client = this.client): Promise<void> {
     if (!client) return noCancellation
-    const previous = managedCancellations.get(client)?.settled ?? noCancellation
-    if (attemptID === undefined) return previous
+    const previous = managedCancellations.get(client)
+    if (attemptID === undefined) return previous?.settled ?? noCancellation
     const params = { directory: this.getWorkspaceDirectory(), attemptID }
-    const settled = previous.then(async () => {
-      try {
-        await client.provider.oauth.cancelKilo(params, { throwOnError: true })
-      } catch (error) {
-        console.warn("[Kilo New] KiloProvider: managed sign-in cancel failed:", error)
-      } finally {
-        cancellation.pending = false
+    const cancellation: ManagedCancellation = { settled: noCancellation, cancelling: true }
+    cancellation.settled = (previous?.settled ?? noCancellation).then(async () => {
+      if (await acknowledged(client.provider.oauth.cancelKilo(params, { throwOnError: true }))) {
+        cancellation.cancelling = false
+        return
       }
+      console.warn("[Kilo New] KiloProvider: managed sign-in cancel was not acknowledged")
     })
-    const cancellation = { settled, pending: true }
     managedCancellations.set(client, cancellation)
-    return settled
+    return cancellation.settled
   }
 
   private async reconcileCancelledReconnect(client: KiloClient, settled: Promise<void>): Promise<void> {
@@ -5505,6 +5560,27 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.connectionService.notifyProfileChanged({ type: "profileData", data })
   }
 
+  /**
+   * A settle whose callback reply was lost may have committed at the CLI. Read current CLI truth once and,
+   * when it is an active account under this generation, show it and settle the error card this attempt owns.
+   * The retired attempt is never reported as a confirmed success.
+   */
+  private async reconcileFailedReconnect(client: KiloClient): Promise<void> {
+    const card = this.reconnectCard
+    const generation = accountGeneration()
+    const current = () => this.client === client && accountCurrent(generation)
+    const phase = accountPhase()
+    if (!current() || phase.kind === "signing-out" || phase.kind === "reconnecting") return
+    const result = await client.kilo.profile().catch(() => undefined)
+    const data = result?.data
+    const version = data?.accountVersion
+    if (!data || !current() || typeof version !== "string") return
+    if (accountPhase().kind === "signed-out") claimAccount()
+    recordCliAccountVersion(version)
+    this.connectionService.notifyProfileChanged({ type: "profileData", data })
+    this.settleDeviceCard(card)
+  }
+
   /** Offer Reconnect Kilo only where the CLI can honour it: a managed CLI with no active managed grant. */
   private async sendReconnectAvailability(): Promise<void> {
     const client = this.client
@@ -5516,7 +5592,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const cancellation = managedCancellations.get(client)
     const current = () =>
       this.client === client && accountCurrent(generation) && managedCancellations.get(client) === cancellation
-    if (cancellation?.pending) {
+    if (cancellation?.cancelling) {
+      // Keep the action closed while a DELETE is unresolved; after the bound, a fresh status read decides.
       this.postMessage({ type: "reconnectAvailability", available: false })
       await cancellation.settled
       if (!current()) return
@@ -5525,18 +5602,25 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       .authStatus(undefined, { throwOnError: true })
       .catch(() => ({ data: undefined as unknown }))
     if (!current()) return
+    if (cancellation !== undefined && cancellationSettled(status)) cancellation.cancelling = false
     this.postMessage({ type: "reconnectAvailability", available: reconnectRefusal(status) === undefined })
   }
 
-  private async startReconnect(): Promise<void> {
+  private async startReconnect(card = this.openDeviceCard()): Promise<void> {
     const client = this.client
-    if (!client) return
+    if (!client) {
+      this.settleDeviceCard(card)
+      return
+    }
     const cancellation = managedCancellations.get(client)
-    if (cancellation?.pending) {
+    if (cancellation?.cancelling) {
       await cancellation.settled
-      if (this.client !== client) return
+      if (this.client !== client) {
+        this.settleDeviceCard(card)
+        return
+      }
       if (managedCancellations.get(client) !== cancellation) {
-        this.postMessage({ type: "deviceAuthCancelled" })
+        this.settleDeviceCard(card)
         return
       }
     }
@@ -5546,31 +5630,46 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const { data: status } = await client.kilo
       .authStatus(undefined, { throwOnError: true })
       .catch(() => ({ data: undefined as unknown }))
-    if (this.client !== client) return
-    if (managedCancellations.get(client) !== cancellation) {
-      this.postMessage({ type: "deviceAuthCancelled" })
+    if (this.client !== client) {
+      // The client was replaced while the preflight ran: settle only the card this preflight opened.
+      this.settleDeviceCard(card)
       return
     }
+    if (managedCancellations.get(client) !== cancellation) {
+      this.settleDeviceCard(card)
+      return
+    }
+    if (cancellation !== undefined && cancellationSettled(status)) cancellation.cancelling = false
     const refusal = reconnectRefusal(status)
     if (refusal !== undefined) {
       this.postMessage({ type: "deviceAuthFailed", error: refusal })
       return
     }
-    const flow = this.reconnectFlowFor(client)
+    const flow = this.reconnectFlowFor(client, card)
     if (!flow) return
     // The account is moving now; do not keep offering the action under an in-progress card.
     this.postMessage({ type: "reconnectAvailability", available: false })
     await flow.start()
   }
 
-  private reconnectFlowFor(client: KiloClient): ReconnectFlow | undefined {
+  private reconnectFlowFor(client: KiloClient, card: number): ReconnectFlow | undefined {
+    this.reconnectCard = card
     if (!this.reconnectFlow || this.reconnectFlowClient !== client) {
-      // A flow built against the previous CLI cannot settle this one: silence it before replacing it.
+      // A flow built against the previous CLI cannot settle this one: silence its card posts, then stop it.
+      this.reconnectFlowMute?.()
+      this.reconnectFlowMute = undefined
       this.reconnectFlow?.cancel()
+      let live = true
+      this.reconnectFlowMute = () => {
+        live = false
+      }
       const host: ReconnectHost = {
-        post: (message) => this.postMessage(message),
+        post: (message) => {
+          if (live) this.postMessage(message)
+        },
         refreshAvailability: () => void this.sendReconnectAvailability(),
         reconcileAfterCancel: (settled) => void this.reconcileCancelledReconnect(client, settled),
+        reconcileAfterFailure: () => void this.reconcileFailedReconnect(client),
         commit: async (_attemptID, accountVersion, accountEmail, basis, ownsFlow) => {
           const current = () => this.client === client && ownsFlow()
           const context = {
@@ -5591,7 +5690,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         host,
         {
           begin: beginReconnect,
-          current: (token) => accountCurrent(token),
+          // A replaced client's flow can no longer prove, confirm, or replay anything against this host.
+          current: (token) => this.client === client && accountCurrent(token),
           named: nameReconnectAttempt,
           end: endReconnect,
           basis: accountPhaseSnapshot,

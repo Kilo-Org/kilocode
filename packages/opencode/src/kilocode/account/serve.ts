@@ -279,7 +279,9 @@ export function managedAccount(
     for (let retry = 0; retry < 2; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
-      if (owner.phase === "cancelling") return { state: failure("cancelled") }
+      // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
+      // settled cancellation, so a host cannot reopen enrollment until a later read sees the settled state.
+      if (owner.phase === "cancelling") return { state: { state: "pending" } }
       if (owner.phase === "logging_out") return { state: failure("revocation_pending") }
       if (owner.phase === "cooldown") {
         const seconds = retryRemaining(owner.retryNotBefore)

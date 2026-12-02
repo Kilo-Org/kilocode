@@ -92,6 +92,11 @@ export interface ReconnectHost {
   refreshAvailability?(): void
   reconcileAfterCancel?(settled: Promise<void>): void
   /**
+   * A settle whose reply was lost may have committed at the CLI. Read the CLI's current account once, guarded
+   * by the same generation: a still-active account settles the error card this retired attempt owns.
+   */
+  reconcileAfterFailure?(): void
+  /**
    * Publish the freshly committed account through the shared account reconcile, tied to the exact CLI
    * account version proved for this attempt. Report whether it published, was superseded, or failed.
    */
@@ -405,6 +410,7 @@ export function createReconnect(
           reason: "account_mismatch",
           error: MISMATCH,
         })
+        host.reconcileAfterFailure?.()
         return
       }
       committing = true
@@ -413,6 +419,7 @@ export function createReconnect(
       if (!(committing ? ownsFlow() : ownsPhase(mine))) return
       retire(mine)
       host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
+      host.reconcileAfterFailure?.()
       return
     }
     if (!ownsFlow()) return

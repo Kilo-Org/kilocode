@@ -20,7 +20,6 @@ interface DeviceAuthCardProps {
   retryAfterSeconds?: number
   /** Reconnect keeps the existing account; the card says so instead of offering a fresh sign-in. */
   kind?: "reconnect"
-  confirming?: boolean
   onCancel: () => void
   onRetry: () => void
 }
@@ -172,11 +171,10 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               {language.t("deviceAuth.status.initiating")}
             </span>
           </div>
-          <Show when={props.confirming}>
-            <Button variant="ghost" onClick={props.onCancel} style={{ width: "100%" }}>
-              {language.t("common.cancel")}
-            </Button>
-          </Show>
+          {/* The card must always be escapable: a preflight or confirmation can outlive its client. */}
+          <Button variant="ghost" onClick={props.onCancel} style={{ width: "100%" }}>
+            {language.t("common.cancel")}
+          </Button>
         </Card>
       </Match>
 
