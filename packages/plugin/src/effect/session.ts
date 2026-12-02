@@ -105,7 +105,6 @@ export interface SessionHttpRequest {
   readonly model: Model.Ref
   readonly kind: SessionRequestKind
   request: Request
-  redirect?: RequestRedirect // kilocode_change - request-local redirect policy survives translation to the native client
 }
 
 export interface SessionHttpResponse {

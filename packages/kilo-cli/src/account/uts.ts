@@ -47,6 +47,13 @@ export function gatewayBaseURL(env: Environment): string {
 
 export class AccountError extends Error {}
 
+export class GatewayReauthorizationRequired extends AccountError {
+  readonly reason = "reauthorize_required"
+  constructor() {
+    super("Sign out of Kilo and sign in again to authorize Kilo Gateway.")
+  }
+}
+
 export class RateLimitError extends AccountError {
   constructor(readonly retryAfterSeconds: number) {
     super("Kilo sign-in is rate limited; retry later")
@@ -245,9 +252,11 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
+      verbose: false,
+      tls: { rejectUnauthorized: true },
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
-    })
+    } satisfies BunFetchRequestInit)
     if (!response.ok) {
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       throw new OAuthError(
@@ -435,6 +444,9 @@ export function client(
     const target = path === "gateway" ? gatewayTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const token = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
+      if (path === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new GatewayReauthorizationRequired()
+      }
       if (error instanceof OAuthError && error.code === "invalid_grant")
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       throw error
@@ -505,8 +517,10 @@ export function client(
     const response = await request(where.profile + path, {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
+      verbose: false,
+      tls: { rejectUnauthorized: true },
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-    })
+    } satisfies BunFetchRequestInit)
     if (!response.ok) {
       if (response.status === 401 || response.status === 403 || response.status === 404)
         throw new AccountError("Kilo personal receiver does not accept UTS")

@@ -115,6 +115,16 @@ function failure(error: string, status = 400, retry = "0") {
   return Response.json({ error }, { status, headers: { "Retry-After": retry } })
 }
 
+test("a stored profile-only grant asks to reauthorize and attaches no bearer", async () => {
+  const oauth = client("development", transport(() => failure("invalid_scope")))
+  const request = new Request("http://localhost:3010/api/v1/models")
+  await expect(oauth.authorizeGateway(grant, request, signal, async () => {})).rejects.toMatchObject({
+    reason: "reauthorize_required",
+    message: "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+  })
+  expect(request.headers.has("authorization")).toBe(false)
+})
+
 test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
   const auth = Promise.withResolvers<URL>()
   const ids = new Set<string>()

@@ -8,6 +8,10 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
 import { Context, Effect, Option, Schema, Scope } from "effect"
+import { Config } from "@opencode/core/config"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
+import * as GatewayPrivacy from "./privacy"
 import { KiloHeaders, KiloModels } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
 import { toModelInfo } from "./index"
@@ -194,34 +198,82 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
 
     const baseURL = account.gatewayBase()
     const headers = KiloHeaders.provider({ version: ctx.app.version })
-    let catalog: { version: string; models: readonly KiloModels.Model[] } | undefined
-    let catalogRevision = 0
-    const refreshCatalog = Effect.fnUntraced(function* () {
-      const revision = ++catalogRevision
-      const status = yield* readStatus
-      let next: typeof catalog
-      if (status.state === "signed_in" && status.version !== undefined) {
-        const version = status.version
-        next = yield* Effect.tryPromise(async (signal) => {
-          const signalForCatalog = AbortSignal.any([signal, AbortSignal.timeout(6_000)])
-          const request = new Request(`${baseURL}/models`, { headers, redirect: "error", signal: signalForCatalog })
-          await account.authorizeGateway(version, request, signalForCatalog)
-          const response = await fetch(request)
-          if (!response.ok) return undefined
-          const parsed = catalogEnvelope(await response.json())
-          if (Option.isNone(parsed)) return undefined
-          const current = await account.status(signalForCatalog)
-          if (current.state !== "signed_in" || current.version !== version) return undefined
-          return { version, models: KiloModels.catalogModels(parsed.value, false) }
-        }).pipe(Effect.orElseSucceed(() => undefined))
+    const config = yield* Effect.serviceOption(Config.Service)
+    if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
+    const privacy = KiloConfigPolicy.get(config.value)
+    let hideTraining = (yield* privacy).hide_prompt_training_models
+    type Catalog = { version: string; models: readonly KiloModels.Model[] } | { failure: KiloGatewayRpc.CatalogFailure }
+    let catalog: Catalog | undefined
+    let pending: { version: string; result: Promise<Catalog> } | undefined
+
+    const loadCatalog = async (version: string): Promise<Catalog> => {
+      const signal = AbortSignal.timeout(6_000)
+      const request = new Request(`${baseURL}/models`, { headers, redirect: "error", signal })
+      try {
+        await account.authorizeGateway(version, request, signal)
+        const response = await fetch(request, { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } })
+        if (!response.ok) {
+          const kind = response.status === 401 || response.status === 403 ? "unauthorized" : "http"
+          return { failure: { kind, status: response.status } }
+        }
+        const parsed = catalogEnvelope(await response.json().catch(() => undefined))
+        if (Option.isNone(parsed)) return { failure: { kind: "schema" } }
+        return { version, models: KiloModels.catalogModels(parsed.value, false) }
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "reason" in error &&
+          error.reason === "reauthorize_required"
+        ) {
+          return { failure: { kind: "unauthorized" } }
+        }
+        return { failure: { kind: "network" } }
       }
-      if (revision !== catalogRevision) return
-      catalog = next
+    }
+
+    const refreshCatalog = Effect.fnUntraced(function* () {
+      const status = yield* readStatus
+      if (status.state !== "signed_in" || status.version === undefined) {
+        const changed = catalog !== undefined || pending !== undefined
+        pending = undefined
+        catalog = undefined
+        if (changed) yield* ctx.provider.reload()
+        return undefined
+      }
+      const version = status.version
+      if (catalog && "version" in catalog && catalog.version === version) {
+        const next = (yield* privacy).hide_prompt_training_models
+        if (hideTraining !== next) {
+          hideTraining = next
+          yield* ctx.provider.reload()
+        }
+        return catalog
+      }
+      const wanted = pending?.version === version ? pending : { version, result: loadCatalog(version) }
+      pending = wanted
+      const result = yield* Effect.promise(() => wanted.result)
+      if (pending !== wanted) return catalog
+      const current = yield* readStatus
+      const next = (yield* privacy).hide_prompt_training_models
+      if (pending !== wanted) return catalog
+      pending = undefined
+      if (current.state !== "signed_in" || current.version !== version) {
+        catalog = undefined
+        yield* ctx.provider.reload()
+        return undefined
+      }
+      hideTraining = next
+      catalog = result
       yield* ctx.provider.reload()
+      return result
     })
 
     yield* ctx.provider.transform((editor) => {
-      const models = catalog?.models ?? []
+      const models =
+        catalog && "models" in catalog
+          ? catalog.models.filter((model) => GatewayPrivacy.visible(model, hideTraining))
+          : []
       if (models.length === 0) {
         editor.remove(providerID)
         return
@@ -239,21 +291,29 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         models: models.map((model) => toModelInfo(model, baseURL, headers, true)),
       })
     })
-    yield* ctx.session.hook(
-      "http.request",
-      (event) =>
-        Effect.tryPromise(async (signal) => {
-          const current = catalog
-          if (!current?.models.some((model) => model.id === event.model.id)) {
-            throw new Error("The Kilo model is not in the managed account catalog.")
-          }
-          event.request.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
-          await account.authorizeGateway(current.version, event.request, signal)
-          if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
-          event.redirect = "error"
-        }).pipe(Effect.orDie),
-      { providerID },
+    const unregister = Transport.register(ctx.location.directory, (model, request) =>
+      Effect.gen(function* () {
+        const current = yield* refreshCatalog()
+        const rules = yield* privacy
+        if (!current || "failure" in current) throw new Error("The Kilo Gateway catalog is unavailable.")
+        if (
+          !current.models.some(
+            (entry) => entry.id === model.id && GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
+          )
+        ) {
+          throw new Error("The Kilo model is not in the managed account catalog.")
+        }
+        const outgoing = yield* GatewayPrivacy.rewrite(request, rules.hide_prompt_training_models)
+        const authorization = new Request(outgoing.url, { method: outgoing.method, headers: outgoing.headers })
+        authorization.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
+        yield* Effect.tryPromise((signal) => account.authorizeGateway(current.version, authorization, signal)).pipe(
+          Effect.orDie,
+        )
+        if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
+        return { request: outgoing, headers: authorization.headers }
+      }),
     )
+    yield* Effect.addFinalizer(() => Effect.sync(unregister))
     yield* Effect.forkScoped(refreshCatalog())
 
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
@@ -391,9 +451,26 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         notifications: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
-        models: () => Effect.sync(() => KiloModels.entries(catalog?.models ?? [])),
-        "catalog.status": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        models: (_input, context) =>
+          Effect.gen(function* () {
+            const current = yield* refreshCatalog()
+            if (current && "failure" in current) {
+              return yield* Effect.fail(
+                context.error("failed", KiloGatewayRpc.catalogFailureMessage(current.failure), current.failure),
+              )
+            }
+            const rules = yield* privacy
+            return KiloModels.entries(
+              (current?.models ?? []).filter((entry) =>
+                GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
+              ),
+            )
+          }),
+        "catalog.status": () =>
+          Effect.gen(function* () {
+            const current = yield* refreshCatalog()
+            return { failure: current && "failure" in current ? current.failure : null }
+          }),
         "models.images": (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "models.transcriptions": (_input, context) =>

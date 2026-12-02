@@ -10,7 +10,11 @@ export { ensurePluginRuntime }
 
 // The native store readiness selects the managed account once, before any command runs. A host sets only the wire
 // capability; an inherited issuer value never diverts a command into the account surface.
-if (!process.env.KILO_CLI_TOKEN_ISSUER && process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1") {
+const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
+if (process.argv[2] === "serve") {
+  process.env.KILO_CLI_TOKEN_ISSUER = capable && (await probeSecretService()) ? "uts" : "legacy"
+} else if (!process.env.KILO_CLI_TOKEN_ISSUER && capable) {
+  // Every other command inherits the same startup selection when the host did not pin an issuer.
   process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
 }
 // Only the standalone account verb is resolved here. `run`, the TUI, and every other command start normally.
