@@ -117,7 +117,7 @@ function standin(options: {
     {
       post: (message) => posted.push(message),
       refreshAvailability: () => availabilityRefreshed.resolve(),
-      reconcileAfterFailure: () => {
+      reconcile: () => {
         reconciled.push("failure")
       },
       commit: async (_attemptID, version, email) => {
@@ -574,15 +574,13 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
       reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "signed_out" } }),
     ).toBeUndefined()
     expect(
-      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason: "account_busy" } }),
+      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason: "cancelled" } }),
     ).toBeUndefined()
-    expect(
-      reconnectRefusal({
-        authenticated: false,
-        legacyAccount: true,
-        uts: { state: "failed", reason: "sign_in_in_progress" },
-      }),
-    ).toBeUndefined()
+    for (const reason of ["account_busy", "sign_in_in_progress", "unavailable"]) {
+      expect(
+        reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason } }),
+      ).toContain("operation is in progress")
+    }
     expect(reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "pending" } })).toContain(
       "operation is in progress",
     )

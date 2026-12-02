@@ -90,12 +90,8 @@ export interface ReconnectTransport {
 export interface ReconnectHost {
   post(message: unknown): void
   refreshAvailability?(): void
-  reconcileAfterCancel?(settled: Promise<void>): void
-  /**
-   * A settle whose reply was lost may have committed at the CLI. Read the CLI's current account once, guarded
-   * by the same generation: a still-active account settles the error card this retired attempt owns.
-   */
-  reconcileAfterFailure?(): void
+  /** Re-read CLI truth after a lost reply or a cancel that could have lost to a commit. */
+  reconcile?(gate?: Promise<void>): void
   /**
    * Publish the freshly committed account through the shared account reconcile, tied to the exact CLI
    * account version proved for this attempt. Report whether it published, was superseded, or failed.
@@ -133,7 +129,6 @@ export interface ReconnectFlow {
    * A named attempt stale against the current flow cancels nothing.
    */
   cancel(attemptID?: string): boolean
-  readonly busy: boolean
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -213,6 +208,24 @@ function retryAfter(error: unknown): number | undefined {
     : undefined
 }
 
+/** An authoritative status that proves enrollment and cancellation are no longer in flight. */
+export function managedEnrollmentSettled(status: unknown): boolean {
+  if (!record(status) || !record(status.uts)) return false
+  const { state, reason } = status.uts
+  if (state === "signed_in" || state === "signed_out") return true
+  if (state !== "failed") return false
+  // An unavailable read (including the CLI's fallback) or a concurrent operation proves nothing.
+  return (
+    reason === "cancelled" ||
+    reason === "denied" ||
+    reason === "expired" ||
+    reason === "inactive" ||
+    reason === "account_mismatch" ||
+    reason === "invalid_request" ||
+    reason === "rate_limited"
+  )
+}
+
 /**
  * Why this CLI/account must not start a reconnect, or `undefined` when it may.
  * A CLI without the managed surface would fall back to an ordinary sign-in, and
@@ -231,7 +244,7 @@ export function reconnectRefusal(status: unknown): string | undefined {
   const state = typeof uts === "object" && uts !== null && "state" in uts ? uts.state : undefined
   if (state === "signed_in") return "This account is already on the new Kilo sign-in. Nothing to reconnect."
   if (!legacy) return "This device has no legacy Kilo account to move to the new sign-in."
-  if (state !== "signed_out" && state !== "failed") {
+  if (!managedEnrollmentSettled(status)) {
     return "A Kilo account operation is in progress. Try the reconnect again when it settles."
   }
   return undefined
@@ -285,18 +298,20 @@ function localPhase(): ReconnectPhase {
   }
 }
 
+type ReconnectHold = { token: number; attemptID: string; completion: ReconnectCompletion }
+type ReconnectStep =
+  | { kind: "idle" }
+  | { kind: "authorizing"; token: number }
+  | { kind: "polling" | "proving" | "publishing"; token: number; attemptID: string }
+  | (ReconnectHold & { kind: "held" | "confirming" })
+
 export function createReconnect(
   transport: ReconnectTransport,
   host: ReconnectHost,
   phase: ReconnectPhase = localPhase(),
 ): ReconnectFlow {
-  /** The phase token of the flow that may still settle, confirm, or cancel. */
-  let token: number | undefined
-  /** The attempt still able to settle or cancel. */
-  let attemptID: string | undefined
-  /** The held account awaiting approval, kept so an ambiguous confirm can show its exact chooser again. */
-  let held: ReconnectCompletion | undefined
-  let pending = false
+  let step: ReconnectStep = { kind: "idle" }
+  const owns = (token: number) => step.kind !== "idle" && step.token === token
 
   /**
    * The CLI's current account version while a managed grant is active, or undefined when unknown. The v1
@@ -326,10 +341,7 @@ export function createReconnect(
   }
 
   const retire = (mine: number) => {
-    token = undefined
-    attemptID = undefined
-    held = undefined
-    pending = false
+    step = { kind: "idle" }
     phase.end(mine)
   }
 
@@ -337,14 +349,14 @@ export function createReconnect(
 
   const refreshAfterRevoke = async (settled: Promise<void>) => {
     await settled
-    if (token === undefined) host.refreshAvailability?.()
+    if (step.kind === "idle") host.refreshAvailability?.()
   }
 
   const settleCancelled = (mine: number, exact: string | undefined, reconcile = false) => {
     retire(mine)
     if (exact !== undefined) {
       const settled = revoke(exact)
-      if (reconcile) host.reconcileAfterCancel?.(settled)
+      if (reconcile) host.reconcile?.(settled)
       void refreshAfterRevoke(settled)
     }
     host.post({ type: "deviceAuthCancelled" })
@@ -353,9 +365,9 @@ export function createReconnect(
   // Shared account ownership and local card ownership are distinct. A superseded
   // phase cannot act on its grant, but the card it still owns must leave the spinner.
   const ownsPhase = (mine: number) => {
-    if (mine !== token) return false
+    if (!owns(mine)) return false
     if (phase.current(mine)) return true
-    settleCancelled(mine, attemptID)
+    settleCancelled(mine, "attemptID" in step ? step.attemptID : undefined)
     return false
   }
 
@@ -394,13 +406,13 @@ export function createReconnect(
     }
   }
 
-  const settle = async (mine: number, exact: string, basis: AccountPhaseSnapshot | undefined) => {
-    const ownsFlow = () => mine === token
+  const settle = async (mine: number, exact: string, basis: AccountPhaseSnapshot | undefined, email?: string) => {
+    const ownsFlow = () => owns(mine)
     let outcome: "published" | "cancelled" | "failed"
-    let committing = false
     try {
       const current = () => ownsPhase(mine)
       if (!current()) return
+      step = { kind: "proving", token: mine, attemptID: exact }
       const version = await owned(exact, current)
       if (!current()) return
       if (version === undefined) {
@@ -410,16 +422,16 @@ export function createReconnect(
           reason: "account_mismatch",
           error: MISMATCH,
         })
-        host.reconcileAfterFailure?.()
+        host.reconcile?.()
         return
       }
-      committing = true
-      outcome = await host.commit(exact, version, held?.account?.email, basis, ownsFlow)
+      step = { kind: "publishing", token: mine, attemptID: exact }
+      outcome = await host.commit(exact, version, email, basis, ownsFlow)
     } catch (error) {
-      if (!(committing ? ownsFlow() : ownsPhase(mine))) return
+      if (!ownsFlow() || (step.kind !== "publishing" && !ownsPhase(mine))) return
       retire(mine)
       host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
-      host.reconcileAfterFailure?.()
+      host.reconcile?.()
       return
     }
     if (!ownsFlow()) return
@@ -435,19 +447,18 @@ export function createReconnect(
   }
 
   async function run(): Promise<void> {
+    const previous = step
     const mine = phase.begin()
-    token = mine
-    attemptID = undefined
-    held = undefined
+    step = { kind: "authorizing", token: mine }
+    if ("attemptID" in previous) void revoke(previous.attemptID)
     const current = () => ownsPhase(mine)
-    pending = true
     try {
       const challenge = await authorize()
-      if (mine !== token) {
+      if (!owns(mine)) {
         await refreshAfterRevoke(revoke(challenge.attemptID))
         return
       }
-      attemptID = challenge.attemptID
+      step = { kind: "polling", token: mine, attemptID: challenge.attemptID }
       if (!current()) return
       const remaining = challenge.expiresAt - Date.now()
       if (remaining <= 0) throw new CliTimeout()
@@ -482,7 +493,7 @@ export function createReconnect(
       if (read.completion.confirmationRequired) {
         // The CLI verified no prior identity and holds the fresh grant. The user
         // must approve the account it shows before anything is published.
-        held = read.completion
+        step = { kind: "held", token: mine, attemptID: challenge.attemptID, completion: read.completion }
         host.post({
           type: "reconnectConfirmRequired",
           attemptID: challenge.attemptID,
@@ -496,15 +507,13 @@ export function createReconnect(
       if (!current()) return
       const reason = failureReason(error)
       const cleanup =
-        attemptID !== undefined && (reason === undefined || reason === "unavailable") ? revoke(attemptID) : undefined
+        "attemptID" in step && (reason === undefined || reason === "unavailable") ? revoke(step.attemptID) : undefined
       retire(mine)
       postStartFailure(error)
       if (cleanup !== undefined) {
-        host.reconcileAfterCancel?.(cleanup)
+        host.reconcile?.(cleanup)
         void refreshAfterRevoke(cleanup)
       }
-    } finally {
-      if (mine === token) pending = false
     }
   }
 
@@ -527,12 +536,8 @@ export function createReconnect(
   }
 
   /** Resolve a failed confirm: definitive answers end the flow, ambiguous ones replay the exact callback. */
-  async function reconcileConfirm(
-    mine: number,
-    exact: string,
-    basis: AccountPhaseSnapshot | undefined,
-    error: unknown,
-  ): Promise<void> {
+  async function reconcileConfirm(hold: ReconnectHold, basis: AccountPhaseSnapshot | undefined, error: unknown) {
+    const { token: mine, attemptID: exact, completion } = hold
     const current = () => ownsPhase(mine)
     const end = (reason?: ReconnectReason) => {
       retire(mine)
@@ -546,14 +551,16 @@ export function createReconnect(
             },
       )
     }
-    const keepChooser = (message: string) =>
+    const keepChooser = (message: string) => {
+      step = { ...hold, kind: "held" }
       host.post({
         type: "reconnectConfirmRequired",
         attemptID: exact,
-        account: held?.account,
-        displayName: held?.displayName,
+        account: completion.account,
+        displayName: completion.displayName,
         error: message,
       })
+    }
     const reason = failureReason(error)
     // Typed refusals are definitive: the CLI no longer holds the attempt.
     if (reason === RECONNECT_ACCOUNT_MISMATCH || definitive(reason)) {
@@ -580,7 +587,7 @@ export function createReconnect(
     }
     const replay = readCompletion(replayed.value)
     if (replay.kind === "projection" && !replay.completion.confirmationRequired) {
-      await settle(mine, exact, basis)
+      await settle(mine, exact, basis, completion.account?.email)
       return
     }
     if (replay.kind === "projection" || replay.kind === "unreadable") {
@@ -593,38 +600,30 @@ export function createReconnect(
   }
 
   async function approve(exact: string): Promise<void> {
-    const mine = token
-    if (mine === undefined || exact !== attemptID || held === undefined || pending || !ownsPhase(mine)) return
+    const hold = step
+    if (hold.kind !== "held" || hold.attemptID !== exact || !ownsPhase(hold.token)) return
+    const { token: mine, completion } = hold
     const basis = phase.basis?.()
-    pending = true
+    step = { ...hold, kind: "confirming" }
     try {
       await bound(transport.confirm(exact))
       if (!ownsPhase(mine)) return
-      await settle(mine, exact, basis)
+      await settle(mine, exact, basis, completion.account?.email)
     } catch (error) {
       if (!ownsPhase(mine)) return
-      await reconcileConfirm(mine, exact, basis, error)
-    } finally {
-      if (mine === token) pending = false
+      await reconcileConfirm(hold, basis, error)
     }
   }
 
   function cancel(named?: string): boolean {
-    const mine = token
-    const exact = attemptID
-    if (mine === undefined || (named !== undefined && named !== exact)) return false
-    settleCancelled(mine, exact, true)
+    if (step.kind === "idle") return false
+    const exact = "attemptID" in step ? step.attemptID : undefined
+    if (named !== undefined && named !== exact) return false
+    settleCancelled(step.token, exact, true)
     return true
   }
 
-  return {
-    start: () => run(),
-    confirm: (attemptID) => approve(attemptID),
-    cancel,
-    get busy() {
-      return pending
-    },
-  }
+  return { start: run, confirm: approve, cancel }
 }
 
 /** A typed refusal for a CLI that answered an explicit reconnect without naming a managed attempt. */
