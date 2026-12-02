@@ -1,6 +1,12 @@
 import type { EmbedderProvider } from "./manager"
 
 /**
+ * A short-lived credential a host refreshes before each embedder call. A managed
+ * account mints one per operation instead of handing the embedder a stored key.
+ */
+export type EmbeddingCredential = { apiKey: string; baseUrl?: string; organizationId?: string }
+
+/**
  * Configuration state for the code indexing feature.
  *
  * RATIONALE: Replaced the legacy ApiHandlerOptions / ContextProxy types with

@@ -1,5 +1,5 @@
 import path from "path"
-import type { IVectorStore, VectorStoreSearchResult } from "./interfaces"
+import type { EmbeddingCredential, IVectorStore, VectorStoreSearchResult } from "./interfaces"
 import type { IndexingState } from "./interfaces/manager"
 import type { IndexingTelemetryEvent, IndexingTelemetryMeta, IndexingTelemetryTrigger } from "./interfaces/telemetry"
 import { CodeIndexConfigManager, type IndexingConfigInput } from "./config-manager"
@@ -61,7 +61,7 @@ export class CodeIndexManager {
     public readonly workspacePath: string,
     private readonly cacheDirectory: string,
     public readonly baselinePath?: string,
-    private readonly beforeEmbedding?: () => Promise<void>,
+    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | void>,
   ) {
     this._stateManager = new CodeIndexStateManager()
   }

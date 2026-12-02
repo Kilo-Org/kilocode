@@ -12,6 +12,8 @@ import { Global } from "@opencode-ai/core/global"
 import { message } from "@opencode-ai/core/kilocode/fff"
 import { WorkspaceContext } from "../../src/control-plane/workspace-context"
 import { KiloIndexing, IndexingModelError } from "../../src/kilocode/indexing"
+import { serveAccount } from "../../src/kilocode/account/serve"
+import { AccountError, GatewayReauthorizationRequired } from "../../src/kilocode/account/uts"
 import { indexingWarningKey } from "../../src/kilocode/indexing-warning"
 import { IndexingWorker } from "../../src/kilocode/indexing-worker-client"
 import { provideTestInstance, withTestInstance } from "../fixture/fixture"
@@ -84,47 +86,20 @@ const configDir = process.env["KILO_CONFIG_DIR"]
 const disabled = process.env["KILO_DISABLE_CODEBASE_INDEXING"]
 const platform = process.env["KILO_PLATFORM"]
 const error = new Error("test indexing initialization failed")
-const org = "98c54d82-db50-4f27-9dae-c420c19f6056"
-const policy = `/api/organizations/${org}/policy/permission`
+const gateway = "https://ai-gateway.kilo.ai/api/v1"
 
-function organization(token: string) {
-  const requests: [string, string | null][] = []
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request) {
-      const pathname = new URL(request.url).pathname
-      requests.push([pathname, request.headers.get("authorization")])
-      if (pathname === "/api/profile") return Response.json({ user: { id: "test/indexing" } })
-      if (pathname === policy) {
-        return Response.json(
-          {
-            schema_version: 1,
-            organization_id: org,
-            revision: 1,
-            max_age_seconds: 300,
-            managed: true,
-            policy: { client_configuration: { disable_client_byok: true } },
-          },
-          { headers: { etag: '"indexing-policy"' } },
-        )
-      }
-      return new Response(null, { status: 404 })
-    },
+function managedAccount(access = "uts-token") {
+  const read = spyOn(serveAccount, "read").mockResolvedValue({
+    state: { state: "signed_in", version: "fixture-version", displayName: "Fixture" },
+    profile: { email: "fixture@example.invalid", name: null },
   })
-  const env = { KILO_API_URL: server.url.origin, KILO_API_KEY: token, KILO_ORG_ID: org, KILO_AUTH_CONTENT: "{}" }
-  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
-  Object.assign(process.env, env)
-  return {
-    origin: server.url.origin,
-    requests,
-    [Symbol.dispose]() {
-      void server.stop(true)
-      for (const [key, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-    },
+  const credential = spyOn(serveAccount, "credential").mockResolvedValue({
+    access,
+    expiresAt: Date.now() + 600_000,
+  })
+  return () => {
+    read.mockRestore()
+    credential.mockRestore()
   }
 }
 
@@ -663,7 +638,7 @@ describe("indexing startup degradation", () => {
       )) as unknown as typeof global.fetch
     const logger = Log.create({ service: "kilocode-indexing" })
     const warn = spyOn(logger, "warn")
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
 
     const config: Partial<Config.Info> = {
       ...staleKilo,
@@ -671,7 +646,6 @@ describe("indexing startup degradation", () => {
     }
     await using tmp = await tmpdir({ git: true, config })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -685,15 +659,14 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       warn.mockRestore()
     }
   })
 
   test("disabled indexing does not resolve the Kilo model catalog", async () => {
     const fetchSpy = spyOn(globalThis, "fetch")
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
 
     const config: Partial<Config.Info> = {
       ...staleKilo,
@@ -706,7 +679,6 @@ describe("indexing startup degradation", () => {
     }
     await using tmp = await tmpdir({ git: true, config })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -719,8 +691,7 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       fetchSpy.mockRestore()
     }
   })
@@ -845,23 +816,31 @@ describe("indexing startup degradation", () => {
     }
   }, 15_000)
 
-  test("enriches Kilo provider config from env auth", async () => {
-    using api = organization("kilo-token")
-    global.fetch = Object.assign(
-      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        const url = new URL(input instanceof Request ? input.url : input)
-        if (!url.pathname.endsWith("/embedding-models")) return fetch(input, init)
-        return Response.json({
-          defaultModel: "mistralai/mistral-embed-2312",
-          models: [
-            { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-          ],
-          aliases: {},
-        })
+  test("mints a managed credential for indexed embeddings", async () => {
+    global.fetch = (() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            defaultModel: "mistralai/mistral-embed-2312",
+            models: [
+              { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+            ],
+            aliases: {},
+          }),
+        ),
+      )) as unknown as typeof global.fetch
+    const restore = managedAccount()
+    let credential: { apiKey: string; baseUrl?: string } | undefined
+    IndexingWorker.override((_directory, _root, hooks) => ({
+      async init() {
+        credential = await hooks.authorize?.()
+        return { state: "Complete", message: "Index up-to-date.", processedFiles: 0, totalFiles: 0, percent: 100 }
       },
-      { preconnect: fetch.preconnect },
-    )
-    const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
+      async search() {
+        return []
+      },
+      async dispose() {},
+    }))
 
     await using tmp = await tmpdir({ git: true, config: kilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
@@ -871,60 +850,102 @@ describe("indexing startup degradation", () => {
         directory: tmp.path,
         init: Effect.promise(() => KiloIndexing.init()),
         fn: async () => {
-          await called(init)
-          expect(init.mock.calls[0]?.[0]).toMatchObject({
-            embedderProvider: "kilo",
-            kiloApiKey: "kilo-token",
-            kiloOrganizationId: org,
-            modelId: "mistralai/mistral-embed-2312",
-            modelDimension: 1024,
-            searchMinScore: 0.35,
-          })
-          expect(api.requests).toEqual([
-            ["/api/profile", "Bearer kilo-token"],
-            [policy, "Bearer kilo-token"],
-          ])
+          expect(credential).toEqual({ apiKey: "uts-token", baseUrl: gateway })
+          expect((await KiloIndexing.current()).state).toBe("Complete")
         },
       })
     } finally {
-      init.mockRestore()
+      restore()
     }
   })
 
-  test("blocks locally supplied embedding credentials before worker dispatch", async () => {
-    using api = organization("kilo-byok-token")
-    IndexingWorker.override()
-    await using tmp = await tmpdir({
-      config: {
-        plugin: ["@kilocode/kilo-indexing"],
-        indexing: {
-          enabled: true,
-          provider: "openai-compatible",
-          vectorStore: "lancedb",
-          model: "test/embedding",
-          dimension: 3,
-          "openai-compatible": { baseUrl: `${api.origin}/v1`, apiKey: "local-embedding-token" },
+  test("prompts for sign-in when the managed account is signed out", async () => {
+    const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })
+    const created: string[] = []
+    IndexingWorker.override((directory) => {
+      created.push(directory)
+      return {
+        async init() {
+          throw new Error("unexpected indexing worker")
         },
-      },
+        async search() {
+          return []
+        },
+        async dispose() {},
+      }
     })
+
+    await using tmp = await tmpdir({ git: true, config: kilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
 
-    await provideTestInstance({
-      directory: tmp.path,
-      init: Effect.promise(() => KiloIndexing.init()),
-      fn: async () => {
-        expect(await KiloIndexing.search("test query")).toEqual([])
-        expect(await KiloIndexing.current()).toMatchObject({
-          state: "Error",
-          message: expect.stringContaining("This organization does not allow locally supplied inference credentials."),
-        })
-        expect(api.requests).toEqual([
-          ["/api/profile", "Bearer kilo-byok-token"],
-          [policy, "Bearer kilo-byok-token"],
-        ])
-      },
+    try {
+      await provideTestInstance({
+        directory: tmp.path,
+        init: Effect.promise(() => KiloIndexing.init()),
+        fn: async () => {
+          expect(await KiloIndexing.current()).toMatchObject({
+            state: "Disabled",
+            message: "Sign in to Kilo to use codebase indexing. Run `kilo auth login`.",
+          })
+          expect(created).toEqual([])
+        },
+      })
+    } finally {
+      read.mockRestore()
+    }
+  })
+
+  test("reports a retryable account failure so indexing retries", async () => {
+    const read = spyOn(serveAccount, "read").mockResolvedValue({
+      state: { state: "signed_in", version: "fixture-version", displayName: "Fixture" },
+      profile: { email: "fixture@example.invalid", name: null },
     })
-  }, 15_000)
+    const credential = spyOn(serveAccount, "credential").mockRejectedValue(
+      new AccountError("Kilo is limiting requests", "rate_limited", 30),
+    )
+
+    await using tmp = await tmpdir({ git: true, config: kilo })
+    process.env["KILO_CONFIG_DIR"] = tmp.path
+
+    try {
+      await provideTestInstance({
+        directory: tmp.path,
+        init: Effect.promise(() => KiloIndexing.init()),
+        fn: async () => {
+          const status = await wait(() => KiloIndexing.current(), "Error")
+          expect(status.message).toContain("Kilo is temporarily limiting requests. Codebase indexing will retry.")
+        },
+      })
+    } finally {
+      credential.mockRestore()
+      read.mockRestore()
+    }
+  })
+
+  test("reports a non-retryable refusal with the next step", async () => {
+    const read = spyOn(serveAccount, "read").mockResolvedValue({
+      state: { state: "signed_in", version: "fixture-version", displayName: "Fixture" },
+      profile: { email: "fixture@example.invalid", name: null },
+    })
+    const credential = spyOn(serveAccount, "credential").mockRejectedValue(new GatewayReauthorizationRequired())
+
+    await using tmp = await tmpdir({ git: true, config: kilo })
+    process.env["KILO_CONFIG_DIR"] = tmp.path
+
+    try {
+      await provideTestInstance({
+        directory: tmp.path,
+        init: Effect.promise(() => KiloIndexing.init()),
+        fn: async () => {
+          const status = await wait(() => KiloIndexing.current(), "Error")
+          expect(status.message).toContain("Sign out of Kilo and sign in again to authorize Kilo Gateway.")
+        },
+      })
+    } finally {
+      credential.mockRestore()
+      read.mockRestore()
+    }
+  })
 
   test("reports an error for an unsupported explicit Kilo model instead of falling back", async () => {
     global.fetch = (() =>
@@ -941,11 +962,10 @@ describe("indexing startup degradation", () => {
       )) as unknown as typeof global.fetch
     const logger = Log.create({ service: "kilocode-indexing" })
     const warn = spyOn(logger, "warn")
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
 
     await using tmp = await tmpdir({ git: true, config: staleKilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -966,8 +986,7 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       warn.mockRestore()
     }
   })
@@ -988,7 +1007,7 @@ describe("indexing startup degradation", () => {
     const logger = Log.create({ service: "kilocode-indexing" })
     const warn = spyOn(logger, "warn")
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
 
     const config: Partial<Config.Info> = {
       ...staleKilo,
@@ -996,7 +1015,6 @@ describe("indexing startup degradation", () => {
     }
     await using tmp = await tmpdir({ git: true, config })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1016,8 +1034,7 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       init.mockRestore()
       warn.mockRestore()
     }
@@ -1043,7 +1060,7 @@ describe("indexing startup degradation", () => {
         ),
       )) as unknown as typeof global.fetch
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
     const config: Partial<Config.Info> = {
       ...staleKilo,
       indexing: {
@@ -1055,7 +1072,6 @@ describe("indexing startup degradation", () => {
 
     await using tmp = await tmpdir({ git: true, config })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1071,8 +1087,7 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       init.mockRestore()
     }
   })
@@ -1080,11 +1095,10 @@ describe("indexing startup degradation", () => {
   test("leaves Kilo model metadata unset when the hosted catalog is unavailable", async () => {
     global.fetch = (() => Promise.resolve(new Response(undefined, { status: 500 }))) as unknown as typeof global.fetch
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
 
     await using tmp = await tmpdir({ git: true, config: staleKilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1101,19 +1115,17 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       init.mockRestore()
     }
   })
 
   test("does not default to Kilo when an existing provider config is present", async () => {
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
+    const restore = managedAccount()
 
     await using tmp = await tmpdir({ git: true, config: implicitOpenAi })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1128,8 +1140,7 @@ describe("indexing startup degradation", () => {
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
+      restore()
       init.mockRestore()
     }
   })

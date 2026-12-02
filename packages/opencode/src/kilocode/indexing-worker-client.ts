@@ -1,4 +1,5 @@
 import type {
+  EmbeddingCredential,
   IndexingConfigInput,
   IndexingTelemetryEvent,
   VectorStoreSearchResult,
@@ -20,7 +21,7 @@ export namespace IndexingWorker {
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
-    authorize?(): Promise<void>
+    authorize?(): Promise<EmbeddingCredential | void>
   }
 
   export type Driver = {
@@ -34,7 +35,7 @@ export namespace IndexingWorker {
   type Host = Driver & {
     use(hooks: Hooks): void
     event(message: Event): void
-    authorize(message: Authorize): Promise<void>
+    authorize(message: Authorize): Promise<EmbeddingCredential | void>
     fail(err: unknown): void
   }
 
@@ -84,14 +85,14 @@ export namespace IndexingWorker {
       const message = event.data
       if (message.type === "authorize") {
         const host = state.hosts.get(message.key)
-        const send = (error?: string) =>
-          state.task.postMessage({ type: "authorization", id: message.id, error } satisfies Authorization)
+        const send = (error?: string, credential?: EmbeddingCredential) =>
+          state.task.postMessage({ type: "authorization", id: message.id, error, credential } satisfies Authorization)
         if (!host) {
           send("Indexing configuration is no longer current.")
           return
         }
         void host.authorize(message).then(
-          () => send(),
+          (credential) => send(undefined, credential),
           (err: unknown) => send(err instanceof Error ? err.message : "Embedding authorization failed."),
         )
         return
@@ -162,8 +163,9 @@ export namespace IndexingWorker {
       async authorize(message) {
         const current = () => active && message.generation === generation
         if (!current()) throw new Error("Indexing configuration is no longer current.")
-        await callbacks.authorize?.()
+        const credential = await callbacks.authorize?.()
         if (!current()) throw new Error("Indexing configuration is no longer current.")
+        return credential
       },
       fail(err) {
         if (!active) return

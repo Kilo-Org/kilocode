@@ -16,7 +16,14 @@ import { VoyageEmbedder } from "./embedders/voyage"
 import { QdrantVectorStore } from "./vector-store/qdrant-client"
 import { LanceDBVectorStore } from "./vector-store/lancedb-vector-store"
 import { CodeParser, DirectoryScanner, FileWatcher } from "./processors"
-import type { AvailableEmbedders, ICodeParser, IEmbedder, IFileWatcher, IVectorStore } from "./interfaces"
+import type {
+  AvailableEmbedders,
+  EmbeddingCredential,
+  ICodeParser,
+  IEmbedder,
+  IFileWatcher,
+  IVectorStore,
+} from "./interfaces"
 import type { CodeIndexConfigManager } from "./config-manager"
 import type { CacheManager } from "./cache-manager"
 import type { IndexingTelemetryMeta, IndexingTelemetryReporter } from "./interfaces/telemetry"
@@ -68,7 +75,7 @@ export class CodeIndexServiceFactory {
     private readonly cacheManager: CacheManager,
     private readonly cacheDirectory: string,
     private readonly onTelemetry?: IndexingTelemetryReporter,
-    private readonly beforeEmbedding?: () => Promise<void>,
+    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | void>,
   ) {}
 
   private getTelemetryMeta(): IndexingTelemetryMeta {
@@ -81,35 +88,40 @@ export class CodeIndexServiceFactory {
   }
 
   public createEmbedder(): IEmbedder {
-    const embedder = this.embedder()
     const before = this.beforeEmbedding
-    if (!before) return embedder
+    if (!before) return this.embedder()
+    const name = this.configManager.getConfig().embedderProvider
+    let current: IEmbedder | undefined
+    const refresh = async () => {
+      const credential = await before()
+      if (credential) current = this.embedder(credential)
+      return (current ??= this.embedder())
+    }
     return {
       get embedderInfo() {
-        return embedder.embedderInfo
+        return { name }
       },
       async createEmbeddings(texts, model) {
-        await before()
-        return embedder.createEmbeddings(texts, model)
+        return (await refresh()).createEmbeddings(texts, model)
       },
       async validateConfiguration() {
-        await before()
-        return embedder.validateConfiguration()
+        return (await refresh()).validateConfiguration()
       },
     }
   }
 
-  private embedder(): IEmbedder {
+  private embedder(credential?: EmbeddingCredential): IEmbedder {
     const config = this.configManager.getConfig()
     const provider = config.embedderProvider
 
     if (provider === "kilo") {
-      if (!config.kiloOptions?.apiKey) throw new Error("Kilo API key is required for embedding.")
+      const apiKey = credential?.apiKey ?? config.kiloOptions?.apiKey
+      if (!apiKey) throw new Error("Kilo API key is required for embedding.")
       if (!config.modelId) throw new Error("Kilo embedding model is required.")
       return new KiloEmbedder({
-        apiKey: config.kiloOptions.apiKey,
-        baseUrl: config.kiloOptions.baseUrl,
-        organizationId: config.kiloOptions.organizationId,
+        apiKey,
+        baseUrl: credential?.baseUrl ?? config.kiloOptions?.baseUrl,
+        organizationId: credential?.organizationId ?? config.kiloOptions?.organizationId,
         modelId: config.modelId,
         dimensions: config.modelDimension,
       })

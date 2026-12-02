@@ -258,6 +258,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  gatewayToken: (grant: Grant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number }>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -621,7 +622,11 @@ export function client(
     return response
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, forget }
+  async function gatewayToken(grant: Grant, signal: AbortSignal) {
+    return scopedToken(grant, "gateway", signal)
+  }
+
+  return { acquire, status, revoke, profile, balance, gateway, gatewayToken, forget }
 }
 
 export type Display = (

@@ -2,7 +2,11 @@ import z from "zod"
 import path from "path"
 import { realpathSync } from "node:fs"
 import { Effect, Schema } from "effect"
-import { type IndexingTelemetryEvent, type VectorStoreSearchResult } from "@kilocode/kilo-indexing/engine"
+import {
+  type EmbeddingCredential,
+  type IndexingTelemetryEvent,
+  type VectorStoreSearchResult,
+} from "@kilocode/kilo-indexing/engine"
 import { toIndexingConfigInput, type IndexingConfig } from "@kilocode/kilo-indexing/config"
 import { hasIndexingPlugin } from "@kilocode/kilo-indexing/detect"
 import { IndexingStatus, disabledIndexingStatus } from "@kilocode/kilo-indexing/status"
@@ -30,6 +34,9 @@ import { indexingWithKiloDefault, resolveKiloIndexingAuth, type KiloIndexingAuth
 import { primaryWorktree } from "./primary-worktree"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { serveAccount } from "@/kilocode/account/serve"
+import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
+import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 
 const log = Log.create({ service: "kilocode-indexing" })
 const auth = makeRuntime(Auth.Service, Auth.defaultLayer)
@@ -40,6 +47,27 @@ const noWorkspace = () =>
 const unsafeRoot = () => disabledIndexingStatus(message)
 const noConsent = () =>
   disabledIndexingStatus("Codebase indexing is disabled until you enable it for this project in Kilo Settings.")
+const signIn = "Sign in to Kilo to use codebase indexing. Run `kilo auth login`."
+
+async function managedIndexingCredential(version: string): Promise<EmbeddingCredential> {
+  try {
+    const token = await serveAccount.credential(version, AbortSignal.timeout(30_000))
+    return { apiKey: token.access, baseUrl: gatewayBase() }
+  } catch (err) {
+    if (err instanceof GatewayReauthorizationRequired) throw new Error(err.message)
+    if (err instanceof AccountError) {
+      if (err.reason === "rate_limited")
+        throw new Error("Kilo is temporarily limiting requests. Codebase indexing will retry.")
+      if (
+        err.reason === "inactive" ||
+        err.reason === "reconnect_required" ||
+        err.reason === "not_available_in_this_mode"
+      )
+        throw new Error(signIn)
+    }
+    throw new Error("Kilo could not authorize codebase indexing. Try again, and run `kilo auth login` if it keeps failing.")
+  }
+}
 
 export const IndexingModelError = NamedError.create("IndexingModelError", {
   model: Schema.String,
@@ -87,6 +115,7 @@ function pending(): z.infer<typeof IndexingStatus> {
 }
 
 async function kiloAuth(cfg: Config.Info): Promise<KiloIndexingAuth> {
+  if (usesManagedKiloAccount()) return { managed: true, baseUrl: gatewayBase() }
   const info = await auth.runPromise((svc) => svc.get("kilo"))
   return resolveKiloIndexingAuth({ config: cfg, auth: info })
 }
@@ -328,24 +357,37 @@ export namespace KiloIndexing {
       { ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled },
       global,
     )
+    let managed = false
+    let accountVersion = ""
     if (usesManagedKiloAccount() && indexingConfig.embedderProvider === "kilo") {
-      return track(hit, await inert(() => disabledIndexingStatus("not_available_in_this_mode")))
+      const account = await serveAccount.read().catch((err: unknown) => {
+        log.warn("failed to read the Kilo account for indexing", { err, workspacePath: dir })
+        return undefined
+      })
+      const version = account?.state.state === "signed_in" ? account.state.version : undefined
+      if (version === undefined) return track(hit, await inert(() => disabledIndexingStatus(signIn)))
+      managed = true
+      accountVersion = version
     }
     let cfgInput: Awaited<ReturnType<typeof model>>
     let authorize: IndexingWorker.Hooks["authorize"]
     const resolved = enrichKilo(indexingConfig, auth)
     try {
       if (resolved.enabled) {
-        const credential = embedding(resolved)
         // Startup and later worker callbacks may run outside the originating Effect fiber.
         authorize = async () => {
+          const credential = managed ? await managedIndexingCredential(accountVersion) : undefined
+          const source = credential
+            ? ManagedInference.kilo(credential.apiKey, credential.organizationId, URL.parse(credential.baseUrl ?? ""))
+            : embedding(resolved)
           await AppRuntime.runPromise(
             Effect.gen(function* () {
               const auth = yield* Auth.Service
               const config = yield* Config.Service
-              yield* ManagedInference.check(auth, config)({ credential })
+              yield* ManagedInference.check(auth, config)({ credential: source })
             }).pipe(Effect.provideService(InstanceRef, instance)),
           )
+          return credential
         }
         if (resolved.embedderProvider === "kilo") await authorize()
       }

@@ -17,7 +17,7 @@ export type {
   IndexingTelemetryTrigger,
 } from "./interfaces/telemetry"
 
-export type { CodeIndexConfig, PreviousConfigSnapshot } from "./interfaces/config"
+export type { CodeIndexConfig, PreviousConfigSnapshot, EmbeddingCredential } from "./interfaces/config"
 
 export type { IEmbedder, EmbeddingResponse, EmbedderInfo, AvailableEmbedders } from "./interfaces/embedder"
 

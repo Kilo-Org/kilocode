@@ -1,4 +1,5 @@
 import type {
+  EmbeddingCredential,
   IndexingConfigInput,
   IndexingTelemetryEvent,
   VectorStoreSearchResult,
@@ -44,5 +45,10 @@ export type Event =
   | { type: "event"; key?: string; event: "log"; data: Log }
 
 export type Authorize = { type: "authorize"; id: number; key: string; generation: string }
-export type Authorization = { type: "authorization"; id: number; error?: string }
+export type Authorization = {
+  type: "authorization"
+  id: number
+  error?: string
+  credential?: EmbeddingCredential
+}
 export type Message = Result | Event | Authorize

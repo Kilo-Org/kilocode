@@ -1,4 +1,4 @@
-import type { CodeIndexManager } from "@kilocode/kilo-indexing/engine"
+import type { CodeIndexManager, EmbeddingCredential } from "@kilocode/kilo-indexing/engine"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { format } from "node:util"
 import type { Request, Message, Authorization, Log } from "./indexing-worker-protocol"
@@ -10,10 +10,12 @@ type Entry = {
   telemetry: { dispose(): void }
 }
 
+type Gate = PromiseWithResolvers<EmbeddingCredential | undefined>
+
 const managers = new Map<string, Entry>()
 const context = new AsyncLocalStorage<string>()
 const queues = new Map<string, Promise<void>>()
-const pending = new Map<number, ReturnType<typeof Promise.withResolvers<void>>>()
+const pending = new Map<number, Gate>()
 let next = 0
 
 function send(message: Message) {
@@ -57,7 +59,7 @@ async function init(request: Extract<Request, { method: "init" }>) {
     request.input.baselineDirectory,
     () => {
       const id = next++
-      const gate = Promise.withResolvers<void>()
+      const gate = Promise.withResolvers<EmbeddingCredential | undefined>()
       pending.set(id, gate)
       send({ type: "authorize", id, key: request.key, generation: request.input.generation })
       return gate.promise
@@ -103,7 +105,7 @@ onmessage = (event: MessageEvent<Request | Authorization>) => {
     const gate = pending.get(request.id)
     pending.delete(request.id)
     if (request.error) gate?.reject(new Error(request.error))
-    else gate?.resolve()
+    else gate?.resolve(request.credential)
     return
   }
   const prior = queues.get(request.key) ?? Promise.resolve()
