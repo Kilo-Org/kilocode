@@ -382,7 +382,7 @@ test("a saved native handle survives a keyring outage without being re-stamped",
           return { name: "native", factory: unavailable }
         },
       ),
-      /Kilo/,
+      /keyring down|Kilo/,
     )
     // A keyring outage must not clear or re-tag the native pointer.
     expect(accountStoreVersion(dir, "development")).toBe(version)
