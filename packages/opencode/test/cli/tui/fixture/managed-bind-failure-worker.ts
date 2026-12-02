@@ -9,6 +9,8 @@ KiloRpc.listen({
     throw new Error("listen EADDRINUSE: address already in use 127.0.0.1:0")
   },
   shutdown: async () => {
+    // Deliberately slow so a process exit that skips the awaited teardown is observable.
+    await Bun.sleep(2_000)
     const marker = process.env["KILO_TEST_MANAGED_TEARDOWN"]
     if (marker) await Bun.write(marker, "shutdown\n")
     return true
