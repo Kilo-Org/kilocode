@@ -209,14 +209,21 @@ const drainIngest = Effect.gen(function* () {
 })
 
 // kilocode_change start - exercise the normal live diff envelope, including explicit personal scope
-for (const scenario of ["unavailable", "retry after account switch"] as const)
+for (const scenario of [
+  "unavailable",
+  "retry after account switch",
+  "provider organization",
+  "queued metadata after account switch",
+] as const)
   it.instance(
-    `a live diff omits its organization binding: ${scenario}`,
+    `a live diff binds effective scope: ${scenario}`,
     () => {
       const requests: Req[] = []
       const baseFetch = mockFetch(requests)
       let pendingRetry = false
       let switchedTransport = false
+      let retryMetadata: { orgId?: string } | undefined
+      const metadataSwitch = scenario === "queued metadata after account switch"
       const oauth = { type: "oauth", access: "test-token", refresh: "fixture-refresh", expires: Date.now() + 60_000 }
       const retryFile = "retry-after-switch.ts"
       installFetch(
@@ -225,18 +232,28 @@ for (const scenario of ["unavailable", "retry after account switch"] as const)
             const response = await baseFetch(input, init)
             const sent = requests.at(-1)
             const diff = sent?.body?.data?.find((item: { type: string }) => item.type === "session_diff")
-            if (diff?.data.some((entry: { file: string }) => entry.file === retryFile)) {
+            const metadata = sent?.body?.data?.find((item: { type: string }) => item.type === "kilo_meta")?.data
+            if (
+              (metadataSwitch && metadata && (metadata.orgId === ORG_AUTH || pendingRetry)) ||
+              diff?.data.some((entry: { file: string }) => entry.file === retryFile)
+            ) {
               if (!pendingRetry) {
                 pendingRetry = true
                 patchEnv({
+                  KILO_API_KEY: "other-fixture-token",
                   KILO_AUTH_CONTENT: JSON.stringify({
-                    kilo: { ...oauth, access: "other-fixture-token", accountId: ORG_AUTH },
+                    kilo: {
+                      ...oauth,
+                      access: "other-fixture-token",
+                      ...(metadataSwitch ? {} : { accountId: ORG_AUTH }),
+                    },
                   }),
                 })
                 reset("test-token", "other-fixture-token")
                 return new Response(null, { status: 503 })
               }
               switchedTransport = new Headers(init?.headers).get("authorization") === "Bearer other-fixture-token"
+              if (metadataSwitch && switchedTransport) retryMetadata = metadata
             }
             return response
           },
@@ -286,6 +303,22 @@ for (const scenario of ["unavailable", "retry after account switch"] as const)
         }
 
         yield* Effect.promise(() => KiloSessions.bootstrap(personal.id))
+        if (scenario === "provider organization") {
+          yield* assertDiff(personal.id, "provider-org.ts", ORG_ENV)
+          return
+        }
+        if (metadataSwitch) {
+          patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: { ...oauth, accountId: ORG_AUTH } }) })
+          emitUpdated(instance.directory, personal.id, "queued metadata")
+          const replayed = yield* pollWithTimeout(
+            Effect.sync(() => retryMetadata),
+            "metadata retry was not ingested",
+            "5 seconds",
+          )
+          expect(replayed).not.toHaveProperty("orgId")
+          yield* assertDiff(personal.id, "personal-after-metadata.ts", null)
+          return
+        }
         yield* assertDiff(personal.id, "personal.ts", null)
 
         patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: { ...oauth, accountId: ORG_AUTH } }) })
@@ -311,6 +344,12 @@ for (const scenario of ["unavailable", "retry after account switch"] as const)
         yield* Effect.promise(() => KiloSessions.bootstrap(organization.id))
         yield* assertDiff(organization.id, "organization.ts", ORG_META)
       }).pipe(Effect.provide(layer()))
+    },
+    {
+      config:
+        scenario === "provider organization"
+          ? { provider: { kilo: { options: { kilocodeOrganizationId: ORG_ENV } } } }
+          : {},
     },
     15_000,
   )
