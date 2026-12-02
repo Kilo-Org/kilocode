@@ -1,21 +1,40 @@
-// The managed (UTS) account mode of the Kilo Gateway: the sign-in grant lives in the server's OS credential store
-// (Linux Secret Service), owned by the CLI account layer, so this plugin neither reads nor writes Gateway credentials.
-// The CLI host injects that owner as `ManagedAccount`; the plugin never imports the CLI. `serve` in opt-in mode
-// registers this plugin instead of the legacy Gateway plugin, which keeps the legacy credential/network startup out.
-import type { IntegrationManagedCompletion, IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+// The CLI injects the active managed account; the plugin never reads or writes its stored grant.
+import type {
+  IntegrationManagedCompletion,
+  IntegrationOAuthMethodRegistration,
+} from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
+import { Session } from "@opencode/schema/session"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
-import { Context, Effect, Scope } from "effect"
+import { Context, Effect, Option, Schema, Scope, Stream } from "effect"
+import { Config } from "@opencode/core/config"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
+import * as GatewayPrivacy from "./privacy"
+import { KiloErrors, KiloHeaders, KiloModels, KiloStream } from "@kilocode/gateway-core"
+import { Provider } from "@opencode/schema/provider"
+import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 
 const id = IntegrationID.make("kilo")
+const providerID = Provider.ID.make("kilo")
+const catalogEnvelope = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.Array(Schema.Unknown) }))
 // The existing Gateway device method keeps its stable ID; the browser (loopback PKCE) sign-in is an explicit partner
 // method, so a client that knows only the device method keeps working.
 const deviceMethodID = IntegrationMethodID.make("device")
 const loopbackMethodID = IntegrationMethodID.make("loopback")
 // The legacy `server` field is a Gateway API base, which this mode has none of. Keep the field for clients that read it.
 const MANAGED_SERVER = "uts"
+// Upstream OpenCode request identity. The Gateway attributes through the X-KILOCODE-* headers, so these are removed at
+// the last boundary and replaced by the Kilo request identity.
+const UPSTREAM_REQUEST_HEADERS = [
+  "x-opencode-session-id",
+  "x-opencode-parent-session-id",
+  "x-opencode-project",
+  "x-opencode-session",
+  "x-opencode-client",
+]
 
 export interface ManagedAuthorization {
   readonly url: string
@@ -33,7 +52,13 @@ export interface ManagedAuthorization {
 export type ManagedAccountStatus =
   | { readonly state: "signed_out"; readonly version?: null }
   | { readonly state: "pending" }
-  | { readonly state: "signed_in"; readonly displayName: string; readonly version?: string }
+  | {
+      readonly state: "signed_in"
+      readonly displayName: string
+      readonly version?: string
+      /** D312: a reconnect published the account but the exact legacy row removal has not succeeded yet. */
+      readonly cleanupPending?: boolean
+    }
   | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
 export interface ManagedProfile {
@@ -48,22 +73,91 @@ export interface ManagedBalance {
   readonly accountVersion?: string
 }
 
+/** The exact minted bearer one request was authorized with; calling it evicts only that mint. */
+export interface GatewayRefusal {
+  refuse(): Promise<void>
+}
+
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
 export interface ManagedAccountController {
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
   readonly legacyAccountPresent?: Effect.Effect<boolean>
+  /**
+   * Retries only the exact persisted legacy Kilo row removal after a verified managed publish. It never enrolls,
+   * is idempotent, and persists a cleanup-pending state until the removal succeeds (D312).
+   */
+  readonly retryLegacyCleanup?: (signal: AbortSignal) => Promise<void>
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
   reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
   status(signal: AbortSignal): Promise<ManagedAccountStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
+  gatewayBase(): string
+  /**
+   * Mints the bearer for exactly this request and returns the handle that evicts that exact mint. A late refusal
+   * must not discard a newer bearer for the same account.
+   */
+  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<GatewayRefusal>
   logout(signal: AbortSignal): Promise<void>
 }
 
 export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccountController>()(
   "@kilocode/kilo-plugin/ManagedAccount",
 ) {}
+
+/**
+ * The catalog a Location's managed catalog owner last settled on, with the privacy decision its inventory was
+ * filtered with. Read-only consumers (the final-inventory policy) read it instead of asking for a model list: a failed
+ * catalog never starts another fetch, so an outage cannot become a loop. The owner keeps refresh, retry and backoff.
+ */
+export interface ManagedCatalogSnapshot {
+  readonly version: string
+  /** Every decoded chat row, including rows hidden from the inventory by the policy. */
+  readonly models: readonly KiloModels.Model[]
+  /** Every decoded image row; the provider suppresses one whose id the chat catalog already carries. */
+  readonly images: readonly KiloModels.Model[]
+  /** The `hide_prompt_training_models` value the owner published this inventory with. */
+  readonly hideTraining: boolean
+  /** Whether the owner published the image rows; the send boundary refuses image media while this is false. */
+  readonly imageGeneration: boolean
+}
+
+interface CatalogPublication {
+  snapshot?: ManagedCatalogSnapshot
+}
+
+const catalogPublications = new Map<string, CatalogPublication>()
+
+function catalogPublicationKey(location: { readonly directory: string; readonly workspaceID?: string }) {
+  // The key carries the workspace, so two worktrees at one directory never share an inventory.
+  return JSON.stringify([location.directory, location.workspaceID ?? null])
+}
+
+export function managedCatalogSnapshot(location: {
+  readonly directory: string
+  readonly workspaceID?: string
+}): ManagedCatalogSnapshot | undefined {
+  return catalogPublications.get(catalogPublicationKey(location))?.snapshot
+}
+
+// A reload can activate a new instance before the old one disposes. Each claim installs a fresh slot, and a stale
+// instance can neither publish into nor delete the slot that replaced it.
+function claimCatalogPublication(location: { readonly directory: string; readonly workspaceID?: string }) {
+  const key = catalogPublicationKey(location)
+  const slot: CatalogPublication = {}
+  catalogPublications.set(key, slot)
+  return {
+    publish(snapshot: ManagedCatalogSnapshot | undefined) {
+      if (catalogPublications.get(key) !== slot) return
+      slot.snapshot = snapshot
+    },
+    release() {
+      if (catalogPublications.get(key) !== slot) return
+      catalogPublications.delete(key)
+    },
+  }
+}
 
 // The controller's closed failure set. The wire and the logs only ever carry one of these codes and one of the fixed
 // messages below; an unknown error never leaks its message.
@@ -73,6 +167,7 @@ type FailureCode =
   | "account_mismatch"
   | "sign_in_in_progress"
   | "cancelled"
+  | "cleanup_pending"
   | "rate_limited"
   | "denied"
   | "expired"
@@ -89,6 +184,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
   account_mismatch: true,
   sign_in_in_progress: true,
   cancelled: true,
+  cleanup_pending: true,
   rate_limited: true,
   denied: true,
   expired: true,
@@ -107,6 +203,7 @@ const FAILURE_MESSAGE: Record<FailureCode, string> = {
   sign_in_in_progress: "A Kilo sign-in is already in progress.",
   rate_limited: "Kilo rate limited this account request; retry later.",
   cancelled: "The Kilo account operation was cancelled.",
+  cleanup_pending: "Kilo is signed in, but the old Kilo token could not be removed; retry to finish.",
   denied: "The Kilo sign-in was denied.",
   expired: "The Kilo sign-in expired.",
   inactive: "Not signed in to the Kilo personal account.",
@@ -185,18 +282,296 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
 
+    // D312: retry only the legacy row removal; the controller refuses when no verified active account exists, so
+    // this never enrolls and never touches the managed grant.
+    const retryCleanup = Effect.gen(function* () {
+      const retry = account.retryLegacyCleanup
+      if (!retry) return yield* Effect.fail({ reason: "not_available_in_this_mode" })
+      yield* Effect.tryPromise({ try: (signal) => retry(signal), catch: (error) => error })
+    })
+
+    const baseURL = account.gatewayBase()
+    const headers = KiloHeaders.provider({ version: ctx.app.version })
+    const config = yield* Effect.serviceOption(Config.Service)
+    if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
+    const privacy = KiloConfigPolicy.get(config.value)
+    let hideTraining = (yield* privacy).hide_prompt_training_models
+    let imageGeneration = imageGenerationEnabled(yield* config.value.entries())
+    type Catalog =
+      | { version: string; models: readonly KiloModels.Model[]; images: readonly KiloModels.Model[]; fetchedAt: number }
+      | { failure: KiloGatewayRpc.CatalogFailure; remedy?: string }
+    let catalog: Catalog | undefined
+    let pending: { version: string; result: Promise<Catalog> } | undefined
+
+    // The final-inventory policy reads this instead of requesting the catalog, so a failed refresh can never be
+    // retried by a `provider.updated` reaction. Only this owner fetches.
+    const publication = claimCatalogPublication(ctx.location)
+    yield* Effect.addFinalizer(() => Effect.sync(() => publication.release()))
+    const publish = (value: Catalog | undefined) =>
+      publication.publish(
+        value && !("failure" in value)
+          ? {
+              version: value.version,
+              models: value.models,
+              images: value.images,
+              hideTraining,
+              imageGeneration,
+            }
+          : undefined,
+      )
+
+    // A successful catalog is re-read after this long even for the same account version, so a receiver that was
+    // briefly unreachable or returned an empty payload can recover without a sign-out.
+    const CATALOG_FRESHNESS_MS = 5 * 60_000
+
+    const loadCatalog = async (version: string): Promise<Catalog> => {
+      const signal = AbortSignal.timeout(6_000)
+      const request = new Request(`${baseURL}/models`, { headers, redirect: "error", signal })
+      try {
+        const refusal = await account.authorizeGateway(version, request, signal)
+        const response = await fetch(request, { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } })
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            // The bearer was refused: evict exactly that mint so the next read mints again.
+            await refusal.refuse()
+            return { failure: { kind: "unauthorized", status: response.status } }
+          }
+          return { failure: { kind: "http", status: response.status } }
+        }
+        const parsed = catalogEnvelope(await response.json().catch(() => undefined))
+        if (Option.isNone(parsed)) return { failure: { kind: "schema" } }
+        const { models, images, decoded } = KiloModels.catalogDecode(parsed.value, false)
+        // A nonempty payload with no decodable row is a schema failure, not an empty chat catalog.
+        if (decoded === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
+        return { version, models, images, fetchedAt: Date.now() }
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "reason" in error &&
+          error.reason === "reauthorize_required"
+        ) {
+          return {
+            failure: { kind: "unauthorized" },
+            remedy: "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+          }
+        }
+        return { failure: { kind: "network" } }
+      }
+    }
+
+    const refreshCatalog = Effect.fnUntraced(function* () {
+      const status = yield* readStatus
+      if (status.state !== "signed_in" || status.version === undefined) {
+        const changed = catalog !== undefined || pending !== undefined
+        pending = undefined
+        catalog = undefined
+        publish(undefined)
+        if (changed) yield* ctx.provider.reload()
+        return undefined
+      }
+      const version = status.version
+      if (
+        catalog &&
+        "version" in catalog &&
+        catalog.version === version &&
+        Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS
+      ) {
+        const next = (yield* privacy).hide_prompt_training_models
+        const images = imageGenerationEnabled(yield* config.value.entries())
+        if (hideTraining !== next || imageGeneration !== images) {
+          hideTraining = next
+          imageGeneration = images
+          publish(catalog)
+          yield* ctx.provider.reload()
+        }
+        return catalog
+      }
+      const wanted = pending?.version === version ? pending : { version, result: loadCatalog(version) }
+      pending = wanted
+      const result = yield* Effect.promise(() => wanted.result)
+      if (pending !== wanted) return catalog
+      const current = yield* readStatus
+      const next = (yield* privacy).hide_prompt_training_models
+      const images = imageGenerationEnabled(yield* config.value.entries())
+      if (pending !== wanted) return catalog
+      pending = undefined
+      if (current.state !== "signed_in" || current.version !== version) {
+        catalog = undefined
+        publish(undefined)
+        yield* ctx.provider.reload()
+        return undefined
+      }
+      hideTraining = next
+      imageGeneration = images
+      catalog = result
+      publish(result)
+      yield* ctx.provider.reload()
+      return result
+    })
+
+    const discover = yield* Effect.cachedWithTTL(
+      refreshCatalog().pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid),
+      "1 second",
+    )
+
+    // A config change can flip the privacy decision or image generation without changing the account. Reapply those
+    // flags to the catalog this owner already has; never fetch here, so the policy path stays free of catalog reads.
+    const revalidate = Effect.gen(function* () {
+      if (!catalog || "failure" in catalog) return
+      const next = (yield* privacy).hide_prompt_training_models
+      const images = imageGenerationEnabled(yield* config.value.entries())
+      if (hideTraining === next && imageGeneration === images) return
+      hideTraining = next
+      imageGeneration = images
+      publish(catalog)
+      yield* ctx.provider.reload()
+    }).pipe(Effect.catchCause(() => Effect.void))
+    yield* ctx.event.subscribe().pipe(
+      Stream.filter((event) => event.type === "config.updated"),
+      Stream.runForEach(() => revalidate),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+
+    yield* ctx.provider.transform((editor) => {
+      const current = catalog
+      if (!current || "failure" in current) {
+        editor.remove(providerID)
+        return
+      }
+      const models = current.models.filter((model) => GatewayPrivacy.visible(model, hideTraining))
+      const images = imageGeneration ? current.images.filter((image) =>
+        !current.models.some((chat) => chat.id === image.id) && GatewayPrivacy.visible(image, hideTraining),
+      ) : []
+      if (models.length === 0 && images.length === 0) {
+        editor.remove(providerID)
+        return
+      }
+      editor.add({
+        info: {
+          id: providerID,
+          name: "Kilo Gateway",
+          integrationID: id,
+          activation: "enabled",
+          package: "@opencode/ai/providers/openrouter",
+          settings: { baseURL, apiKey: "managed-account", transport: "http" },
+          headers,
+        },
+        models: [
+          ...models.map((model) => toModelInfo(model, baseURL, headers, true, current.version)),
+          ...images.map((model) => toImageModelInfo(model, baseURL, headers, current.version)),
+        ],
+      })
+    })
+    // v1 attributed the client feature to the root session's platform, not to the direct session.
+    const rootPlatform = (sessionID: string) =>
+      Effect.gen(function* () {
+        let session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
+        while (Option.isSome(session) && session.value.parentID)
+          session = yield* ctx.session.get({ sessionID: session.value.parentID }).pipe(Effect.option)
+        const platform = Option.isSome(session)
+          ? session.value.metadata?.[KiloGatewayRpc.PLATFORM_METADATA_KEY]
+          : undefined
+        return typeof platform === "string" ? platform : undefined
+      })
+    const unregister = Transport.register(ctx.location, (input, request) =>
+      Effect.gen(function* () {
+        const current = yield* refreshCatalog()
+        const rules = yield* privacy
+        if (!current || "failure" in current) throw new Error("The Kilo Gateway catalog is unavailable.")
+        // The turn was prepared under one account version; a replacement account must never receive it.
+        const accountVersion = input.accountVersion
+        if (accountVersion === undefined || current.version !== accountVersion)
+          throw new Error("The Kilo account changed before inference.")
+        // Validate the model that will actually receive the prompt: config can override the provider model id, and an
+        // alias resolves to its catalog model before this point.
+        if (
+          !(input.media === "image" ? (imageGeneration ? current.images : []) : current.models).some(
+            (entry) =>
+              entry.id === input.outboundModelID && GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
+          )
+        ) {
+          throw new Error("The Kilo model is not in the managed account catalog.")
+        }
+        const { body, headers } = yield* GatewayPrivacy.rewriteBytes(request, rules.hide_prompt_training_models, input.outboundModelID, input.media === "video")
+        const session = headers.get("x-opencode-session-id") ?? headers.get("x-opencode-session")
+        const parentSessionID = headers.get("x-opencode-parent-session-id") ?? undefined
+        // The feature is attributed to the root session's client platform; the request only carries direct identity.
+        const platform = session ? yield* rootPlatform(session) : undefined
+        const authorization = new Request(request.url, {
+          method: request.method,
+          headers,
+        })
+        for (const name of UPSTREAM_REQUEST_HEADERS) authorization.headers.delete(name)
+        authorization.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
+        for (const [name, value] of Object.entries(
+          KiloHeaders.request({
+            version: ctx.app.version,
+            ...(session ? { sessionID: session } : {}),
+            ...(parentSessionID ? { parentSessionID } : {}),
+            ...(platform ? { platform } : {}),
+          }),
+        ))
+          authorization.headers.set(name, value)
+        if (session) authorization.headers.set("x-kilo-session", session)
+        const refusal = yield* Effect.tryPromise((signal) =>
+          account.authorizeGateway(accountVersion, authorization, signal),
+        ).pipe(Effect.orDie)
+        if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
+        return {
+          request,
+          headers: authorization.headers,
+          body,
+          normalizeStream: KiloStream.transformResponse,
+          normalizeError: KiloErrors.rewriteHttpResponse,
+          // A Gateway refusal invalidates the exact minted bearer for the next request; the refused request is
+          // never replayed and no fallback credential is used.
+          refused: (status: number) =>
+            status === 401 || status === 403
+              ? Effect.tryPromise(() => refusal.refuse()).pipe(Effect.ignore)
+              : Effect.void,
+        }
+      }),
+      discover,
+    )
+    yield* Effect.addFinalizer(() => Effect.sync(unregister))
+    // Warm the picker at startup; later discovery rechecks the account even when startup found no grant.
+    const loadWithRetry = Effect.gen(function* () {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const current = yield* refreshCatalog()
+        if (current && !("failure" in current)) return
+        const status = yield* readStatus
+        if (status.state !== "signed_in") return
+        if (attempt < 5) yield* Effect.sleep(Math.min(8, 2 ** attempt) * 250)
+      }
+    })
+    yield* Effect.forkScoped(loadWithRetry)
+
+    // A failed removal or a crash between publish and cleanup leaves a owed removal. Heal it once per start without
+    // user action; an explicit client retry still works through `auth.retryLegacyCleanup`.
+    const healCleanup = Effect.gen(function* () {
+      if (!account.retryLegacyCleanup) return
+      const status = yield* readStatus
+      if (status.state !== "signed_in" || !status.cleanupPending) return
+      yield* retryCleanup.pipe(Effect.andThen(refreshCatalog()), Effect.ignore)
+    }).pipe(Effect.catchCause(() => Effect.void))
+    yield* Effect.forkScoped(healCleanup)
+
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
-        // An explicit reconnect is refused before any challenge unless the legacy entry exists.
-        if (reconnect) {
-          const legacy = yield* legacyPresent
-          if (!legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
-        }
+        const legacy = yield* legacyPresent
+        if (reconnect && !legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
         const attempt = yield* Effect.tryPromise({
-          try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
+          try: () => (legacy ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
           catch: (error) => authorizationFailure(error),
+        })
+        // D312: only a verified active publish lets the exact persisted legacy row go. Cancel, failure and an
+        // unconfirmed hold leave it untouched; the cleanup itself is idempotent and its debt stays persisted.
+        const published = Effect.gen(function* () {
+          if (legacy) yield* retryCleanup.pipe(Effect.catchCause(() => Effect.logWarning("Could not remove the legacy Kilo account row")))
+          yield* refreshCatalog()
         })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
         // away without completing (a canceled attempt, a disposed Location, a refused completion).
@@ -219,9 +594,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           }).pipe(
             Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
               if (result.confirmationRequired !== true)
-                return Effect.succeed({ type: "active" as const, displayName: result.displayName })
+                return published.pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
               const { confirm } = attempt
-              if (!reconnect || !result.account || !confirm)
+              if (!legacy || !result.account || !confirm)
                 return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
               return Effect.succeed({
                 type: "confirm" as const,
@@ -230,6 +605,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 ...(result.account.name === null ? {} : { name: result.account.name }),
                 confirm: () =>
                   Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
+                    Effect.tap(() => published),
                     Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
                   ),
               })
@@ -274,15 +650,24 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.tryPromise({
             try: (signal) => account.logout(signal),
             catch: (error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)]),
-          }).pipe(Effect.as({})),
+          }).pipe(
+            Effect.tap(() => refreshCatalog()),
+            Effect.as({}),
+          ),
+        "auth.retryLegacyCleanup": (_input, context) =>
+          Effect.gen(function* () {
+            yield* retryCleanup.pipe(
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
+            )
+            const legacyAccount = yield* legacyPresent
+            return authStatus(yield* readStatus, legacyAccount)
+          }),
         profile: (_input, context) =>
           Effect.gen(function* () {
             const profile = yield* Effect.tryPromise({
               try: (signal) => account.profile(signal),
               catch: (error) => error,
-            }).pipe(
-              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-            )
+            }).pipe(Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])))
             return {
               email: profile.email,
               ...(profile.name ? { name: profile.name } : {}),
@@ -297,9 +682,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const balance = yield* Effect.tryPromise({
               try: (signal) => account.balance(signal),
               catch: (error) => error,
-            }).pipe(
-              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-            )
+            }).pipe(Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])))
             return {
               balance: balance.balance,
               isDepleted: balance.isDepleted,
@@ -321,11 +704,38 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         notifications: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         models: (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
-        "catalog.status": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+          Effect.gen(function* () {
+            const current = yield* refreshCatalog()
+            if (current && "failure" in current) {
+              return yield* Effect.fail(
+                context.error(
+                  "failed",
+                  current.remedy ?? KiloGatewayRpc.catalogFailureMessage(current.failure),
+                  current.failure,
+                ),
+              )
+            }
+            const rules = yield* privacy
+            return KiloModels.entries(
+              (current?.models ?? []).filter((entry) =>
+                GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
+              ),
+            )
+          }),
+        "catalog.status": () =>
+          Effect.gen(function* () {
+            const current = yield* refreshCatalog()
+            return { failure: current && "failure" in current ? current.failure : null }
+          }),
         "models.images": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+          Effect.gen(function* () {
+            const current = yield* refreshCatalog()
+            if (current && "failure" in current)
+              return yield* Effect.fail(context.error("failed", KiloGatewayRpc.catalogFailureMessage(current.failure)))
+            return (current?.images ?? []).filter((model) => GatewayPrivacy.visible(model, hideTraining)).map(
+              ({ id, name, description }) => ({ id, name, ...(description === undefined ? {} : { description }) }),
+            )
+          }),
         "models.transcriptions": (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "audio.transcriptions": (_input, context) =>

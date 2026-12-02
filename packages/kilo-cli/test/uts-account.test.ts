@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { z } from "zod"
+import { accountLocation } from "../src/account/location"
 import { client, RateLimitError } from "../src/account/uts"
 
 const issuer = "http://localhost:8800"
@@ -16,23 +21,36 @@ const refreshOf = (id: string) =>
 const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
-function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
+test.each([
+  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo-uts"],
+  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo-uts"],
+  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo-uts"],
+  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo-uts"],
+] as const)("isolates the %s managed account in the configured fixture home", (platform, env, dir) => {
+  expect(accountLocation(platform, { ...env, KILO_CLI_UTS_ENVIRONMENT: "development" })).toEqual({
+    dir,
+    env: "development",
+  })
+})
+
+function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
+  const tokenScope = audience === "kilo-gateway" ? "kilo-gateway:inference" : scope
   const claims = {
     iss: issuer,
     env: "development",
     client_id: "kilo-cli",
     sub,
     sid,
-    aud: "kilo-api",
-    scope,
+    aud: audience,
+    scope: tokenScope,
     exp: Math.floor(Date.now() / 1000) + 600,
     ...extra,
   }
   const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
-  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope }
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: tokenScope }
   return Response.json({
     ...standard,
-    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    issued_tokens: [{ ...standard, audience }],
     ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
   })
 }
@@ -40,6 +58,51 @@ function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
 function transport(fn: (request: Request) => Response | Promise<Response>) {
   return async (url: string, init: RequestInit) => fn(new Request(url, init))
 }
+
+test("Gateway authorization refuses foreign destinations and profile-audience tokens", async () => {
+  const mintCalls: string[] = []
+  let gateway = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      mintCalls.push(request.url)
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe("kilo-gateway:inference")
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-gateway")
+      return tokens(undefined, {}, gateway ? "kilo-gateway" : "kilo-api")
+    }),
+  )
+  const check = async () => {}
+  await expect(
+    oauth.authorizeGateway(grant, new Request("https://foreign.invalid/api/v1/models"), signal, check),
+  ).rejects.toThrow()
+  expect(mintCalls).toEqual([])
+  const pinned = new Request("http://localhost:3010/api/v1/models")
+  await expect(oauth.authorizeGateway(grant, pinned, signal, check)).rejects.toThrow()
+  expect(pinned.headers.has("Authorization")).toBe(false)
+  gateway = true
+  await oauth.authorizeGateway(grant, pinned, signal, check)
+  expect(pinned.headers.has("Authorization")).toBe(true)
+  expect(mintCalls).toEqual([`${issuer}/token`, `${issuer}/token`])
+})
+
+test("a late Gateway refusal cannot evict a newer bearer for the same grant", async () => {
+  let mints = 0
+  const oauth = client("development", transport(() => tokens(undefined, { jti: String(++mints) }, "kilo-gateway")))
+  const request = () => new Request("http://localhost:3010/api/v1/models")
+  const check = async () => {}
+  const first = request()
+  const old = await oauth.authorizeGateway(grant, first, signal, check)
+  oauth.invalidate(grant, old)
+  const replacement = request()
+  await oauth.authorizeGateway(grant, replacement, signal, check)
+  expect(replacement.headers.get("authorization")).not.toBe(first.headers.get("authorization"))
+  oauth.invalidate(grant, old)
+  const next = request()
+  await oauth.authorizeGateway(grant, next, signal, check)
+  expect(next.headers.get("authorization")).toBe(replacement.headers.get("authorization"))
+  expect(mints).toBe(2)
+})
 
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
@@ -86,6 +149,16 @@ function device() {
 function failure(error: string, status = 400, retry = "0") {
   return Response.json({ error }, { status, headers: { "Retry-After": retry } })
 }
+
+test("a stored profile-only grant asks to reauthorize and attaches no bearer", async () => {
+  const oauth = client("development", transport(() => failure("invalid_scope")))
+  const request = new Request("http://localhost:3010/api/v1/models")
+  await expect(oauth.authorizeGateway(grant, request, signal, async () => {})).rejects.toMatchObject({
+    reason: "reauthorize_required",
+    message: "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+  })
+  expect(request.headers.has("authorization")).toBe(false)
+})
 
 test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
   const auth = Promise.withResolvers<URL>()
@@ -182,7 +255,10 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")).toBe(scope)
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          "kilo-gateway:inference",
+        ])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -545,3 +621,84 @@ test("retries revoke only on explicit unavailability and does not refresh an ina
   expect(delays).toEqual([2000])
   expect(revoked).toBe(2)
 })
+
+const compiledBinary = process.env.KILO_TEST_BINARY
+test.skipIf(!compiledBinary || process.platform !== "linux")(
+  "the compiled account login and status drain retired files before exiting",
+  async () => {
+    if (!compiledBinary) throw new Error("Expected a compiled test binary")
+    let enrollments = 0
+    let statusChecks = 0
+    const home = await mkdtemp(join(tmpdir(), "kilo-compiled-account-"))
+    const servers: Bun.Server<undefined>[] = []
+    try {
+      servers.push(Bun.serve({
+        hostname: "127.0.0.1",
+        port: 8800,
+        async fetch(request) {
+          const path = new URL(request.url).pathname
+          const form = new URLSearchParams(await request.text())
+          if (path === "/device_authorization") {
+            enrollments++
+            return device()
+          }
+          proof(request)
+          if (path === "/token") {
+            if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
+            expect(form.get("refresh_token") === grant.refresh).toBe(true)
+            return tokens()
+          }
+          if (path === "/introspect") {
+            statusChecks++
+            expect(form.get("token") === grant.refresh).toBe(true)
+            return Response.json({
+              active: true, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token",
+              scope: scope + " kilo-gateway:inference", sub, sid, exp: Math.floor(Date.now() / 1000) + 600,
+            })
+          }
+          return new Response(null, { status: 404 })
+        },
+      }))
+      servers.push(Bun.serve({
+        hostname: "127.0.0.1",
+        port: 3000,
+        fetch(request) {
+          expect(new URL(request.url).pathname).toBe("/api/profile")
+          return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+        },
+      }))
+      const env = {
+        HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"),
+        XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"), XDG_RUNTIME_DIR: join(home, "no-dbus"),
+        KILO2_DB: join(home, "native.sqlite"), KILO_CLI_UTS_ENVIRONMENT: "development", KILO_TELEMETRY_LEVEL: "off",
+        KILO_API_BASE: "http://127.0.0.1:3000", KILO_AI_GATEWAY_URL: "http://127.0.0.1:1",
+      }
+      const command = (action: string, ...options: string[]) => Bun.spawn([compiledBinary, "account", action, ...options], {
+        cwd: home, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", signal: AbortSignal.timeout(10_000),
+      }).exited
+      expect(await command("login", "--device")).toBe(0)
+      expect(enrollments).toBe(1)
+      const custody = join(env.XDG_DATA_HOME, "kilo-uts")
+      const records = join(custody, "development.secrets")
+      using metadata = new Database(join(custody, "development.keyring.sqlite"))
+      const row = metadata.query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1").get()
+      if (!row || row.backend !== "file") throw new Error("Expected file custody")
+      const live = row.handle + ".json"
+      expect(await readdir(records)).toHaveLength(1)
+      expect(await readdir(records)).toEqual([live])
+      expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+
+      const abandoned = randomUUID()
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
+      await writeFile(join(records, abandoned + "." + randomUUID() + ".tmp"), "synthetic interrupted write", { mode: 0o600 })
+      expect(await command("status")).toBe(0)
+      expect(statusChecks).toBe(1)
+      expect(await readdir(records)).toEqual([live])
+      expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+    } finally {
+      for (const server of servers) server.stop(true)
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)

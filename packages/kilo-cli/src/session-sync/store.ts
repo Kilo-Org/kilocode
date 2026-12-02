@@ -562,6 +562,9 @@ export const disable = (db: DB, directory: string) =>
       }),
     )
     .pipe(Effect.orDie)
+
+export const pauseCapture = (db: DB) =>
+  db.run("UPDATE _kilo_sync_consent SET enabled=0 WHERE enabled=1").pipe(Effect.orDie, Effect.asVoid)
 export const sessions = (db: DB, directory?: string) =>
   db
     .all<SessionRow>(

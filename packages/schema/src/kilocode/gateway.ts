@@ -42,7 +42,13 @@ const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximu
 export const ManagedAuthStatus = Schema.Union([
   Schema.Struct({ state: Schema.Literal("signed_out"), version: optional(Schema.Null) }),
   Schema.Struct({ state: Schema.Literal("pending") }),
-  Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String, version: optional(Schema.String) }),
+  Schema.Struct({
+    state: Schema.Literal("signed_in"),
+    displayName: Schema.String,
+    version: optional(Schema.String),
+    /** A verified managed publish still owes the exact legacy Kilo row removal; retry without enrolling. */
+    cleanupPending: optional(Schema.Boolean),
+  }),
   Schema.Struct({
     state: Schema.Literal("failed"),
     reason: Schema.String,
@@ -395,6 +401,13 @@ export const Definition = Rpc.define({
     "auth.logout": {
       input: portable(Schema.Struct({})),
       output: portable(Schema.Struct({})),
+      errors: Failure,
+    },
+    // D312: a Reconnect can publish its grant and still owe the legacy row removal. Retries only that removal and
+    // returns the fresh account status; it never enrolls and is idempotent.
+    "auth.retryLegacyCleanup": {
+      input: portable(Schema.Struct({})),
+      output: portable(AuthStatus),
       errors: Failure,
     },
     profile: {

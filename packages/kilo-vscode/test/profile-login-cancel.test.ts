@@ -14,27 +14,42 @@ const { createProfile } = await import("../webview-ui/src/v2/profile")
 
 interface Scope {
   v2: V2
-  account: { signedIn: boolean }
+  account: { signedIn: boolean; cleanupPending: boolean }
   connects: string[]
   cancels: Array<{ attemptID: string; resolve: () => void }>
   connectCalls(): number
   deferConnect(): () => void
   failConnect(error: unknown): void
+  retryCalls(): number
+  failRetry(error: unknown): void
 }
 
 function scope(): Scope {
-  const account = { signedIn: false }
+  const account = { signedIn: false, cleanupPending: false }
   const connects: string[] = []
   const cancels: Array<{ attemptID: string; resolve: () => void }> = []
   const gates: Array<Promise<void>> = []
   let connectCalls = 0
   let connectError: unknown
+  let retryCalls = 0
+  let retryError: unknown
+  const status = () => ({
+    authenticated: account.signedIn,
+    method: account.signedIn ? "oauth" : "none",
+    organizationID: null,
+    ...(account.signedIn && account.cleanupPending
+      ? { uts: { state: "signed_in" as const, displayName: "dev@example.test", cleanupPending: true } }
+      : {}),
+  })
   const gateway = {
-    authStatus: async () => ({
-      authenticated: account.signedIn,
-      method: account.signedIn ? "oauth" : "none",
-      organizationID: null,
-    }),
+    authStatus: async () => status(),
+    "auth.retryLegacyCleanup": async () => {
+      retryCalls++
+      if (retryError !== undefined) throw retryError
+      // The real removal makes the next authStatus terminal for the account; never enrolls.
+      account.cleanupPending = false
+      return status()
+    },
     profile: async () => ({
       email: "dev@example.test",
       organizations: [],
@@ -99,6 +114,10 @@ function scope(): Scope {
     connects,
     cancels,
     connectCalls: () => connectCalls,
+    retryCalls: () => retryCalls,
+    failRetry: (error: unknown) => {
+      retryError = error
+    },
     deferConnect: () => {
       const { promise, resolve } = Promise.withResolvers<void>()
       gates.push(promise)
@@ -257,5 +276,66 @@ describe("profile sign-in cancellation", () => {
       return { connects: site.connects.length, auth: profile.auth().status }
     })
     expect(result).toEqual({ connects: 2, auth: "pending" })
+  })
+})
+
+describe("profile managed cleanup", () => {
+  it("shows the owed removal and retries it without enrolling", async () => {
+    const result = await run(async (profile, site) => {
+      site.account.signedIn = true
+      site.account.cleanupPending = true
+      profile.refresh()
+      await flush()
+      expect(profile.data()?.cleanupPending).toBe(true)
+      // A pending removal is not a sign-in failure: the account is shown with its warning.
+      expect(profile.auth().status).toBe("idle")
+
+      profile.retryLegacyCleanup()
+      await flush()
+      return {
+        retries: site.retryCalls(),
+        connects: site.connectCalls(),
+        pending: profile.data()?.cleanupPending,
+        retrying: profile.cleanupRetrying(),
+      }
+    })
+    // The retry is the only request: no second enrollment and no device attempt starts behind it.
+    expect(result).toEqual({ retries: 1, connects: 0, pending: undefined, retrying: false })
+  })
+
+  it("keeps the warning and releases the retry after a failed removal", async () => {
+    const result = await run(async (profile, site) => {
+      site.account.signedIn = true
+      site.account.cleanupPending = true
+      profile.refresh()
+      await flush()
+
+      site.failRetry(new Error("the legacy row could not be removed"))
+      profile.retryLegacyCleanup()
+      await flush()
+      const failed = {
+        retries: site.retryCalls(),
+        connects: site.connectCalls(),
+        pending: profile.data()?.cleanupPending,
+        retrying: profile.cleanupRetrying(),
+      }
+
+      // The same surface retries again once the block clears, still without enrolling.
+      site.failRetry(undefined)
+      profile.retryLegacyCleanup()
+      await flush()
+      return {
+        failed,
+        retries: site.retryCalls(),
+        connects: site.connectCalls(),
+        pending: profile.data()?.cleanupPending,
+      }
+    })
+    expect(result).toEqual({
+      failed: { retries: 1, connects: 0, pending: true, retrying: false },
+      retries: 2,
+      connects: 0,
+      pending: undefined,
+    })
   })
 })

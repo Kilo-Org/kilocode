@@ -92,6 +92,7 @@ const connect = (url: string, host?: McpHost.Host) => {
         if (row) rows.set(id, new Credential.Info({ ...row, ...updates }))
       }),
     remove: (id) => Effect.sync(() => void rows.delete(id)),
+    removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
   })
   return Effect.runPromise(
     Effect.scoped(
