@@ -130,7 +130,7 @@ function createFixture(options?: {
     },
   }
   const noop = () => () => undefined
-  let activeClient = client
+  let activeClient: typeof client | null = client
   const enrollmentListeners = new Set<() => void>()
   const service = {
     connect: async () => {},
@@ -198,7 +198,7 @@ function createFixture(options?: {
     internal,
     service: sharedService,
     client,
-    replaceClient: (replacement: typeof client) => {
+    replaceClient: (replacement: typeof client | null) => {
       activeClient = replacement
     },
     messages,
@@ -1160,5 +1160,101 @@ describe("enrollment gate ownership", () => {
     expect(authorizations).toBe(1)
     callback.resolve({ data: true })
     await first
+  })
+})
+
+/** Let queued microtasks and zero-delay timers run so an async flow reaches its next decision. */
+async function drain(rounds = 6) {
+  for (let round = 0; round < rounds; round++) {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    setTimeout(resolve, 0)
+    await promise
+  }
+}
+
+describe("enrollment gate across a transport reconnect", () => {
+  it("keeps the settlement gate while the same CLI's transport reconnects", async () => {
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    let settled = false
+    let statusReads = 0
+    const owner = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+      authStatus: async () => {
+        statusReads++
+        return { data: { uts: { state: settled ? "signed_out" : "pending" } } }
+      },
+    })
+    await owner.internal.initializeConnection()
+    const first = owner.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    // The poll that gates a replacement runs on the process's own short delay; keep the test off the wall clock.
+    const schedule = globalThis.setTimeout
+    const poll = spyOn(globalThis, "setTimeout").mockImplementation((handle, delay) =>
+      schedule(handle, delay === 250 ? 0 : delay),
+    )
+    try {
+      owner.internal.cancelLogin()
+      callback.resolve({ data: true })
+      await first
+      await until(() => statusReads >= 1)
+      // The SDK transport drops out while ServerManager keeps the same live CLI process.
+      owner.replaceClient(null)
+      await drain()
+      const next = createFixture({ service: owner.service })
+      await next.internal.initializeConnection()
+      const retry = next.internal.handleAccountAction("login")
+      await drain()
+      expect(authorizations).toBe(1)
+      // The transport returns: the same gate resumes its status checks and only then releases the replacement.
+      owner.replaceClient(owner.client)
+      settled = true
+      await until(() => authorizations === 2)
+      await retry
+    } finally {
+      poll.mockRestore()
+      owner.replaceClient(owner.client)
+      callback.resolve({ data: true })
+    }
+  })
+
+  it("refuses a stale preflight when a cancellation now owns the CLI", async () => {
+    const status = Promise.withResolvers<{ data: unknown }>()
+    const authorize = Promise.withResolvers<{ data: unknown }>()
+    let authorizations = 0
+    let statusReads = 0
+    const owner = createFixture({
+      authorize: () => {
+        authorizations++
+        return authorize.promise
+      },
+      authStatus: () => {
+        statusReads++
+        return status.promise
+      },
+      callback: async () => ({ data: true }),
+    })
+    await owner.internal.initializeConnection()
+    // Reconnect reads status during preflight, so this panel stalls before it can claim the server.
+    const first = owner.internal.handleAccountAction("reconnectKilo")
+    await until(() => statusReads === 1)
+    // Another panel takes the pending slot, then cancels before the CLI names its attempt, claiming settlement.
+    const other = createFixture({ service: owner.service })
+    await other.internal.initializeConnection()
+    const otherRun = other.internal.handleAccountAction("login")
+    await until(() => authorizations === 1)
+    other.internal.cancelLogin()
+    // The stalled preflight wakes after the cancellation and must not start on the server it no longer owns.
+    status.resolve({ data: { legacyAccount: true, uts: { state: "signed_out" } } })
+    await drain()
+    expect(authorizations).toBe(1)
+    expect(owner.messages).toContainEqual(expect.objectContaining({ type: "deviceAuthFailed" }))
+    authorize.resolve({ data: { attemptID: "late-attempt", url: "http://localhost/device" } })
+    await Promise.all([first, otherRun])
   })
 })

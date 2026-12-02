@@ -511,7 +511,8 @@ function serverGate(server: object): ServerEnrollmentGate {
 }
 
 function claimPending(gate: ServerEnrollmentGate, promise: Promise<void>, owner: object): boolean {
-  if (gate.pending) return false
+  // A preflight that outlived a cancellation must not claim the server the settlement gate now owns.
+  if (gate.pending || gate.settlement) return false
   gate.pending = promise
   gate.pendingOwner = owner
   const release = () => {
@@ -5549,9 +5550,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private async awaitEnrollmentSettled(server: object): Promise<void> {
     while (this.serverKey() === server) {
       const client = this.client
-      if (!client) return
-      const status = await this.readEnrollmentStatus(client)
-      if (managedEnrollmentSettled(status) || this.serverKey() !== server) return
+      // A transport reconnect keeps the same live CLI; stay gated and resume the status checks when it returns.
+      if (client) {
+        const status = await this.readEnrollmentStatus(client)
+        if (managedEnrollmentSettled(status) || this.serverKey() !== server) return
+      }
       const waited = Promise.withResolvers<void>()
       setTimeout(waited.resolve, 250)
       await waited.promise
