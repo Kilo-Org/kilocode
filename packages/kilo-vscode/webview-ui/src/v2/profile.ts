@@ -141,6 +141,21 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const noteIssuer = (status: KiloGatewayRpc.AuthStatus) => {
     issuer = status.uts === undefined ? "legacy" : "managed"
   }
+  // A connection already known to be legacy sends the ordinary Connect without an unbounded preflight.
+  const preflight = async (mode: DeviceMode): Promise<KiloGatewayRpc.AuthStatus | undefined> => {
+    if (mode === "login" && issuer === "legacy") return undefined
+    return authStatus().then(
+      (value) => {
+        noteIssuer(value)
+        return value
+      },
+      (error: unknown) => {
+        // A rejected read on a known legacy connection still starts the ordinary Connect; an unknown mode never guesses.
+        if (mode !== "login" || issuer !== "legacy") throw error
+        return undefined
+      },
+    )
+  }
   const clearOffer = () => {
     watchingOffer = false
     setOffer(undefined)
@@ -302,6 +317,20 @@ export function createProfile(v2: V2 = useV2()): Profile {
     )
   }
 
+  // Show the exact hold a reconnect must approve; false when the reply cannot name the account.
+  const hold = (phase: DeviceFlow & { attemptID: string }, confirmation: Integration.ManagedConfirmation): boolean => {
+    if (typeof confirmation?.email !== "string" || typeof confirmation.displayName !== "string") return false
+    const { email, displayName, name } = confirmation
+    setAuth({
+      status: "held",
+      mode: phase.mode,
+      flow: phase.flow,
+      attemptID: phase.attemptID,
+      confirmation: { email, displayName, ...(typeof name === "string" && { name }) },
+    })
+    return true
+  }
+
   const poll = async (pending: Extract<DeviceAuthState, { status: "pending" }>) => {
     try {
       const { data: result } = await oauth.status(attempt(pending.attemptID))
@@ -309,23 +338,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (result.status === "pending") {
         timer = setTimeout(() => void poll(pending), POLL)
       } else if (result.status === "confirm") {
-        if (
-          pending.mode !== "reconnect" ||
-          typeof result.confirmation?.email !== "string" ||
-          typeof result.confirmation.displayName !== "string"
-        ) {
+        if (pending.mode !== "reconnect" || !hold(pending, result.confirmation)) {
           void settle(pending.attemptID)
           fail(pending)
           return
         }
-        const { email, displayName, name } = result.confirmation
-        setAuth({
-          status: "held",
-          mode: pending.mode,
-          flow: pending.flow,
-          attemptID: pending.attemptID,
-          confirmation: { email, displayName, ...(typeof name === "string" && { name }) },
-        })
       } else if (result.status === "complete") {
         complete(pending)
       } else if (result.status === "expired" && pending.mode === "reconnect") {
@@ -341,18 +358,15 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (isMissingAttempt(error, pending.attemptID))
         return fail(pending, pending.mode === "login" ? { error: text(error) } : {})
       if (pending.mode === "reconnect") {
-        // A transport failure is not a refusal: keep the exact attempt behind the bounded checks.
-        return void recoverSettlement(
-          {
-            status: "settling",
-            flow: pending.flow,
-            mode: pending.mode,
-            attemptID: pending.attemptID,
-            reason: "recover",
-            step: "ready",
-          },
-          false,
-        )
+        // A transport failure is not a refusal: keep the exact attempt and continue it from its own status.
+        return void recoverPoll({
+          status: "settling",
+          flow: pending.flow,
+          mode: pending.mode,
+          attemptID: pending.attemptID,
+          reason: "recover",
+          step: "ready",
+        })
       }
       void settle(pending.attemptID)
       fail(pending, { error: text(error) })
@@ -465,38 +479,36 @@ export function createProfile(v2: V2 = useV2()): Profile {
       })
       if (auth() !== checking) return
       if (result.status === "complete") return complete(phase)
-      if (result.status === "confirm" && phase.reason === "recover") {
-        // A transient poll error never cancelled this attempt: a live hold stays the user's to approve.
-        const confirmation = result.confirmation
-        if (typeof confirmation?.email !== "string" || typeof confirmation.displayName !== "string") {
-          void settle(phase.attemptID, true)
-          return fail(phase)
-        }
-        const { email, displayName, name } = confirmation
-        return setAuth({
-          status: "held",
-          mode: phase.mode,
-          flow: phase.flow,
-          attemptID: phase.attemptID,
-          confirmation: { email, displayName, ...(typeof name === "string" && { name }) },
-        })
-      }
-      if (result.status === "failed") {
-        // Only the user's own Cancel may report a cancellation; a recovery reports the refusal.
-        if (phase.reason === "recover") return fail(phase)
+      if (result.status === "failed" || (result.status === "expired" && released))
         return checkRelease(phase, CLEANUP_POLLS)
-      }
-      if (result.status === "expired") {
-        if (phase.reason === "recover") return releaseExpired(phase)
-        if (released) return checkRelease(phase, CLEANUP_POLLS)
-        return void setAuth({ ...phase, reason: "expired", step: "ready" })
-      }
+      if (result.status === "expired") return void setAuth({ ...phase, reason: "expired", step: "ready" })
     } catch (error) {
       if (auth() !== checking) return
-      if (isMissingAttempt(error, phase.attemptID)) {
-        if (phase.reason === "recover") return fail(phase)
-        return checkRelease(phase, CLEANUP_POLLS)
+      if (isMissingAttempt(error, phase.attemptID)) return checkRelease(phase, CLEANUP_POLLS)
+    }
+    setAuth({ ...phase, step: "ready" })
+  }
+
+  // A transient poll error never cancelled this attempt, so its exact status continues the reconnect.
+  const recoverPoll = async (phase: ReconnectSettlement) => {
+    const checking = { ...phase, step: "checking" } as const
+    setAuth(checking)
+    try {
+      const { data: result } = await oauth.status(attempt(phase.attemptID), {
+        signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT),
+      })
+      if (auth() !== checking) return
+      if (result.status === "complete") return complete(phase)
+      if (result.status === "confirm") {
+        if (hold(phase, result.confirmation)) return
+        void settle(phase.attemptID, true)
+        return fail(phase)
       }
+      if (result.status === "expired") return releaseExpired(phase)
+      if (result.status === "failed") return fail(phase)
+    } catch (error) {
+      if (auth() !== checking) return
+      if (isMissingAttempt(error, phase.attemptID)) return fail(phase)
     }
     setAuth({ ...phase, step: "ready" })
   }
@@ -582,21 +594,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (auth() !== phase) return
       await v2.data.location.integration.sync()
       if (auth() !== phase) return
-      // A connection already known to be legacy sends the ordinary Connect without an unbounded preflight.
-      const current =
-        mode === "login" && issuer === "legacy"
-          ? undefined
-          : await authStatus().then(
-              (value) => {
-                noteIssuer(value)
-                return value
-              },
-              (error: unknown) => {
-                // A rejected read on a known legacy connection still starts the ordinary Connect; an unknown mode never guesses.
-                if (mode !== "login" || issuer !== "legacy") throw error
-                return undefined
-              },
-            )
+      const current = await preflight(mode)
       if (auth() !== phase) return
       const mayReconnect = current !== undefined && eligible(current)
       if (mode === "reconnect" && !mayReconnect) {
@@ -720,7 +718,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
     checkSettlement(phase) {
       if (auth() !== phase) return
       if (phase.step === "cleanup") void checkRelease(phase, CLEANUP_POLLS)
-      else if (phase.step === "ready" && phase.reason !== "expired") void recoverSettlement(phase, false)
+      else if (phase.step === "ready" && phase.reason === "recover") void recoverPoll(phase)
+      else if (phase.step === "ready") void recoverSettlement(phase, false)
     },
     releaseSettlement(phase) {
       if (auth() !== phase || phase.step !== "ready") return
