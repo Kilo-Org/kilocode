@@ -368,11 +368,6 @@ jobs:
             uname: x86_64
             package: "@kilocode/cli-darwin-x64"
             mode: host
-          - target: darwin-x64-baseline
-            runner: macos-15-intel
-            uname: x86_64
-            package: "@kilocode/cli-darwin-x64-baseline"
-            mode: host
           - target: linux-arm64
             runner: blacksmith-4vcpu-ubuntu-2404-arm
             uname: aarch64
@@ -458,6 +453,9 @@ jobs:
 
           if [ "${{ matrix.mode }}" = "host" ]; then
             smoke_host "./dist/${{ matrix.package }}/bin/kilo"
+            if [ "$TARGET" = "darwin-x64" ]; then
+              smoke_host ./dist/@kilocode/cli-darwin-x64-baseline/bin/kilo
+            fi
             exit 0
           fi
 
