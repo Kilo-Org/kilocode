@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 188,
-    "markedLines": 4108,
+    "markedLines": 4119,
     "unmarkedLines": 845,
     "deletedFiles": 0
   },
@@ -94,7 +94,7 @@
     },
     ".github/workflows/native-key-custody.yml": {
       "rung": 4,
-      "seam": "Kilo-only workflow for native custody checks on macOS and Windows. GitHub discovers the host matrix and test steps only from a workflow in this directory. The new-file marker covers all 76 nonempty lines."
+      "seam": "Kilo-only workflow for native custody checks on macOS and Windows. GitHub discovers the host matrix and test steps only from a workflow in this directory. The new-file marker covers all 87 nonempty lines."
     },
     ".gitignore": {
       "rung": 3,
