@@ -42,21 +42,32 @@ export async function runAccount(args: string[], binary: string): Promise<number
       if (action === "login") {
         const reconnect = legacyKiloPresent()
         if (reconnect) {
+          const owning = store.version()
           const current = await store.read(signal)
           if (current?.phase === "active") {
-            // An earlier reconnect committed the managed account but could not retire the old credential. That
-            // cleanup is all that remains, so retry it here instead of refusing the already-signed-in login.
-            if (!removeLegacyKiloAuth()) {
-              console.error(
-                "The Kilo personal account is active, but the old Kilo credential could not be removed. " +
-                  "Run `" +
+            // An earlier reconnect committed the managed account but could not retire the old credential. Retire it
+            // only after the issuer still proves this grant active and this read still owns the account; otherwise the
+            // remaining credential belongs to a state the user must sign out of, not one success can erase.
+            if (!(await oauth.status(current.grant, signal)))
+              throw new AccountError(
+                "Kilo sign-in is inactive; run " +
                   binary +
-                  " account login` again to retry.",
+                  " account logout before signing in again",
+                "inactive",
               )
-              return 1
+            if (store.version() === owning) {
+              if (!removeLegacyKiloAuth()) {
+                console.error(
+                  "The Kilo personal account is active, but the old Kilo credential could not be removed. " +
+                    "Run `" +
+                    binary +
+                    " account login` again to retry.",
+                )
+                return 1
+              }
+              console.log("Signed in to the Kilo personal account")
+              return 0
             }
-            console.log("Signed in to the Kilo personal account")
-            return 0
           }
         }
         // Only a reconnect compares identities; an ordinary standalone sign-in publishes the account the user

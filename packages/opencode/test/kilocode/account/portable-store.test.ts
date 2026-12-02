@@ -445,3 +445,42 @@ test("a signed-out read does not pin custody before the first grant", async () =
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test("signing out clears the custody tag so the next enrollment probes again", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-empty-"))
+  const vault = new Map<string, string>()
+  const native = nativeCredentials(() => backend(vault))
+  const selected: Array<"native" | "file" | null> = []
+  const select = async (saved: "native" | "file" | null) => {
+    selected.push(saved)
+    return { name: "native" as const, factory: native }
+  }
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        store.verify(grant.sub)
+        await store.write({ phase: "active", grant })
+        expect(store.backend()).toBe("native")
+        await store.clear()
+        expect(store.backend()).toBeNull()
+      },
+      undefined,
+      select,
+    )
+    // With no active record there is no custody to remember: the next enrollment probes and records its own.
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect(await store.read()).toBeUndefined()
+      },
+      undefined,
+      select,
+    )
+    expect(selected).toEqual([null, null])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
