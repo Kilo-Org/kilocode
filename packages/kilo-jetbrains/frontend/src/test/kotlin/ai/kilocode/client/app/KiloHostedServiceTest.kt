@@ -46,6 +46,7 @@ import kotlinx.coroutines.Job
 import java.awt.EventQueue
 import javax.swing.SwingUtilities
 import kotlin.test.AfterTest
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -936,17 +937,190 @@ class KiloHostedServiceTest {
             }
         }
         val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog(), repo = { "repo" })
-
-        service.refresh("/repo")
-        withTimeout(WAIT) { started.await() }
-        service.refresh("/repo")
-        gate.complete(Unit)
-
-        val state = withTimeout(WAIT) {
-            service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_fresh" }
+        val queueEntered = CompletableDeferred<Unit>()
+        val queueRelease = CompletableDeferred<Unit>()
+        val drainEntered = CompletableDeferred<Unit>()
+        val replayed = CompletableDeferred<Boolean>()
+        // Pause the queued request before it commits, and observe the in-flight run
+        // reaching its drain while that queue is still uncommitted.
+        service.beforeQueueCommit = {
+            queueEntered.complete(Unit)
+            runBlocking { queueRelease.await() }
         }
-        assertEquals(2, calls.get())
-        assertEquals("wrk_fresh", state.items.single().ref.workspaceID)
+        service.beforeDrain = { drainEntered.complete(Unit) }
+        service.afterDrainCheck = { replayed.complete(it) }
+
+        service.refresh("/repo")
+        val second = thread(isDaemon = true) { service.refresh("/repo") }
+        try {
+            withTimeout(WAIT) { started.await() }
+            withTimeout(WAIT) { queueEntered.await() }
+            queueRelease.complete(Unit)
+            second.join(WAIT)
+            assertFalse(second.isAlive)
+            gate.complete(Unit)
+            withTimeout(WAIT) { drainEntered.await() }
+            assertTrue(withTimeout(WAIT) { replayed.await() })
+
+            val state = withTimeout(WAIT) {
+                service.state.first { !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_fresh" }
+            }
+            assertEquals(2, calls.get())
+            assertEquals("wrk_fresh", state.items.single().ref.workspaceID)
+        } finally {
+            gate.complete(Unit)
+            queueRelease.complete(Unit)
+            second.join(WAIT)
+        }
+    }
+
+    @Test
+    fun `a paused older repository cannot replace a newer request`() = runBlocking(Dispatchers.Default) {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaces(
+                repositoryUrl: String?,
+                cursor: String?,
+                organizationID: String?,
+            ): HostedWorkspaceListDto {
+                if (repositoryUrl == "A" && calls.incrementAndGet() == 1) {
+                    started.complete(Unit)
+                    gate.await()
+                    return HostedWorkspaceListDto(listOf(workspace("a")))
+                }
+                val id = if (repositoryUrl == "B") "b" else "a2"
+                return HostedWorkspaceListDto(listOf(workspace(id)))
+            }
+        }
+        val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog(), repo = { it })
+        val queued = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        service.beforeQueueCommit = {
+            queued.complete(Unit)
+            runBlocking { release.await() }
+        }
+
+        service.refresh("A")
+        val older = thread(isDaemon = true) { service.refresh("A") }
+        try {
+            withTimeout(WAIT) { started.await() }
+            withTimeout(WAIT) { queued.await() }
+            val newer = thread(isDaemon = true) { service.refresh("B") }
+            release.complete(Unit)
+            older.join(WAIT)
+            newer.join(WAIT)
+            gate.complete(Unit)
+
+            val state = withTimeout(WAIT) {
+                service.state.first {
+                    it.repositoryUrl == "B" && !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_b"
+                }
+            }
+            assertEquals("B", state.repositoryUrl)
+            assertEquals("wrk_b", state.items.single().ref.workspaceID)
+        } finally {
+            gate.complete(Unit)
+            release.complete(Unit)
+            older.join(WAIT)
+        }
+    }
+
+    @Test
+    fun `paused refresh publication cannot strand a later sign-in`() = runBlocking(Dispatchers.Default) {
+        val ready = KiloAppStateDto(KiloAppStatusDto.READY,
+            profile = ProfileDto("test@test.com", currentOrgId = "org_one"))
+        val signedOut = ready.copy(
+            progress = LoadProgressDto(profile = ProfileStatusDto.NOT_LOGGED_IN),
+        )
+        val app = KiloAppService(cs, null)
+        app._state.value = ready
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaces(
+                repositoryUrl: String?,
+                cursor: String?,
+                organizationID: String?,
+            ): HostedWorkspaceListDto = HostedWorkspaceListDto(listOf(workspace("restored")))
+        }
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog(), repo = { "repo" })
+        val admitted = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val invalidated = CompletableDeferred<Unit>()
+        service.beforeAdmissionPublish = {
+            admitted.complete(Unit)
+            runBlocking { release.await() }
+        }
+        service.afterInvalidation = { invalidated.complete(Unit) }
+
+        val refresh = thread(isDaemon = true) { service.refresh("/repo") }
+        try {
+            withTimeout(WAIT) { admitted.await() }
+            app._state.value = signedOut
+            release.complete(Unit)
+            refresh.join(WAIT)
+            withTimeout(WAIT) { invalidated.await() }
+            assertFalse(refresh.isAlive)
+            app._state.value = ready
+
+            val state = withTimeout(WAIT) {
+                service.state.first {
+                    !it.signedOut && !it.loading && it.items.singleOrNull()?.ref?.workspaceID == "wrk_restored"
+                }
+            }
+            assertFalse(state.signedOut)
+            assertEquals("wrk_restored", state.items.single().ref.workspaceID)
+        } finally {
+            release.complete(Unit)
+            refresh.join(WAIT)
+        }
+    }
+
+    @Test
+    fun `stale discovery cannot install watches after sign-out`() = runBlocking(Dispatchers.Default) {
+        val ready = KiloAppStateDto(KiloAppStatusDto.READY,
+            profile = ProfileDto("test@test.com", currentOrgId = "org_one"))
+        val signedOut = ready.copy(progress = LoadProgressDto(profile = ProfileStatusDto.NOT_LOGGED_IN))
+        val app = KiloAppService(cs, null)
+        app._state.value = ready
+        val installed = java.util.concurrent.atomic.AtomicInteger()
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaces(
+                repositoryUrl: String?,
+                cursor: String?,
+                organizationID: String?,
+            ): HostedWorkspaceListDto = HostedWorkspaceListDto(listOf(workspace("stale")))
+
+            override suspend fun systemEvents(
+                ref: HostedWorkspaceRefDto,
+                sessionID: String,
+                organizationID: String?,
+            ): Flow<HostedSystemEventDto> {
+                return flow { awaitCancellation() }
+            }
+        }
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog(), repo = { "repo" })
+        val reconcile = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val drained = CompletableDeferred<Unit>()
+        service.beforeReconcile = {
+            reconcile.complete(Unit)
+            runBlocking { release.await() }
+        }
+        service.beforeDrain = { drained.complete(Unit) }
+        service.onWatchInstalled = { installed.incrementAndGet() }
+
+        service.refresh("/repo")
+        try {
+            withTimeout(WAIT) { reconcile.await() }
+            app._state.value = signedOut
+            withTimeout(WAIT) { service.state.first { it.signedOut } }
+            release.complete(Unit)
+            withTimeout(WAIT) { drained.await() }
+            assertEquals(0, installed.get())
+        } finally {
+            release.complete(Unit)
+        }
     }
 
     @Test
@@ -1266,6 +1440,106 @@ class KiloHostedServiceTest {
             val state = withTimeout(WAIT) { service.state.first { !it.loading && it.items.isNotEmpty() } }
             assertEquals("sleeping", state.statuses[ws.ref.key]?.computeStatus)
         } finally { Disposer.dispose(parent) }
+    }
+
+    @Test
+    fun `older selected session keeps folding events across a normal refresh`() = runBlocking {
+        val ws = workspace("1")
+        val rpc = FakeRpc(mapOf(null to HostedWorkspaceListDto(items = listOf(ws))))
+        val service = KiloHostedService(cs, rpc, gate = { true }, log = TestLog(), repo = { "repo" })
+        val parent = Disposer.newDisposable()
+        val key = "${ws.ref.key}:ses_older"
+        try {
+            service.observe(ws.ref, "ses_older", parent)
+            withTimeout(WAIT) { rpc.opened.receive() }
+            rpc.send(HostedSystemEventDto(key, "cloud.status", cloudStatus = "preparing", observedAt = 100.0))
+            withTimeout(WAIT) { service.state.first { it.preparation(key) != null } }
+
+            service.refresh("/repo")
+            withTimeout(WAIT) { service.state.first { !it.loading && it.items.isNotEmpty() } }
+
+            rpc.send(HostedSystemEventDto(key, "cloud.status", cloudStatus = "idle", observedAt = 110.0))
+            withTimeout(WAIT) { service.state.first { it.preparation(key) == null } }
+        } finally {
+            Disposer.dispose(parent)
+        }
+    }
+
+    @Test
+    fun `retiring watch cannot refill state after sign-out`() = runBlocking {
+        val ready = KiloAppStateDto(KiloAppStatusDto.READY,
+            profile = ProfileDto("test@test.com", currentOrgId = "org_one"))
+        val signedOut = ready.copy(progress = LoadProgressDto(profile = ProfileStatusDto.NOT_LOGGED_IN))
+        val app = KiloAppService(cs, null)
+        app._state.value = ready
+        val ws = workspace("1")
+        val rpc = FakeRpc(mapOf(null to HostedWorkspaceListDto(items = listOf(ws))))
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog(), repo = { "repo" })
+        val parent = Disposer.newDisposable()
+        val invalidating = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val eventHandled = CompletableDeferred<Unit>()
+        val key = "${ws.ref.key}:ses_1"
+        service.afterInvalidation = {
+            invalidating.complete(Unit)
+            runBlocking { release.await() }
+        }
+        service.afterWatchEvent = { eventHandled.complete(Unit) }
+        try {
+            service.observe(ws.ref, "ses_1", parent)
+            withTimeout(WAIT) { rpc.opened.receive() }
+            app._state.value = signedOut
+            withTimeout(WAIT) { invalidating.await() }
+            rpc.events.emit(HostedSystemEventDto(key, "cloud.status", cloudStatus = "preparing", observedAt = 100.0))
+            withTimeout(WAIT) { eventHandled.await() }
+            release.complete(Unit)
+            assertTrue(service.state.value.signedOut)
+            assertTrue(service.state.value.preparations.isEmpty())
+            assertTrue(service.state.value.statuses.isEmpty())
+        } finally {
+            release.complete(Unit)
+            Disposer.dispose(parent)
+        }
+    }
+
+    @Test
+    fun `fold racing sign-out cannot repopulate the signed-out state`() = runBlocking {
+        val ready = KiloAppStateDto(KiloAppStatusDto.READY,
+            profile = ProfileDto("test@test.com", currentOrgId = "org_one"))
+        val signedOut = ready.copy(progress = LoadProgressDto(profile = ProfileStatusDto.NOT_LOGGED_IN))
+        val app = KiloAppService(cs, null)
+        app._state.value = ready
+        val ws = workspace("1")
+        val rpc = FakeRpc(mapOf(null to HostedWorkspaceListDto(items = listOf(ws))))
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog(), repo = { "repo" })
+        val parent = Disposer.newDisposable()
+        val folding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val handled = CompletableDeferred<Unit>()
+        val key = "${ws.ref.key}:ses_1"
+        service.beforeFoldPublish = {
+            folding.complete(Unit)
+            runBlocking { release.await() }
+        }
+        service.afterWatchEvent = { handled.complete(Unit) }
+        try {
+            service.observe(ws.ref, "ses_1", parent)
+            withTimeout(WAIT) { rpc.opened.receive() }
+            thread(isDaemon = true) {
+                runBlocking { rpc.events.emit(HostedSystemEventDto(key, "cloud.status", cloudStatus = "preparing", observedAt = 100.0)) }
+            }
+            withTimeout(WAIT) { folding.await() }
+            app._state.value = signedOut
+            withTimeout(WAIT) { service.state.first { it.signedOut } }
+            release.complete(Unit)
+            withTimeout(WAIT) { handled.await() }
+            assertTrue(service.state.value.signedOut)
+            assertTrue(service.state.value.preparations.isEmpty())
+            assertTrue(service.state.value.statuses.isEmpty())
+        } finally {
+            release.complete(Unit)
+            Disposer.dispose(parent)
+        }
     }
 
     @Test
