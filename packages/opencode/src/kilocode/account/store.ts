@@ -132,7 +132,7 @@ export async function withAccountStore<T>(
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
-        "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -145,9 +145,9 @@ export async function withAccountStore<T>(
       metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
     }
     if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
-      metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT")
-      // The shipping base wrote every retired handle to native custody before rows recorded their backend.
-      metadata.run("UPDATE retired SET backend = 'native' WHERE backend IS NULL")
+      // One statement: an interrupted upgrade cannot add the column and then skip the backfill. The shipping base
+      // wrote every retired handle to native custody before rows recorded their backend.
+      metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT DEFAULT 'native'")
     }
     let factory = native
     let backendName: AccountBackend | null = null
