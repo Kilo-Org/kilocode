@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmod, link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
@@ -557,19 +557,19 @@ test("an upgrade retires an untagged legacy handle through native custody", asyn
     },
   })
   try {
-    await mkdir(dir, { mode: 0o700 })
-    await chmod(dir, 0o700)
+    // Let the store create the leaf first, so Windows provisions its owner-only ACL like any other store.
+    await withAccountStore(dir, "development", async () => {})
     const metadata = join(dir, "development.keyring.sqlite")
     const db = new Database(metadata)
-    // The shipping base's schema: no backend column on either table, so the retired handle carries no tag.
+    // Replace the provisioned schema with the shipping base's: no backend column, so the retired handle has no tag.
     db.exec(
-      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+      "DROP TABLE retired; DROP TABLE account;" +
+        "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
         "CREATE TABLE retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT INTO account (id) VALUES (1);",
     )
     db.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [handle])
     db.close()
-    await chmod(metadata, 0o600)
     // The upgrade has no keyring and selects file custody; the untagged row was written to native.
     const selected: Array<"native" | "file" | null> = []
     await withAccountStore(
