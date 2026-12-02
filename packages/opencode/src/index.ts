@@ -51,12 +51,16 @@ const command = () =>
     configuration: { "populate--": true },
   }).argv._[0]
 if (
-  !process.env.KILO_CLI_TOKEN_ISSUER &&
   process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" &&
   process.platform === "linux" &&
   command() === "serve"
 ) {
-  process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
+  // Only the Linux server owns the Secret Service account store.
+  const { localAccountOwnsGateway } = await import("@/kilocode/account/local")
+  if (!process.env.KILO_CLI_TOKEN_ISSUER) {
+    process.env.KILO_CLI_TOKEN_ISSUER = (localAccountOwnsGateway() || (await probeSecretService())) ? "uts" : "legacy"
+  }
+  if (selectsManagedKiloAccount()) setManagedKiloAccountGrantProbe(localAccountOwnsGateway)
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer !== undefined && issuer !== "legacy") {
@@ -69,11 +73,6 @@ if (issuer !== undefined && issuer !== "legacy") {
     const { runAccount } = await import("@/kilocode/account")
     process.exit(await runAccount(args, "kilo"))
   }
-}
-if (selectsManagedKiloAccount()) {
-  // Only a Linux managed serve needs the native account store in its startup graph.
-  const { localAccountOwnsGateway } = await import("@/kilocode/account/local")
-  setManagedKiloAccountGrantProbe(localAccountOwnsGateway)
 }
 // kilocode_change end
 
