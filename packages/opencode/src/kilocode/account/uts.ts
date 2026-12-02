@@ -14,9 +14,19 @@ const PROFILE_SCOPE = "kilo-api:profile.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+export const HostedScopes = {
+  read: "cloud-agent-next:sessions.read",
+  write: "cloud-agent-next:sessions.write",
+  delete: "cloud-agent-next:sessions.delete",
+  repositories: "kilo-api:cloud-agent.repositories.read",
+  organization: "kilo-api:organizations.read",
+} as const
+export type HostedScope = (typeof HostedScopes)[keyof typeof HostedScopes]
+const CLOUD_AGENT_AUDIENCE = "cloud-agent-next"
+const hostedScopes = Object.values(HostedScopes)
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
+type Target = { scope: string; audience: string }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -107,19 +117,19 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, ...hostedScopes]),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]) })]),
+  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, CLOUD_AGENT_AUDIENCE]) })]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
+  scope: Access.shape.scope,
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -213,7 +223,7 @@ function signer(key: string) {
   }
 }
 
-function tokenParams(fields: Record<string, string>, target = profileTarget) {
+function tokenParams(fields: Record<string, string>, target: Target = profileTarget) {
   return new URLSearchParams({ ...fields, scope: target.scope, resource: `urn:kilo:service:${target.audience}` })
 }
 
@@ -258,6 +268,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -270,7 +281,8 @@ export function client(
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
-  type Destination = "profile" | "balance" | "gateway"
+  const grantScope = [PROFILE_SCOPE, GATEWAY_SCOPE, ...(env === "staging" ? [] : hostedScopes)].join(" ")
+  type Destination = "profile" | "balance" | "gateway" | HostedScope
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -328,7 +340,7 @@ export function client(
     params: URLSearchParams,
     device: ReturnType<typeof signer>,
     signal: AbortSignal,
-    target = profileTarget,
+    target: Target = profileTarget,
   ) {
     const requestedAt = Date.now()
     const answer = checked(TokenResponse, await json(await post("/token", params, signal, device)))
@@ -380,7 +392,7 @@ export function client(
       if (!grant.success) throw new AccountError("Unexpected Kilo refresh grant binding")
       return grant.data
     }
-    const code = kind === "browser" ? await loopback(where.issuer, device.jkt, display, open, signal) : undefined
+    const code = kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) {
       const params = tokenParams({
@@ -397,7 +409,7 @@ export function client(
     const started = Date.now()
     const challenge = checked(
       Device,
-      await json(await post("/device_authorization", new URLSearchParams({ scope: GRANT_SCOPE }), signal)),
+      await json(await post("/device_authorization", new URLSearchParams({ scope: grantScope }), signal)),
     )
     const verify = where.issuer + "/device"
     if (
@@ -466,12 +478,31 @@ export function client(
   }
 
   async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
-    const target = destination === "gateway" ? gatewayTarget : profileTarget
+    const target =
+      destination === "gateway"
+        ? gatewayTarget
+        : destination === "profile" || destination === "balance"
+          ? profileTarget
+          : {
+              scope: destination,
+              audience:
+                destination === HostedScopes.repositories || destination === HostedScopes.organization
+                  ? PROFILE_AUDIENCE
+                  : CLOUD_AGENT_AUDIENCE,
+            }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
+        }
+        if (error instanceof OAuthError && hostedScopes.some((scope) => scope === destination)) {
+          if (error.code === "invalid_scope") {
+            throw new AccountError("Sign out of Kilo and sign in again to authorize hosted sessions", "reconnect_required")
+          }
+          if (error.status === 403 || error.code === "invalid_target") {
+            throw new AccountError("Kilo refused hosted session access", "denied")
+          }
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -621,7 +652,16 @@ export function client(
     return response
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, forget }
+  return {
+    acquire,
+    status,
+    revoke,
+    profile,
+    balance,
+    gateway,
+    hostedCredential: async (grant, scope, signal) => (await scopedToken(grant, scope, signal)).access,
+    forget,
+  }
 }
 
 export type Display = (
@@ -632,6 +672,7 @@ type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "er
 
 async function loopback(
   issuer: string,
+  scope: string,
   jkt: string,
   display: Display,
   open: (url: string) => Promise<unknown>,
@@ -682,7 +723,7 @@ async function loopback(
     host = LOOPBACK + ":" + address.port
     const redirect = "http://" + host + CALLBACK
     const params = new URLSearchParams({
-      scope: GRANT_SCOPE,
+      scope,
       client_id: CLIENT,
       response_type: "code",
       redirect_uri: redirect,

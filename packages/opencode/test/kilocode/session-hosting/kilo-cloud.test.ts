@@ -1,4 +1,3 @@
-import { Auth } from "@/auth"
 import { ATTACHMENT_TTL_MS, PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import { create } from "@/kilocode/session-hosting/registry"
 import { key } from "@/kilocode/session-hosting/types"
@@ -7,6 +6,7 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Effect, Layer, Schema } from "effect"
 import { expect } from "bun:test"
 import { testEffect } from "../../lib/effect"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
@@ -46,9 +46,6 @@ function harness() {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       const body = request.method === "POST" ? await request.text() : ""
       calls.push({
         method: request.method,
@@ -139,20 +136,10 @@ function message(sessionID: string, id: string) {
   })
 }
 
-function auth(info: Auth.Info | undefined) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    present: (id: string) => Effect.succeed(id === "kilo"),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
+const signedIn = () => CONTROL
 
-const signedIn = () => new Auth.Api({ type: "api", key: TOKEN })
-
-function client(url: string, info: Auth.Info | undefined) {
-  return kiloCloud({ auth: auth(info), env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url } })
+function client(url: string, token: string | undefined) {
+  return kiloCloud({ account: testAccount(token), env: testHostedEnv(url) })
 }
 
 const hosted: HostedSessionID = { providerID: PROVIDER, sessionID: SESSION }
@@ -226,8 +213,8 @@ it.effect("applies an explicit organization scope to every read operation", () =
 it.effect("reports signed-out state as actionable and performs no Cloud request", () => {
   let requests = 0
   const cloud = kiloCloud({
-    auth: auth(undefined),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: "http://127.0.0.1:1", KILO_WEB_APP_URL: "http://127.0.0.1:1" },
+    account: testAccount(undefined),
+    env: testHostedEnv("http://127.0.0.1:1"),
     fetch: Object.assign(
       () => {
         requests += 1
@@ -241,7 +228,7 @@ it.effect("reports signed-out state as actionable and performs no Cloud request"
     expect(availability).toEqual({
       state: "unavailable",
       reason: "signed_out",
-      message: "Kilo credentials are required; run `kilo auth login`",
+      message: "Sign in to Kilo to use hosted sessions",
     })
     const error = yield* cloud.list().pipe(Effect.flip)
     expect(error).toMatchObject({ code: "signed_out", retryable: false })

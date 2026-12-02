@@ -1,8 +1,5 @@
-import { Auth } from "@/auth"
 import { Database } from "@opencode-ai/core/database/database"
 import { CloudAuth } from "@/kilocode/cloud/auth"
-import { resolveCloudAgentOrigin, resolveWebAppOrigin } from "@/kilocode/cloud/origin"
-import { ProfileIdentity } from "@/kilocode/cloud/profile-identity"
 import { CloudRepository } from "@/kilocode/cloud/repository"
 import { PROVIDER } from "@/kilocode/session-hosting/kilo-cloud"
 import {
@@ -27,9 +24,8 @@ import { SessionStatus } from "@/session/status"
 import { ContinuationIntentTable } from "@opencode-ai/core/kilocode/continuation/sql"
 import { EventV2 } from "@opencode-ai/core/event"
 import { SessionHostEvent } from "@opencode-ai/schema/kilocode/session-host-event"
-import { fetchDefaultModel } from "@kilocode/kilo-gateway"
 import { and, eq, lt } from "drizzle-orm"
-import { Effect, Option, Redacted, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import path from "path"
 
 /**
@@ -59,13 +55,6 @@ export namespace Continuation {
 
   const failure = (code: HostedFailure["code"], message: string, retryable: boolean) =>
     new HostedFailure({ code, message, retryable })
-
-  const identityFailure = (error: ProfileIdentity.Failure) =>
-    error.kind === "signed_out"
-      ? failure("signed_out", error.message, false)
-      : error.kind === "unavailable"
-        ? failure("auth_unavailable", error.message, true)
-        : failure("invalid_response", error.message, false)
 
   const gitText = (git: Git.Interface, args: string[], cwd: string) =>
     git.run(args, { cwd }).pipe(Effect.map((result) => ({ code: result.exitCode, text: result.text().trim() })))
@@ -371,7 +360,6 @@ export namespace Continuation {
     | Git.Service
     | Database.Service
     | EventV2Bridge.Service
-    | Auth.Service
     | InstanceStore.Service
   > =>
     Effect.gen(function* () {
@@ -398,38 +386,16 @@ export namespace Continuation {
       const snap = () => within(snapshot(session, questions, permissions, input))
 
       const cloudOrigin = yield* Effect.try({
-        try: () => resolveCloudAgentOrigin(env),
+        try: () => CloudAuth.hostedOrigin("worker", env),
         catch: () => failure("rejected", "Kilo Cloud base URL is invalid", false),
       })
       const webOrigin = yield* Effect.try({
-        try: () => resolveWebAppOrigin(env),
+        try: () => CloudAuth.hostedOrigin("web", env),
         catch: () => failure("rejected", "Kilo web app URL is invalid", false),
       })
 
-      // One bearer for the whole operation: it reads the principal, resolves
-      // defaults, and carries the dispatch. The principal is rechecked with that
-      // same bearer immediately before every Cloud call, so preparation can never
-      // dispatch under a different credential than it validated.
-      const token = yield* CloudAuth.token(env).pipe(
-        Effect.catchTag("CloudAuthResolutionError", (error) =>
-          Effect.fail(
-            error.kind === "missing"
-              ? failure("signed_out", error.message, false)
-              : failure("auth_unavailable", "Kilo credentials could not be read", true),
-          ),
-        ),
-      )
-      const principal = () => ProfileIdentity.read(env, token).pipe(Effect.mapError(identityFailure))
-      const accountID = yield* principal()
-      const recheck = () =>
-        Effect.gen(function* () {
-          const current = yield* principal()
-          if (current !== accountID) {
-            return yield* Effect.fail(
-              failure("invalid_request", "The signed-in account changed during preparation", false),
-            )
-          }
-        })
+      const account = yield* input.provider.continuationAccount
+      const accountID = account.userID
 
       const selectionJSON = JSON.stringify({
         directory: input.directory,
@@ -465,11 +431,9 @@ export namespace Continuation {
           )
         }
         yield* publish(events, input, "creating")
-        // Recheck the principal with the dispatch bearer before the reused body
-        // leaves the machine.
-        yield* recheck()
+        // Dispatch only with the managed principal that prepared these sessions.
         const prepared = JSON.parse(touched.preparedJSON) as ProviderContinueWorkspaceInput
-        const result = yield* input.provider.continueWorkspace(prepared, { token })
+        const result = yield* input.provider.continueWorkspace(prepared, account)
         return finish(result, webOrigin)
       }
 
@@ -489,8 +453,7 @@ export namespace Continuation {
         const org = orgs.get(entry.id)
         const key = org ?? ""
         if (defaults.has(key)) continue
-        const resolved = yield* Effect.promise(() => fetchDefaultModel(Redacted.value(token), org))
-        if (resolved) defaults.set(key, resolved)
+        defaults.set(key, yield* input.provider.continuationDefaultModel(account, org))
       }
 
       const sessions = before.map((entry) => {
@@ -573,12 +536,9 @@ export namespace Continuation {
         )
       }
       yield* publish(events, input, "creating")
-      // The principal is rechecked with the dispatch bearer immediately before
-      // the stored body is dispatched.
-      yield* recheck()
       const result = yield* input.provider.continueWorkspace(
         JSON.parse(committed.preparedJSON) as ProviderContinueWorkspaceInput,
-        { token },
+        account,
       )
       return finish(result, webOrigin)
     })

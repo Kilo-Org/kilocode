@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client } from "../../src/kilocode/account/uts"
+import { HostedScopes, client } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -180,7 +180,11 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          gatewayScope,
+          ...Object.values(HostedScopes),
+        ])
         return device()
       }
       const fields = new URLSearchParams(await request.text())

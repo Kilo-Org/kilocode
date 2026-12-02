@@ -100,6 +100,8 @@ function provider(name: string, session: string, options: { default?: boolean; a
     deleteWorkspace: (input) => Effect.succeed({ workspace: input.id, success: true }),
     createWorkspace: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     continueWorkspace: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
+    continuationAccount: Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
+    continuationDefaultModel: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     startWorkspaceSession: () =>
       Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     attach: (input) => Effect.succeed({ session: input.id, expiresAt: 1 }),

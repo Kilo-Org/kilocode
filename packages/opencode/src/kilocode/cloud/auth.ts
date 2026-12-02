@@ -1,4 +1,7 @@
 import { Auth } from "@/auth"
+import { serveAccount, type HostedAccount } from "@/kilocode/account/serve"
+import { AccountError, environment, type HostedScope } from "@/kilocode/account/uts"
+import { DEFAULT_CLOUD_AGENT_ORIGIN, parseServiceOrigin } from "./origin"
 import { Effect, Redacted, Schema } from "effect"
 import z from "zod"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
@@ -17,11 +20,68 @@ export namespace CloudAuth {
   }
 
   export class ResolutionError extends Schema.TaggedErrorClass<ResolutionError>()("CloudAuthResolutionError", {
-    kind: Schema.Literals(["missing", "organization", "unavailable"]),
+    kind: Schema.Literals(["missing", "organization", "unavailable", "rejected"]),
     message: Schema.String,
   }) {}
 
   const Uuid = z.uuid()
+
+  export type LoadHostedAccount = () => Promise<HostedAccount>
+  export type Hosted = { account: HostedAccount; organizationID?: string }
+
+  export function hostedFailure(error: unknown) {
+    if (error instanceof AccountError) {
+      switch (error.reason) {
+        case "inactive":
+        case "expired":
+          return new ResolutionError({ kind: "missing", message: "Sign in to Kilo to use hosted sessions" })
+        case "reconnect_required":
+          return new ResolutionError({ kind: "missing", message: error.message })
+        case "denied":
+          return new ResolutionError({
+            kind: "rejected",
+            message: "Kilo refused hosted session access; check your account and organization permissions",
+          })
+      }
+    }
+    return new ResolutionError({
+      kind: "unavailable",
+      message: "Kilo hosted session authentication is temporarily unavailable; try again",
+    })
+  }
+
+  export const hosted = Effect.fn("CloudAuth.hosted")(function* (
+    input: Input & { readonly personal?: boolean } = {},
+    load: LoadHostedAccount = serveAccount.hostedAccount,
+  ) {
+    const org = input.personal ? undefined : (input.orgID ?? input.env?.KILO_ORG_ID?.trim()) || undefined
+    if (org !== undefined && !Uuid.safeParse(org).success) {
+      return yield* new ResolutionError({ kind: "organization", message: "Kilo organization ID must be a valid UUID" })
+    }
+    const account = yield* Effect.tryPromise({ try: load, catch: hostedFailure })
+    return { account, organizationID: org?.toLowerCase() } satisfies Hosted
+  })
+
+  export const hostedBearer = (auth: Hosted, scope: HostedScope) =>
+    Effect.tryPromise({
+      try: (signal) => auth.account.credential(scope, signal),
+      catch: hostedFailure,
+    })
+
+  export function hostedOrigin(target: "worker" | "web", env: Environment) {
+    const realm = environment(env.KILO_CLI_UTS_ENVIRONMENT)
+    if (realm === "production") return target === "worker" ? DEFAULT_CLOUD_AGENT_ORIGIN : "https://app.kilo.ai"
+    if (realm === "staging") throw new AccountError("Hosted sessions are unavailable in this environment", "denied")
+
+    const base = parseServiceOrigin(
+      target === "worker"
+        ? env.CLOUD_AGENT_NEXT_BASE_URL ?? "http://localhost:8794"
+        : env.KILO_WEB_APP_URL ?? "http://localhost:3000",
+      { allowHttpLoopback: true },
+    )
+    if (!base.startsWith("http://")) throw new AccountError("Hosted development endpoints must use loopback", "denied")
+    return base
+  }
 
   const credentials = Effect.fn("CloudAuth.credentials")(function* (env: Environment) {
     if (usesManagedKiloAccount()) {

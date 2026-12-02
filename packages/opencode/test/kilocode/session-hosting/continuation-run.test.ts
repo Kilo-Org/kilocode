@@ -211,6 +211,12 @@ interface Capture {
 
 function provider(capture: Capture) {
   return {
+    continuationAccount: Effect.succeed({ userID: "oauth/account-1", check() {}, credential: async () => token }),
+    continuationDefaultModel: () =>
+      Effect.sync(() => {
+        relay.defaults += 1
+        return relay.defaultModel
+      }),
     continueWorkspace: (body: unknown) => {
       capture.bodies.push(body)
       if (capture.fail === "transport")
@@ -245,6 +251,7 @@ function attempt(input: {
       activeSessionID: input.activeSessionID,
       timeoutMs: input.timeoutMs ?? 8000,
       env: {
+        KILO_CLI_UTS_ENVIRONMENT: "development",
         KILO_API_KEY: token,
         KILO_API_URL: LOOPBACK,
         KILO_WEB_APP_URL: LOOPBACK,

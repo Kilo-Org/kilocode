@@ -1,4 +1,4 @@
-import { Auth } from "@/auth"
+import { HostedScopes } from "@/kilocode/account/uts"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import {
   HostedFailure,
@@ -8,6 +8,7 @@ import {
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { testEffect } from "../../lib/effect"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
@@ -15,8 +16,6 @@ const WORKSPACE = "worktree_12345678-1234-1234-1234-123456789abc"
 const OTHER = "worktree_87654321-4321-4321-8321-cba987654321"
 const ORG = "22222222-2222-4222-8222-222222222222"
 const SAVED = "33333333-3333-4333-8333-333333333333"
-const SOURCE = "kilo-source-bearer-value"
-const CONTROL = "kilo-control-token-value"
 const NOW = Date.parse("2026-10-21T12:00:00.000Z")
 const ID = { providerID: PROVIDER, workspaceID: WORKSPACE }
 const INPUT = { id: ID }
@@ -76,13 +75,11 @@ function harness() {
       pullRequest: summary(),
       refresh: { status: "refreshed", retryAt: null },
     } as unknown,
-    issue: 200,
     status: 200,
     wire: "ok" as "ok" | "json" | "envelope",
-    tokens: "shared" as "shared" | "scoped",
   }
 
-  function serve(kind: "issuer" | "worker") {
+  function serve() {
     const calls: Call[] = []
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -98,20 +95,12 @@ function harness() {
           content: request.headers.get("content-type"),
           body: request.method === "POST" ? await request.text() : "",
         })
-        if (kind === "issuer" && url.pathname === "/api/cloud-agent-next/token") {
-          if (state.issue !== 200) return Response.json({ error: "private-issuer-error" }, { status: state.issue })
-          const organization = Object(JSON.parse(calls.at(-1)?.body ?? "{}")).organizationId ?? "personal"
-          const token = state.tokens === "scoped" ? `${CONTROL}-${organization}` : CONTROL
-          return Response.json({ token, expiresAt: "2026-10-21T12:10:00.000Z" })
-        }
-        if (kind === "worker") {
-          if (state.status !== 200) return Response.json({ error: "private-worker-error" }, { status: state.status })
-          if (state.wire === "json") return new Response("not json")
-          if (state.wire === "envelope") return Response.json({ data: state.read })
-          if (url.pathname === "/trpc/getHostedWorkspace") return Response.json({ result: { data: state.read } })
-          if (url.pathname === "/trpc/refreshHostedWorkspacePullRequest") {
-            return Response.json({ result: { data: state.refresh } })
-          }
+        if (state.status !== 200) return Response.json({ error: "private-worker-error" }, { status: state.status })
+        if (state.wire === "json") return new Response("not json")
+        if (state.wire === "envelope") return Response.json({ data: state.read })
+        if (url.pathname === "/trpc/getHostedWorkspace") return Response.json({ result: { data: state.read } })
+        if (url.pathname === "/trpc/refreshHostedWorkspacePullRequest") {
+          return Response.json({ result: { data: state.refresh } })
         }
         return Response.json({ error: "Unexpected upstream operation" }, { status: 404 })
       },
@@ -119,30 +108,21 @@ function harness() {
     return { url: `http://127.0.0.1:${server.port}`, calls, stop: () => server.stop(true) }
   }
 
-  return { state, issuer: serve("issuer"), worker: serve("worker") }
+  return { state, worker: serve() }
 }
 
-const fixture = Effect.acquireRelease(Effect.sync(harness), (app) =>
-  Effect.promise(async () => {
-    await app.issuer.stop()
-    await app.worker.stop()
-  }),
-)
+const fixture = Effect.acquireRelease(Effect.sync(harness), (app) => Effect.promise(() => app.worker.stop()))
 
 function client(
   app: ReturnType<typeof harness>,
-  info: Auth.Info | null = new Auth.Api({ type: "api", key: SOURCE }),
+  signedIn = true,
   env: Record<string, string | undefined> = {},
 ) {
   return kiloCloud({
-    auth: {
-      get: (id) => Effect.succeed(id === "kilo" ? (info ?? undefined) : undefined),
-      present: (id) => Effect.succeed(id === "kilo"),
-      all: () => (info ? Effect.succeed({ kilo: info }) : Effect.succeed({})),
-      set: () => Effect.die(new Error("PR observations must not change stored credentials")),
-      remove: () => Effect.die(new Error("PR observations must not remove stored credentials")),
-    },
-    env: { CLOUD_AGENT_NEXT_BASE_URL: app.worker.url, KILO_WEB_APP_URL: app.issuer.url, ...env },
+    account: signedIn
+      ? async () => ({ userID: "fixture", check() {}, credential: async (scope) => scope })
+      : testAccount(undefined),
+    env: { ...testHostedEnv(app.worker.url), ...env },
     clock: () => NOW,
   })
 }
@@ -159,23 +139,12 @@ it.live("reads the cached PR passively with exact personal auth and never refres
     expect(yield* cloud.getWorkspacePullRequest!(INPUT)).toEqual({ id: ID, state: "available", pullRequest: summary() })
     expect(yield* cloud.getWorkspacePullRequest!(INPUT)).toEqual({ id: ID, state: "available", pullRequest: summary() })
 
-    expect(app.issuer.calls).toEqual([
-      {
-        method: "POST",
-        path: "/api/cloud-agent-next/token",
-        search: "",
-        auth: `Bearer ${SOURCE}`,
-        org: null,
-        content: "application/json",
-        body: "{}",
-      },
-    ])
     expect(app.worker.calls).toEqual(
       Array.from({ length: 2 }, () => ({
         method: "GET",
         path: "/trpc/getHostedWorkspace",
         search: `?input=${encodeURIComponent(JSON.stringify({ workspaceId: WORKSPACE, sessionLimit: 1 }))}`,
-        auth: `Bearer ${CONTROL}`,
+        auth: `Bearer ${HostedScopes.read}`,
         org: null,
         content: null,
         body: "",
@@ -184,7 +153,7 @@ it.live("reads the cached PR passively with exact personal auth and never refres
   }),
 )
 
-it.live("scopes issuer and Worker auth to an organization without adding keys to strict PR payloads", () =>
+it.live("scopes Worker auth to an organization without adding keys to strict PR payloads", () =>
   Effect.gen(function* () {
     const app = yield* fixture
     const cloud = client(app)
@@ -198,19 +167,12 @@ it.live("scopes issuer and Worker auth to an organization without adding keys to
       refresh: { status: "refreshed", retryAt: null },
     })
 
-    expect(app.issuer.calls).toHaveLength(1)
-    expect(app.issuer.calls.at(0)).toMatchObject({
-      method: "POST",
-      auth: `Bearer ${SOURCE}`,
-      org: ORG,
-      body: JSON.stringify({ organizationId: ORG }),
-    })
     expect(app.worker.calls).toEqual([
       {
         method: "GET",
         path: "/trpc/getHostedWorkspace",
         search: `?input=${encodeURIComponent(JSON.stringify({ workspaceId: WORKSPACE, sessionLimit: 1 }))}`,
-        auth: `Bearer ${CONTROL}`,
+        auth: `Bearer ${HostedScopes.read}`,
         org: ORG,
         content: null,
         body: "",
@@ -219,7 +181,7 @@ it.live("scopes issuer and Worker auth to an organization without adding keys to
         method: "POST",
         path: "/trpc/refreshHostedWorkspacePullRequest",
         search: "",
-        auth: `Bearer ${CONTROL}`,
+        auth: `Bearer ${HostedScopes.write}`,
         org: ORG,
         content: "application/json",
         body: JSON.stringify({ workspaceId: WORKSPACE }),
@@ -228,54 +190,34 @@ it.live("scopes issuer and Worker auth to an organization without adding keys to
   }),
 )
 
-it.live("keeps personal refresh payloads strict and exchanges a distinct token for each organization scope", () =>
+it.live("keeps personal refresh payloads strict and separates read and write scopes", () =>
   Effect.gen(function* () {
     const app = yield* fixture
-    app.state.tokens = "scoped"
     const cloud = client(app)
 
     yield* cloud.refreshWorkspacePullRequest!(INPUT)
     yield* cloud.refreshWorkspacePullRequest!({ ...INPUT, organizationID: ORG })
     yield* cloud.getWorkspacePullRequest!(INPUT)
 
-    expect(app.issuer.calls.map((call) => ({ org: call.org, body: JSON.parse(call.body) }))).toEqual([
-      { org: null, body: {} },
-      { org: ORG, body: { organizationId: ORG } },
-    ])
     expect(app.worker.calls.map((call) => ({ path: call.path, org: call.org, body: call.body }))).toEqual([
       { path: "/trpc/refreshHostedWorkspacePullRequest", org: null, body: JSON.stringify({ workspaceId: WORKSPACE }) },
       { path: "/trpc/refreshHostedWorkspacePullRequest", org: ORG, body: JSON.stringify({ workspaceId: WORKSPACE }) },
       { path: "/trpc/getHostedWorkspace", org: null, body: "" },
     ])
     expect(app.worker.calls.map((call) => call.auth)).toEqual([
-      `Bearer ${CONTROL}-personal`,
-      `Bearer ${CONTROL}-${ORG}`,
-      `Bearer ${CONTROL}-personal`,
+      `Bearer ${HostedScopes.write}`,
+      `Bearer ${HostedScopes.write}`,
+      `Bearer ${HostedScopes.read}`,
     ])
-    expect(app.issuer.calls.every((call) => call.auth === `Bearer ${SOURCE}`)).toBe(true)
   }),
 )
 
-it.live("uses saved and environment organization selection while honoring an explicit organization override", () =>
+it.live("uses environment organization selection while honoring an explicit organization override", () =>
   Effect.gen(function* () {
     const app = yield* fixture
-    const info = new Auth.Oauth({
-      type: "oauth",
-      access: SOURCE,
-      refresh: "private-refresh",
-      expires: NOW,
-      accountId: SAVED,
-    })
-
-    yield* client(app, info).getWorkspacePullRequest!(INPUT)
-    yield* client(app, info, { KILO_ORG_ID: ORG }).refreshWorkspacePullRequest!(INPUT)
-    yield* client(app, info, { KILO_ORG_ID: SAVED }).getWorkspacePullRequest!({ ...INPUT, organizationID: ORG })
-
-    expect(app.issuer.calls.map((call) => ({ org: call.org, body: JSON.parse(call.body) }))).toEqual([
-      { org: SAVED, body: { organizationId: SAVED } },
-      { org: ORG, body: { organizationId: ORG } },
-      { org: ORG, body: { organizationId: ORG } },
-    ])
+    yield* client(app, true, { KILO_ORG_ID: SAVED }).getWorkspacePullRequest!(INPUT)
+    yield* client(app, true, { KILO_ORG_ID: ORG }).refreshWorkspacePullRequest!(INPUT)
+    yield* client(app, true, { KILO_ORG_ID: SAVED }).getWorkspacePullRequest!({ ...INPUT, organizationID: ORG })
     expect(app.worker.calls.map((call) => call.org)).toEqual([SAVED, ORG, ORG])
     expect(JSON.parse(app.worker.calls.at(1)!.body)).toEqual({ workspaceId: WORKSPACE })
     for (const call of app.worker.calls.filter((call) => call.method === "GET")) {
@@ -295,10 +237,10 @@ it.live("projects only public PR fields and strips provider-private extras at ev
       ownerId: "private-owner-id",
       sandboxId: "private-sandbox-id",
       directory: "/private/workspace/path",
-      sourceToken: SOURCE,
-      controlToken: CONTROL,
+      sourceToken: "private-source",
+      controlToken: "private-control",
       controlUrl: app.worker.url,
-      sourceUrl: app.issuer.url,
+      sourceUrl: app.worker.url,
     }
     const pr = summary()
     const value = {
@@ -556,7 +498,6 @@ for (const item of [
         pullRequest: summary(),
         refresh: { status: item.status, retryAt },
       })
-      expect(app.issuer.calls).toHaveLength(1)
       expect(app.worker.calls.map((call) => call.path)).toEqual(["/trpc/refreshHostedWorkspacePullRequest"])
     }),
   )
@@ -640,72 +581,56 @@ for (const item of [
   )
 }
 
-it.live("reports missing credentials as signed_out without any issuer or Worker request", () =>
+it.live("reports missing credentials as signed_out without a Worker request", () =>
   Effect.gen(function* () {
     const app = yield* fixture
-    const cloud = client(app, null)
+    const cloud = client(app, false)
     expect(yield* cloud.getWorkspacePullRequest!(INPUT)).toEqual({ id: ID, state: "signed_out", pullRequest: null })
     expect(yield* cloud.refreshWorkspacePullRequest!(INPUT)).toEqual({ id: ID, state: "signed_out", pullRequest: null })
-    expect(app.issuer.calls).toHaveLength(0)
     expect(app.worker.calls).toHaveLength(0)
   }),
 )
 
-for (const boundary of ["issuer", "worker"] as const) {
-  for (const item of [
-    { status: 401, state: "rejected" },
-    { status: 403, state: "rejected" },
-    { status: 404, state: "unavailable" },
-    { status: 429, state: "rate_limited" },
-    { status: 500, state: "unavailable" },
-    { status: 503, state: "unavailable" },
-  ] as const) {
-    it.live(`maps ${boundary} HTTP ${item.status} to ${item.state} without leaking errors or retrying`, () =>
-      Effect.gen(function* () {
-        const app = yield* fixture
-        const cloud = client(app)
-        if (boundary === "issuer") app.state.issue = item.status
-        if (boundary === "worker") app.state.status = item.status
-
-        const read = yield* cloud.getWorkspacePullRequest!(INPUT)
-        const refresh = yield* cloud.refreshWorkspacePullRequest!(INPUT)
-        expect(read).toEqual({ id: ID, state: item.state, pullRequest: null })
-        expect(refresh).toEqual({ id: ID, state: item.state, pullRequest: null })
-        expect(app.issuer.calls).toHaveLength(boundary === "issuer" ? 2 : 1)
-        expect(app.worker.calls.map((call) => call.path)).toEqual(
-          boundary === "issuer" ? [] : ["/trpc/getHostedWorkspace", "/trpc/refreshHostedWorkspacePullRequest"],
-        )
-        for (const secret of [
-          app.worker.url,
-          app.issuer.url,
-          SOURCE,
-          CONTROL,
-          "private-issuer-error",
-          "private-worker-error",
-        ]) {
-          expect(JSON.stringify([read, refresh])).not.toContain(secret)
-        }
-      }),
-    )
-  }
-
-  it.live(`distinguishes ${boundary} network failures from authoritative PR absence`, () =>
+for (const item of [
+  { status: 401, state: "rejected" },
+  { status: 403, state: "rejected" },
+  { status: 404, state: "unavailable" },
+  { status: 429, state: "rate_limited" },
+  { status: 500, state: "unavailable" },
+  { status: 503, state: "unavailable" },
+] as const) {
+  it.live(`maps Worker HTTP ${item.status} to ${item.state} without leaking errors or retrying`, () =>
     Effect.gen(function* () {
       const app = yield* fixture
       const cloud = client(app)
-      yield* Effect.promise(() => app[boundary].stop())
-
-      expect(yield* cloud.getWorkspacePullRequest!(INPUT)).toEqual({ id: ID, state: "unreachable", pullRequest: null })
-      expect(yield* cloud.refreshWorkspacePullRequest!(INPUT)).toEqual({
-        id: ID,
-        state: "unreachable",
-        pullRequest: null,
-      })
-      expect(app.worker.calls).toHaveLength(0)
-      expect(app.issuer.calls).toHaveLength(boundary === "issuer" ? 0 : 1)
+      app.state.status = item.status
+      const read = yield* cloud.getWorkspacePullRequest!(INPUT)
+      const refresh = yield* cloud.refreshWorkspacePullRequest!(INPUT)
+      expect(read).toEqual({ id: ID, state: item.state, pullRequest: null })
+      expect(refresh).toEqual({ id: ID, state: item.state, pullRequest: null })
+      expect(app.worker.calls.map((call) => call.path)).toEqual([
+        "/trpc/getHostedWorkspace",
+        "/trpc/refreshHostedWorkspacePullRequest",
+      ])
+      expect(JSON.stringify([read, refresh])).not.toContain("private-worker-error")
     }),
   )
 }
+
+it.live("distinguishes a Worker connection failure from authoritative PR absence", () =>
+  Effect.gen(function* () {
+    const app = yield* fixture
+    const cloud = client(app)
+    yield* Effect.promise(() => app.worker.stop())
+    expect(yield* cloud.getWorkspacePullRequest!(INPUT)).toEqual({ id: ID, state: "unreachable", pullRequest: null })
+    expect(yield* cloud.refreshWorkspacePullRequest!(INPUT)).toEqual({
+      id: ID,
+      state: "unreachable",
+      pullRequest: null,
+    })
+    expect(app.worker.calls).toHaveLength(0)
+  }),
+)
 
 for (const wire of ["json", "envelope"] as const) {
   it.live(`treats malformed upstream ${wire} as unavailable for read and refresh`, () =>
@@ -744,7 +669,6 @@ it.live("rejects invalid inputs as HostedFailure invalid_request before any HTTP
         expect(error).toMatchObject({ code: "invalid_request", retryable: false })
       }
     }
-    expect(app.issuer.calls).toHaveLength(0)
     expect(app.worker.calls).toHaveLength(0)
   }),
 )

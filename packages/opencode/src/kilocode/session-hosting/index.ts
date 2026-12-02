@@ -1,4 +1,3 @@
-import { Auth } from "@/auth"
 import type { CloudAuth } from "@/kilocode/cloud/auth"
 import { Context, Effect, Layer } from "effect"
 import { provider as cloud } from "./kilo-cloud"
@@ -21,14 +20,14 @@ export namespace SessionHost {
   export interface Options {
     readonly env?: CloudAuth.Environment
     readonly fetch?: typeof globalThis.fetch
+    readonly account?: CloudAuth.LoadHostedAccount
   }
 
   export const layer = (options: Options = {}) =>
     Layer.effect(
       Service,
       Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        const registry = create([cloud({ ...options, auth })])
+        const registry = create([cloud(options)])
         return { registry, default: registry.default }
       }),
     )

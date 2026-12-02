@@ -9,7 +9,7 @@ import {
   WorkspacePullRequestResult,
   type WorkspacePullRequestInput,
 } from "@/kilocode/session-hosting/types"
-import { Auth } from "@/auth"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
@@ -28,6 +28,7 @@ import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
 import { testEffect, pollWithTimeout } from "../../lib/effect"
 import { parse } from "../../server/httpapi-exercise/assertions"
 import { hosted, provider as fixture } from "./hosted-fixture"
+import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
@@ -193,7 +194,6 @@ function rejected(error: Rejection) {
 }
 
 type State = {
-  token: "ok" | "invalid"
   catalog: "single" | "two" | "personal"
   workspace: "ok" | "missing"
   status: "ok" | "missing"
@@ -258,7 +258,6 @@ function harness(initial: Partial<State> = {}) {
     body: string
   }> = []
   const state: State = {
-    token: "ok",
     catalog: "single",
     workspace: "ok",
     status: "ok",
@@ -284,9 +283,6 @@ function harness(initial: Partial<State> = {}) {
         org: request.headers.get("x-kilocode-organizationid"),
         body,
       })
-      if (url.pathname === "/api/profile") {
-        return Response.json({ user: { id: ACCOUNT } })
-      }
       if (url.pathname === "/trpc/continueHostedWorkspace") {
         if (state.continuation === "balance") {
           return Response.json({ error: { message: "insufficient_balance" } }, { status: 402 })
@@ -310,10 +306,6 @@ function harness(initial: Partial<State> = {}) {
             },
           },
         })
-      }
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        if (state.token === "invalid") return new Response("invalid", { status: 418 })
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
       }
       const catalog =
         url.pathname === PERSONAL ? state.personal : url.pathname === DISCOVERY ? state.organization : undefined
@@ -752,21 +744,11 @@ function harness(initial: Partial<State> = {}) {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-function auth(info: Auth.Info | null = new Auth.Api({ type: "api", key: TOKEN })) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? (info ?? undefined) : undefined),
-    present: (id: string) => Effect.succeed(id === "kilo"),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
+const account = testAccount((scope) => scope === HostedScopes.repositories ? TOKEN : CONTROL, ACCOUNT)
 
 function layer(
   url: string,
-  host = SessionHost.layer({
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  }).pipe(Layer.provide(Layer.succeed(Auth.Service, auth()))),
+  host = SessionHost.layer({ env: testHostedEnv(url), account }),
 ) {
   return HttpRouter.serve(
     HttpApiBuilder.layer(TestHttpApi).pipe(
@@ -789,70 +771,14 @@ function layer(
 const app = harness()
 const it = testEffect(layer(app.url))
 const web = harness()
-const repoEnv: Record<string, string | undefined> = {
-  CLOUD_AGENT_NEXT_BASE_URL: app.url,
-  KILO_WEB_APP_URL: web.url,
-  KILO_API_URL: web.url,
-}
-const itRepositories = testEffect(
-  layer(
-    app.url,
-    SessionHost.layer({ env: repoEnv }).pipe(
-      Layer.provide(
-        Layer.succeed(
-          Auth.Service,
-          auth(
-            new Auth.Oauth({
-              type: "oauth",
-              access: TOKEN,
-              refresh: "private-refresh",
-              expires: 0,
-              accountId: PROFILE,
-            }),
-          ),
-        ),
-      ),
-    ),
-  ),
-)
-const issuer = harness({ token: "invalid" })
-const itIssuer = testEffect(layer(issuer.url))
-const itSignedOut = testEffect(
-  layer(
-    app.url,
-    SessionHost.layer({
-      env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url, KILO_API_URL: app.url },
-    }).pipe(Layer.provide(Layer.succeed(Auth.Service, auth(null)))),
-  ),
-)
-const itScoped = testEffect(
-  layer(
-    app.url,
-    SessionHost.layer({
-      env: {
-        CLOUD_AGENT_NEXT_BASE_URL: app.url,
-        KILO_WEB_APP_URL: app.url,
-        KILO_API_URL: app.url,
-        KILO_ORG_ID: ORG,
-      },
-    }).pipe(
-      Layer.provide(
-        Layer.succeed(
-          Auth.Service,
-          auth(
-            new Auth.Oauth({
-              type: "oauth",
-              access: TOKEN,
-              refresh: "private-refresh",
-              expires: 0,
-              accountId: PROFILE,
-            }),
-          ),
-        ),
-      ),
-    ),
-  ),
-)
+const repoEnv = testHostedEnv(app.url, web.url, PROFILE)
+const itRepositories = testEffect(layer(app.url, SessionHost.layer({ env: repoEnv, account })))
+const itIssuer = testEffect(layer(app.url, SessionHost.layer({
+  env: testHostedEnv(app.url),
+  account: async () => { throw new AccountError("Fixture issuer is unavailable") },
+})))
+const itSignedOut = testEffect(layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url), account: testAccount(undefined) })))
+const itScoped = testEffect(layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url, app.url, ORG), account })))
 const offline = harness()
 void offline.stop()
 const itOffline = testEffect(layer(offline.url))
@@ -1213,11 +1139,6 @@ describe("session host HttpApi", () => {
       expect(legacy.data?.items.every((row) => !Object.hasOwn(row, "organizationID"))).toBe(true)
 
       const calls = app.calls.slice(before)
-      const issued = calls.filter((call) => call.path === "/api/cloud-agent-next/token")
-      expect(issued.map((call) => ({ org: call.org, body: parse(call.body) }))).toEqual([
-        { org: null, body: {} },
-        { org: ORG, body: { organizationId: ORG } },
-      ])
       const worker = calls.filter((call) => call.path === LIST)
       expect(worker.map((call) => call.org)).toEqual([null, null, null, ORG])
       expect(worker.every((call) => call.method === "GET" && call.auth === `Bearer ${CONTROL}`)).toBe(true)
@@ -1625,11 +1546,6 @@ describe("session host HttpApi", () => {
             expect(response.status).toBe(200)
             expect(Object(yield* response.json).state).toBe("available")
             const calls = app.calls.slice(before)
-            const issued = calls.find((item) => item.path === "/api/cloud-agent-next/token")
-            if (issued) {
-              expect(issued.auth).toBe(`Bearer ${TOKEN}`)
-              expect(parse(issued.body)).toEqual({ organizationId: organization })
-            }
             const worker = calls.find((item) => item.path.startsWith("/trpc/"))
             expect(worker?.auth).toBe(`Bearer ${CONTROL}`)
             expect(worker?.org).toBe(organization)
@@ -1873,8 +1789,6 @@ describe("session host HttpApi", () => {
       expect(yield* cleared.json).toEqual({ success: true })
 
       const calls = app.calls.slice(before)
-      const issued = calls.find((call) => call.path === "/api/cloud-agent-next/token")
-      expect(parse(issued?.body ?? "{}")).toEqual({ organizationId: PROFILE })
       const assigned = calls.find((call) => call.path === "/trpc/setHostedWorkspacePersonalDefaultProfile")
       expect(assigned?.org).toBe(PROFILE)
       expect(assigned?.body).toBe(JSON.stringify({ profileId: PROFILE }))
@@ -1923,7 +1837,7 @@ describe("session host HttpApi", () => {
         expect(parse(new URLSearchParams(inventory.at(0)?.search).get("input") ?? "{}")).toEqual({
           organizationId: ORG,
         })
-        expect(calls.every((call) => [DISCOVERY, "/api/cloud-agent-next/token"].includes(call.path))).toBe(true)
+        expect(calls.map((call) => call.path)).toEqual([DISCOVERY])
 
         const worker = app.calls.slice(before)
         expect(worker).toHaveLength(2)
@@ -2042,7 +1956,7 @@ describe("session host HttpApi", () => {
           expect(listed.response?.status).toBe(200)
           expect(listed.data).toEqual({ organizationID: id, repositories, hasIntegration: true, partial: true })
           const call = web.calls.at(-1)
-          expect(call).toMatchObject({ method: "GET", path: DISCOVERY, auth: `Bearer ${TOKEN}`, org: id, body: "" })
+          expect(call).toMatchObject({ method: "GET", path: DISCOVERY, auth: `Bearer ${TOKEN}`, org: null, body: "" })
           expect(parse(new URLSearchParams(call?.search).get("input") ?? "{}")).toEqual({
             organizationId: id,
             forceRefresh: false,
@@ -2131,24 +2045,12 @@ describe("session host HttpApi", () => {
       expect(legacy.status).toBe(200)
 
       const calls = app.calls.slice(before)
-      expect(calls.map((call) => call.path)).toEqual([
-        "/api/cloud-agent-next/token",
-        CREATE,
-        "/api/cloud-agent-next/token",
-        CREATE,
-      ])
-      expect(calls.map((call) => call.auth)).toEqual([
-        `Bearer ${TOKEN}`,
-        `Bearer ${CONTROL}`,
-        `Bearer ${TOKEN}`,
-        `Bearer ${CONTROL}`,
-      ])
-      expect(calls.map((call) => call.org)).toEqual([null, null, ORG, ORG])
+      expect(calls.map((call) => call.path)).toEqual([CREATE, CREATE])
+      expect(calls.map((call) => call.auth)).toEqual([`Bearer ${CONTROL}`, `Bearer ${CONTROL}`])
+      expect(calls.map((call) => call.org)).toEqual([null, ORG])
       const payload = { ...create, clientProvenance: "agent-manager" }
       expect(calls.map((call) => parse(call.body))).toEqual([
-        {},
         payload,
-        { organizationId: ORG },
         { ...payload, options: { kilocodeOrganizationId: ORG } },
       ])
     }),
@@ -2196,7 +2098,6 @@ describe("session host HttpApi", () => {
       })
       const calls = app.calls.slice(before)
       expect(calls).toMatchObject([
-        { path: "/api/cloud-agent-next/token", auth: `Bearer ${TOKEN}`, org: null, body: "{}" },
         { path: CREATE, auth: `Bearer ${CONTROL}`, org: null },
         { path: "/trpc/createHostedWorkspaceSession", auth: `Bearer ${CONTROL}`, org: null },
       ])
@@ -2307,12 +2208,7 @@ describe("session host HttpApi", () => {
           options: { kilocodeOrganizationId: ORG },
         })
       }
-      const issued = web.calls.slice(prior)
-      expect(issued.length).toBeGreaterThan(0)
-      for (const call of issued) {
-        expect(call).toMatchObject({ path: "/api/cloud-agent-next/token", auth: `Bearer ${TOKEN}` })
-        expect(parse(call.body)).toEqual({ organizationId: ORG })
-      }
+      expect(web.calls).toHaveLength(prior)
     }),
   )
 
@@ -2436,10 +2332,6 @@ describe("session host HttpApi", () => {
       expect(call?.body).toContain('"clientProvenance":"agent-manager"')
       expect(call?.body).toContain(`"id":"${MESSAGE}"`)
       expect(parse(call?.body ?? "{}")).toHaveProperty("profile.id", PROFILE)
-      // The issuer sees the source credential; the Worker sees only the control token.
-      const issued = app.calls.slice(before).find((item) => item.path === "/api/cloud-agent-next/token")
-      expect(issued?.auth).toBe(`Bearer ${TOKEN}`)
-      expect(issued?.body).toBe("{}")
       expect(call?.auth).toBe(`Bearer ${CONTROL}`)
 
       const started = yield* HttpClientRequest.post(
@@ -2542,7 +2434,7 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  itIssuer.live("preserves workspace attachments when the issuer response is invalid", () =>
+  itIssuer.live("preserves workspace attachments when authentication is unavailable", () =>
     Effect.gen(function* () {
       const fake = fixture("kilo-cloud")
       const entry = Attachments.store.mint({
@@ -2556,7 +2448,7 @@ describe("session host HttpApi", () => {
       })
 
       const response = yield* HttpClient.execute(HttpClientRequest.delete(workspacePath()))
-      expect(response.status).toBe(502)
+      expect(response.status).toBe(503)
       expect(Attachments.store.lookup(entry.id).kind).toBe("found")
     }),
   )
@@ -2564,13 +2456,11 @@ describe("session host HttpApi", () => {
     Effect.gen(function* () {
       const directory = "/tmp/kilo-continuation-wire"
       const saved = {
-        KILO_API_KEY: process.env["KILO_API_KEY"],
-        KILO_API_URL: process.env["KILO_API_URL"],
+        KILO_CLI_UTS_ENVIRONMENT: process.env["KILO_CLI_UTS_ENVIRONMENT"],
         CLOUD_AGENT_NEXT_BASE_URL: process.env["CLOUD_AGENT_NEXT_BASE_URL"],
         KILO_WEB_APP_URL: process.env["KILO_WEB_APP_URL"],
       }
-      process.env["KILO_API_KEY"] = TOKEN
-      process.env["KILO_API_URL"] = app.url
+      process.env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
       process.env["CLOUD_AGENT_NEXT_BASE_URL"] = app.url
       process.env["KILO_WEB_APP_URL"] = app.url
 

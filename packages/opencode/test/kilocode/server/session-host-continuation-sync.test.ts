@@ -15,9 +15,9 @@ import { Authorization } from "@/server/routes/instance/httpapi/middleware/autho
 import { schemaErrorLayer } from "@/server/routes/instance/httpapi/middleware/schema-error"
 import { InstanceRef } from "@/effect/instance-ref"
 import { AppRuntime } from "@/effect/app-runtime"
-import { Auth } from "@/auth"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionHost } from "@/kilocode/session-hosting"
+import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
 import { CloudRepository } from "@/kilocode/cloud/repository"
 import type { InstanceContext } from "@/project/instance-context"
 import { context as instanceContext } from "@/project/instance-context"
@@ -59,11 +59,7 @@ const server = Bun.serve({
     const url = new URL(request.url)
     const text = request.method === "POST" ? await request.text() : ""
     if (url.pathname === "/api/user") return new Response(null, { status: 200 })
-    if (url.pathname === "/api/profile") return Response.json({ user: { id: ACCOUNT } })
     if (url.pathname === "/api/defaults") return Response.json({ defaultModel: "test/fake" })
-    if (url.pathname === "/api/cloud-agent-next/token") {
-      return Response.json({ token: "control-token", expiresAt: new Date(Date.now() + 600_000).toISOString() })
-    }
     if (url.pathname === "/api/session") {
       if (relay.sessionStatus !== 200) return new Response(null, { status: relay.sessionStatus })
       const body = JSON.parse(text || "{}") as { sessionId?: string }
@@ -103,6 +99,7 @@ const server = Bun.serve({
 process.env["KILO_API_KEY"] = TOKEN
 process.env["KILO_SESSION_INGEST_URL"] = server.url.origin
 process.env["KILO_API_URL"] = server.url.origin
+process.env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
 process.env["CLOUD_AGENT_NEXT_BASE_URL"] = server.url.origin
 process.env["KILO_WEB_APP_URL"] = server.url.origin
 process.env["KILO_ORG_ID"] = ORG
@@ -118,23 +115,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return realFetch(input, init)
 }) as unknown as typeof fetch
 
-function auth() {
-  const info = new Auth.Api({ type: "api", key: TOKEN })
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    present: () => Effect.succeed(false),
-    all: () => Effect.succeed<Record<string, Auth.Info>>({ kilo: info }),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
 
 const TestHttpApi = HttpApi.make("opencode-instance").addHttpApi(SessionHostApi)
 
 function layer(url: string) {
   const host = SessionHost.layer({
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  }).pipe(Layer.provide(Layer.succeed(Auth.Service, auth())))
+    env: testHostedEnv(url),
+    account: testAccount(TOKEN, ACCOUNT),
+  })
   return HttpRouter.serve(
     HttpApiBuilder.layer(TestHttpApi).pipe(
       Layer.provide(sessionHostHandlers),

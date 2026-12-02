@@ -9,9 +9,15 @@ import {
 } from "./local"
 import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
-import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
+import { AccountError, type AccountClient, type Grant, type HostedScope, type PersonalProfile } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
+
+export interface HostedAccount {
+  userID: string
+  check(): void
+  credential(scope: HostedScope, signal: AbortSignal): Promise<string>
+}
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
 type Failed = Extract<AccountState, { state: "failed" }>
@@ -434,6 +440,31 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
+  async function hostedAccount(): Promise<HostedAccount> {
+    const { state: status } = await read()
+    const owner = state
+    const snapshot = cached
+    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+    if (status.state !== "signed_in" || !snapshot) {
+      throw fail(status.state === "pending" ? "sign_in_in_progress" : "inactive")
+    }
+    const { grant, oauth, version: stamp } = snapshot.lease
+    const check = () => {
+      if (state !== owner || version() !== stamp) throw fail("inactive")
+    }
+    check()
+    return {
+      userID: grant.sub,
+      check,
+      async credential(scope: HostedScope, signal: AbortSignal) {
+        check()
+        const token = await oauth.hostedCredential(grant, scope, signal)
+        check()
+        return token
+      },
+    }
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
@@ -474,6 +505,7 @@ export function managedAccount(
     },
     read,
     gateway,
+    hostedAccount,
     complete,
     confirm,
     cancelEnrollment,

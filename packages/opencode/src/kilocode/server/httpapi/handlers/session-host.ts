@@ -65,8 +65,11 @@ const hostedDown = {
 function mapFailure(error: HostedFailure) {
   switch (error.code) {
     case "signed_out":
-    case "unauthorized":
       return new UnauthorizedError({ message: error.message })
+    case "unauthorized":
+      return error.status === 403
+        ? new ForbiddenError({ message: error.message })
+        : new UnauthorizedError({ message: error.message })
     case "payment_required":
       return new SessionHostPaymentRequiredError({ code: error.code, message: error.message })
     case "not_found":
@@ -154,9 +157,15 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       if (availability.state === "available") return provider
       return yield* Effect.fail(
         new HostedFailure({
-          code: availability.reason === "signed_out" ? "signed_out" : "unavailable",
+          code:
+            availability.reason === "signed_out"
+              ? "signed_out"
+              : availability.reason === "rejected"
+                ? "unauthorized"
+                : "auth_unavailable",
           message: availability.message,
-          retryable: false,
+          retryable: availability.reason === "unreachable",
+          ...(availability.reason === "rejected" && { status: 403 }),
         }),
       )
     })
@@ -375,7 +384,9 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
         })
       }
       if (error.code === "signed_out" || error.code === "unauthorized") {
-        return new UnauthorizedError({ message: error.message })
+        return error.status === 403
+          ? new ForbiddenError({ message: error.message })
+          : new UnauthorizedError({ message: error.message })
       }
       if (error.code === "auth_unavailable" || error.code === "unavailable") {
         return new ServiceUnavailableError({ message: error.message, service: SERVICE })

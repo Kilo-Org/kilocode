@@ -1,4 +1,3 @@
-import { Auth } from "@/auth"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import { deletionDispatched, HostedFailure } from "@/kilocode/session-hosting/types"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -6,6 +5,7 @@ import { describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { testEffect } from "../../lib/effect"
 import contract from "./fixtures/hosted-workspace-v5.json"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
@@ -149,9 +149,6 @@ function harness() {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       const body = request.method === "POST" ? await request.text() : ""
       calls.push({
         method: request.method,
@@ -325,22 +322,7 @@ function harness() {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-function auth(info: Auth.Info | undefined) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    present: () => Effect.succeed(false),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
-
-const signedIn = () => new Auth.Api({ type: "api", key: TOKEN })
-const client = (url: string, info: Auth.Info | undefined = signedIn()) =>
-  kiloCloud({
-    auth: auth(info),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  })
+const client = (url: string) => kiloCloud({ env: testHostedEnv(url), account: testAccount(CONTROL) })
 
 const membership = (cloud: ReturnType<typeof client>) => {
   if (!cloud.membership) throw new Error("Kilo Cloud must resolve workspace membership")

@@ -77,6 +77,7 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async hostedCredential() { throw new Error("unexpected hosted credential mint") },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
