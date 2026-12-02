@@ -7,6 +7,7 @@ import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
 import {
   AutoCommand,
+  CheckinCommand,
   CloudCommand,
   ConfigCLICommand,
   DaemonCommand,
@@ -14,7 +15,10 @@ import {
   DevSetupCommand,
   KiloConsoleCommand,
   ProfileCommand,
+  PromoCommand,
   PtySmokeCommand,
+  QuestCommand,
+  RankCommand,
   RemoteCommand,
   RollCallCommand,
   WorktreeCommand,
@@ -49,6 +53,10 @@ export namespace KiloCli {
       .command(RollCallCommand)
       .command(ProfileCommand)
       .command(AutoCommand)
+      .command(QuestCommand)
+      .command(CheckinCommand)
+      .command(RankCommand)
+      .command(PromoCommand)
       .command(RemoteCommand)
       .command(DaemonCommand)
       .command(ConfigCLICommand)
