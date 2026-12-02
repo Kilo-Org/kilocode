@@ -260,4 +260,71 @@ describe("bridge", () => {
       "/api/integration/kilo/connect/oauth/older",
     ])
   })
+
+  test("retires a completed exact attempt but keeps an expired one until released", async () => {
+    const pending: Array<PromiseWithResolvers<Response>> = []
+    const ended = new Map<number, PromiseWithResolvers<void>>()
+    const both = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    const deleted: string[] = []
+    const host = bridge({
+      releaseProfileReconnect: true,
+      target: async () => ({ url: "http://127.0.0.1:4096", authorization: "Basic test" }),
+      post: (message) => {
+        if (message.type === "end" || message.type === "error") ended.get(message.id)?.resolve()
+      },
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        if (request.method === "POST" && request.url.endsWith("/connect/oauth")) {
+          const response = Promise.withResolvers<Response>()
+          pending.push(response)
+          if (pending.length === 2) both.resolve()
+          return response.promise
+        }
+        if (request.method === "GET") {
+          const status = new URL(request.url).pathname.endsWith("/done") ? "complete" : "expired"
+          return Response.json({ data: { status, time: { created: 0, expires: 0 } } })
+        }
+        if (request.method === "DELETE") {
+          deleted.push(new URL(request.url).pathname)
+          released.resolve()
+          return new Response(null, { status: 204 })
+        }
+        return new Response(null, { status: 404 })
+      }) as typeof fetch,
+    })
+    const wait = (id: number) => {
+      const done = Promise.withResolvers<void>()
+      ended.set(id, done)
+      return done.promise
+    }
+    const connect = (id: number) => {
+      const done = wait(id)
+      host.receive({
+        type: "fetch",
+        id,
+        method: "POST",
+        path: "/api/integration/kilo/connect/oauth",
+        headers: [],
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+      return done
+    }
+    const status = (id: number, attemptID: string) => {
+      const done = wait(id)
+      host.receive({ type: "fetch", id, method: "GET", path: `/api/integration/kilo/connect/oauth/${attemptID}`, headers: [] })
+      return done
+    }
+    const first = connect(1)
+    const second = connect(2)
+    await both.promise
+    pending[0].resolve(Response.json({ data: { attemptID: "done" } }))
+    pending[1].resolve(Response.json({ data: { attemptID: "stale" } }))
+    await Promise.all([first, second])
+    await status(3, "done")
+    await status(4, "stale")
+    host.dispose()
+    await released.promise
+    expect(deleted).toEqual(["/api/integration/kilo/connect/oauth/stale"])
+  })
 })

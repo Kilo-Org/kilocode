@@ -30,6 +30,7 @@ type Scope = {
   statuses: Map<string, Integration.AttemptStatus | Error>
   event(): void
   authReads(): number
+  statusReads(): number
   deferAuthRead(index: number): () => void
   deferLazyAuthRead(index: number): () => void
   failAuthRead(index: number): () => void
@@ -53,6 +54,7 @@ function scope(): Scope {
   let connectCalls = 0
   let connectError: unknown
   let authReads = 0
+  let statusReads = 0
   const authGates = new Map<number, Promise<void>>()
   const lazyReads = new Set<number>()
   const exactGates: Promise<void>[] = []
@@ -124,6 +126,7 @@ function scope(): Scope {
             }
           },
           status: async ({ attemptID }: { attemptID: string }) => {
+            statusReads++
             const data = statuses.get(attemptID) ?? { status: "pending" as const }
             await exactGates.shift()
             if (data instanceof Error) throw data
@@ -178,6 +181,7 @@ function scope(): Scope {
     statuses,
     event: () => event(),
     authReads: () => authReads,
+    statusReads: () => statusReads,
     deferAuthRead(index) {
       const { promise, resolve } = Promise.withResolvers<void>()
       authGates.set(index, promise)
@@ -634,6 +638,32 @@ describe("guided v2 reconnect", () => {
       expect(profile.data()).toBeNull()
     }))
 
+  it("keeps an explicit refresh authoritative over a probe dispatched before it", () =>
+    run(async (profile, site) => {
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      Object.assign(site.account, { signedIn: true })
+      const probeRead = site.authReads() + 1
+      const inactive = site.deferLazyAuthRead(probeRead)
+      site.event()
+      expect(site.authReads()).toBe(probeRead)
+      // The explicit refresh reads the signed-in account and stops on its last status read.
+      const lastRefreshRead = probeRead + 2
+      const publish = site.deferAuthRead(lastRefreshRead)
+      profile.refresh()
+      await flush()
+      expect(site.authReads()).toBe(lastRefreshRead)
+
+      site.account.legacy = true
+      site.account.managed = { state: "failed", reason: "inactive" }
+      inactive()
+      await flush()
+      publish()
+      await flush()
+      expect(profile.data()?.profile.email).toBe("dev@example.test")
+    }))
+
   for (const failure of ["rejected", "timed out"] as const) {
     it(`recovers an exact late attempt after its first release ${failure}`, () =>
       run(async (profile, site) => {
@@ -724,6 +754,31 @@ describe("guided v2 reconnect", () => {
         attemptID: "attempt-1",
         confirmation: { email: "dev@example.test" },
       })
+    }))
+
+  it("restores the pending card and its poll after a transient poll error", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      site.statuses.set("attempt-1", new TypeError("connection lost"))
+      profile.refresh()
+      await flush()
+      profile.reconnect(profile.offer()!)
+      await flush()
+      const recovered = profile.auth()
+      if (recovered.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${recovered.status}`)
+      expect(recovered).toMatchObject({ reason: "recover", attemptID: "attempt-1" })
+      expect(recovered.challenge).toMatchObject({ code: "ABCD-1234" })
+
+      site.statuses.set("attempt-1", { status: "pending", time })
+      const reads = site.statusReads()
+      profile.checkSettlement(recovered)
+      await flush()
+      expect(profile.auth()).toMatchObject({
+        status: "pending",
+        attemptID: "attempt-1",
+        challenge: { code: "ABCD-1234" },
+      })
+      expect(site.statusReads()).toBeGreaterThan(reads)
     }))
 
   for (const outcome of ["failed", "missing"] as const) {

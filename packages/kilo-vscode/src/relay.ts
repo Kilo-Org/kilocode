@@ -91,6 +91,15 @@ export function bridge(input: {
       const exact = new URL(request)
       exact.pathname = exact.pathname.slice(0, -"/confirm".length)
       reconnects.delete(exact.href)
+    } else if (method === "GET" && reconnects.has(request.href)) {
+      // Only an exact completion retires the hold; an ambiguous or expired attempt stays until it is released.
+      return response
+        .clone()
+        .json()
+        .catch(() => undefined)
+        .then((body: { data?: { status?: unknown } } | undefined) => {
+          if (body?.data?.status === "complete") reconnects.delete(request.href)
+        })
     }
   }
 

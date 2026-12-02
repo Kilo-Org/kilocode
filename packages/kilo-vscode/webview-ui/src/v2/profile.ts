@@ -30,6 +30,8 @@ export type ReconnectSettlement = DeviceFlow & {
   attemptID: string
   /** Who owns the stop: the user's Cancel, an expired attempt, or a transport recovery that never cancelled. */
   reason: "stop" | "expired" | "recover"
+  /** The device challenge a transport recovery keeps so its pending card and poll can resume. */
+  challenge?: Challenge
   step: "ready" | "deleting" | "checking" | "cleanup" | "checking-cleanup"
 }
 type DeviceAuthState =
@@ -211,12 +213,14 @@ export function createProfile(v2: V2 = useV2()): Profile {
   }
 
   // All account display goes through this path, independently of which integration attempt completed.
-  const refresh = async () => {
+  const refresh = async (manual = false) => {
     if (disposed || signingOut) return
     const phase = auth()
     if (live(phase)) return
     const read = (refreshing = ++readGeneration)
     const epoch = invalidated
+    // An explicit refresh owns publication over every probe dispatched before it.
+    if (manual) applied = ++observation
     try {
       const { next, current } = await readSnapshot()
       if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
@@ -358,13 +362,14 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (isMissingAttempt(error, pending.attemptID))
         return fail(pending, pending.mode === "login" ? { error: text(error) } : {})
       if (pending.mode === "reconnect") {
-        // A transport failure is not a refusal: keep the exact attempt and continue it from its own status.
+        // A transport failure is not a refusal: keep the exact attempt and its challenge, and continue from its status.
         return void recoverPoll({
           status: "settling",
           flow: pending.flow,
           mode: pending.mode,
           attemptID: pending.attemptID,
           reason: "recover",
+          challenge: pending.challenge,
           step: "ready",
         })
       }
@@ -499,6 +504,19 @@ export function createProfile(v2: V2 = useV2()): Profile {
       })
       if (auth() !== checking) return
       if (result.status === "complete") return complete(phase)
+      if (result.status === "pending") {
+        // A live attempt resumes its own device card and poll, with the challenge it was created with.
+        if (!phase.challenge) return setAuth({ ...phase, step: "ready" })
+        const resumed = {
+          status: "pending",
+          flow: phase.flow,
+          mode: phase.mode,
+          attemptID: phase.attemptID,
+          challenge: phase.challenge,
+        } as const
+        setAuth(resumed)
+        return void poll(resumed)
+      }
       if (result.status === "confirm") {
         if (hold(phase, result.confirmation)) return
         void settle(phase.attemptID, true)
@@ -662,7 +680,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     data,
     status: profileStatus,
     auth,
-    refresh: () => void refresh().catch(v2.report),
+    refresh: () => void refresh(true).catch(v2.report),
     usage,
     usageLoading,
     usageError,
