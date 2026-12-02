@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, open } from "node:fs/promises"
 import { join } from "node:path"
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
 import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
@@ -50,7 +51,11 @@ type Keyring = {
 type KeyringFactory = (env: Environment, handle: string) => Keyring
 type KeyringFor = (backend: Backend) => KeyringFactory
 type FileKeyring = (dir: string, env: Environment, handle: string) => Keyring
-const scheduledFileCleanup = new Set<string>()
+const scheduledFileCleanup = new Map<string, Promise<void>>()
+
+export async function drainAccountMaintenance() {
+  await Promise.all(scheduledFileCleanup.values())
+}
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch((error: unknown) => {
@@ -139,15 +144,14 @@ export async function withAccountStore<T>(
 
 function scheduleFileCleanup(dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring) {
   if (scheduledFileCleanup.has(accountPath)) return
-  scheduledFileCleanup.add(accountPath)
-  setImmediate(() => {
-    void retryRetiredFile(dir, env, accountPath, metadataPath, files, AbortSignal.timeout(750))
-      .catch(() => undefined)
-      .finally(() => scheduledFileCleanup.delete(accountPath))
-  })
+  const task = nextTurn()
+    .then(() => retryRetiredFiles(dir, env, accountPath, metadataPath, files, AbortSignal.timeout(750)))
+    .catch(() => undefined)
+    .finally(() => { scheduledFileCleanup.delete(accountPath) })
+  scheduledFileCleanup.set(accountPath, task)
 }
 
-async function retryRetiredFile(
+async function retryRetiredFiles(
   dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring, signal: AbortSignal,
 ) {
   using metadata = new Database(metadataPath, { create: false })
@@ -157,23 +161,25 @@ async function retryRetiredFile(
   signal.throwIfAborted()
   using retirement = new Database(retirementPath)
   retirement.run("BEGIN IMMEDIATE")
-  let handle: string | undefined
+  let handles: string[]
   {
     using account = new Database(accountPath, { create: false })
     account.run("BEGIN IMMEDIATE")
     // An unpublished handle is abandoned only once no writer can still publish it. Handles are never reused.
-    const candidate = metadata.query<{ handle: string }, []>(
+    const candidates = metadata.query<{ handle: string }, []>(
       "SELECT handle FROM retired WHERE backend = 'file' AND handle IS NOT (SELECT handle FROM account WHERE id = 1) " +
-      "ORDER BY checked, handle LIMIT 1",
-    ).get()
-    if (candidate) handle = Handle.parse(candidate.handle)
+      "ORDER BY checked, handle LIMIT 8",
+    ).all()
+    handles = candidates.map(({ handle }) => Handle.parse(handle))
   }
-  if (handle === undefined) return
-  try {
-    await files(dir, env, handle).clear(signal)
-    metadata.run("DELETE FROM retired WHERE handle = ? AND backend = 'file'", [handle])
-  } catch {
-    metadata.run("UPDATE retired SET checked = ? WHERE handle = ? AND backend = 'file'", [Date.now(), handle])
+  for (const handle of handles) {
+    if (signal.aborted) break
+    try {
+      await files(dir, env, handle).clear(signal)
+      metadata.run("DELETE FROM retired WHERE handle = ? AND backend = 'file'", [handle])
+    } catch {
+      metadata.run("UPDATE retired SET checked = ? WHERE handle = ? AND backend = 'file'", [Date.now(), handle])
+    }
   }
 }
 

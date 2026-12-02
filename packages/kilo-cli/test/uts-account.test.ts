@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { z } from "zod"
 import { client, RateLimitError } from "../src/account/uts"
 
@@ -604,3 +608,74 @@ test("retries revoke only on explicit unavailability and does not refresh an ina
   expect(delays).toEqual([2000])
   expect(revoked).toBe(2)
 })
+
+const compiledBinary = process.env.KILO_TEST_BINARY
+test.skipIf(!compiledBinary || process.platform !== "linux")(
+  "the compiled account login and status drain retired files before exiting",
+  async () => {
+    if (!compiledBinary) throw new Error("Expected a compiled test binary")
+    let enrollments = 0
+    let statusChecks = 0
+    using uts = Bun.serve({ hostname: "127.0.0.1", port: 8800, async fetch(request) {
+      const path = new URL(request.url).pathname
+      proof(request)
+      const form = new URLSearchParams(await request.text())
+      if (path === "/device_authorization") {
+        enrollments++
+        return device()
+      }
+      if (path === "/token") {
+        if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
+        expect(form.get("refresh_token") === grant.refresh).toBe(true)
+        return tokens()
+      }
+      if (path === "/introspect") {
+        statusChecks++
+        expect(form.get("token") === grant.refresh).toBe(true)
+        return Response.json({
+          active: true, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token",
+          scope: scope + " kilo-gateway:inference", sub, sid, exp: Math.floor(Date.now() / 1000) + 600,
+        })
+      }
+      return new Response(null, { status: 404 })
+    } })
+    using profile = Bun.serve({ hostname: "127.0.0.1", port: 3000, fetch(request) {
+      expect(new URL(request.url).pathname).toBe("/api/profile")
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    } })
+    const home = await mkdtemp(join(tmpdir(), "kilo-compiled-account-"))
+    try {
+      const env = {
+        HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"),
+        XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"), XDG_RUNTIME_DIR: join(home, "no-dbus"),
+        KILO2_DB: join(home, "native.sqlite"), KILO_CLI_UTS_ENVIRONMENT: "development", KILO_TELEMETRY_LEVEL: "off",
+        KILO_API_BASE: "http://127.0.0.1:3000", KILO_AI_GATEWAY_URL: "http://127.0.0.1:1",
+      }
+      const command = (action: string, ...options: string[]) => Bun.spawn([compiledBinary, "account", action, ...options], {
+        cwd: home, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", signal: AbortSignal.timeout(10_000),
+      }).exited
+      expect(await command("login", "--device")).toBe(0)
+      expect(enrollments).toBe(1)
+      const custody = join(env.XDG_DATA_HOME, "kilo-uts")
+      const records = join(custody, "development.secrets")
+      using metadata = new Database(join(custody, "development.keyring.sqlite"))
+      const row = metadata.query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1").get()
+      if (!row || row.backend !== "file") throw new Error("Expected file custody")
+      const live = row.handle + ".json"
+      expect(await readdir(records)).toHaveLength(1)
+      expect(await readdir(records)).toEqual([live])
+      expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+
+      const abandoned = randomUUID()
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
+      await writeFile(join(records, abandoned + "." + randomUUID() + ".tmp"), "synthetic interrupted write", { mode: 0o600 })
+      expect(await command("status")).toBe(0)
+      expect(statusChecks).toBe(1)
+      expect(await readdir(records)).toEqual([live])
+      expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)
