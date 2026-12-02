@@ -482,6 +482,33 @@ describe("guided v2 reconnect", () => {
       expect(profile.offer()).toBeUndefined()
     }))
 
+  it("keeps a signed-in snapshot fenced when an inactive observation lands at its publication boundary", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      Object.assign(site.account, { signedIn: true, version: "candidate" })
+      const lastCandidateRead = site.authReads() + 3
+      const candidate = site.deferAuthRead(lastCandidateRead)
+      site.event()
+      await flush()
+      expect(site.authReads()).toBe(lastCandidateRead)
+
+      // The candidate read already captured the signed-in account; this newer observation says it is inactive.
+      site.account.managed = { state: "failed", reason: "inactive" }
+      const newer = site.deferAuthRead(lastCandidateRead + 1)
+      site.event()
+      expect(site.authReads()).toBe(lastCandidateRead + 1)
+      candidate()
+      // Land the observation as the completed snapshot crosses from the read helper to the publisher.
+      for (let turn = 0; turn < 4; turn++) await Promise.resolve()
+      newer()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.offer()).toBeUndefined()
+    }))
+
   for (const failure of ["rejected", "timed out"] as const) {
     it(`recovers an exact late attempt after its first release ${failure}`, () =>
       run(async (profile, site) => {
@@ -518,6 +545,11 @@ describe("guided v2 reconnect", () => {
           await flush()
           expect(profile.auth()).toMatchObject({ status: "cancelled", attemptID: "attempt-1" })
           expect(site.connectCalls()).toBe(1)
+          // The bounded release settled, so Try Again is not left waiting on it.
+          profile.retry(flow.flow)
+          await flush()
+          expect(site.connectCalls()).toBe(2)
+          expect(profile.auth()).toMatchObject({ status: "pending", attemptID: "attempt-2" })
         } finally {
           timeout.mockRestore()
         }
