@@ -121,9 +121,7 @@ const layer = Layer.effect(
       const diffs =
         base.length > 0
           ? yield* readStoredSessionDiff(storage, input.sessionID).pipe(
-              Effect.map(({ files }) =>
-                appendSessionDiffs({ existing: files.length > 0 ? files : base, next: local }),
-              ),
+              Effect.map(({ files }) => appendSessionDiffs({ existing: files.length > 0 ? files : base, next: local })),
             )
           : yield* computeDiff({ messages: all })
       // kilocode_change end
@@ -137,7 +135,9 @@ const layer = Layer.effect(
       })
       // kilocode_change start
       const producer = baseKnown && base.length === 0 ? cumulativeDiffProducer(input.sessionID, all) : undefined
-      const stored = yield* storage.write(["session_diff", input.sessionID], { files: diffs, producer }).pipe(Effect.result)
+      const stored = yield* storage
+        .write(["session_diff", input.sessionID], { files: diffs, producer })
+        .pipe(Effect.result)
       yield* events.publish(Session.Event.Diff, {
         sessionID: input.sessionID,
         diff: diffs,
@@ -151,19 +151,26 @@ const layer = Layer.effect(
       yield* sessions.updateMessage(target.info)
     })
 
-    const diff = Effect.fn("SessionSummary.diff")(function* (input: DiffInput) { // kilocode_change - full-content detail input
+    const diff = Effect.fn("SessionSummary.diff")(function* (input: DiffInput) {
+      // kilocode_change - full-content detail input
       // kilocode_change start - authoritative full-content detail for one file (editor diff tabs)
       if (input.full && input.file) {
         const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
         const messages = input.messageID
           ? all.filter(
-              (m) => m.info.id === input.messageID || (m.info.role === "assistant" && m.info.parentID === input.messageID),
+              (m) =>
+                m.info.id === input.messageID || (m.info.role === "assistant" && m.info.parentID === input.messageID),
             )
           : all
         let from: string | undefined
         let to: string | undefined
         for (const item of messages) {
-          if (!from) for (const part of item.parts) if (part.type === "step-start" && part.snapshot) { from = part.snapshot; break }
+          if (!from)
+            for (const part of item.parts)
+              if (part.type === "step-start" && part.snapshot) {
+                from = part.snapshot
+                break
+              }
           for (const part of item.parts) if (part.type === "step-finish" && part.snapshot) to = part.snapshot
         }
         if (!from || !to) return []

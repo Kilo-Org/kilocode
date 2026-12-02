@@ -762,17 +762,21 @@ export namespace KiloSessions {
     if (item?.type !== "session_diff") return items
     const binding = diffOrigins.get(item)
     if (!binding) return items
-    const authorized = await writer.authorizesPersonalDiff(client, binding.producer, () => provide({
-      directory: binding.directory,
-      fn: async () => {
-        // This runtime includes the session stack that initializes KiloSessions.
-        const { AppRuntime } = await import("@/effect/app-runtime")
-        return AppRuntime.runPromise(Effect.gen(function* () {
-          const session = yield* (yield* Session.Service).get(binding.sessionId)
-          return yield* sessionOrganization(yield* Auth.Service, yield* Config.Service, session.metadata?.orgId)
-        }))
-      },
-    }).catch(() => undefined))
+    const authorized = await writer.authorizesPersonalDiff(client, binding.producer, () =>
+      provide({
+        directory: binding.directory,
+        fn: async () => {
+          // This runtime includes the session stack that initializes KiloSessions.
+          const { AppRuntime } = await import("@/effect/app-runtime")
+          return AppRuntime.runPromise(
+            Effect.gen(function* () {
+              const session = yield* (yield* Session.Service).get(binding.sessionId)
+              return yield* sessionOrganization(yield* Auth.Service, yield* Config.Service, session.metadata?.orgId)
+            }),
+          )
+        },
+      }).catch(() => undefined),
+    )
     if (!authorized) return items
     const payload = items.slice()
     payload[index] = { ...item, orgId: null }
@@ -781,7 +785,9 @@ export namespace KiloSessions {
 
   async function diffItem(sessionId: SessionID, local: Snapshot.FileDiff[], session?: Session.Info, producer?: string) {
     const { AppRuntime } = await import("@/effect/app-runtime")
-    const { files: base, known } = await AppRuntime.runPromise(Storage.Service.use((storage) => readSessionDiffBase(storage, sessionId)))
+    const { files: base, known } = await AppRuntime.runPromise(
+      Storage.Service.use((storage) => readSessionDiffBase(storage, sessionId)),
+    )
     const item: IngestQueue.Data = { type: "session_diff", data: mergeSessionDiffs({ base, local }) }
     if (session && producer && known && base.length === 0) {
       diffOrigins.set(item, { directory: session.directory, sessionId, producer })
@@ -883,10 +889,7 @@ export namespace KiloSessions {
             }
             knownTitles.set(sessionID, session.title)
             try {
-              await ingest.sync(sessionID, [
-                await metadataItem(session),
-                { type: "session", data: transport(session) },
-              ])
+              await ingest.sync(sessionID, [await metadataItem(session), { type: "session", data: transport(session) }])
             } catch (error) {
               restoreTitleState()
               log.error("session updated ingest failed", { sessionID, error })

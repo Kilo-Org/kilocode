@@ -1,4 +1,9 @@
-import { AccountError, SessionIngestReauthorizationRequired, managedSessionIngestBase, type Environment } from "@/kilocode/account/uts"
+import {
+  AccountError,
+  SessionIngestReauthorizationRequired,
+  managedSessionIngestBase,
+  type Environment,
+} from "@/kilocode/account/uts"
 import { personalDiffProducer } from "@/kilocode/session-portability/diff-provenance"
 import type { IngestQueue } from "./ingest-queue"
 
@@ -52,9 +57,13 @@ export function createSessionIngestWriter(options: {
         fetch: async (input, init) => {
           const target = new URL(input)
           if (
-            target.origin !== url || target.username || target.password || init?.method !== "POST" ||
+            target.origin !== url ||
+            target.username ||
+            target.password ||
+            init?.method !== "POST" ||
             (target.pathname !== "/api/session" && !/^\/api\/session\/[^/]+\/ingest$/.test(target.pathname))
-          ) throw new AccountError("Session sync request has an unexpected destination")
+          )
+            throw new AccountError("Session sync request has an unexpected destination")
           if (!currentSubject()) throw new AccountError("The active Kilo account changed", "inactive")
           const headers = new Headers({ "Content-Type": "application/json", Authorization: `Bearer ${token}` })
           return (options.request ?? fetch)(target.href, { ...init, headers, redirect: "error" })

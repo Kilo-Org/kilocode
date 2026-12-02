@@ -45,7 +45,7 @@ export function appendSessionDiffs(input: { existing: PortableDiff[]; next: Port
 
 export function readSessionDiffBase(storage: Storage.Interface, id: SessionID | string) {
   return storage.read<PortableDiff[]>(baseKey(id)).pipe(
-    Effect.map((files) => Array.isArray(files) ? { files, known: true } : { files: [], known: false }),
+    Effect.map((files) => (Array.isArray(files) ? { files, known: true } : { files: [], known: false })),
     Effect.catch((error) => Effect.succeed({ files: [], known: Storage.NotFoundError.isInstance(error) })),
   )
 }

@@ -181,7 +181,11 @@ const select = Effect.fnUntraced(function* (
   }
 })
 
-export const sessionOrganization = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface, override?: unknown) {
+export const sessionOrganization = Effect.fnUntraced(function* (
+  auth: Auth.Interface,
+  config: Config.Interface,
+  override?: unknown,
+) {
   const selection = yield* select(auth, config, override)
   if (selection.status === "personal") return null
   return selection.status === "selected" ? selection.organization : undefined

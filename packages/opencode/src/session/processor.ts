@@ -740,9 +740,10 @@ const layer = Layer.effect(
             ctx.assistantMessage.tokens = usage.tokens
             // kilocode_change start
             const from = ctx.snapshot
-            const diffProducer = from && completedSnapshot && snapshotProducer && (yield* readDiffProducer()) === snapshotProducer
-              ? { sessionID: ctx.sessionID, from, subject: personalDiffProducer(snapshotProducer) }
-              : undefined
+            const diffProducer =
+              from && completedSnapshot && snapshotProducer && (yield* readDiffProducer()) === snapshotProducer
+                ? { sessionID: ctx.sessionID, from, subject: personalDiffProducer(snapshotProducer) }
+                : undefined
             // kilocode_change end
             yield* session.updatePart({
               id: PartID.ascending(),

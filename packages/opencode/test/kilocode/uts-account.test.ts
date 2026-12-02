@@ -182,7 +182,11 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          gatewayScope,
+          ingestScope,
+        ])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -313,22 +317,30 @@ test("old consent prompts once and reconnect sends the retained diff with the wr
   const sent: unknown[] = []
   const notices: string[] = []
   let active = grant
-  const oauth = client("development", transport(async (request) => {
-    expect(request.url).toBe(issuer + "/token")
-    proof(request)
-    const body = new URLSearchParams(await request.text())
-    expect(body.get("scope")).toBe(ingestScope)
-    expect(body.get("resource")).toBe("urn:kilo:service:session-ingest")
-    const old = body.get("refresh_token") === grant.refresh
-    mints.push(old ? "old" : "new")
-    return old ? failure("invalid_scope") : minted.clone()
-  }))
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      proof(request)
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("scope")).toBe(ingestScope)
+      expect(body.get("resource")).toBe("urn:kilo:service:session-ingest")
+      const old = body.get("refresh_token") === grant.refresh
+      mints.push(old ? "old" : "new")
+      return old ? failure("invalid_scope") : minted.clone()
+    }),
+  )
   const writer = createSessionIngestWriter({
     async credential() {
       const lease = active
-      return { token: await oauth.ingestCredential(lease, signal), currentSubject: () => active === lease ? sub : undefined }
+      return {
+        token: await oauth.ingestCredential(lease, signal),
+        currentSubject: () => (active === lease ? sub : undefined),
+      }
     },
-    notice: (message) => { notices.push(message) },
+    notice: (message) => {
+      notices.push(message)
+    },
     async request(url, init) {
       const request = new Request(url, init)
       expect(request.url).toBe("http://localhost:8821/api/session/fixture/ingest")
@@ -349,7 +361,10 @@ test("old consent prompts once and reconnect sends the retained diff with the wr
   active = renewed
   const established = await writer.client("development", undefined)
   if (!established) throw new Error("fresh grant did not enable ingest")
-  await established.fetch(`${established.url}/api/session/fixture/ingest`, { method: "POST", body: JSON.stringify({ data }) })
+  await established.fetch(`${established.url}/api/session/fixture/ingest`, {
+    method: "POST",
+    body: JSON.stringify({ data }),
+  })
   expect(mints).toEqual(["old", "new"])
   expect(sent).toEqual([{ data }])
 })

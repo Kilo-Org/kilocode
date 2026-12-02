@@ -159,9 +159,7 @@ export function toRow(info: Info) {
     tokens_cache_read: (info.tokens ?? EmptyTokens).cache.read,
     tokens_cache_write: (info.tokens ?? EmptyTokens).cache.write,
     // kilocode_change - re-brand the v1 messageID to the shared Revert.State brand for the column
-    revert: info.revert
-      ? { ...info.revert, messageID: SessionMessage.ID.make(info.revert.messageID) }
-      : null,
+    revert: info.revert ? { ...info.revert, messageID: SessionMessage.ID.make(info.revert.messageID) } : null,
     permission: info.permission,
     time_created: info.time.created,
     time_updated: info.time.updated,

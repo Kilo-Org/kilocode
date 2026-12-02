@@ -8,7 +8,7 @@ import { cumulativeDiffProducer, personalDiffProducer } from "@/kilocode/session
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { TestConfig } from "../../fixture/config"
 
-const sessionID = SessionID.ascending()
+const sessionID = SessionID.descending()
 const personal = personalDiffProducer("fixture-personal")
 const other = personalDiffProducer("fixture-other")
 
@@ -17,7 +17,13 @@ function step(from: string, snapshot: string, subject?: string, source = session
   return [
     { id: PartID.ascending(), sessionID, messageID, type: "step-start", snapshot: from },
     {
-      id: PartID.ascending(), sessionID, messageID, type: "step-finish", snapshot, reason: "stop", cost: 0,
+      id: PartID.ascending(),
+      sessionID,
+      messageID,
+      type: "step-finish",
+      snapshot,
+      reason: "stop",
+      cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       ...(subject && { diffProducer: { sessionID: source, from, subject } }),
     },
@@ -26,12 +32,14 @@ function step(from: string, snapshot: string, subject?: string, source = session
 
 test("certifies only complete, contiguous history produced by one account", () => {
   const first = step("first", "second", personal)
-  expect(cumulativeDiffProducer(sessionID, [{ parts: first }, { parts: step("second", "third", personal) }])).toBe(personal)
+  expect(cumulativeDiffProducer(sessionID, [{ parts: first }, { parts: step("second", "third", personal) }])).toBe(
+    personal,
+  )
   for (const parts of [
     step("second", "third"),
     step("second", "third", other),
     step("other start", "third", personal),
-    step("second", "third", personal, SessionID.ascending()),
+    step("second", "third", personal, SessionID.descending()),
   ]) {
     expect(cumulativeDiffProducer(sessionID, [{ parts: first }, { parts }])).toBeUndefined()
   }
@@ -43,12 +51,16 @@ test("invalid session metadata and an untrusted org URL are not personal provena
   const untrusted = TestConfig.make({
     get: () => Effect.succeed({ provider: { kilo: { api: `https://foreign.invalid/api/organizations/${org}` } } }),
   })
-  const scopes = await Effect.runPromise(Auth.Service.use((auth) => Effect.all([
-    sessionOrganization(auth, config),
-    sessionOrganization(auth, config, 0),
-    sessionOrganization(auth, config, "not-a-uuid"),
-    sessionOrganization(auth, untrusted),
-  ])).pipe(Effect.provide(Auth.defaultLayer)))
+  const scopes = await Effect.runPromise(
+    Auth.Service.use((auth) =>
+      Effect.all([
+        sessionOrganization(auth, config),
+        sessionOrganization(auth, config, 0),
+        sessionOrganization(auth, config, "not-a-uuid"),
+        sessionOrganization(auth, untrusted),
+      ]),
+    ).pipe(Effect.provide(Auth.defaultLayer)),
+  )
   expect(scopes).toEqual([null, undefined, undefined, undefined])
 })
 
@@ -58,7 +70,10 @@ test("checks the producer only after the final config read and does not send on 
   const writer = createSessionIngestWriter({
     credential: async () => ({ token: "fixture-uts", currentSubject: () => subject }),
     notice: () => {},
-    request: async (url) => { requests.push(url); return new Response(null, { status: 200 }) },
+    request: async (url) => {
+      requests.push(url)
+      return new Response(null, { status: 200 })
+    },
   })
   const client = await writer.client("development", "http://localhost:8821")
   if (!client) throw new Error("fixture lease was unavailable")
@@ -69,6 +84,8 @@ test("checks the producer only after the final config read and does not send on 
   subject = undefined
   config.resolve(null)
   expect(await check).toBe(false)
-  await expect(client.fetch(`${client.url}/api/session/${sessionID}/ingest`, { method: "POST" })).rejects.toThrow("account changed")
+  await expect(client.fetch(`${client.url}/api/session/${sessionID}/ingest`, { method: "POST" })).rejects.toThrow(
+    "account changed",
+  )
   expect(requests).toEqual([])
 })

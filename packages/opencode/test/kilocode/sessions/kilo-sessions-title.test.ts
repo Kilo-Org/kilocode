@@ -7,6 +7,7 @@ import { Auth } from "../../../src/auth"
 import { Bus } from "../../../src/bus"
 import { GlobalBus } from "../../../src/bus/global"
 import { Config } from "../../../src/config/config"
+import { serveAccount } from "../../../src/kilocode/account/serve"
 import { clearInFlightCache } from "../../../src/kilo-sessions/inflight-cache"
 import {
   clearAll as clearRenameMarks,
@@ -46,6 +47,7 @@ const ENV_KEYS = [
   "KILO_API_KEY",
   "KILO_AUTH_CONTENT",
   "KILO_SESSION_INGEST_URL",
+  "KILO_CLI_UTS_ENVIRONMENT",
   "KILO_ORG_ID",
   "KILO_AGENT_NOTIFICATION_TIMEOUT_MS",
 ] as const
@@ -53,6 +55,7 @@ const ENV_KEYS = [
 /** Snapshot env keys we patch so afterEach can restore even if layer build fails. */
 const envSnap = new Map<string, string | undefined>()
 let fetchSpy: ReturnType<typeof spyOn> | undefined
+let restoreCredential: (() => void) | undefined
 
 function snapEnv() {
   for (const key of ENV_KEYS) {
@@ -82,6 +85,8 @@ beforeEach(() => {
 // before Effect.ensuring runs (finding 7).
 afterEach(() => {
   restoreFetch()
+  restoreCredential?.()
+  restoreCredential = undefined
   restoreEnv()
   delete process.env.KILO_ORG_ID
   clearRenameMarks()
@@ -184,6 +189,66 @@ function holdTitlePosts(requests: Req[], n: number) {
     expect(titlePosts(requests)).toHaveLength(n)
   })
 }
+
+it.instance("syncs unaffiliated local diff bytes without relabeling them or using legacy auth", () => {
+  const requests: Req[] = []
+  const route = mockFetch(requests)
+  const seen = new Map<Req, string | null>()
+  patchEnv({
+    KILO_API_KEY: "legacy-fixture",
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_SESSION_INGEST_URL: "http://localhost:8821",
+  })
+  if (typeof serveAccount.sessionIngestCredential === "function") {
+    const spy = spyOn(serveAccount, "sessionIngestCredential").mockResolvedValue({
+      token: "scoped-uts-fixture",
+      currentSubject: () => "fixture-subject",
+    })
+    restoreCredential = () => {
+      spy.mockRestore()
+    }
+  }
+  reset("legacy-fixture")
+  installFetch(
+    Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await route(input, init)
+        const request = requests.at(-1)
+        if (request) seen.set(request, new Headers(init?.headers).get("authorization"))
+        return response
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  )
+
+  return Effect.gen(function* () {
+    const instance = yield* TestInstance
+    const kilo = yield* KiloSessions.Service
+    const sessions = yield* Session.Service
+    const session = yield* sessions.create({})
+    yield* kilo.init()
+    yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
+    const diff = [{ file: "older-edit.ts", additions: 1, deletions: 0, patch: "+export {}" }]
+    GlobalBus.emit("event", {
+      directory: instance.directory,
+      payload: { type: Session.Event.Diff.type, properties: { sessionID: session.id, diff } },
+    })
+    const request = yield* pollWithTimeout(
+      Effect.sync(() =>
+        requests.find((entry) =>
+          entry.body?.data?.some(
+            (item: { type: string; data: { file?: string }[] }) =>
+              item.type === "session_diff" && item.data.some((file) => file.file === "older-edit.ts"),
+          ),
+        ),
+      ),
+      "diff was not sent",
+      "5 seconds",
+    )
+    expect(request.body.data).toContainEqual({ type: "session_diff", data: diff })
+    expect(seen.get(request)).toBe("Bearer scoped-uts-fixture")
+  }).pipe(Effect.provide(layer()))
+})
 
 it.instance("title broadcast: auto-title posts generated true; custom posts generated false; adoption skips", () => {
   const requests: Req[] = []

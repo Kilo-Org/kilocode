@@ -23,7 +23,10 @@ export function readStoredSessionDiff(storage: Storage.Interface, id: SessionID 
   )
 }
 
-export function cumulativeDiffProducer(sessionID: SessionID, messages: readonly { parts: readonly SessionV1.Part[] }[]) {
+export function cumulativeDiffProducer(
+  sessionID: SessionID,
+  messages: readonly { parts: readonly SessionV1.Part[] }[],
+) {
   let producer: string | undefined
   let end: string | undefined
   let start: string | undefined

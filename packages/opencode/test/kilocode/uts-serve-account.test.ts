@@ -77,7 +77,9 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
-    async ingestCredential() { throw new Error("unexpected Session Ingest call") },
+    async ingestCredential() {
+      throw new Error("unexpected Session Ingest call")
+    },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
@@ -92,7 +94,10 @@ test("missing and unreadable accounts cannot upload; switching accounts retires 
   const { account, issuer, storeState, faults } = fixture()
   const started = Promise.withResolvers<void>()
   const token = Promise.withResolvers<string>()
-  issuer.ingestCredential = async () => { started.resolve(); return token.promise }
+  issuer.ingestCredential = async () => {
+    started.resolve()
+    return token.promise
+  }
   expect(await account.sessionIngestCredential()).toBeUndefined()
   faults.locked = true
   expect(await account.sessionIngestCredential()).toBeUndefined()

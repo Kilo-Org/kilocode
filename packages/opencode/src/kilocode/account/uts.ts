@@ -379,7 +379,8 @@ export function client(
       if (!grant.success) throw new AccountError("Unexpected Kilo refresh grant binding")
       return grant.data
     }
-    const code = kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
+    const code =
+      kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) {
       const params = tokenParams({

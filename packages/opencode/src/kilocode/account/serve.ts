@@ -447,7 +447,7 @@ export function managedAccount(
     if (status.state !== "signed_in" || !status.version || !cached) return undefined
     const { grant, oauth } = cached.lease
     const accountVersion = status.version
-    const currentSubject = () => state === owner ? sessionSubject(accountVersion) : undefined
+    const currentSubject = () => (state === owner ? sessionSubject(accountVersion) : undefined)
     if (currentSubject() !== grant.sub) return undefined
     const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
     if (currentSubject() !== grant.sub) return undefined
