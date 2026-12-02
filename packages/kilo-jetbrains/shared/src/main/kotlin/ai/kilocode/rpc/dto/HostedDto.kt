@@ -119,6 +119,69 @@ data class HostedWorkspaceStatusDto(
     val deletion: HostedDeletionDto? = null,
 )
 
+/** Only `no_pr` authoritatively clears earlier evidence for the same account/org/workspace. */
+@Serializable
+data class HostedWorkspacePullRequestDto(
+    val ref: HostedWorkspaceRefDto,
+    val state: String,
+    val pullRequest: HostedPullRequestSummaryDto?,
+    val refresh: HostedPullRequestRefreshDto? = null,
+)
+
+@Serializable
+data class HostedPullRequestSummaryDto(
+    val url: String,
+    val number: Long,
+    val state: String,
+    val title: String?,
+    val headSha: String?,
+    val lastSyncedAt: String,
+    val review: HostedPullRequestReviewDto,
+    val checks: HostedPullRequestChecksDto,
+    val conversations: HostedPullRequestConversationsDto,
+    val mergeability: HostedPullRequestMergeabilityDto,
+    val partial: Boolean,
+    val unavailable: List<String>,
+)
+
+@Serializable
+data class HostedPullRequestReviewDto(
+    val decision: String?,
+    val available: Boolean,
+    val pending: Boolean,
+)
+
+@Serializable
+data class HostedPullRequestChecksDto(
+    val total: Long,
+    val passed: Long,
+    val failed: Long,
+    val pending: Long,
+    val skipped: Long,
+    val unknown: Long,
+    val complete: Boolean,
+    val available: Boolean,
+)
+
+@Serializable
+data class HostedPullRequestConversationsDto(
+    val unresolved: Long?,
+    val complete: Boolean,
+)
+
+@Serializable
+data class HostedPullRequestMergeabilityDto(
+    val mergeable: Boolean?,
+    val state: String?,
+    val complete: Boolean,
+)
+
+@Serializable
+data class HostedPullRequestRefreshDto(
+    val status: String,
+    val retryAt: String?,
+)
+
 @Serializable
 data class HostedDeletionDto(
     val started: Boolean = false,
@@ -166,6 +229,30 @@ data class HostedRepositoryDto(
 )
 
 @Serializable
+data class HostedWorkspaceRepositoryDto(
+    val id: Long,
+    val fullName: String,
+    val isPrivate: Boolean,
+)
+
+@Serializable
+data class HostedWorkspaceRepositoryPageDto(
+    val repositories: List<HostedWorkspaceRepositoryDto> = emptyList(),
+    val integrationID: String? = null,
+    val nextPage: Int? = null,
+    val failure: HostedFailureDto? = null,
+)
+
+@Serializable
+data class HostedWorkspaceRepositoryRequestDto(
+    val account: String,
+    val organizationID: String,
+    val primaryRepo: String,
+    val integrationID: String? = null,
+    val page: Int? = null,
+)
+
+@Serializable
 data class HostedAgentDto(
     val mode: String,
     val model: String,
@@ -181,6 +268,10 @@ data class HostedCreateWorkspaceDto(
     val operationKey: String,
     val messageID: String,
     val organizationID: String? = null,
+    val additionalRepositoryIDs: List<Long> = emptyList(),
+    val integrationID: String? = null,
+    val account: String? = null,
+    val personal: Boolean = false,
 )
 
 @Serializable

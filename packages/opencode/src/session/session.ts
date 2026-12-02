@@ -42,6 +42,10 @@ import { GoalState } from "@/kilocode/session/goal/state"
 import { kiloSessionFork } from "@/kilocode/session/fork-command"
 import { KiloSessionEvent } from "@/kilocode/session/event"
 import { SessionExport } from "@/kilocode/session-export"
+import * as SessionVisibility from "@/kilocode/session/visibility"
+import { Auth } from "@/auth"
+import { Config } from "@/config/config"
+import { Storage } from "@/storage/storage"
 import * as SandboxPolicy from "@/kilocode/sandbox/policy"
 import { carryForkDiff } from "@/kilocode/session-portability/cumulative-diff" // kilocode_change
 // kilocode_change end
@@ -509,6 +513,7 @@ export type NotFound = NotFoundError
 
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<Info[]>
+  readonly observeUsageScope: (id: SessionID) => Effect.Effect<void> // kilocode_change
   // kilocode_change start - session create metadata and sandbox inheritance extensions
   readonly listGlobal: (input?: GlobalListInput) => Effect.Effect<GlobalInfo[]>
   readonly create: (input?: {
@@ -584,10 +589,12 @@ export type Patch = Omit<Partial<Info>, "time" | "share" | "summary" | "revert" 
   permission?: Info["permission"] | null
 }
 
+type VisibilityDeps = Auth.Service | Config.Service | Storage.Service // kilocode_change
+
 export const layer: Layer.Layer<
   Service,
   never,
-  BackgroundJob.Service | RuntimeFlags.Service | Database.Service | EventV2Bridge.Service
+  BackgroundJob.Service | RuntimeFlags.Service | Database.Service | EventV2Bridge.Service | VisibilityDeps // kilocode_change
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -596,6 +603,9 @@ export const layer: Layer.Layer<
     const background = yield* BackgroundJob.Service
     const events = yield* EventV2Bridge.Service
     const flags = yield* RuntimeFlags.Service
+    const auth = yield* Auth.Service // kilocode_change
+    const config = yield* Config.Service // kilocode_change
+    const storage = yield* Storage.Service // kilocode_change
 
     // kilocode_change start - inherited sandbox policy source
     const createNext = Effect.fn("Session.createNext")(function* (input: {
@@ -659,6 +669,10 @@ export const layer: Layer.Layer<
       KiloSession.register({ id: result.id, parentID: result.parentID, platform: input.platform })
       const source = input.sourceID ?? result.parentID
       if (source) yield* SandboxPolicy.inherit(source, result.id, input.sandboxFallback, input.sourceDirectory)
+      const org = yield* source
+        ? SessionVisibility.organization(storage, source)
+        : SessionVisibility.capture(auth, config)
+      yield* SessionVisibility.remember(storage, result.id, org)
       // kilocode_change end
 
       result.metadata = GoalState.project(result.id, result.metadata) // kilocode_change
@@ -747,6 +761,7 @@ export const layer: Layer.Layer<
             const workspaceKey = hasInstance ? yield* InstanceState.directory : undefined // kilocode_change
             yield* Effect.promise(() => SessionExport.onSessionClose(sessionID, workspaceKey)) // kilocode_change
             yield* events.remove(sessionID)
+            yield* SessionVisibility.forget(storage, sessionID)
           }),
         )
         // kilocode_change end
@@ -1108,6 +1123,7 @@ export const layer: Layer.Layer<
     })
 
     return Service.of({
+      observeUsageScope: (id) => SessionVisibility.observe(id, storage, auth, config), // kilocode_change
       list,
       listGlobal,
       create,
@@ -1245,7 +1261,17 @@ export const fork = kiloSessionFork
 export const node = LayerNode.make({
   service: Service,
   layer,
-  deps: [BackgroundJob.node, RuntimeFlags.node, Database.node, EventV2Bridge.node],
+  // kilocode_change start
+  deps: [
+    BackgroundJob.node,
+    RuntimeFlags.node,
+    Database.node,
+    EventV2Bridge.node,
+    Auth.node,
+    Config.node,
+    Storage.node,
+  ],
+  // kilocode_change end
 })
 
 export * as Session from "./session"

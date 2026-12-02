@@ -316,6 +316,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Verwijderen van toegestane lijst",
   "ui.permission.rule.addToDenied": "Toevoegen aan geweigerde lijst",
   "ui.permission.rule.removeFromDenied": "Verwijderen van geweigerde lijst",
+  "ui.permission.rule.fromConfig": "Beheerd door een configuratiebestand",
   "ui.permission.toolLabel.read": "Lezen",
   "ui.permission.toolLabel.edit": "Bewerken",
   "ui.permission.toolLabel.write": "Schrijven",
@@ -637,6 +638,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Wachten op autorisatie...",
   "deviceAuth.status.success": "Inloggen succesvol!",
   "deviceAuth.status.failed": "Inloggen mislukt",
+  "deviceAuth.error.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{delay}} opnieuw.",
   "deviceAuth.status.cancelled": "Inloggen geannuleerd",
   "deviceAuth.action.copyError": "Kopieer fout",
   "deviceAuth.action.showDetails": "Bekijk details",
@@ -650,6 +652,9 @@ export const dict = {
 
   "profile.title": "Profiel",
   "profile.notLoggedIn": "Niet ingelogd",
+  "profile.expired": "Je Kilo-aanmelding is verlopen of ingetrokken. Meld je opnieuw aan om door te gaan.",
+  "profile.unavailable": "Je Kilo-profiel kon niet worden geladen. Kilo is mogelijk tijdelijk onbereikbaar.",
+  "profile.stale": "Je profiel kon niet worden vernieuwd. De laatst geladen gegevens worden getoond.",
   "profile.action.login": "Inloggen met Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Saldo vernieuwen",
@@ -806,6 +811,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Geen providers",
   "dialog.model.unavailable": "Kilo-modellen niet beschikbaar",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is niet beschikbaar. Maak opnieuw verbinding met de provider of kies een ander model.",
+  "dialog.model.loadFailed": "Kan de providers voor dit project niet laden.",
 
   "prompt.placeholder.connecting": "Verbinden met server...",
   "prompt.placeholder.default":
@@ -859,8 +867,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetrie",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetrie wordt beheerd door de ingebouwde telemetrie-instelling van VS Code. Om dit uit te schakelen, gaat u naar Instellingen > Telemetrie > Telemetrieniveau en stelt u dit in op "off". Herstart VS Code om de wijziging toe te passen.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Telemetrie-instellingen openen",
+    "Gebruik deze schakelaar om uw telemetrievoorkeur voor Kilo te wijzigen. Telemetrie blijft uitgeschakeld als VS Code of de omgeving deze uitschakelt.",
+  "settings.aboutKiloCode.telemetry.toggle": "Telemetrie inschakelen",
+  "settings.aboutKiloCode.telemetry.saveFailed": "De telemetrie-instelling kon niet worden gewijzigd",
 
   "settings.agentBehaviour.subtab.agents": "Agenten",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Servers",
@@ -1320,6 +1329,8 @@ export const dict = {
 
   "profile.personalAccount": "Persoonlijk Account",
   "profile.switchingAccount": "Account wisselen…",
+  "profile.unavailableAccount": "Niet-beschikbaar account",
+  "profile.switchFailed": "Kon de accountwissel niet bevestigen.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1406,6 +1417,9 @@ export const dict = {
   "settings.saveBar.cancel": "Annuleren",
   "settings.saveBar.saving": "Bezig met opslaan…",
   "settings.saveBar.saveFailed": "Instellingen konden niet worden opgeslagen",
+  "settings.saveBar.dismissError": "Negeren",
+  "settings.saveBar.unconfirmedWrite": "“{{name}}” is niet bevestigd door de extensiehost.",
+  "settings.saveBar.unconfirmedSave": "Het opslaan is niet bevestigd door de extensiehost. Probeer het opnieuw.",
   "notifications.action.next": "Volgende",
   "notifications.action.close": "Sluiten",
   "notifications.action.tryModel": "Probeer {{model}}",

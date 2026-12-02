@@ -157,6 +157,12 @@ object UiStyle {
             }
         }
 
+        object ListCount : Style {
+            override fun bg(): Color = UIUtil.getListBackground()
+
+            override fun fg(): Color = UIUtil.getListForeground()
+        }
+
         object Highlight : Style {
             override fun bg(): Color = JBColor.namedColor(
                 "Kilo.ModelPicker.freeBadgeBackground",

@@ -142,6 +142,7 @@ function message(sessionID: string, id: string) {
 function auth(info: Auth.Info | undefined) {
   return {
     get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
+    present: (id: string) => Effect.succeed(id === "kilo"),
     all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
     set: () => Effect.void,
     remove: () => Effect.void,

@@ -68,6 +68,7 @@ export class CodeIndexServiceFactory {
     private readonly cacheManager: CacheManager,
     private readonly cacheDirectory: string,
     private readonly onTelemetry?: IndexingTelemetryReporter,
+    private readonly beforeEmbedding?: () => Promise<void>,
   ) {}
 
   private getTelemetryMeta(): IndexingTelemetryMeta {
@@ -80,6 +81,25 @@ export class CodeIndexServiceFactory {
   }
 
   public createEmbedder(): IEmbedder {
+    const embedder = this.embedder()
+    const before = this.beforeEmbedding
+    if (!before) return embedder
+    return {
+      get embedderInfo() {
+        return embedder.embedderInfo
+      },
+      async createEmbeddings(texts, model) {
+        await before()
+        return embedder.createEmbeddings(texts, model)
+      },
+      async validateConfiguration() {
+        await before()
+        return embedder.validateConfiguration()
+      },
+    }
+  }
+
+  private embedder(): IEmbedder {
     const config = this.configManager.getConfig()
     const provider = config.embedderProvider
 

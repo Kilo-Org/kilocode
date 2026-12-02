@@ -11,6 +11,8 @@ import { RootHttpApi } from "../api"
 import { LogInput } from "../groups/control"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { remove as removeAuth } from "@/kilocode/auth/remove" // kilocode_change
+import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
+import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 
 export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (handlers) =>
   Effect.gen(function* () {
@@ -20,6 +22,7 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
       params: { providerID: ProviderV2.ID }
       payload: Auth.Info
     }) {
+      if (isKiloAuthKey(ctx.params.providerID)) yield* denyUnsupportedKiloOperation // kilocode_change
       yield* auth.set(ctx.params.providerID, ctx.payload).pipe(Effect.orDie)
       // kilocode_change start - drop old presence socket before instance disposal on Kilo auth changes
       if (ctx.params.providerID === "kilo") yield* invalidatePresence()
@@ -32,6 +35,10 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
       params: { providerID: ProviderV2.ID }
     }) {
       // kilocode_change start
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+        yield* managedAccountOperation((account) => account.logout())
+        return true
+      }
       yield* removeAuth(ctx.params.providerID)
       if (ctx.params.providerID === "kilo") yield* invalidatePresence()
       yield* invalidateAfterProviderAuthChange(ctx.params.providerID)

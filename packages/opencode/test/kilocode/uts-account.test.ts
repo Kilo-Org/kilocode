@@ -1,0 +1,522 @@
+import { expect, test } from "bun:test"
+import { rejects } from "node:assert/strict"
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
+import { z } from "zod"
+import { client } from "../../src/kilocode/account/uts"
+
+const issuer = "http://localhost:8800"
+const scope = "kilo-api:profile.read"
+const sub = "synthetic-subject"
+const sid = randomUUID()
+const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  .privateKey.export({ type: "pkcs8", format: "der" })
+  .toString("base64url")
+const refreshOf = (id: string) =>
+  "kilo_rt_" + Buffer.from(id.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+const grant = { sid, sub, key, refresh: refreshOf(sid) }
+const signal = new AbortController().signal
+
+function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
+  const claims = {
+    iss: issuer,
+    env: "development",
+    client_id: "kilo-cli",
+    sub,
+    sid,
+    aud: "kilo-api",
+    scope,
+    exp: Math.floor(Date.now() / 1000) + 600,
+    ...extra,
+  }
+  const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope }
+  return Response.json({
+    ...standard,
+    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
+  })
+}
+
+function transport(fn: (request: Request) => Response | Promise<Response>) {
+  return async (url: string, init: RequestInit) => fn(new Request(url, init))
+}
+
+function proof(request: Request) {
+  const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
+  if (!header || !claims || !signature) throw new Error("Missing DPoP proof")
+  const decode = (value: string): unknown => JSON.parse(Buffer.from(value, "base64url").toString())
+  const { jwk } = z
+    .object({
+      typ: z.literal("dpop+jwt"),
+      alg: z.literal("ES256"),
+      jwk: z.object({
+        crv: z.literal("P-256"),
+        kty: z.literal("EC"),
+        x: z.string(),
+        y: z.string(),
+      }),
+    })
+    .parse(decode(header))
+  expect(
+    verify(
+      "sha256",
+      Buffer.from(header + "." + claims),
+      {
+        key: createPublicKey({ format: "jwk", key: jwk }),
+        dsaEncoding: "ieee-p1363",
+      },
+      Buffer.from(signature, "base64url"),
+    ),
+  ).toBe(true)
+  const payload = z.object({ htu: z.string(), htm: z.literal("POST"), jti: z.string().uuid() }).parse(decode(claims))
+  expect(payload.htu).toBe(request.url)
+  return { jti: payload.jti, jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url") }
+}
+
+function device() {
+  return Response.json({
+    device_code: "device_code",
+    user_code: "BCDF-GHJK",
+    verification_uri: issuer + "/device",
+    interval: 1,
+    expires_in: 60,
+  })
+}
+
+function failure(error: string, status = 400, retry = "0") {
+  return Response.json({ error }, { status, headers: { "Retry-After": retry } })
+}
+
+test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
+  const auth = Promise.withResolvers<URL>()
+  const ids = new Set<string>()
+  const waits: number[] = []
+  let previous: string | undefined
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      const text = await request.text()
+      if (previous) expect(text).toBe(previous)
+      previous = text
+      const body = new URLSearchParams(text)
+      const authorize = await auth.promise
+      expect(body.get("grant_type")).toBe("authorization_code")
+      expect(body.get("redirect_uri")).toBe(authorize.searchParams.get("redirect_uri"))
+      expect(body.get("code")).toBe("approved_code")
+      const verifier = body.get("code_verifier")
+      if (!verifier) throw new Error("Missing code verifier")
+      expect(authorize.searchParams.get("code_challenge")).toBe(
+        createHash("sha256").update(verifier).digest("base64url"),
+      )
+      expect(body.getAll("resource")).toEqual(["urn:kilo:service:kilo-api"])
+      const signed = proof(request)
+      expect(authorize.searchParams.get("dpop_jkt")).toBe(signed.jkt)
+      expect(ids.has(signed.jti)).toBe(false)
+      ids.add(signed.jti)
+      return ids.size === 1 ? failure("temporarily_unavailable", 503, "3") : tokens(grant.refresh)
+    }),
+    async (ms) => {
+      waits.push(ms)
+    },
+  )
+  const session = oauth.acquire(
+    "browser",
+    key,
+    () => {},
+    async (url) => {
+      auth.resolve(new URL(url))
+    },
+    signal,
+  )
+  const authorize = await auth.promise
+  const redirect = authorize.searchParams.get("redirect_uri")
+  if (!redirect) throw new Error("Missing redirect")
+  const callback = new URL(redirect)
+  expect(callback.hostname).toBe("127.0.0.1")
+  expect(callback.pathname).toBe("/callback")
+  callback.searchParams.set("code", "approved_code")
+  callback.searchParams.set("state", "foreign")
+  callback.searchParams.set("iss", issuer)
+  expect((await fetch(callback)).status).toBe(400)
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+  callback.searchParams.set("iss", "https://foreign.invalid")
+  expect((await fetch(callback)).status).toBe(400)
+  callback.searchParams.set("iss", issuer)
+  callback.searchParams.append("code", "duplicate")
+  expect((await fetch(callback)).status).toBe(400)
+  expect(ids.size).toBe(0)
+  callback.searchParams.set("code", "approved_code")
+  expect((await fetch(callback)).status).toBe(200)
+  expect(await session).toEqual(grant)
+  expect(ids.size).toBe(2)
+  expect(waits).toEqual([3000])
+})
+
+test("backs off pending, slowdown and explicit temporary device responses; uses a fresh signing proof each time", async () => {
+  const waits: number[] = []
+  const proofs = new Set<string>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url.endsWith("/device_authorization")) {
+        expect(new URLSearchParams(await request.text()).get("scope")).toBe(scope)
+        return device()
+      }
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("device_code")).toBe("device_code")
+      expect(fields.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      const signed = proof(request)
+      expect(proofs.has(signed.jti)).toBe(false)
+      proofs.add(signed.jti)
+      if (proofs.size === 1) return failure("authorization_pending")
+      if (proofs.size === 2) return failure("slow_down")
+      if (proofs.size === 3) return failure("temporarily_unavailable", 503, "8")
+      return tokens(grant.refresh)
+    }),
+    async (ms) => {
+      waits.push(ms)
+    },
+  )
+  expect(
+    await oauth.acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    ),
+  ).toEqual(grant)
+  expect(waits).toEqual([1000, 1000, 6000, 8000])
+})
+
+test.each([
+  { error: "access_denied", status: 400, retry: "0", message: /sign-in was denied/ },
+  { error: "expired_token", status: 400, retry: "0", message: /code expired/ },
+  { error: "temporarily_unavailable", status: 503, retry: "60", message: /temporarily unavailable/ },
+])("device flow stops on $error when it cannot retry", async ({ error, status, retry, message }) => {
+  let polls = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      polls++
+      return failure(error, status, retry)
+    }),
+    async () => {},
+  )
+  await rejects(
+    oauth.acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    ),
+    message,
+  )
+  expect(polls).toBe(1)
+})
+
+test.each([
+  ["slow_down", "60", 60],
+  ["rate_limited", "9999999999999999999", 600],
+  ["slow_down", null, 60],
+] as const)("device authorize %s preserves bounded Retry-After and does not retry", async (code, header, seconds) => {
+  const paths: string[] = []
+  const oauth = client("development", transport((request) => {
+    paths.push(new URL(request.url).pathname)
+    return Response.json({ error: code, error_description: "too many pending device codes from this address" }, {
+      status: 429,
+      headers: header === null ? {} : { "Retry-After": header },
+    })
+  }), async () => { throw new Error("device authorize must not retry") })
+  const acquire = oauth.acquire("device", key, () => { throw new Error("no device challenge was issued") }, async () => {}, signal)
+  await expect(acquire).rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: seconds })
+  expect(paths).toEqual(["/device_authorization"])
+})
+
+test.each(["kilo_rt_short", refreshOf(randomUUID()), grant.refresh.slice(0, -1) + "B"])(
+  "does not return a persistable grant with an invalid refresh token",
+  async (refresh) => {
+    const oauth = client(
+      "development",
+      transport((request) => (request.url.endsWith("/device_authorization") ? device() : tokens(refresh))),
+      async () => {},
+    )
+    await rejects(
+      oauth.acquire(
+        "device",
+        key,
+        () => {},
+        async () => {},
+        signal,
+      ),
+      /Invalid response|refresh grant binding/,
+    )
+  },
+)
+
+test("keeps profile refresh private to the pinned receiver and reports inactive status", async () => {
+  const fresh = tokens()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/introspect") return Response.json({ active: false })
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        expect(fields.get("grant_type")).toBe("refresh_token")
+        expect(fields.get("scope")).toBe(scope)
+        expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        return fresh.clone()
+      }
+      expect(request.url).toBe("http://localhost:3000/api/profile")
+      expect(request.headers.get("DPoP")).toBeNull()
+      expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
+      expect(request.redirect).toBe("error")
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  expect((await oauth.profile(grant, signal)).profile).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("mints separately for pinned balance and rejects a different receiver subject", async () => {
+  const paths: string[] = []
+  const proofs = new Set<string | null>()
+  const oauth = client("development", transport(async (request) => {
+    paths.push(request.url)
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("grant_type")).toBe("refresh_token")
+      expect(body.get("scope")).toBe(scope)
+      expect(body.get("resource")).toBe("urn:kilo:service:kilo-api")
+      proof(request)
+      proofs.add(request.headers.get("DPoP"))
+      return tokens()
+    }
+    expect(request.redirect).toBe("error")
+    expect(request.headers.get("DPoP")).toBeNull()
+    expect(request.headers.get("Authorization")).toStartWith("Bearer eyJ9.")
+    if (request.url.endsWith("/balance")) return Response.json({ balance: 17, isDepleted: false })
+    return Response.json({ user: { id: "different-subject", email: "fixture@example.invalid", name: null } })
+  }))
+  await rejects(oauth.profile(grant, signal), /Unexpected Kilo profile identity/)
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false })
+  expect(proofs.size).toBe(2)
+  expect(paths).toEqual([
+    issuer + "/token", "http://localhost:3000/api/profile",
+    issuer + "/token", "http://localhost:3000/api/profile/balance",
+  ])
+})
+
+test("caches each exact-scope token separately and never falls back when the receiver is closed", async () => {
+  let mints = 0
+  let responseStatus = 200
+  const paths: string[] = []
+  const oauth = client("development", transport((request) => {
+    const path = new URL(request.url).pathname
+    paths.push(path)
+    if (path === "/token") { mints++; return tokens() }
+    if (responseStatus !== 200) return new Response("private receiver diagnostic", {
+      status: responseStatus,
+      headers: responseStatus === 401 ? { "WWW-Authenticate": 'Bearer error="invalid_token"' } : {},
+    })
+    return path.endsWith("/balance") ? Response.json({ balance: 12, isDepleted: false })
+      : Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+  }))
+  await oauth.profile(grant, signal)
+  await oauth.profile(grant, signal)
+  await oauth.balance(grant, signal)
+  await oauth.balance(grant, signal)
+  expect(mints).toBe(2)
+  responseStatus = 401
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  responseStatus = 503
+  await expect(oauth.balance(grant, signal)).rejects.toMatchObject({ reason: "unavailable" })
+  expect(paths).toEqual([
+    "/token", "/api/profile", "/api/profile", "/token", "/api/profile/balance", "/api/profile/balance",
+    "/api/profile", "/api/profile/balance",
+  ])
+})
+
+test("fences the pinned receiver after an in-flight access mint loses its account generation", async () => {
+  const mint = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<void>()
+  let current = true
+  let receiverRequests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") {
+      entered.resolve()
+      return mint.promise
+    }
+    receiverRequests++
+    return Response.json({ balance: 12, isDepleted: false })
+  }))
+  const reading = oauth.balance(grant, signal, () => {
+    if (!current) throw new Error("account generation changed")
+  }).catch((error: unknown) => error)
+  await entered.promise
+  current = false
+  mint.resolve(tokens())
+  expect(await reading).toMatchObject({ message: "account generation changed" })
+  expect(receiverRequests).toBe(0)
+})
+
+test("plain receiver 401 is closed mode only while the exact grant remains active", async () => {
+  let active = true
+  let requests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") return tokens()
+    if (request.url === issuer + "/introspect") return Response.json(active ? {
+      active, sub, sid, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token", scope,
+      exp: Math.floor(Date.now() / 1000) + 600,
+    } : { active })
+    expect(request.url).toBe("http://localhost:3000/api/profile")
+    requests++
+    return Response.json({ error: "Unauthorized" }, { status: 401 })
+  }))
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  active = false
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "inactive" })
+  expect(requests).toBe(2)
+})
+
+test("one held mint serves concurrent same-destination callers without inheriting a caller's abort", async () => {
+  const mint = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<void>()
+  const requestPaths: string[] = []
+  let tokenRequests = 0
+  let sharedSignal: AbortSignal | undefined
+  const otherSid = randomUUID()
+  const other = { ...grant, sid: otherSid, refresh: refreshOf(otherSid) }
+  const oauth = client("development", transport(async (request) => {
+    const path = new URL(request.url).pathname
+    requestPaths.push(path)
+    if (path === "/token") {
+      if (++tokenRequests !== 1) {
+        const fields = new URLSearchParams(await request.text())
+        return tokens(undefined, { sid: fields.get("refresh_token") === other.refresh ? otherSid : sid })
+      }
+      sharedSignal = request.signal
+      entered.resolve()
+      return mint.promise
+    }
+    return path.endsWith("/balance") ? Response.json({ balance: 12, isDepleted: false })
+      : Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+  }))
+  const cancelled = new AbortController()
+  const first = oauth.balance(grant, cancelled.signal).catch((error: unknown) => error)
+  await entered.promise
+  const second = oauth.balance({ ...grant }, signal)
+  cancelled.abort()
+  expect(await first).toBe(cancelled.signal.reason)
+  expect(tokenRequests).toBe(1)
+  expect(sharedSignal?.aborted).toBe(false)
+  await oauth.profile(grant, signal)
+  await oauth.balance(other, signal)
+  expect(tokenRequests).toBe(3)
+  mint.resolve(tokens())
+  expect(await second).toEqual({ balance: 12, isDepleted: false })
+  await oauth.balance(grant, signal)
+  expect(requestPaths).toEqual([
+    "/token", "/token", "/api/profile", "/token", "/api/profile/balance", "/api/profile/balance", "/api/profile/balance",
+  ])
+})
+
+test("aborting the final waiter cancels its mint without replacing a newer generation", async () => {
+  const held = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<AbortSignal>()
+  let mints = 0
+  let receiverRequests = 0
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") {
+      if (++mints > 1) return tokens()
+      entered.resolve(request.signal)
+      return held.promise
+    }
+    receiverRequests++
+    return Response.json({ balance: 12, isDepleted: false })
+  }))
+  const cancel = new AbortController()
+  const abandoned = oauth.balance(grant, cancel.signal).catch((error: unknown) => error)
+  const mintSignal = await entered.promise
+  cancel.abort()
+  expect(await abandoned).toBe(cancel.signal.reason)
+  expect(mintSignal.aborted).toBe(true)
+  await oauth.balance(grant, signal)
+  held.resolve(tokens())
+  await oauth.balance(grant, signal)
+  expect(mints).toBe(2)
+  expect(receiverRequests).toBe(2)
+})
+
+test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }])(
+  "refuses the wrong token binding before sending a receiver request",
+  async (claims) => {
+    const called: string[] = []
+    const oauth = client(
+      "development",
+      transport((request) => {
+        called.push(request.url)
+        return tokens(undefined, claims)
+      }),
+    )
+    await rejects(oauth.profile(grant, signal))
+    expect(called).toEqual([issuer + "/token"])
+  },
+)
+
+test("does not replay an ambiguous browser exchange failure", async () => {
+  let exchanges = 0
+  const oauth = client(
+    "development",
+    transport(() => {
+      exchanges++
+      throw new TypeError("connection reset")
+    }),
+  )
+  await rejects(
+    oauth.acquire(
+      "browser",
+      key,
+      () => {},
+      async (url) => {
+        const authorize = new URL(url)
+        const redirect = authorize.searchParams.get("redirect_uri")
+        if (!redirect) throw new Error("Missing redirect")
+        const callback = new URL(redirect)
+        callback.searchParams.set("code", "approved_code")
+        callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+        callback.searchParams.set("iss", issuer)
+        expect((await fetch(callback)).status).toBe(200)
+      },
+      signal,
+    ),
+    /connection reset/,
+  )
+  expect(exchanges).toBe(1)
+})
+
+test("retries revoke only on explicit unavailability and does not refresh an inactive grant", async () => {
+  const delays: number[] = []
+  let revoked = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") return failure("invalid_grant")
+      expect(request.url).toBe(issuer + "/revoke")
+      expect(new URLSearchParams(await request.text()).get("token")).toBe(grant.refresh)
+      expect(request.headers.get("DPoP")).toBeNull()
+      return ++revoked === 1 ? failure("temporarily_unavailable", 503, "2") : new Response(null, { status: 200 })
+    }),
+    async (ms) => {
+      delays.push(ms)
+    },
+  )
+  await rejects(oauth.profile(grant, signal), /inactive.*account logout/)
+  await oauth.revoke(grant.refresh, signal)
+  expect(delays).toEqual([2000])
+  expect(revoked).toBe(2)
+})

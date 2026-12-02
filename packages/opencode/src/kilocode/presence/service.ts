@@ -1,5 +1,6 @@
 import { Auth } from "@/auth"
 import { EventServiceClient } from "@/kilocode/event-service/client"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { KILO_EVENT_SERVICE_URL } from "@kilocode/kilo-gateway"
 import * as Log from "@opencode-ai/core/util/log"
 import { Context, Effect, Layer } from "effect"
@@ -28,6 +29,7 @@ function inferPlatform(): Platform | undefined {
 }
 
 function extract(auth: Auth.Info | undefined): { token: string | undefined; identity: string | undefined } {
+  if (usesManagedKiloAccount()) return { token: undefined, identity: undefined }
   const envKey = process.env.KILO_API_KEY?.trim()
   if (auth?.type === "api" && auth.key.length > 0) return { token: auth.key, identity: "api" }
   if (auth?.type === "oauth" && auth.access.length > 0)

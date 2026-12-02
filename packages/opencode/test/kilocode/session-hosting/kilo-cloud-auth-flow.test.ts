@@ -99,6 +99,7 @@ function authStore(initial: string | undefined = SOURCE) {
     },
     interface: {
       get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
+      present: (id: string) => Effect.succeed(id === "kilo"),
       all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
       set: () => {
         writes.set += 1

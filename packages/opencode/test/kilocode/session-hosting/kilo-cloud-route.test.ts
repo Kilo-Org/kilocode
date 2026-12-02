@@ -41,6 +41,7 @@ function auth() {
   const info = new Auth.Api({ type: "api", key: TOKEN })
   return {
     get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
+    present: () => Effect.succeed(false),
     all: () => Effect.succeed<Record<string, Auth.Info>>({ kilo: info }),
     set: () => Effect.void,
     remove: () => Effect.void,
@@ -171,6 +172,7 @@ it.effect("rejects unsupported and mismatched native requests without a Cloud re
 it.effect("distinguishes credential storage failures from a signed-out provider", () => {
   const broken = {
     get: () => Effect.fail(new Auth.AuthError({ message: "disk read failed" })),
+    present: () => Effect.succeed(false),
     all: () => Effect.succeed<Record<string, Auth.Info>>({}),
     set: () => Effect.void,
     remove: () => Effect.void,

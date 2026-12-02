@@ -5,6 +5,7 @@ import ai.kilocode.client.settings.auth.DeviceOAuthInfo
 import ai.kilocode.client.settings.auth.DeviceOAuthPanel
 import ai.kilocode.client.settings.auth.DeviceOAuthText
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.util.UiTimerSource
 import ai.kilocode.client.util.UiTimers
 import ai.kilocode.rpc.dto.KiloAppStatusDto
@@ -32,9 +33,11 @@ internal enum class OutMode { CONNECTING, APP_ERROR, INITIATING, AUTH, LOGIN_ERR
  */
 internal class LoggedOutProfileUi(
     private val login: () -> Unit,
+    private val reconnect: () -> Unit,
     private val retry: () -> Unit,
     private val cancel: () -> Unit,
     private val browse: (String) -> Unit,
+    private val refresh: () -> Unit,
     private val timers: UiTimerSource = UiTimers,
 ) : JPanel(BorderLayout()) {
 
@@ -42,9 +45,23 @@ internal class LoggedOutProfileUi(
     private val cardLayout = cards.layout as CardLayout
     private var mode: OutMode? = null
 
+    /** The failure the error card currently shows, so Try Again can keep its original flow. */
+    private var failure: LoginState.Error? = null
+
     // -- retained buttons --
     val loginBtn = JButton(KiloBundle.message("profile.action.login"))
         .also { it.addActionListener { login() } }
+
+    /**
+     * The guided same-account migration. Shown only for an eligible managed CLI account state;
+     * the ordinary sign-in stays available beside it.
+     */
+    val reconnectBtn = JButton(KiloBundle.message("profile.action.reconnect"))
+        .also {
+            it.name = "kilo.profile.reconnect"
+            it.isVisible = false
+            it.addActionListener { reconnect() }
+        }
 
     private val retryBtnConnecting = JButton(KiloBundle.message("profile.action.retry"))
         .also { it.addActionListener { retry() } }
@@ -53,7 +70,13 @@ internal class LoggedOutProfileUi(
         .also { it.addActionListener { retry() } }
 
     private val authRetryBtn = JButton(KiloBundle.message("profile.login.tryAgain"))
-        .also { it.addActionListener { login() } }
+        .also { it.addActionListener { retryAuth() } }
+
+    private val authRefreshBtn = JButton(KiloBundle.message("profile.action.refresh"))
+        .also {
+            it.isVisible = false
+            it.addActionListener { refresh() }
+        }
 
     private val auth = DeviceOAuthPanel(
         DeviceOAuthText(
@@ -119,6 +142,7 @@ internal class LoggedOutProfileUi(
             horizontalAlignment = SwingConstants.CENTER
         }, gbc(1, UiStyle.Gap.pad()))
         p.add(loginBtn, gbc(2, UiStyle.Gap.sm()).centered())
+        p.add(reconnectBtn, gbc(3, UiStyle.Gap.sm()).centered())
         return p
     }
 
@@ -138,7 +162,9 @@ internal class LoggedOutProfileUi(
     private fun loginErrorCard(): JPanel {
         val p = padded()
         p.add(errLabel, gbc(0))
-        p.add(authRetryBtn, gbc(1, UiStyle.Gap.sm()).centered())
+        p.add(Stack.horizontal(UiStyle.Gap.md())
+            .next(authRetryBtn)
+            .next(authRefreshBtn), gbc(1, UiStyle.Gap.sm()).centered())
         return p
     }
 
@@ -150,11 +176,28 @@ internal class LoggedOutProfileUi(
 
         if (target == OutMode.AUTH && login is LoginState.Pending) {
             val auth = login.auth
-            this.auth.update(DeviceOAuthInfo(auth.verificationUrl, auth.code, auth.expiresIn, login.started))
+            this.auth.update(DeviceOAuthInfo(auth.verificationUrl, auth.code, auth.expiresIn, login.started, auth.attemptID))
         }
 
+        failure = login as? LoginState.Error
         if (target == OutMode.LOGIN_ERROR && login is LoginState.Error) {
-            errLabel.text = login.message
+            if (errLabel.text != login.message) errLabel.text = login.message
+            // Exactly one action recovers from the failure: restarting the sign-in, or re-reading
+            // the account of a sign-in that already finished.
+            val reRead = login.retry == LoginState.Retry.PROFILE
+            var changed = false
+            if (authRefreshBtn.isVisible != reRead) {
+                authRefreshBtn.isVisible = reRead
+                changed = true
+            }
+            if (authRetryBtn.isVisible != !reRead) {
+                authRetryBtn.isVisible = !reRead
+                changed = true
+            }
+            if (changed) {
+                errLabel.parent?.revalidate()
+                repaint()
+            }
         }
 
         if (mode != target) {
@@ -173,6 +216,18 @@ internal class LoggedOutProfileUi(
     @RequiresEdt
     fun preferredFocus(): JComponent = loginBtn
 
+    /**
+     * The guided same-account migration action. In managed mode the single login action is the
+     * "Reconnect Kilo" action; an older CLI keeps its legacy sign-in label.
+     */
+    @RequiresEdt
+    fun setReconnect(show: Boolean) {
+        if (reconnectBtn.isVisible == show) return
+        reconnectBtn.isVisible = show
+        reconnectBtn.parent?.revalidate()
+        repaint()
+    }
+
     /** Stop the timer and suspend all animated icons. Safe to call multiple times. */
     @RequiresEdt
     fun dispose() {
@@ -190,6 +245,11 @@ internal class LoggedOutProfileUi(
     }
 
     // ---- helpers ----
+
+    /** Restart the flow the failure came from: a guided reconnect stays a reconnect. */
+    private fun retryAuth() {
+        if (failure?.reconnect == true) reconnect() else login()
+    }
 
     private fun padded() = JPanel(GridBagLayout()).apply {
         border = JBUI.Borders.empty(UiStyle.Gap.pad())

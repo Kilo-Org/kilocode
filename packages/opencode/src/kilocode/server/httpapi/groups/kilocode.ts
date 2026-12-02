@@ -10,6 +10,7 @@ import {
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
 import { ProviderUsage } from "@opencode-ai/schema/kilocode/provider-usage"
 import { AnacondaDesktopApi } from "./anaconda-desktop"
+import { AccountUnavailable } from "@/kilocode/account/wire"
 import {
   Failure as AgentManagerFailure,
   Request as AgentManagerRequest,
@@ -366,7 +367,7 @@ export const KilocodeApi = HttpApi.make("kilocode")
         HttpApiEndpoint.get("providerUsage", KilocodePaths.providerUsage, {
           query: WorkspaceRoutingQuery,
           success: described(ProviderUsage.Info, "Current provider usage"),
-          error: HttpApiError.ServiceUnavailable,
+          error: [HttpApiError.ServiceUnavailable, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilocode.providerUsage.get",
@@ -377,7 +378,7 @@ export const KilocodeApi = HttpApi.make("kilocode")
         HttpApiEndpoint.post("providerUsageRefresh", KilocodePaths.providerUsageRefresh, {
           query: WorkspaceRoutingQuery,
           success: described(ProviderUsage.Info, "Refreshed provider usage"),
-          error: HttpApiError.ServiceUnavailable,
+          error: [HttpApiError.ServiceUnavailable, AccountUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilocode.providerUsage.refresh",

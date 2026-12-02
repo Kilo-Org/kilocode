@@ -27,6 +27,8 @@ import {
   reduceSessionData,
   type SessionData,
 } from "./session-data"
+import { displayUsage } from "./session-data" // kilocode_change
+import { showsDollars, type SessionVisibility } from "@opencode-ai/core/kilocode/session-visibility" // kilocode_change
 import { replayActiveText, replayLocalRows, replaySession } from "./session-replay"
 import {
   bootstrapSubagentCalls,
@@ -449,6 +451,10 @@ function createLayer(input: StreamInput) {
           blockerTick: 0,
           blockers: new Map(),
         }
+        // kilocode_change start - the local footer holds a scoped, expiring visibility decision
+        let visibility: SessionVisibility | undefined
+        let displayed: string | undefined
+        // kilocode_change end
         let booting = true
         let replaying = false
         let replayDisabled = false
@@ -500,6 +506,15 @@ function createLayer(input: StreamInput) {
         }
 
         const syncFooter = (commits: StreamCommit[], patch?: FooterPatch, nextSubagent?: FooterSubagentState) => {
+          // kilocode_change start
+          const usage = displayUsage(state.data, showsDollars(visibility))
+          if (usage !== displayed) {
+            displayed = usage
+            patch = { ...patch, usage: usage ?? "" }
+          } else if (patch?.usage !== undefined) {
+            patch = { ...patch, usage: usage ?? "" }
+          }
+          // kilocode_change end
           const current = pickView(state.data, state.subagent, state.blockers)
           const footer = composeFooter({
             patch,
@@ -529,6 +544,31 @@ function createLayer(input: StreamInput) {
           )
           state.footerView = current
         }
+
+        // kilocode_change start - recheck even while idle; drop expired amounts before awaiting the refresh
+        yield* Effect.gen(function* () {
+          while (!closed && !input.footer.isClosed) {
+            syncFooter([])
+            if (state.data.usage && state.data.usage.cost > 0) {
+              visibility = yield* Effect.tryPromise((signal) =>
+                input.sdk.session.visibility(
+                  { sessionID: input.sessionID, directory: input.directory },
+                  {
+                    signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+                  },
+                ),
+              ).pipe(
+                Effect.map((result) => result.data),
+                Effect.orElseSucceed(() => undefined),
+              )
+              syncFooter([])
+            }
+            const expires = visibility?.status === "visible" ? visibility.expiresAt : undefined
+            const remaining = expires === undefined ? 5000 : expires - Date.now()
+            yield* Effect.sleep(state.data.usage?.cost ? Math.max(25, Math.min(5000, remaining)) : 1000)
+          }
+        }).pipe(Effect.forkIn(scope), Effect.asVoid)
+        // kilocode_change end
 
         const resolveShellAgent = Effect.fn("RunStreamTransport.resolveShellAgent")(function* (
           agent: string | undefined,

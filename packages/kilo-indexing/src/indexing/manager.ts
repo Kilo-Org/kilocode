@@ -61,6 +61,7 @@ export class CodeIndexManager {
     public readonly workspacePath: string,
     private readonly cacheDirectory: string,
     public readonly baselinePath?: string,
+    private readonly beforeEmbedding?: () => Promise<void>,
   ) {
     this._stateManager = new CodeIndexStateManager()
   }
@@ -564,6 +565,7 @@ export class CodeIndexManager {
       this._cacheManager!,
       this.cacheDirectory,
       (event) => this.handleTelemetry(event),
+      this.beforeEmbedding,
     )
     const ignoreInstance = await loadIgnore(this.workspacePath)
     const config = this._configManager!.getConfig()

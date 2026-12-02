@@ -1,4 +1,5 @@
 import type { IndexingConfig } from "@kilocode/kilo-indexing/config"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 type Auth = unknown
 
@@ -72,6 +73,7 @@ export function resolveKiloIndexingAuth(input: {
   auth?: Auth
   env?: Env
 }): KiloIndexingAuth {
+  if (usesManagedKiloAccount()) return {}
   const config = record(input.config)
   const options = record(record(config.provider).kilo)
   const provider = input.provider ?? record(input.provider)

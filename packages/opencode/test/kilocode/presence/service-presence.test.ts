@@ -83,6 +83,7 @@ const authLayer = Layer.succeed(
   Auth.Service,
   Auth.Service.of({
     get: () => Effect.succeed({ type: "api", key: "tok" } as unknown as Auth.Info),
+    present: () => Effect.succeed(false),
     all: () => Effect.succeed({} as never),
     set: () => Effect.void,
     remove: () => Effect.void,
@@ -222,6 +223,7 @@ describe("KiloViewers.Service viewer lifecycle", () => {
       Auth.Service,
       Auth.Service.of({
         get: () => Effect.sync(() => authInfo),
+        present: () => Effect.succeed(false),
         all: () => Effect.succeed({} as never),
         set: () => Effect.void,
         remove: () => Effect.void,

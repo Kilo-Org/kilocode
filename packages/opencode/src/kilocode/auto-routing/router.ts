@@ -35,6 +35,7 @@ type ResolveInput = {
   token?: string
   organizationId?: string | null
   providers: Catalog
+  beforeDecide?: () => Promise<unknown>
   fetch?: FetchLike
   now?: () => number
 }
@@ -129,6 +130,7 @@ export namespace KiloCustomRouter {
     const servable = servableEntries(router, input.providers)
     if (servable.length === 0) return undefined
 
+    await input.beforeDecide?.()
     const decision = await decideCustomRouter({
       token: input.token,
       organizationId: input.organizationId,
@@ -150,7 +152,10 @@ export namespace KiloCustomRouter {
     const pick = decision.decision
     log.info("custom router decision", {
       router: input.modelID,
-      entry: pick.entry.kind === "client" ? `client:${pick.entry.provider}/${pick.entry.model}` : `gateway:${pick.entry.model}`,
+      entry:
+        pick.entry.kind === "client"
+          ? `client:${pick.entry.provider}/${pick.entry.model}`
+          : `gateway:${pick.entry.model}`,
       stale: String(pick.stale),
       fallback: String(pick.fallback),
     })

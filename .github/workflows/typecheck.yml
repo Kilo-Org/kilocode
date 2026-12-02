@@ -7,18 +7,27 @@ on:
   pull_request:
   workflow_dispatch:
 
+# kilocode_change start
+permissions:
+  contents: read
+# kilocode_change end
+
 jobs:
   # kilocode_change start
   changes:
     name: detect typecheck changes
-    runs-on: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }} # kilocode_change
+    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists pull request files through the API
     outputs:
       javascript: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.javascript }}
       jetbrains: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.jetbrains }}
     steps:
       - name: Checkout repository
         if: github.event_name != 'workflow_dispatch'
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Detect typecheck changes
         if: github.event_name != 'workflow_dispatch'
@@ -45,10 +54,11 @@ jobs:
     name: typecheck-js
     needs: changes # kilocode_change
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.javascript == 'true' # kilocode_change
-    runs-on: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }} # kilocode_change
+    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6 # kilocode_change
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -66,10 +76,11 @@ jobs:
     name: typecheck-jetbrains
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.jetbrains == 'true'
-    runs-on: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }} # kilocode_change
+    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -88,10 +99,12 @@ jobs:
       - name: Run JetBrains typecheck
         run: ./gradlew typecheck
         working-directory: packages/kilo-jetbrains
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   required:
     name: typecheck
-    runs-on: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }} # kilocode_change
+    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     needs:
       - typecheck-js
       - changes

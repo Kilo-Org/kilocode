@@ -20,6 +20,7 @@ import {
 import { baseKey } from "@/kilocode/session-portability/cumulative-diff"
 import { extractSessionDiffs, restoreSessionDiffs } from "@/kilocode/session-portability/session-diff-restore"
 import * as Log from "@opencode-ai/core/util/log"
+import * as Visibility from "@/kilocode/session/visibility"
 
 const log = Log.create({ service: "import-cloud-session" })
 
@@ -70,6 +71,7 @@ export namespace CloudSessionImportInProcess {
     const auth = yield* Auth.Service
     const events = yield* EventV2Bridge.Service
     const database = yield* Database.Service
+    const storage = yield* Storage.Service
     const workspaceID = yield* WorkspaceRef
 
     const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new Unauthorized()))
@@ -132,6 +134,8 @@ export namespace CloudSessionImportInProcess {
     })
 
     const imported = yield* Effect.gen(function* () {
+      const org = yield* Visibility.cloudScope(sessionId, token)
+      yield* Visibility.remember(storage, session.id, org)
       yield* events.publish(
         Session.Event.Created,
         { sessionID: session.id, info: session },

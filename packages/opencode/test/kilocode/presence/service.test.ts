@@ -23,6 +23,7 @@ const authLayer = Layer.succeed(
   Auth.Service,
   Auth.Service.of({
     get: () => Effect.succeed(undefined),
+    present: () => Effect.succeed(false),
     all: () => Effect.succeed({} as never),
     set: () => Effect.void,
     remove: () => Effect.void,

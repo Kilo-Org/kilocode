@@ -16,6 +16,7 @@ function auth() {
   const info = new Auth.Api({ type: "api", key: TOKEN })
   return {
     get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
+    present: () => Effect.succeed(false),
     all: () => Effect.succeed<Record<string, Auth.Info>>({ kilo: info }),
     set: () => Effect.void,
     remove: () => Effect.void,

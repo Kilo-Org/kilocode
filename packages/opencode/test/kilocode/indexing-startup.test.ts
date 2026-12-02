@@ -84,6 +84,49 @@ const configDir = process.env["KILO_CONFIG_DIR"]
 const disabled = process.env["KILO_DISABLE_CODEBASE_INDEXING"]
 const platform = process.env["KILO_PLATFORM"]
 const error = new Error("test indexing initialization failed")
+const org = "98c54d82-db50-4f27-9dae-c420c19f6056"
+const policy = `/api/organizations/${org}/policy/permission`
+
+function organization(token: string) {
+  const requests: [string, string | null][] = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const pathname = new URL(request.url).pathname
+      requests.push([pathname, request.headers.get("authorization")])
+      if (pathname === "/api/profile") return Response.json({ user: { id: "test/indexing" } })
+      if (pathname === policy) {
+        return Response.json(
+          {
+            schema_version: 1,
+            organization_id: org,
+            revision: 1,
+            max_age_seconds: 300,
+            managed: true,
+            policy: { client_configuration: { disable_client_byok: true } },
+          },
+          { headers: { etag: '"indexing-policy"' } },
+        )
+      }
+      return new Response(null, { status: 404 })
+    },
+  })
+  const env = { KILO_API_URL: server.url.origin, KILO_API_KEY: token, KILO_ORG_ID: org, KILO_AUTH_CONTENT: "{}" }
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
+  Object.assign(process.env, env)
+  return {
+    origin: server.url.origin,
+    requests,
+    [Symbol.dispose]() {
+      void server.stop(true)
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    },
+  }
+}
 
 function inline(directory: string, root: string, hooks: IndexingWorker.Hooks): IndexingWorker.Driver {
   const manager = new CodeIndexManager(directory, root)
@@ -803,26 +846,25 @@ describe("indexing startup degradation", () => {
   }, 15_000)
 
   test("enriches Kilo provider config from env auth", async () => {
-    global.fetch = (() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            defaultModel: "mistralai/mistral-embed-2312",
-            models: [
-              { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-            ],
-            aliases: {},
-          }),
-        ),
-      )) as unknown as typeof global.fetch
+    using api = organization("kilo-token")
+    global.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : input)
+        if (!url.pathname.endsWith("/embedding-models")) return fetch(input, init)
+        return Response.json({
+          defaultModel: "mistralai/mistral-embed-2312",
+          models: [
+            { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+          ],
+          aliases: {},
+        })
+      },
+      { preconnect: fetch.preconnect },
+    )
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
-    const org = process.env.KILO_ORG_ID
 
     await using tmp = await tmpdir({ git: true, config: kilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
-    process.env.KILO_ORG_ID = "org_123"
 
     try {
       await provideTestInstance({
@@ -833,21 +875,56 @@ describe("indexing startup degradation", () => {
           expect(init.mock.calls[0]?.[0]).toMatchObject({
             embedderProvider: "kilo",
             kiloApiKey: "kilo-token",
-            kiloOrganizationId: "org_123",
+            kiloOrganizationId: org,
             modelId: "mistralai/mistral-embed-2312",
             modelDimension: 1024,
             searchMinScore: 0.35,
           })
+          expect(api.requests).toEqual([
+            ["/api/profile", "Bearer kilo-token"],
+            [policy, "Bearer kilo-token"],
+          ])
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
-      if (org === undefined) delete process.env.KILO_ORG_ID
-      else process.env.KILO_ORG_ID = org
       init.mockRestore()
     }
   })
+
+  test("blocks locally supplied embedding credentials before worker dispatch", async () => {
+    using api = organization("kilo-byok-token")
+    IndexingWorker.override()
+    await using tmp = await tmpdir({
+      config: {
+        plugin: ["@kilocode/kilo-indexing"],
+        indexing: {
+          enabled: true,
+          provider: "openai-compatible",
+          vectorStore: "lancedb",
+          model: "test/embedding",
+          dimension: 3,
+          "openai-compatible": { baseUrl: `${api.origin}/v1`, apiKey: "local-embedding-token" },
+        },
+      },
+    })
+    process.env["KILO_CONFIG_DIR"] = tmp.path
+
+    await provideTestInstance({
+      directory: tmp.path,
+      init: Effect.promise(() => KiloIndexing.init()),
+      fn: async () => {
+        expect(await KiloIndexing.search("test query")).toEqual([])
+        expect(await KiloIndexing.current()).toMatchObject({
+          state: "Error",
+          message: expect.stringContaining("This organization does not allow locally supplied inference credentials."),
+        })
+        expect(api.requests).toEqual([
+          ["/api/profile", "Bearer kilo-byok-token"],
+          [policy, "Bearer kilo-byok-token"],
+        ])
+      },
+    })
+  }, 15_000)
 
   test("reports an error for an unsupported explicit Kilo model instead of falling back", async () => {
     global.fetch = (() =>

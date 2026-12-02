@@ -6,6 +6,7 @@ import { FSUtil } from "@opencode-ai/core/fs-util"
 import { EffectFlock } from "@opencode-ai/core/util/effect-flock" // kilocode_change
 import * as Observability from "@opencode-ai/core/observability"
 import { Account } from "@/account/account"
+import { accountDocApi } from "@/kilocode/account/legacy-doc" // kilocode_change
 import { Agent } from "@/agent/agent"
 import { Auth } from "@/auth"
 import { BackgroundJob } from "@/background/job"
@@ -210,7 +211,7 @@ const serverRoutes = HttpApiBuilder.layer(ServerApi).pipe(
 // `HttpServerResponse.jsonUnsafe` runs JSON.stringify eagerly, so caching
 // the response also caches the serialized body — every /doc request reuses
 // the same Uint8Array instead of re-stringifying the spec.
-const docResponse = lazy(() => HttpServerResponse.jsonUnsafe(OpenApi.fromApi(PublicApi)))
+const docResponse = lazy(() => HttpServerResponse.jsonUnsafe(OpenApi.fromApi(accountDocApi(PublicApi)))) // kilocode_change
 
 const docRoute = HttpRouter.use((router) => router.add("GET", "/doc", () => Effect.succeed(docResponse()))).pipe(
   Layer.provide(authOnlyRouterLayer),

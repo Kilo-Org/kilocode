@@ -6,7 +6,7 @@ import type {
 import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
 import { zeroID } from "@opencode-ai/core/kilocode/zero-id"
 import { withTimeout } from "@/util/timeout"
-import type { Event, Log, Message, Request, Result } from "./indexing-worker-protocol"
+import type { Authorization, Authorize, Event, Log, Message, Request, Result } from "./indexing-worker-protocol"
 import type { IndexingWarning } from "./indexing-warning"
 
 declare global {
@@ -20,6 +20,7 @@ export namespace IndexingWorker {
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
+    authorize?(): Promise<void>
   }
 
   export type Driver = {
@@ -33,6 +34,7 @@ export namespace IndexingWorker {
   type Host = Driver & {
     use(hooks: Hooks): void
     event(message: Event): void
+    authorize(message: Authorize): Promise<void>
     fail(err: unknown): void
   }
 
@@ -80,6 +82,20 @@ export namespace IndexingWorker {
 
     state.task.onmessage = (event: MessageEvent<Message>) => {
       const message = event.data
+      if (message.type === "authorize") {
+        const host = state.hosts.get(message.key)
+        const send = (error?: string) =>
+          state.task.postMessage({ type: "authorization", id: message.id, error } satisfies Authorization)
+        if (!host) {
+          send("Indexing configuration is no longer current.")
+          return
+        }
+        void host.authorize(message).then(
+          () => send(),
+          (err: unknown) => send(err instanceof Error ? err.message : "Embedding authorization failed."),
+        )
+        return
+      }
       if (message.type === "event") {
         if (message.key) {
           state.hosts.get(message.key)?.event(message)
@@ -128,6 +144,7 @@ export namespace IndexingWorker {
     const state = channel()
     let active = true
     let callbacks = hooks
+    let generation: string | undefined
 
     const host: Host = {
       use(next) {
@@ -142,6 +159,12 @@ export namespace IndexingWorker {
         if (message.event === "warning") callbacks.warning(message.data)
         if (message.event === "log") callbacks.log(message.data)
       },
+      async authorize(message) {
+        const current = () => active && message.generation === generation
+        if (!current()) throw new Error("Indexing configuration is no longer current.")
+        await callbacks.authorize?.()
+        if (!current()) throw new Error("Indexing configuration is no longer current.")
+      },
       fail(err) {
         if (!active) return
         active = false
@@ -149,6 +172,7 @@ export namespace IndexingWorker {
       },
       init(config, baselineDirectory) {
         active = true
+        generation = crypto.randomUUID()
         state.hosts.set(key, host)
         return call(
           state,
@@ -162,6 +186,7 @@ export namespace IndexingWorker {
               config,
               baselineDirectory,
               lancedbPath: process.env.KILO_LANCEDB_PATH,
+              generation,
             },
           },
           (message) => {

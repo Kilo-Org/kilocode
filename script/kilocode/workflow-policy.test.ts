@@ -1,0 +1,112 @@
+// kilocode_change - new file
+import { expect, test } from "bun:test"
+import { readdirSync, readFileSync } from "node:fs"
+
+const workflows = new URL("../../.github/workflows/", import.meta.url)
+const actions = new URL("../../.github/actions/", import.meta.url)
+const yamlFile = /\.ya?ml$/
+const manifestFile = /(?:^|\/)action\.ya?ml$/
+const blacksmith = /^blacksmith-[a-z0-9-]+$/
+
+type Step = { id?: string; uses?: string; run?: string; with?: Record<string, unknown> }
+type MatrixRow = { runner: string; system?: string; target?: string; arch?: string }
+type Job = {
+  "runs-on"?: string
+  uses?: string
+  outputs?: Record<string, string>
+  strategy?: { matrix?: { include?: MatrixRow[]; settings?: string } }
+  steps?: Step[]
+}
+
+// Blacksmith has no native Intel Mac or Windows Arm runners. Match the exact matrix leg.
+const hosted: Record<string, string> = {
+  "nix-hashes.yml:compute-hash:x86_64-darwin": "macos-15-intel",
+  "publish.yml:validate-cli-unix:darwin-x64": "macos-15-intel",
+  "validate-cli-smoke.yml:smoke:darwin-x64": "macos-15-intel",
+  "publish.yml:validate-cli-windows:arm64": "windows-11-arm",
+  "native-key-custody.yml:proof:windows-arm64": "windows-11-arm",
+  // Temporary exception: org IP allowlist static egress.
+  "publish.yml:release-push": "ubuntu-24.04-8core-x64",
+  "publish.yml:publish-build": "ubuntu-24.04-8core-x64",
+  "publish.yml:publish": "ubuntu-24.04-8core-x64",
+  "publish.yml:package-managers": "ubuntu-24.04-8core-x64",
+  "publish.yml:jetbrains-pin": "ubuntu-24.04-8core-x64",
+}
+
+function unitMatrixHosts(jobs: Record<string, Job>): string[] {
+  const { outputs, steps } = jobs.changes
+  if (outputs?.settings !== "${{ steps.matrix.outputs.settings }}") return []
+  return (steps?.find((step) => step.id === "matrix")?.run ?? "")
+    .split("\n")
+    .filter((line) => line.includes("settings="))
+    .flatMap((line) => {
+      const json = /^\s*echo 'settings=(\[.*\])' >> "\$GITHUB_OUTPUT"\s*$/.exec(line)?.[1]
+      if (!json) return [line]
+      return (JSON.parse(json) as { host: string }[]).map((row) => row.host)
+    })
+}
+
+test("active workflows use Blacksmith and avoid upstream checkout in jobs and local actions", () => {
+  const violations: string[] = []
+  const manifests = readdirSync(actions, { recursive: true }).filter((file) => manifestFile.test(file)).toSorted()
+  const local = new Set(manifests.map((file) => `.github/actions/${file.replace(/\/action\.ya?ml$/, "")}`))
+  const inspectSteps = (location: string, steps?: Step[]) => {
+    const checkoutRoots = new Set<string>()
+    for (const { uses = "", with: options } of steps ?? []) {
+      if (/^actions\/checkout(?:@|$)/i.test(uses)) violations.push(`${location} uses ${uses}`)
+      if (
+        uses.startsWith("useblacksmith/checkout@") &&
+        typeof options?.path === "string" &&
+        (options.repository === undefined || options.repository === "Kilo-Org/kilocode")
+      ) {
+        checkoutRoots.add(`${options.path}/`)
+      }
+      if (/^(?:[.$]\/|\.github\/actions\/)/.test(uses)) {
+        const match = /^(?:\.\/(.+\/)?|\$\/)(\.github\/actions\/.+)$/.exec(uses)
+        if (!match || !local.has(match[2]) || (match[1] && !checkoutRoots.has(match[1]))) {
+          violations.push(`${location} has unresolved local action ${uses}`)
+        }
+      }
+    }
+  }
+  const inspectRunner = (location: string, runner?: string) => {
+    if (typeof runner !== "string" || (!blacksmith.test(runner) && hosted[location] !== runner)) {
+      violations.push(`${location} runs-on: ${JSON.stringify(runner)}`)
+    }
+  }
+  for (const file of readdirSync(workflows).filter((name) => yamlFile.test(name)).toSorted()) {
+    const { jobs } = Bun.YAML.parse(readFileSync(new URL(file, workflows), "utf8")) as { jobs: Record<string, Job> }
+    for (const [name, job] of Object.entries(jobs)) {
+      const location = `${file}:${name}`
+      inspectSteps(location, job.steps)
+      const runner = job["runs-on"]
+      if (job.uses && runner === undefined) continue
+      if (runner === "${{ matrix.runner }}") {
+        const rows = job.strategy?.matrix?.include ?? []
+        if (!rows.length) violations.push(`${location} has no explicit runner matrix`)
+        for (const row of rows) inspectRunner(`${location}:${row.system ?? row.target ?? row.arch}`, row.runner)
+      } else if (
+        location === "test.yml:unit" &&
+        runner === "${{ matrix.settings.host }}" &&
+        job.strategy?.matrix?.settings === "${{ fromJSON(needs.changes.outputs.settings) }}"
+      ) {
+        const hosts = unitMatrixHosts(jobs)
+        if (!hosts.length) violations.push(`${location} has no explicit unit hosts`)
+        for (const host of hosts) inspectRunner(location, host)
+      } else {
+        const pair = /^\$\{\{ matrix\.language == 'swift' && '([^']+)' \|\| '([^']+)' \}\}$/.exec(runner ?? "")
+        if (pair && location === "codeql.yml:analyze") {
+          inspectRunner(location, pair[1])
+          inspectRunner(location, pair[2])
+        } else inspectRunner(location, runner)
+      }
+    }
+  }
+  for (const file of manifests) {
+    const { runs } = Bun.YAML.parse(readFileSync(new URL(file, actions), "utf8")) as {
+      runs: { using: string; steps?: Step[] }
+    }
+    if (runs.using === "composite") inspectSteps(`.github/actions/${file}`, runs.steps)
+  }
+  expect(violations).toEqual([])
+})

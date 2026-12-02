@@ -14,6 +14,7 @@ import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { model as modelEnv } from "@/kilocode/process/env" // kilocode_change
 import { Shell } from "@opencode-ai/core/shell"
+import * as SpawnExit from "@opencode-ai/core/kilocode/spawn-exit" // kilocode_change
 import { ShellID } from "./shell/id"
 
 import * as Truncate from "./truncate"
@@ -24,6 +25,7 @@ import { heredocs } from "@/kilocode/tool/shell-heredoc" // kilocode_change
 import { unparsed } from "@/kilocode/tool/shell-unparsed" // kilocode_change
 import { recover } from "@/kilocode/tool/shell" // kilocode_change
 import { pattern } from "@/kilocode/tool/shell-pattern" // kilocode_change
+import { classify } from "@/kilocode/tool/managed-shell" // kilocode_change
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { ShellPrompt, type Parameters } from "./shell/prompt"
@@ -34,6 +36,7 @@ import * as SandboxPolicy from "@/kilocode/sandbox/policy" // kilocode_change
 export { Parameters } from "./shell/prompt"
 
 const MAX_METADATA_LENGTH = 30_000
+const KILL_AFTER = "3 seconds" // kilocode_change
 const CWD = new Set(["cd", "chdir", "popd", "pushd", "push-location", "set-location"])
 const FILES = new Set([
   ...CWD,
@@ -285,11 +288,25 @@ const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boole
   return tree
 })
 
+// kilocode_change start - managed scan for launch paths that do not use the local shell analyzer
+export const classifyShell = Effect.fn("ShellTool.classify")(function* (command: string, shell: string) {
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const tree = yield* Effect.acquireRelease(parse(command, Shell.ps(shell)), (tree) =>
+        Effect.sync(() => tree.delete()),
+      )
+      return classify(tree.rootNode, shell, command)
+    }),
+  )
+})
+// kilocode_change end
+
 const ask = Effect.fn("ShellTool.ask")(function* (
   ctx: Tool.Context,
   scan: Scan,
   command: string,
   metadata: ReturnType<typeof heredocs>, // kilocode_change
+  managed: { managedShell: ReturnType<typeof classify>["managedShell"]; managedDirs: string[] }, // kilocode_change
   description?: string, // kilocode_change
 ) {
   // kilocode_change
@@ -316,12 +333,24 @@ const ask = Effect.fn("ShellTool.ask")(function* (
     })
   }
 
-  if (scan.patterns.size === 0) return
+  // kilocode_change start
+  if (managed.managedDirs.length > 0) {
+    yield* ctx.ask({
+      permission: "external_directory",
+      patterns: managed.managedDirs,
+      always: [],
+      metadata: { command, ...(description ? { description } : {}), ...metadata },
+      managedOnly: true,
+    })
+  }
+  // kilocode_change end
   yield* ctx.ask({
     permission: ShellID.ToolID,
-    patterns: Array.from(scan.patterns),
+    patterns: scan.patterns.size ? Array.from(scan.patterns) : [command], // kilocode_change
     always: Array.from(scan.always),
     metadata: { command: normalizeUrls(command), ...(description ? { description } : {}), ...metadata }, // kilocode_change
+    managedShell: managed.managedShell, // kilocode_change
+    ...(scan.patterns.size ? {} : { managedOnly: true }), // kilocode_change
   })
 })
 
@@ -427,6 +456,26 @@ export const ShellPermission = Effect.gen(function* () {
     return scan
   })
 
+  const dirGlob = (dir: string) =>
+    process.platform === "win32" ? FSUtil.normalizePathPattern(path.join(dir, "*")) : path.join(dir, "*")
+
+  const managed = Effect.fn("ShellTool.managed")(function* (
+    root: Node,
+    input: PermissionInput,
+    instance: InstanceContext,
+    scanned: Set<string>,
+  ) {
+    const { managedShell, paths } = classify(root, input.shell, input.command)
+    const dirs = new Set<string>()
+    for (const file of paths) {
+      const resolved = yield* resolve(file, input.cwd, input.shell)
+      if (containsPath(resolved, instance)) continue
+      const dir = (yield* fs.isDir(resolved)) ? resolved : path.dirname(resolved)
+      if (!scanned.has(dir)) dirs.add(dirGlob(dir))
+    }
+    return { managedShell, managedDirs: [...dirs] }
+  })
+
   const check = Effect.fn("ShellTool.permission")(function* (ctx: Tool.Context, input: PermissionInput) {
     const instance = yield* InstanceState.context
     const ps = Shell.ps(input.shell)
@@ -439,7 +488,8 @@ export const ShellPermission = Effect.gen(function* () {
           scan.dirs.add(input.cwd)
           scan.access = "unknown"
         }
-        yield* ask(ctx, scan, input.command, metadata, input.description) // kilocode_change
+        const descriptor = yield* managed(tree.rootNode, input, instance, scan.dirs)
+        yield* ask(ctx, scan, input.command, metadata, descriptor, input.description)
         const gitMutation = commands(tree.rootNode).some((node) => mutatesGit(node.text))
         if (input.escalate && gitMutation) {
           yield* ctx.ask({
@@ -458,8 +508,6 @@ export const ShellPermission = Effect.gen(function* () {
   })
 
   // kilocode_change start - expose the tree-sitter scan (sub-command patterns + external-dir globs) for skill-shell batching
-  const dirGlob = (dir: string) =>
-    process.platform === "win32" ? FSUtil.normalizePathPattern(path.join(dir, "*")) : path.join(dir, "*")
   const decompose = Effect.fn("ShellTool.decompose")(function* (input: {
     command: string
     cwd: string
@@ -472,7 +520,8 @@ export const ShellPermission = Effect.gen(function* () {
         const tree = yield* Effect.acquireRelease(parse(input.command, ps), (tree) => Effect.sync(() => tree.delete()))
         const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
         if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
-        return { patterns: Array.from(scan.patterns), dirs: Array.from(scan.dirs, dirGlob) }
+        const descriptor = yield* managed(tree.rootNode, input, instance, scan.dirs)
+        return { patterns: Array.from(scan.patterns), dirs: Array.from(scan.dirs, dirGlob), ...descriptor }
       }),
     )
   })
@@ -491,6 +540,7 @@ function cmd(shell: string, command: string, cwd: string, env: NodeJS.ProcessEnv
       env,
       stdin: "ignore",
       detached: false,
+      forceKillAfter: KILL_AFTER, // kilocode_change
     })
   }
 
@@ -500,6 +550,7 @@ function cmd(shell: string, command: string, cwd: string, env: NodeJS.ProcessEnv
     env,
     stdin: "ignore",
     detached: process.platform !== "win32",
+    forceKillAfter: KILL_AFTER, // kilocode_change - also bound cleanup on fiber interruption
   })
 }
 const parser = lazy(async () => {
@@ -606,7 +657,11 @@ export const ShellTool = Tool.define(
       const code: number | null = yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Effect.addFinalizer(closeSink)
-          const handle = yield* spawner.spawn(cmd(input.shell, input.command, input.cwd, input.env))
+          // kilocode_change start - POSIX provides an owned process group after the shell exits
+          if (ctx.recheck) yield* ctx.recheck()
+          const child = cmd(input.shell, input.command, input.cwd, input.env)
+          const handle = yield* spawner.spawn(process.platform === "win32" ? child : SpawnExit.attach(child))
+          // kilocode_change end
 
           const reader = yield* Effect.forkScoped(
             // kilocode_change - keep the fiber so trailing output can be drained
@@ -673,16 +728,15 @@ export const ShellTool = Tool.define(
 
           if (exit.kind === "abort") {
             aborted = true
-            yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+            yield* handle.kill({ forceKillAfter: KILL_AFTER }).pipe(Effect.orDie) // kilocode_change
           }
           if (exit.kind === "timeout") {
             expired = true
-            yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+            yield* handle.kill({ forceKillAfter: KILL_AFTER }).pipe(Effect.orDie) // kilocode_change
           }
 
-          // kilocode_change start - closing the scope interrupts the reader fiber, which can drop
-          // buffered output that arrived just before the process exited. Wait for the stream to
-          // finish (it ends once stdio closes) so fast commands do not lose their final chunks.
+          // kilocode_change start - drain buffered output after foreground exit, but do not
+          // keep waiting if a descendant still holds a pipe open.
           yield* Fiber.await(reader).pipe(Effect.timeout("3 seconds"), Effect.ignore)
           // kilocode_change end
 

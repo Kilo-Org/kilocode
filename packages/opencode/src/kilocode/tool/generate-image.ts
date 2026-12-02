@@ -11,6 +11,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { assertExternalDirectoryEffect } from "../../tool/external-directory"
 import { Config } from "@/config/config"
 import { KILO_OPENROUTER_BASE } from "@kilocode/kilo-gateway"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import DESCRIPTION from "./generate-image.txt"
 
 const log = Log.create({ service: "tool.generate_image" })
@@ -154,6 +155,7 @@ export const GenerateImageTool = Tool.define(
     const authSvc = yield* Auth.Service
     const configSvc = yield* Config.Service
     const http = yield* HttpClient.HttpClient
+    const checkInference = ManagedInference.check(authSvc, configSvc)
 
     return {
       description: DESCRIPTION,
@@ -199,6 +201,12 @@ export const GenerateImageTool = Tool.define(
           const model = params.model ?? cfg.experimental?.image_generation_model ?? DEFAULT_MODEL
           const req = buildRequest(resolved, params.prompt, model, inputImage)
 
+          yield* checkInference({
+            credential:
+              resolved.provider === "kilo"
+                ? ManagedInference.kilo(resolved.token, resolved.organizationId, URL.parse(req.url))
+                : { local: true },
+          })
           const response = yield* http.execute(
             HttpClientRequest.post(req.url).pipe(
               HttpClientRequest.setHeaders(req.headers),
