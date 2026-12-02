@@ -9,7 +9,14 @@ import {
 } from "./local"
 import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
-import { AccountError, environment, type AccountClient, type Grant, type PersonalProfile } from "./uts"
+import {
+  AccountError,
+  environment,
+  type AccountClient,
+  type Environment,
+  type Grant,
+  type PersonalProfile,
+} from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -74,6 +81,12 @@ function project(profile: PersonalProfile, stamp: string | null): Snapshot["proj
   // Keep the native record handle private; the public version is only for equality checks.
   const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
   return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
+}
+
+function ingestOwnerId(env: Environment, subject: string) {
+  return createHash("sha256")
+    .update(JSON.stringify(["session-ingest", env, subject]))
+    .digest("hex")
 }
 
 /**
@@ -434,31 +447,49 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
-  async function ingestAccountLease() {
-    const stateAtRead = state
-    const { state: status } = await read()
-    if (status.state !== "signed_in" || !status.version || !cached) return undefined
-    const { grant, oauth, version: stamp } = cached.lease
-    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+  function ingestAccountSnapshot() {
+    const owner = state
+    if (owner.phase !== "idle" || owner.failure) return
+    let env: Environment
+    let stamp: string | null
+    try {
+      env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+      stamp = version()
+    } catch {
+      return
+    }
+    if (stamp === null) return
     const isCurrent = () =>
-      state === stateAtRead && version() === stamp && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env
-    if (!isCurrent()) return undefined
-    const owner = createHash("sha256")
-      .update(JSON.stringify(["session-ingest", env, grant.sub]))
-      .digest("hex")
-    return { grant, oauth, owner, isCurrent }
+      state === owner && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env && version() === stamp
+    return { env, stamp, isCurrent }
   }
 
-  async function sessionIngestOwner() {
-    return (await ingestAccountLease())?.owner
+  function captureSessionIngestOwner() {
+    const snapshot = ingestAccountSnapshot()
+    if (!snapshot) return
+    return async () => {
+      if (!snapshot.isCurrent()) return
+      return run(async (store) => {
+        if (store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
+        const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
+        if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent()) return
+        return ingestOwnerId(snapshot.env, record.grant.sub)
+      })
+    }
   }
 
   async function sessionIngestCredential(expectedOwner: string) {
-    const lease = await ingestAccountLease()
-    if (!lease || lease.owner !== expectedOwner) return undefined
-    const token = await lease.oauth.ingestCredential(lease.grant, AbortSignal.timeout(25_000))
-    if (!lease.isCurrent()) return undefined
-    return { token, owner: lease.owner, isCurrent: lease.isCurrent }
+    const snapshot = ingestAccountSnapshot()
+    if (!snapshot) return
+    const { state: status } = await read()
+    const lease = cached?.lease
+    if (status.state !== "signed_in" || lease?.version !== snapshot.stamp || !snapshot.isCurrent()) return
+    const { grant, oauth } = lease
+    const owner = ingestOwnerId(snapshot.env, grant.sub)
+    if (owner !== expectedOwner) return
+    const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
+    if (!snapshot.isCurrent()) return
+    return { token, owner, isCurrent: snapshot.isCurrent }
   }
 
   function logout() {
@@ -502,7 +533,7 @@ export function managedAccount(
     read,
     gateway,
     sessionIngestCredential,
-    sessionIngestOwner,
+    captureSessionIngestOwner,
     complete,
     confirm,
     cancelEnrollment,

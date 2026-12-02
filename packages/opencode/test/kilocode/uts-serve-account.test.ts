@@ -104,7 +104,8 @@ test("missing and unreadable accounts cannot upload; switching accounts retires 
   faults.locked = false
   storeState.record = { phase: "active", grant }
   storeState.version = randomUUID()
-  const owner = await account.sessionIngestOwner()
+  storeState.subject = grant.sub
+  const owner = await account.captureSessionIngestOwner()?.()
   if (!owner) throw new Error("missing fixture account")
   expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
   const minting = account.sessionIngestCredential(owner)
@@ -118,17 +119,60 @@ test("profile cache expiry does not retire an unchanged upload lease", async () 
   const { account, issuer, storeState, clock } = fixture()
   storeState.record = { phase: "active", grant }
   storeState.version = randomUUID()
+  storeState.subject = grant.sub
   issuer.ingestCredential = async () => {
     clock.now += 101
     return "fixture-write-token"
   }
-  const owner = await account.sessionIngestOwner()
+  const owner = await account.captureSessionIngestOwner()?.()
   if (!owner) throw new Error("missing fixture account")
   const lease = await account.sessionIngestCredential(owner)
   expect(lease?.token).toBe("fixture-write-token")
   expect(lease?.isCurrent()).toBe(true)
   storeState.version = randomUUID()
   expect(lease?.isCurrent()).toBe(false)
+})
+
+test("owner capture survives an issuer outage without skipping online validation at mint", async () => {
+  const { account, issuer, storeState, counts } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const status = issuer.status
+  issuer.status = async () => {
+    throw new AccountError("fixture outage", "unavailable")
+  }
+  const owner = await account.captureSessionIngestOwner()?.()
+  if (!owner) throw new Error("local owner was not captured during the outage")
+  expect(counts.profile).toBe(0)
+  expect(await account.sessionIngestCredential(owner)).toBeUndefined()
+  issuer.status = status
+  issuer.ingestCredential = async () => "fixture-token"
+  expect(await account.sessionIngestCredential(owner)).toMatchObject({ owner, token: "fixture-token" })
+})
+
+test("owner capture refuses a replacement account during the local store read", async () => {
+  const { account, store, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const entered = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  const read = store.read
+  store.read = async () => {
+    entered.resolve()
+    await released.promise
+    return read()
+  }
+  const pending = account.captureSessionIngestOwner()?.()
+  if (!pending) throw new Error("missing fixture account snapshot")
+  await entered.promise
+  const replacement = { ...grant, sub: "replacement-subject" }
+  storeState.record = { phase: "active", grant: replacement }
+  storeState.version = randomUUID()
+  storeState.subject = replacement.sub
+  released.resolve()
+  expect(await pending).toBeUndefined()
 })
 
 test("refuses concurrent enrollment and correlates authorize, callback, and cancellation", async () => {

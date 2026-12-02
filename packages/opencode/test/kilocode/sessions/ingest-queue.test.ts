@@ -815,6 +815,59 @@ describe("share ingest queue", () => {
     expect(sched.size()).toBe(0)
   })
 
+  test("drain uses each pending batch's client even after an older flush resolves", async () => {
+    const sent: { client: string; url: string; body: unknown }[] = []
+    const sched = scheduler(() => clock.now)
+    const blocked = Promise.withResolvers<void>()
+    const old = Promise.withResolvers<IngestQueue.Client>()
+    let aLookups = 0
+    let offline = false
+    const client = (name: string, status = 200): IngestQueue.Client => ({
+      url: "https://ingest.test",
+      fetch: async (url, init) => {
+        sent.push({ client: name, url: String(url), body: JSON.parse(String(init?.body)) })
+        return new Response(null, { status })
+      },
+    })
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async (id) => ({ ingestPath: `/ingest/${id}` }),
+      getClient: async (id) => {
+        if (offline) throw new Error("account lookup unavailable")
+        if (id === "b") return client("b")
+        const lookup = ++aLookups
+        if (lookup === 1) return client("a-old")
+        if (lookup === 2) {
+          blocked.resolve()
+          return old.promise
+        }
+        return client("a-new")
+      },
+    })
+    const idle: IngestQueue.Data = { type: "session_status", data: { status: "idle" } }
+    const busy: IngestQueue.Data = { type: "session_status", data: { status: "busy" } }
+
+    await q.sync("a", [idle])
+    const flush = q.flush("a")
+    await blocked.promise
+    await q.sync("a", [busy])
+    await q.sync("b", [idle])
+    old.resolve(client("a-old", 503))
+    await flush
+
+    offline = true
+    await q.drain()
+    expect(sent.sort((x, y) => x.client.localeCompare(y.client))).toEqual([
+      { client: "a-new", url: "https://ingest.test/ingest/a?v=2", body: { data: [busy] } },
+      { client: "a-old", url: "https://ingest.test/ingest/a?v=2", body: { data: [idle] } },
+      { client: "b", url: "https://ingest.test/ingest/b?v=2", body: { data: [idle] } },
+    ])
+    expect(sched.size()).toBe(0)
+  })
+
   test("drain waits for in-flight flush when queue map is empty", async () => {
     const sched = scheduler(() => clock.now)
     let release!: () => void

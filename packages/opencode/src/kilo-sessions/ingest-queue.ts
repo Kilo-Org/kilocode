@@ -109,7 +109,7 @@ export namespace IngestQueue {
     // `due` is the earliest time we should flush; it is also used to respect backoff when retries are
     // active. A later `due` always wins over an earlier one for non-terminal batches. Terminal batches
     // (`session_close`) may pull the flush earlier.
-    const queue = new Map<string, { timeout: Timer; due: number; data: Map<string, Data> }>()
+    const queue = new Map<string, { timeout: Timer; due: number; data: Map<string, Data>; client: Client }>()
 
     // Per-session retry state.
     //
@@ -127,9 +127,8 @@ export namespace IngestQueue {
     // settle also joins their in-flight work and checks their pending queue.
     const outcome = new Map<string, "failed" | "retry">()
 
-    // Last successfully resolved client and per-session share. Drain falls back to these when
-    // getClient/getShare fail during teardown (e.g. authValid HTTP check).
-    const clients = new Map<string, Client>()
+    // Drain falls back to the batch's client and the per-session share when
+    // fresh resolution fails during teardown.
     const shares = new Map<string, Share>()
 
     // Shutdown mode: one attempt per item, no re-enqueue, use cached client/share on resolution failure.
@@ -198,9 +197,10 @@ export namespace IngestQueue {
       return models.length > 0 ? `model:${models}` : ulid()
     }
 
-    function schedule(sessionId: string, due: number, data: Map<string, Data>, terminal = false) {
+    function schedule(sessionId: string, due: number, data: Map<string, Data>, client: Client, terminal: boolean) {
       const existing = queue.get(sessionId)
       if (existing) {
+        existing.client = client
         // Non-terminal: only move the flush later (e.g., to respect backoff).
         // Terminal (`session_close`): may pull the flush earlier so the tail is not left behind.
         if (!terminal && existing.due >= due) return
@@ -211,10 +211,17 @@ export namespace IngestQueue {
       const timeout = set(() => {
         void flush(sessionId)
       }, wait)
-      queue.set(sessionId, { timeout, due, data })
+      queue.set(sessionId, { timeout, due, data, client })
     }
 
-    function enqueue(sessionId: string, items: Data[], mode: "overwrite" | "fill", due: number, terminal = false) {
+    function enqueue(
+      sessionId: string,
+      items: Data[],
+      client: Client,
+      mode: "overwrite" | "fill",
+      due: number,
+      terminal = false,
+    ) {
       const existing = queue.get(sessionId)
       if (existing) {
         for (const item of items) {
@@ -224,7 +231,7 @@ export namespace IngestQueue {
           if (mode === "fill" && existing.data.has(k)) continue
           existing.data.set(k, item)
         }
-        schedule(sessionId, due, existing.data, terminal)
+        schedule(sessionId, due, existing.data, mode === "fill" ? existing.client : client, terminal)
         return
       }
 
@@ -233,12 +240,12 @@ export namespace IngestQueue {
         data.set(key(item), item)
       }
 
-      schedule(sessionId, due, data, terminal)
+      schedule(sessionId, due, data, client, terminal)
     }
 
-    function requeue(sessionId: string, items: Data[], delay: number) {
+    function requeue(sessionId: string, items: Data[], client: Client, delay: number) {
       if (shutting) return
-      enqueue(sessionId, items, "fill", now() + delay)
+      enqueue(sessionId, items, client, "fill", now() + delay)
     }
 
     async function flush(sessionId: string) {
@@ -253,7 +260,7 @@ export namespace IngestQueue {
       queue.delete(sessionId)
 
       const items = Array.from(queued.data.values())
-      const done = run(sessionId, items)
+      const done = run(sessionId, items, queued.client)
       inflight.set(done, sessionId)
       try {
         await done
@@ -268,20 +275,19 @@ export namespace IngestQueue {
       return fresh ?? (shutting ? shares.get(sessionId) : undefined)
     }
 
-    async function resolveClient(sessionId: string) {
+    async function resolveClient(sessionId: string, fallback: Client) {
       // Preserve normal-path throw → outer catch logging; only swallow during shutdown so the
       // cached client can be used.
       const fresh = await options.getClient(sessionId).catch((error) => {
         if (!shutting) throw error
         return undefined
       })
-      if (fresh) clients.set(sessionId, fresh)
-      return fresh ?? (shutting ? clients.get(sessionId) : undefined)
+      return fresh ?? (shutting ? fallback : undefined)
     }
 
-    async function run(sessionId: string, items: Data[]) {
+    async function run(sessionId: string, items: Data[], fallback: Client) {
       try {
-        const client = await resolveClient(sessionId)
+        const client = await resolveClient(sessionId, fallback)
         if (!client) {
           outcome.set(sessionId, "failed")
           if (shutting) options.log.error("ingest drain skipped", { sessionId, reason: "no client" })
@@ -335,7 +341,7 @@ export namespace IngestQueue {
           retry.set(sessionId, { count, until: now() + delay })
           outcome.set(sessionId, "retry")
           options.log.error("share sync failed", { sessionId, error: "network", attempt: count, retryInMs: delay })
-          requeue(sessionId, items, delay)
+          requeue(sessionId, items, client, delay)
           return
         }
 
@@ -400,7 +406,7 @@ export namespace IngestQueue {
           attempt: count,
           retryInMs: delay,
         })
-        requeue(sessionId, items, delay)
+        requeue(sessionId, items, client, delay)
       } catch (error) {
         outcome.set(sessionId, "failed")
         options.log.error("share sync failed", { sessionId, error })
@@ -421,7 +427,6 @@ export namespace IngestQueue {
         outcome.set(sessionId, "failed")
         return false
       }
-      clients.set(sessionId, client)
 
       if (options.log.info) {
         const types = data.map((d) => d.type).join(",")
@@ -433,7 +438,7 @@ export namespace IngestQueue {
       // Terminal batches do not inherit the open debounce window — only backoff.
       const base = terminal ? now() : (queue.get(sessionId)?.due ?? now() + 1000)
       const due = Math.max(base, until)
-      enqueue(sessionId, data, "overwrite", due, terminal)
+      enqueue(sessionId, data, client, "overwrite", due, terminal)
       return true
     }
 

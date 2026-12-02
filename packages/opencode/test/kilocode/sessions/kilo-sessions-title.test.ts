@@ -43,7 +43,10 @@ function install() {
   const setOwner = (owner: string | undefined) => {
     activeOwner = owner
   }
-  const selection = spyOn(serveAccount, "sessionIngestOwner").mockImplementation(async () => activeOwner)
+  const selection = spyOn(serveAccount, "captureSessionIngestOwner").mockImplementation(() => {
+    const captured = activeOwner
+    return async () => (activeOwner === captured ? captured : undefined)
+  })
   restore.push(() => selection.mockRestore())
   const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async () => {
     const owner = activeOwner
