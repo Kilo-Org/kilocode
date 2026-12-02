@@ -181,7 +181,7 @@ export function recap(context: Plugin.Context) {
     append: "session.composer.top",
     render(props) {
       const promptRef = usePromptRef()
-      const empty = () => promptRef.current?.current.text.trim() === ""
+      const empty = () => promptRef.observe()?.current.text.trim() === ""
       const [mounted, setMounted] = createSignal(false)
       onMount(() => {
         const id = props.sessionID

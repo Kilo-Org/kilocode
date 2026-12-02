@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { saveDraft, takeDraft } from "../../src/component/prompt/draft-stash"
+import { appendToSessionPrompt, saveDraft, takeDraft } from "../../src/component/prompt/draft-stash"
 import { emptyPrompt } from "../../src/prompt/history"
 import { createAppFixture } from "../fixture/app"
 import { session } from "../fixture/local"
@@ -27,6 +27,36 @@ test.each(["draft text", ""])("opening a session checks for a recap only without
     await app.waitForFrame((frame) => frame.includes(draft || "Automatic recap"))
     expect(app.renderer.currentFocusedEditor?.plainText).toBe(draft)
     expect(checks).toBe(draft ? 0 : 1)
+  } finally {
+    takeDraft(sessionID)
+  }
+})
+
+test.each(["typed", "restored"])("a %s draft hides the automatic recap after a composer remount", async (source) => {
+  const sessionID = `ses_recap_${source}`
+  const recap = { sessionID, status: "ready", source: "auto", text: "Automatic recap", updatedAt: 1 }
+  try {
+    await using app = await createAppFixture({
+      args: { sessionID },
+      config: { keybinds: { "session.child.first": "f7" } },
+      fetch(url) {
+        if (url.pathname === `/api/session/${sessionID}`) return json({ data: session(sessionID) })
+        if (url.pathname.endsWith("/message") || url.pathname.endsWith("/inbox")) return json({ data: [], cursor: {} })
+        if (url.pathname.startsWith("/api/rpc/kilocode.recap/")) return json({ output: recap })
+      },
+    })
+    await app.ready
+    await app.waitForFrame((frame) => frame.includes(recap.text))
+    app.mockInput.pressKey("F7")
+    await app.waitForFrame((frame) => frame.includes("No active subagents"))
+    if (source === "restored") {
+      expect(appendToSessionPrompt(sessionID, { ...emptyPrompt(), text: "hello" }, "wcwidth")).toBeUndefined()
+    }
+    app.mockInput.pressEscape()
+    await app.waitForFrame(() => !!app.renderer.currentFocusedEditor)
+    if (source === "typed") await app.mockInput.typeText("hello")
+    const frame = await app.waitForFrame((frame) => frame.includes("hello"))
+    expect(frame).not.toContain(recap.text)
   } finally {
     takeDraft(sessionID)
   }
