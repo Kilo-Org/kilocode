@@ -4,9 +4,11 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
-import { Effect } from "effect"
+import { TuiEvent } from "@opencode/schema/tui-event"
+import { Cause, Effect } from "effect"
 import { help, parseArgs } from "./args"
 import { initEnv } from "./env"
+import { buildChangeGraph } from "./graph"
 import { initScope } from "./scope"
 import { generatePrompt } from "./prompt"
 
@@ -37,7 +39,21 @@ export const Plugin = define({
             const args = parseArgs(input.prompt.text, refs)
             if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
             const scope = yield* initScope(args, env)
-            const text = generatePrompt(args, scope)
+            const patches = "patches" in scope ? scope.patches : undefined
+            const graph =
+              args.effort !== "quick" && patches && patches.length > 0
+                ? yield* buildChangeGraph({ patches, directory: env.directory }).pipe(
+                    // The builder wraps promises, so a rejection is a defect that only a cause handler sees.
+                    Effect.catchCause((cause) => {
+                      if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
+                      const message = `Could not build the change graph for /review: ${Cause.pretty(cause)}`
+                      return bus
+                        .publish(TuiEvent.ToastShow, { message, variant: "error", duration: 10_000 })
+                        .pipe(Effect.andThen(Effect.fail(new Error(message))))
+                    }),
+                  )
+                : undefined
+            const text = generatePrompt(args, scope, graph)
 
             yield* ctx.session
               .prompt({

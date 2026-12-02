@@ -1,7 +1,13 @@
+import type { Ripgrep } from "@opencode/core/ripgrep"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
-import { Option, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import path from "node:path"
 import type { ExternalCaller, IndexedHunk } from "./graph"
+
+const MAX_MATCHES_PER_CHUNK = 1_000
+const SYMBOLS_PER_SCAN = 20
+const SCAN_CONCURRENCY = 4
+const EXTERNAL_CALLER_TIMEOUT = "5 seconds"
 
 const isImportNodeType = Schema.is(
   Schema.Literals([
@@ -32,49 +38,98 @@ type SyntaxNode = NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>[
 
 /**
  * Finds unchanged external callers of modified/deleted exported symbols:
- * 1. Fast `rg --fixed-strings --word-regexp` pre-filter across code files.
+ * 1. Pre-filters via `@opencode/core`'s managed `Ripgrep.Service` (auto-provisions ripgrep if missing from PATH),
+ *    falling back to `rg` on PATH only when invoked outside the plugin runtime.
  * 2. Tree-sitter AST verification: match line must be an actual identifier node (drops comments & strings)
  *    and cross-file matches must have an AST import node linking to the symbol or defining module stem.
  */
-export async function findExternalCallers(input: {
+export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(function* (input: {
   readonly symbols: ReadonlySet<string>
   readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
   readonly directory: string
   readonly path: string | undefined
+  readonly ripgrep?: Ripgrep.Interface
   readonly parsers?: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
-}): Promise<ExternalCaller[]> {
+}) {
   const candidates = [...input.symbols].filter((sym) => sym.length >= 3)
-  if (candidates.length === 0) return []
+  if (candidates.length === 0) return [] as ExternalCaller[]
 
-  const perSymbol = await Promise.all(
-    candidates.map((symbol) =>
-      searchSymbolWithRg({ symbol, directory: input.directory, path: input.path, hunks: input.hunks }),
-    ),
-  )
+  const chunks = chunkArray(candidates, SYMBOLS_PER_SCAN)
+  const scan = Effect.gen(function* () {
+    const perChunk = yield* Effect.forEach(
+      chunks,
+      (symbols) =>
+        input.ripgrep
+          ? searchChunkWithService({ ripgrep: input.ripgrep, symbols, directory: input.directory, hunks: input.hunks })
+          : Effect.promise(() =>
+              searchChunkWithRg({ symbols, directory: input.directory, path: input.path, hunks: input.hunks }),
+            ),
+      { concurrency: SCAN_CONCURRENCY },
+    )
 
-  const rawMatches = perSymbol.flat()
-  if (rawMatches.length === 0) return []
+    const rawMatches = perChunk.flat()
+    if (rawMatches.length === 0) return [] as ExternalCaller[]
 
-  const verified = await verifyCallersWithTreeSitter({
-    matches: rawMatches,
-    hunks: input.hunks,
-    directory: input.directory,
-    existingParsers: input.parsers,
-    collectReferences: input.collectReferences,
+    const verified = yield* Effect.promise(() =>
+      verifyCallersWithTreeSitter({
+        matches: rawMatches,
+        hunks: input.hunks,
+        directory: input.directory,
+        existingParsers: input.parsers,
+        collectReferences: input.collectReferences,
+      }),
+    )
+
+    const callers: ExternalCaller[] = []
+    const seen = new Set<string>()
+    let seq = 0
+    for (const match of verified) {
+      const key = `${match.file}:${match.line}:${match.symbol}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      seq += 1
+      callers.push({ id: `E${seq}`, ...match })
+    }
+    return callers
   })
 
-  const callers: ExternalCaller[] = []
-  const seen = new Set<string>()
-  let seq = 0
-  for (const match of verified) {
-    const key = `${match.file}:${match.line}:${match.symbol}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    seq += 1
-    callers.push({ id: `E${seq}`, ...match })
-  }
-  return callers
+  const bounded = yield* scan.pipe(Effect.timeoutOption(EXTERNAL_CALLER_TIMEOUT))
+  return Option.getOrElse(bounded, () => [] as ExternalCaller[])
+})
+
+function searchChunkWithService(input: {
+  readonly ripgrep: Ripgrep.Interface
+  readonly symbols: readonly string[]
+  readonly directory: string
+  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+}) {
+  const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
+  const symbolRegexes = input.symbols.map((symbol) => ({ symbol, re: new RegExp(`\\b${escapeRegex(symbol)}\\b`) }))
+  return input.ripgrep
+    .grep({
+      cwd: input.directory,
+      pattern,
+      caseSensitive: true,
+      limit: MAX_MATCHES_PER_CHUNK,
+    })
+    .pipe(
+      Effect.map((rows) => {
+        const matches: Omit<ExternalCaller, "id">[] = []
+        for (const row of rows) {
+          const file = row.entry.path.replace(/^\.\//, "")
+          const ext = path.extname(file).toLowerCase().slice(1)
+          if (!isSupportedGrammarExtension(ext)) continue
+          if (isInsideChangedHunk(file, row.line, input.hunks)) continue
+          const snippet = row.text.trim()
+          for (const { symbol, re } of symbolRegexes) {
+            if (re.test(row.text)) matches.push({ file, line: row.line, symbol, snippet })
+          }
+        }
+        return matches
+      }),
+      Effect.orElseSucceed(() => [] as Omit<ExternalCaller, "id">[]),
+    )
 }
 
 async function verifyCallersWithTreeSitter(input: {
@@ -162,43 +217,48 @@ function importsLinkToDefinition(importTexts: readonly string[], symbol: string,
   return importTexts.some((text) => text.includes(symbol) || stems.some((stem) => text.includes(stem)))
 }
 
-async function searchSymbolWithRg(input: {
-  readonly symbol: string
+async function searchChunkWithRg(input: {
+  readonly symbols: readonly string[]
   readonly directory: string
   readonly path: string | undefined
   readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
 }) {
-  const proc = Bun.spawn(
-    [
-      "rg",
-      "--json",
-      "--no-heading",
-      "--color=never",
-      "--fixed-strings",
-      "--word-regexp",
-      "--glob",
-      "!*.md",
-      "--glob",
-      "!*.txt",
-      "--glob",
-      "!*.json",
-      "--glob",
-      "!*.yaml",
-      "--glob",
-      "!*.yml",
-      "--glob",
-      "!*.lock",
-      input.symbol,
-      ".",
-    ],
-    {
-      cwd: input.directory,
-      stdout: "pipe",
-      stderr: "ignore",
-      env: { ...process.env, PATH: input.path },
-    },
-  )
-  const stdout = await new Response(proc.stdout).text().catch(() => "")
+  const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
+  const symbolRegexes = input.symbols.map((symbol) => ({ symbol, re: new RegExp(`\\b${escapeRegex(symbol)}\\b`) }))
+  let proc: ReturnType<typeof Bun.spawn>
+  try {
+    proc = Bun.spawn(
+      [
+        "rg",
+        "--json",
+        "--no-heading",
+        "--color=never",
+        "--glob",
+        "!*.md",
+        "--glob",
+        "!*.txt",
+        "--glob",
+        "!*.json",
+        "--glob",
+        "!*.yaml",
+        "--glob",
+        "!*.yml",
+        "--glob",
+        "!*.lock",
+        pattern,
+        ".",
+      ],
+      {
+        cwd: input.directory,
+        stdout: "pipe",
+        stderr: "ignore",
+        env: { ...process.env, PATH: input.path },
+      },
+    )
+  } catch {
+    return []
+  }
+  const stdout = proc.stdout && typeof proc.stdout !== "number" ? await new Response(proc.stdout).text().catch(() => "") : ""
   await proc.exited.catch(() => undefined)
   if (!stdout) return []
 
@@ -212,13 +272,27 @@ async function searchSymbolWithRg(input: {
     if (!isSupportedGrammarExtension(ext)) continue
     const line = decoded.value.data.line_number
     if (isInsideChangedHunk(file, line, input.hunks)) continue
-    matches.push({ file, line, symbol: input.symbol, snippet: decoded.value.data.lines.text.trim() })
+    const text = decoded.value.data.lines.text
+    const snippet = text.trim()
+    for (const { symbol, re } of symbolRegexes) {
+      if (re.test(text)) matches.push({ file, line, symbol, snippet })
+    }
   }
   return matches
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size))
+  return chunks
 }
 
 function isInsideChangedHunk(file: string, line: number, hunks: readonly Omit<IndexedHunk, "shapeClassId">[]) {
   return hunks.some(
     (hunk) => hunk.file === file && hunk.newLines > 0 && line >= hunk.newStart && line <= hunk.newStart + hunk.newLines - 1,
   )
+}
+
+function escapeRegex(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }

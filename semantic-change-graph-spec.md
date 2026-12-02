@@ -1,6 +1,6 @@
 # Semantic Change Graphs for Agentic Code Review
 
-**Status:** Draft Spec / Pitch  
+**Status:** In Progress — Layer 1 + Vertical `/review` Slice Implemented & Dogfooded (97 passing tests)  
 **Scope:** Local `/review` vertical slice (2.5 days) + Unified Local / CI / Cloud architecture
 
 ---
@@ -60,40 +60,41 @@ Standalone tools (CodeRabbit, GitHub, `diffwalk`) sit _after_ the PR is pushed. 
 
 The system works on **any** git diff (human edits, teammate PRs, CI) with zero session history, and gets sharper when local harness context is available.
 
-### Layer 1: Deterministic Change Graph (Always On, Zero LLM Tokens)
+### Layer 1: Deterministic Change Graph (Always On, Zero LLM Tokens) — _Implemented_
 
-1. **Hunk Indexer:** Parse `FileDiff.Info.patch` from `Scope.patches` using the workspace's `diff` (`parsePatch`) package, assigning every hunk a stable `hunkId` and rename metadata.
-2. **AST Symbol Extraction (Tree-sitter):** Reuse Kilo's existing `web-tree-sitter` + `tree-sitter-wasms` loader and 27+ language queries in `packages/kilo-indexing/src/tree-sitter/` to map each hunk's line range to exact symbol definitions/exports modified or deleted and symbols referenced/called. Degrade cleanly to path/scaffolding classification for files without a grammar (`.json`, `.yaml`, lockfiles, etc.).
-3. **Symbol-Preserving Echo Filter (Shape Hashing):**
-   - Normalize each hunk's `-` and `+` lines separately (strings → `"S"`, numbers → `N`, local identifiers → `I`, collapse whitespace), **preserving AST-extracted changed symbol names verbatim** to prevent `fetchUser` vs `fetchPost` collisions.
-   - Hash `(sorted(removed), sorted(added))` into a `shapeClassId`.
-   - Repetitive mechanical ripples (e.g., 80 call-site updates) collapse into **1 shape class** deterministically; unique logic edits (`count = 1`) pass through untouched.
-4. **Deterministic Causal Edges (`ClusterChanges` 3-rule model):**
-   - Keep multiple hunks inside the **same enclosing function/method** atomic (never split one function across unrelated review nodes).
-   - Connect `def → use` where hunk A defines/renames/deletes symbol `S` and hunk B imports/calls/references `S`.
-   - Connect `use ↔ use` **only for symbols defined within the changeset**—never for external/stdlib/framework calls (e.g., `console.log`, `Effect.gen`), which otherwise collapse the graph into a single hairball under transitive closure.
-5. **Unchanged Blast Radius:** Ripgrep lookup for the complete set of callers of modified/deleted symbols _outside_ the diff, stored as first-class external caller nodes linked from the changed hunk.
+1. **Hunk Indexer (`graph.ts`):** Parse `FileDiff.Info.patch` from `Scope.patches` using the workspace's `diff` (`parsePatch`) package, assigning every hunk a stable `hunkId`, `removed`/`added` lines, deletion-only range metadata, and `rename from` detection. Changed files with zero parsed hunks (e.g., binaries, mode-only edits) are preserved as `unindexed-files` so nothing is dropped.
+2. **AST Symbol Extraction (Tree-sitter — `graph.ts` + `languageParser.ts`):** Reuse Kilo's existing `web-tree-sitter` + `tree-sitter-wasms` loader (`packages/kilo-indexing/src/tree-sitter/languageParser.ts`) with `SupportedGrammarExtension` as the single Effect-Schema source of truth (36 extensions). Maps each hunk to top-level/class-member definitions (filtering nested local arrows/helpers via `isNestedInsideFunctionBody`), detects exported symbols (`export_statement` ancestor check), parses `hunk.removed` to capture deleted functions/files, and extracts AST identifier references. Degrades cleanly on non-grammar files.
+3. **Symbol-Preserving Echo Filter (`graph.ts`):**
+   - Uses Tree-sitter AST leaf normalization (strings → `"S"`, numbers → `N`, local identifiers → `I`, keywords/operators and AST-extracted changed symbol names preserved verbatim with zero hardcoded keyword list), falling back to `>= 4`-char lexical normalization on non-grammar files.
+   - Hashes `(sorted(removed), sorted(added))` into a `shapeClassId`; marks classes with `>= 3` identical hunks as `isEcho` (precision over recall).
+4. **Deterministic Causal Edges & Orphan Coalescing (`graph.ts`):**
+   - `ClusterChanges` 3-rule model: **same enclosing function** stays atomic (`same-function`), `def → use` links changed definitions to references (`def-use`), and `use ↔ use` connects call sites **only for symbols defined within the diff** (never external/stdlib calls).
+   - File rename edges (`rename`) link renamed modules to import-update hunks.
+   - **By-file symbol-less orphan coalescing (`same-file`):** Unconnected hunks with no defined/enclosing symbol (Markdown, JSON, comments, top-of-file imports) coalesce per file—and fold into a file's single connected component when unambiguous—without ever merging two distinct connected components or two distinct functions in the same file.
+5. **Unchanged Blast Radius (`graph-callers.ts`):** Queries `@opencode/core`'s managed `Ripgrep.Service` (auto-provisions ripgrep if missing from `PATH`) in chunked multi-symbol scans (`20` symbols/scan, `concurrency: 4`, `5s` timeout), then verifies every candidate with Tree-sitter (`verifyCallersWithTreeSitter`: AST identifier check + AST import linkage check) to eliminate comments, strings, and unrelated package collisions. Stores the complete verified set as first-class `ExternalCaller` nodes.
 
-### Layer 2: Optional Intent & Provenance Adapters (Additive)
+### Layer 2: Optional Intent & Provenance Adapters (Additive) — _Outstanding_
 
 - **Local Kilo Session (Zero-Storage Lazy Derivation — Harness Moat):** On `/review`, scan the current session's `edit`/`write` tool calls via `context.session` and join them to final diff hunks using `(filePath, hash(addedLine))` so matches survive line-number shifts across multiple edits. This bridges cross-cutting edits that static def-use analysis can never connect (e.g., code + test fixture + config edited in the same prompt), cleanly separates agent edits from manual human edits (`provenance: "manual"`), and exposes unrequested **agent drift**—all without extra storage or prompt overhead during coding.
 - **CI / PR / Branch:** Commit messages, PR title/description, and `REVIEW.md` populate the same intent context slot when no local session history exists.
 
-### Layer 3: Constrained LLM Classification & Dual Consumers
+### Layer 3: Dispatch Packing, Structured Tool I/O & Consumers
 
-- **Graph Labeling Pass (Fast / Stateless via `context.experimental.generate`):**
-  - Input: Shape classes (1 representative hunk per echo class, not all 80), deterministic edges, optional provenance, and `REVIEW.md` rules.
-  - Output (strict schema): Assign every class/hunk into **1–5 Root Decisions**, **Mechanical Cascades** (linked to a root), **Scaffolding/Generated**, or **Orphan/Drift** (unattached to any root or intent). Compute risk tier + foundation-first reading order.
-  - Hard validation: Reject or auto-assign any output violating **100% hunk coverage**.
-- **Consumer A — Primary (Now): `/review` Plugin & Vertical Subgraph Fan-Out:**
-  - Plugs directly into `packages/kilo-plugin/src/review/` between `initScope` (`scope.ts`) and `generatePrompt` (`prompt.ts`), replacing `/review`'s current horizontal fan-out (6 fixed tracks × entire flat diff) with **vertical subgraph fan-out**.
-  - **Tracks as lenses & tags, not fan-out silos:** Spawn one subagent per coherent high-signal subgraph (root decisions + orphans). Each subagent evaluates its slice across _whichever review tracks actually apply_ (`security`, `performance`, `business logic`, `deploy safety`, `duplication`, `dead code`) plus `REVIEW.md` guidance, and **tags the subgraph** with the concerns it touches (`ClusterChanges`-style tagging). This cuts redundant diff reading from `O(6 × diff)` to `O(1 × diff)` and catches bugs at track intersections.
-  - **Echo cascades & scaffolding:** Verified mechanical echo classes are not fanned out to frontier review subagents—one representative hunk + outlier check verifies the pattern; scaffolding/generated files are excluded from bug-finding and kept in the manifest for 100% coverage transparency.
-  - **Anti-Narrative-Bias Rule:** Adversarial review subagents receive the _raw hunks + deterministic causal edges + unchanged external callers_, **not** the LLM-generated intent summary.
-  - **Body-aware token budgeting:** Enforces a `diff + target file-body` token budget per dispatched subgraph, splitting oversized subgraphs or degrading cleanly to per-file if exceeded.
-  - **Trigger-agnostic harness design:** `buildChangeGraph` is decoupled from `/review`'s slash-command handler (`ctx.command.transform`), depending only on `FileDiff.Info[]` and plugin `Context` capabilities (`vcs`, `session`)—so the exact same engine can later run automatically on an end-of-turn harness hook (`ctx.event`), RPC endpoint, or CI runner.
+- **Consumer A — Primary (Implemented): `/review` Plugin & Vertical Batch Fan-Out (`index.ts`, `graph-format.ts`, `prompt.ts`):**
+  - Plugs into `packages/kilo-plugin/src/review/` between `initScope` and `generatePrompt` (skipped on `--quick`; surfaces defects via `Effect.catchCause` error toast; falls back cleanly to per-track prompts when `Scope` omits `patches`).
+  - **Locality-aware bin-packing + wave concurrency:** `packReviewBatches(graph, { targetChars })` packs small same-directory/same-file components into vertical `ReviewBatch`es up to `targetChars` (`12_000` default; configurable for future downward scaling on smaller sub-agent context windows) and isolates pure-echo components into a `[PURE-ECHO]` batch. Concurrency is bounded separately via waves of at most `MAX_CONCURRENT_BATCHES = 5` sub-agents at a time (no forced merging past `targetChars`).
+  - **Tracks as lenses & tags:** Normal graph-backed reviews spawn 1 subagent per batch evaluating all applicable tracks (`security`, `performance`, `business logic`, `deploy safety`, `duplication`, `dead code`) as lenses and tagging each finding with its `track` (cutting redundant reads from `O(6 × diff)` to `O(1 × diff)`). Small-tier single-batch changes skip sub-agents; `--deep` runs per-track × batch waves.
+  - **Anti-Narrative-Bias Rule:** `<change-graph>` emits only deterministic structural facts (batches, hunks, echo classes, causal edges, verified external callers, `unindexed-files`)—no LLM prose intent summary.
+  - **Trigger-agnostic design:** `buildChangeGraph` is decoupled from `/review`'s slash-command handler (`ctx.command.transform`), depending only on `FileDiff.Info[]` and Effect services (`Ripgrep.Service`).
+- **Next Evolution — Track 1: Tool-Mediated Structured I/O (Structured Data In → Structured Data Out):**
+  - Replace spraying large serialized blocks into prompts and parsing markdown back out with Effect-Schema-validated tools:
+    - **Pull tools** for heavy optional context (e.g., `review_get_callers(symbol)`, `review_get_hunk(hunkId)`) while keeping the compact batch scope upfront (0 extra read round-trips).
+    - **Structured submission tool** (`review_submit_batch({ batchId, tracks, risk, findings: [{ targetId, track, severity, confidence, problem, suggestion }] })`) that validates every `hunkId` / `externalCallerId` against the live `ChangeGraph` at call time—rejecting hallucinated anchors immediately and producing typed `ReviewFinding[]` ready for UI/CI/agent consumers.
+- **Next Evolution — Track 2: Opt-In Agent-in-the-Loop Auto-Review Cycle:**
+  - Triggered optionally at the end of a coding turn (when `vcs.diff` crosses a threshold), running the exact same `ChangeGraph` engine + Track 1 structured findings.
+  - Filters strictly to **high-confidence `CRITICAL` / `WARNING`** findings (drops `SUGGESTION`s to prevent nit churn), injects a structured fix directive back into the coding agent via `ctx.session.prompt`, and hard-caps at **1–2 cycles** before escalating anything unresolved to the user.
 - **Consumer B — Follow-Up (Falls Out of the IR for Free): Human-in-the-Loop Walkthrough UI:**
-  - Renders the exact same `ChangeGraph` as a structured, collapsible review tour (Roots first → External blast radius → Collapsed mechanical cascades → Flagged drift/orphans), plus a compact dependency DAG overview. Deferred until the `/review` plugin consumer is solid (or built if time permits).
+  - Renders the exact same `ChangeGraph` + typed `ReviewFinding[]` natively on `@pierre/diffs` in VS Code / webview (Roots first → External blast radius → Collapsed echoes → Flagged drift/orphans).
 
 ---
 
@@ -103,9 +104,9 @@ Rather than locking in speculative types up front, any implementation of the `Ch
 
 ### Type Composition & Reuse (Non-Duplication)
 
-- **Compose with existing VCS & review contracts:** Build directly on `FileDiff.Info` (`packages/schema/src/file-diff.ts`), `Vcs.FileStatus` (`packages/schema/src/vcs.ts`), and `Scope` (`packages/kilo-plugin/src/review/scope.ts`). Do not duplicate file status, base-ref metadata, or size tiers that `Scope` already owns.
-- **Reuse existing diff & AST infrastructure:** Parse unified patches in `packages/kilo-plugin` via the workspace's existing `diff` (`parsePatch`) package rather than hand-rolling a diff parser or pulling UI/Shiki dependencies into the plugin runtime. Reuse Kilo's existing `web-tree-sitter` + `tree-sitter-wasms` loader and 27+ language queries (`packages/kilo-indexing/src/tree-sitter/`) for multi-language AST symbol extraction, falling back gracefully on non-grammar files. Keep hunk line-range addressing compatible with `@pierre/diffs` (`FileDiffMetadata` / `Hunk`) so future UI consumers (VS Code / webview) render the graph without a translation layer.
-- **Graceful fallback when patches are absent:** When `Scope` intentionally omits inline `patches` (`staged`, `unpushed`, `commit`, `pull-request`, `split`, or subdirectory `visible` views), the pipeline must degrade cleanly to `/review`'s existing behavior rather than failing or re-running conflicting git commands.
+- **Effect Schemas & composition (non-duplication):** Express all IR contracts and closed literal sets as Effect Schemas (`Schema.Struct`, `Schema.Literals`, `Schema.is`), composing directly from `FileDiff.Info.fields` (`packages/schema/src/file-diff.ts`), `Vcs.FileStatus` (`packages/schema/src/vcs.ts`), `Scope` (`packages/kilo-plugin/src/review/scope.ts`), and `SupportedGrammarExtension` (`packages/kilo-indexing/src/tree-sitter/languageParser.ts`). Only introduce new types when strictly required.
+- **Reuse existing diff, AST & ripgrep infrastructure:** Parse unified patches via workspace `diff` (`parsePatch`), extract AST symbols via `packages/kilo-indexing/src/tree-sitter/`, and search external callers via `@opencode/core`'s managed `Ripgrep.Service` (zero `PATH` assumption). Keep hunk line-range addressing compatible with `@pierre/diffs` (`FileDiffMetadata` / `Hunk`) for future UI consumers.
+- **Graceful fallback when patches are absent:** When `Scope` intentionally omits inline `patches` (`staged`, `unpushed`, `commit`, `pull-request`, `split`, or subdirectory `visible` views), or on `--quick`, the pipeline degrades cleanly to `/review`'s existing behavior.
 
 ### Graph Correctness Invariants
 
@@ -119,7 +120,7 @@ Rather than locking in speculative types up front, any implementation of the `Ch
 
 - **Zero-storage, drift-resilient provenance:** Local session provenance is derived lazily from `context.session` (no write-side storage ledger) and matched to final diff hunks via `(file, added-line hashes)` so matches survive line-number shifts across multiple edits. Missing or external/human provenance is a normal first-class state, never an error.
 - **Anti-narrative-bias isolation:** Human-oriented intent summaries attached to review nodes must be strictly separable from raw hunks, deterministic edges, and external caller references—and **withheld** from adversarial bug-finding subagents.
-- **Body-aware token budgeting:** Subgraph dispatch budgets must account for both diff size and target file-body size, degrading cleanly to per-file/per-hunk dispatch when a group would exceed the context threshold.
+- **Batch size vs. concurrency separation:** Batch size (`targetChars`, default `12_000`) protects sub-agent attention quality and may be scaled down for smaller context windows; sub-agent concurrency (`MAX_CONCURRENT_BATCHES = 5`) is bounded separately via parallel waves rather than force-merging batches past `targetChars`. Full file-body size accounting and oversized single-component splitting remain to be added on top of this budget.
 - **Content-addressed portability:** The IR must be serializable, schema-validated, and keyed by a deterministic content hash of its inputs (diff + active review policy) so local, CI, and cloud surfaces can share or cache the exact same artifact later.
 
 ---
@@ -136,40 +137,43 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 
 ---
 
-## 6. Execution Plan & Validation Checkpoints (Vertical Slice)
+## 6. Current Status: Done, Outstanding & What's Next
 
-**Placement:** Kilo plugin under `packages/kilo-plugin/src/review/` (zero upstream core pollution). Keep `buildChangeGraph` decoupled from `/review`'s slash-command entrypoint so future end-of-turn harness hooks (`ctx.event`), UI RPCs, and CI can invoke it directly.
+**Placement:** Kilo plugin under `packages/kilo-plugin/src/review/` + single-source-of-truth grammar export in `packages/kilo-indexing/src/tree-sitter/languageParser.ts` (zero upstream core pollution).
 
-### Checkpoint 1 — Deterministic Floor Proof (0 LLM Calls)
+### Done (Implemented, Dogfooded & Verified)
 
-- [ ] `HunkIndexer`: parse `Scope.patches` (`FileDiff.Info[]`) via `diff` (`parsePatch`) into indexed hunks + rename metadata.
-- [ ] `SymbolExtractor`: wire into `packages/kilo-indexing/src/tree-sitter/` (`web-tree-sitter` + 27+ language queries) to extract per-hunk definitions/references with graceful fallback for non-grammar files.
-- [ ] `ShapeHasher`: symbol-preserving echo filter (`thepartly/differential` baseline) collapsing repetitive hunks into shape classes.
-- [ ] `EdgeExtractor`: `ClusterChanges` 3-rule edges (same-function atomicity, `def → use`, in-diff `use ↔ use`) + complete unchanged external caller collection via ripgrep.
-- [ ] Unit tests on fixture diffs (pure rename cascade, logic edit + cascade, mixed drift hunk, unchanged external callers).
-- **Proof gate:** Run on 3 real large commits from this repo and verify concrete echo compression %, clean connected components (zero hairballing), real external callers surfaced, and 100% hunk coverage.
+- [x] **Single-source-of-truth Tree-sitter export (`packages/kilo-indexing/src/tree-sitter/languageParser.ts`):** Refactored language switch into `GRAMMAR_SPECS` + Effect Schema `SupportedGrammarExtension` & `isSupportedGrammarExtension`.
+- [x] **Deterministic Layer 1 Core (`packages/kilo-plugin/src/review/graph.ts`):**
+  - `indexHunks` (`diff` `parsePatch` + `rename from`),
+  - AST symbol extraction (top-level/class-member filtering, export detection, deleted-function/deleted-file parsing),
+  - Tree-sitter AST leaf shape normalization (zero hardcoded keyword list) + lexical fallback (`ECHO_THRESHOLD = 3`),
+  - `ClusterChanges` 3-rule edges (`same-function`, `def-use`, in-diff `use-use`), `rename` edges, and symbol-less by-file orphan coalescing (`same-file`),
+  - 100% hunk partition into `GraphComponent[]`, all contracts expressed as Effect Schemas composing `FileDiff.Info.fields`.
+- [x] **AST-Verified External Callers (`packages/kilo-plugin/src/review/graph-callers.ts`):** Managed `@opencode/core` `Ripgrep.Service` (chunked `20` symbols/scan, `concurrency: 4`, `5s` timeout) + Tree-sitter AST identifier & import verification (cut real-commit false positives from `10,908 → 132` on PR #16693 and `6/6` exact callers on this branch).
+- [x] **Vertical Batch Packing & `/review` Integration (`graph-format.ts`, `index.ts`, `prompt.ts`):**
+  - Locality-aware `packReviewBatches(graph, { targetChars })` + wave concurrency (`MAX_CONCURRENT_BATCHES = 5`),
+  - Pure-echo batch isolation, deletion-only hunk ranges, `unindexed-files` reporting,
+  - `--quick` graph skip, `small`-tier single-batch bypass, `--deep` per-track × batch waves, `Effect.catchCause` error toast,
+  - Live dogfooding via `bun dev` `/review` on this branch caught and fixed 6 real issues.
+- [x] **Verification:** `bun typecheck` (0 errors), `bun test test/review*.test.ts` (**97 pass, 0 fail** across 8 files, 561 assertions), `bun script/kilocode/metrics/check.ts` (0 regressions).
 
-### Checkpoint 2 — Provenance & Graph-Backed `/review` A/B
+### Outstanding (Known Gaps in Current Vertical Slice)
 
-- [ ] Lazy `SessionProvenance` adapter reading `context.session` edit calls matched by added-line hashes.
-- [ ] Stateless LLM classification pass (`context.experimental.generate`) with strict schema + 100% hunk coverage validator.
-- [ ] Inject `ChangeGraph` (subgraphs, collapsed echoes, external callers, provenance) into `generatePrompt(args, scope, graph)` alongside existing `REVIEW.md` guidance.
-- **Proof gate:** A/B baseline `/review` vs. graph-backed `/review` on the same messy multi-file diff + a known-buggy commit (Sentry Warden recall check). Measure input tokens, latency, and whether external-caller breakage or drift hunks are caught that baseline misses.
+- [ ] **Active sub-agent model context-window scaling:** Wire `targetChars` downward scaling from the active sub-agent model's context limit (bookmarked; `packReviewBatches` already accepts `{ targetChars }`).
+- [ ] **Oversized single-component decomposition & file-body budgeting:** Today packing never splits a single connected component larger than `targetChars` and budgets by diff chars only. Add file-body size accounting + largest-first splitting (deterministic echo/test cut → narrow stateless LLM `split` op).
+- [ ] **Layer 2 — Lazy `SessionProvenance`:** Derive prompt-to-hunk attribution lazily from `context.session` edit/write calls matched by `(file, added-line hashes)` to bridge static blind spots and flag agent drift.
+- [ ] **Formal A/B Proof & Recall Benchmark:** Capture concrete before/after token, latency, and findings deltas on a real 15–25 file diff + a known-buggy commit (Sentry Warden recall check) for the demo.
 
-### Checkpoint 3 — Vertical Subgraph-Scoped Multi-Subagent Fan-Out & Demo
+### What's Next (Tracks 1 & 2 + Future Horizon)
 
-- [ ] Upgrade `workflow()` / `delegation()` in `prompt.ts` from horizontal 6-track fan-out to **vertical subgraph fan-out** (1 subagent per high-signal subgraph, tracks applied as evaluation lenses & tags, body-aware token budgets, prose summary withheld from bug-finding subagents).
-- [ ] Lead synthesis deduplicates across subgraphs, verifies exact line anchors, and reports findings grouped by causal root + track tags.
-- [ ] Capture final before/after demo transcript + token/latency/signal delta on a real 15–25 file diff from this repository.
-- [ ] _Stretch (if time permits):_ Render the human-facing foundation-first walkthrough view directly from the same `ChangeGraph`.
-
-### Explicitly Out of Scope (Future Horizon)
-
-- End-of-turn automatic harness review hook (`ctx.event` auto-trigger on large turns or detected drift)
-- Dedicated interactive human-in-the-loop walkthrough / force-directed graph GUI
-- Intra-file semantic noise pre-filtering (e.g., `@plannotator/sem-jiff` for Prettier/move/extract folding; stacks cleanly ahead of `ChangeGraph` later)
-- Cross-machine content-addressed graph caching / `git notes` transport
-- Full multi-language LSP MCP server integration (use existing `packages/kilo-indexing` tree-sitter + ripgrep for v1)
+- [ ] **Track 1 — Tool-Mediated Structured I/O:** Introduce Effect-Schema-validated tools (`review_submit_batch` + on-demand pull tools like `review_get_callers`) so sub-agents consume and emit typed, `hunkId`-anchored `ReviewFinding[]` & track tags instead of serialized prompt blobs and markdown scraping.
+- [ ] **Track 2 — Opt-In Agent-in-the-Loop Auto-Review Cycle:** Hook the `ChangeGraph` engine + Track 1 structured findings into an opt-in end-of-turn coding loop that feeds high-confidence `CRITICAL` / `WARNING` directives back to the coding agent (hard-capped at 1–2 cycles) before escalating to the user.
+- [ ] **Future Horizon:**
+  - Human-in-the-loop walkthrough UI rendered natively on `@pierre/diffs` (VS Code / webview)
+  - Intra-file semantic noise pre-filtering (`@plannotator/sem-jiff` for Prettier/move/extract folding)
+  - Cross-machine content-addressed graph caching / `git notes` transport
+  - Full multi-language LSP integration
 
 ---
 
@@ -177,14 +181,19 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 
 ### Resolved Decisions
 
-1. **Echo filter & symbol extraction baseline:** Do not spend innovation budget reinventing these—adopt `thepartly/differential`'s echo filter (shape hashing) and AST/symbol-extraction approach as our baseline, backed by Kilo's existing `packages/kilo-indexing/src/tree-sitter/`.
-2. **`REVIEW.md` stays graph-agnostic:** `REVIEW.md` has zero awareness of `ChangeGraph`. Graph structuring and routing policies live strictly inside the review engine implementation; `REVIEW.md` remains plain human/org review guidance shared identically across local, CI, and cloud.
-3. **Store all external callers in the IR:** Do not cap external callers in the graph—a symbol with 200 unchanged callers is _more_ important, not less, and storing 200 reference records is negligible. Apply any display/token windowing only when rendering prompts for subagents.
-4. **Vertical subgraph fan-out (tracks as lenses & tags):** Replace `/review`'s horizontal 6-track × whole-diff fan-out with vertical fan-out per semantic subgraph. Each subgraph subagent evaluates all applicable review tracks for its slice and tags the subgraph with the concerns it touches (`ClusterChanges`-style), cutting redundant diff reads from `O(6 × diff)` to `O(1 × diff)` and catching cross-track bugs.
+1. **Echo filter & symbol extraction baseline:** Adopt `thepartly/differential`'s echo filter + AST symbol extraction, backed by Kilo's `packages/kilo-indexing/src/tree-sitter/` (`SupportedGrammarExtension` single source of truth) and Tree-sitter AST leaf normalization (zero hardcoded keyword list).
+2. **`REVIEW.md` stays graph-agnostic:** `REVIEW.md` has zero awareness of `ChangeGraph`. Graph structuring and routing policies live strictly inside the review engine; `REVIEW.md` remains plain human/org guidance shared identically across local, CI, and cloud.
+3. **Store all verified external callers in the IR:** Never truncate external callers in the graph—a symbol with 200 unchanged callers is *more* important, not less. Apply sampling/windowing only at prompt-rendering time (or pull on demand via Track 1 tools).
+4. **Vertical subgraph fan-out (tracks as lenses & tags):** Replace horizontal 6-track × whole-diff fan-out with vertical per-batch fan-out where each subagent evaluates all applicable tracks as lenses and tags findings by `track` (`O(1 × diff)` vs. `O(6 × diff)`).
+5. **Separate batch size budget from concurrency cap:** `targetChars` (`12_000` default) protects sub-agent attention quality; concurrency is bounded separately via parallel waves (`MAX_CONCURRENT_BATCHES = 5`) instead of force-merging batches past `targetChars`.
+6. **Effect Schemas + minimal types:** Express IR contracts and closed literal sets as Effect Schemas composing `FileDiff.Info.fields`; avoid standalone interfaces and duplicated extension/type tables.
+7. **Symbol-less by-file orphan coalescing:** Coalesce unconnected symbol-less hunks (Markdown, JSON, comments, top-of-file imports) per file via `same-file` edges without merging distinct functions or distinct connected components in the same file.
 
-### Open (To Settle at Implementation Time)
+### Open (To Settle Next)
 
-1. **Small-diff & oversized-subgraph thresholds:** Exact cutoffs for when a tiny `small`-tier diff bypasses subagent fan-out, and how an oversized single subgraph splits under the body-aware token budget (or triggers an extra dedicated deep security pass).
+1. **Tool-mediated I/O shape (Track 1):** Exact schema for `review_submit_batch` + pull tools (`review_get_callers`, `review_get_hunk`) and whether lead synthesis runs purely in TypeScript (dedupe/sort/render) or via a lightweight LLM synthesis pass.
+2. **Auto-review trigger & cycle policy (Track 2):** Exact opt-in UX (config flag vs. mode toggle), minimum diff threshold to trigger, and whether `WARNING`s trigger a fix cycle or only `CRITICAL`s.
+3. **Model-aware `targetChars` scaling & oversized-component cutpoints:** How to resolve the sub-agent model's context limit at command time and when to invoke a narrow LLM `split` on mega-components.
 
 ---
 

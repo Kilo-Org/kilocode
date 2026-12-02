@@ -1,7 +1,8 @@
+import { Ripgrep } from "@opencode/core/ripgrep"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { parsePatch } from "diff"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import path from "node:path"
 import { findExternalCallers } from "./graph-callers"
 
@@ -145,6 +146,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   readonly patches: readonly FileDiff.Info[]
   readonly directory: string
   readonly path?: string
+  readonly ripgrep?: Ripgrep.Interface
 }) {
   const rawHunks = indexHunks(input.patches)
   const files = unique(input.patches.map((patch) => patch.file))
@@ -152,16 +154,16 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   const enriched = attachSymbols(rawHunks, fileSymbols, parsers)
   const changedSymbols = collectChangedSymbols(enriched)
   const exportedSymbols = new Set(enriched.flatMap((hunk) => hunk.exportedSymbols))
-  const externalCallers = yield* Effect.promise(() =>
-    findExternalCallers({
-      symbols: exportedSymbols,
-      hunks: enriched,
-      directory: input.directory,
-      path: input.path ?? process.env.PATH,
-      parsers,
-      collectReferences: collectIdentifierReferences,
-    }),
-  )
+  const serviceRipgrep = yield* Effect.serviceOption(Ripgrep.Service)
+  const externalCallers = yield* findExternalCallers({
+    symbols: exportedSymbols,
+    hunks: enriched,
+    directory: input.directory,
+    path: input.path ?? process.env.PATH,
+    ripgrep: input.ripgrep ?? Option.getOrUndefined(serviceRipgrep),
+    parsers,
+    collectReferences: collectIdentifierReferences,
+  })
   return assembleGraph({
     patches: input.patches,
     hunks: enriched,
@@ -473,9 +475,11 @@ function addSameFileOrphanEdges(
   }
 
   for (const fileHunks of byFile.values()) {
-    const orphans = fileHunks.filter((h) => (degree.get(h.id) ?? 0) === 0)
+    const orphans = fileHunks.filter(
+      (h) => (degree.get(h.id) ?? 0) === 0 && h.symbolsDefined.length === 0 && !h.enclosingSymbol,
+    )
     if (orphans.length === 0) continue
-    const connected = fileHunks.filter((h) => (degree.get(h.id) ?? 0) > 0)
+    const connected = fileHunks.filter((h) => !orphans.includes(h))
     const connectedRoots = new Set(connected.map((h) => find(h.id)))
     const anchor = connectedRoots.size === 1 ? connected[0]! : orphans[0]!
     for (const orphan of orphans) {

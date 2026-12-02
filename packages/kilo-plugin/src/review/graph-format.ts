@@ -1,80 +1,146 @@
+import { Schema } from "effect"
 import path from "node:path"
-import type { ChangeGraph } from "./graph"
+import type { ChangeGraph, GraphComponent } from "./graph"
 
-/** Compact human-readable dump of a `ChangeGraph` for CLI inspection, logs, and debugging. */
-export function formatChangeGraph(graph: ChangeGraph): string {
+const DEFAULT_BATCH_TARGET_CHARS = 12_000
+export const MAX_CONCURRENT_BATCHES = 5
+const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
+const MAX_EDGES_PER_BATCH = 16
+
+export const ReviewBatch = Schema.Struct({
+  id: Schema.String,
+  componentIds: Schema.Array(Schema.String),
+  hunkIds: Schema.Array(Schema.String),
+  files: Schema.Array(Schema.String),
+  symbols: Schema.Array(Schema.String),
+  externalCallerIds: Schema.Array(Schema.String),
+  estimatedChars: Schema.Int,
+  isPureEcho: Schema.Boolean,
+}).annotate({ identifier: "ChangeGraph.ReviewBatch" })
+export type ReviewBatch = typeof ReviewBatch.Type
+
+/**
+ * Bin-packs `ChangeGraph.components` into vertical `ReviewBatch`es bounded by `targetChars` (attention sweet spot;
+ * callers can scale `targetChars` down for smaller sub-agent context windows). Concurrency is bounded separately
+ * via wave dispatch (`MAX_CONCURRENT_BATCHES`), so packing never merges batches past `targetChars`.
+ */
+export function packReviewBatches(graph: ChangeGraph, options?: { readonly targetChars?: number }): ReviewBatch[] {
+  const targetChars = options?.targetChars ?? DEFAULT_BATCH_TARGET_CHARS
+  const pureEcho = graph.components.filter((c) => c.isPureEcho)
+  const active = graph.components.filter((c) => !c.isPureEcho)
+
+  const sorted = [...active].sort((a, b) => componentLocalityKey(graph, a).localeCompare(componentLocalityKey(graph, b)))
+  const rawGroups: { components: GraphComponent[]; chars: number }[] = []
+
+  for (const comp of sorted) {
+    const chars = estimateComponentChars(graph, comp)
+    const last = rawGroups[rawGroups.length - 1]
+    if (last && last.chars + chars <= targetChars) {
+      last.components.push(comp)
+      last.chars += chars
+      continue
+    }
+    rawGroups.push({ components: [comp], chars })
+  }
+
+  const batches = rawGroups.map((group, idx) => toReviewBatch(`B${idx + 1}`, group.components, group.chars, graph, false))
+  if (pureEcho.length > 0) {
+    const echoChars = pureEcho.reduce((sum, c) => sum + estimateComponentChars(graph, c), 0)
+    batches.push(toReviewBatch(`B${batches.length + 1}`, pureEcho, echoChars, graph, true))
+  }
+  return batches
+}
+
+function toReviewBatch(
+  id: string,
+  components: readonly GraphComponent[],
+  estimatedChars: number,
+  graph: ChangeGraph,
+  isPureEcho: boolean,
+): ReviewBatch {
+  const hunkIds = components.flatMap((c) => c.hunkIds)
+  const files = [...new Set(hunkIds.map((hId) => graph.hunks[hId]!.file))]
+  const symbols = [...new Set(components.flatMap((c) => c.symbols))]
+  const externalCallerIds = [...new Set(components.flatMap((c) => c.externalCallerIds))]
+  return {
+    id,
+    componentIds: components.map((c) => c.id),
+    hunkIds,
+    files,
+    symbols,
+    externalCallerIds,
+    estimatedChars,
+    isPureEcho,
+  }
+}
+
+function componentLocalityKey(graph: ChangeGraph, comp: GraphComponent) {
+  const firstFile = graph.hunks[comp.hunkIds[0]!]?.file ?? ""
+  return `${path.dirname(firstFile)}/${path.basename(firstFile)}`
+}
+
+function estimateComponentChars(graph: ChangeGraph, comp: GraphComponent) {
+  let chars = 0
+  for (const hunkId of comp.hunkIds) {
+    const hunk = graph.hunks[hunkId]
+    if (!hunk) continue
+    for (const line of hunk.removed) chars += line.length + 2
+    for (const line of hunk.added) chars += line.length + 2
+  }
+  return chars
+}
+
+/**
+ * Formats a `ChangeGraph` + packed `ReviewBatch`es for injection into `/review`'s prompt.
+ * Emits only deterministic structural facts (no prose intent summary) to avoid narrative bias in bug-finding.
+ */
+export function formatGraphForReview(graph: ChangeGraph, batches: readonly ReviewBatch[]): string {
   const s = graph.stats
   const lines = [
-    `ChangeGraph v${graph.version} (${graph.contentHash})`,
-    `files=${s.totalFiles} hunks=${s.totalHunks} collapsedEcho=${s.collapsedEchoHunks} components=${s.componentCount} externalCallers=${s.externalCallerCount}`,
+    `summary: files=${s.totalFiles} hunks=${s.totalHunks} collapsedEchoHunks=${s.collapsedEchoHunks} batches=${batches.length} externalCallers=${s.externalCallerCount}`,
   ]
 
   const echoes = Object.values(graph.shapeClasses).filter((cls) => cls.isEcho)
   if (echoes.length > 0) {
-    lines.push("", "Echo Classes:")
+    lines.push("", "echo-classes (identical mechanical shape; verify representative hunk + scan for outliers):")
     for (const cls of echoes) {
       const rep = graph.hunks[cls.representativeHunkId]
-      lines.push(`  ${cls.id} (x${cls.hunkIds.length}) rep=${rep?.file}:${rep?.newStart} hunks=[${cls.hunkIds.join(", ")}]`)
+      lines.push(`- ${cls.id} (x${cls.hunkIds.length}) rep=${rep?.file}:${rep?.newStart} hunks=[${cls.hunkIds.join(", ")}]`)
     }
   }
 
-  lines.push("", "Components:")
-  for (const comp of graph.components) {
-    const tag = comp.isPureEcho ? " [PURE-ECHO]" : ""
-    const syms =
-      comp.symbols.length > 0
-        ? ` symbols=[${comp.symbols.slice(0, 8).join(", ")}${comp.symbols.length > 8 ? ", ..." : ""}]`
-        : ""
-    lines.push(`  ${comp.id}${tag} hunks=${comp.hunkIds.length} externalCallers=${comp.externalCallerIds.length}${syms}`)
-    for (const hunkId of comp.hunkIds) {
+  lines.push("", "batches:")
+  for (const batch of batches) {
+    const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
+    const syms = batch.symbols.length > 0 ? ` symbols=[${batch.symbols.slice(0, 10).join(", ")}${batch.symbols.length > 10 ? ", ..." : ""}]` : ""
+    lines.push(`- ${batch.id}${tag} files=${batch.files.length} hunks=${batch.hunkIds.length} externalCallers=${batch.externalCallerIds.length}${syms}`)
+    lines.push(`  files: ${batch.files.map((f) => JSON.stringify(f)).join(", ")}`)
+    const hunkSet = new Set(batch.hunkIds)
+    for (const hunkId of batch.hunkIds) {
       const h = graph.hunks[hunkId]!
       const cls = graph.shapeClasses[h.shapeClassId]
       const echo = cls?.isEcho ? ` [${cls.id} x${cls.hunkIds.length}]` : ""
       const fn = h.enclosingSymbol ? ` (${h.enclosingSymbol})` : ""
-      lines.push(`    - ${h.id} ${h.file}:${h.newStart}-${h.newStart + Math.max(h.newLines - 1, 0)}${fn}${echo}`)
+      // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
+      const range =
+        h.newLines > 0
+          ? `${h.newStart}-${h.newStart + h.newLines - 1}`
+          : `${h.newStart} (deletes old lines ${h.oldStart}-${h.oldStart + Math.max(h.oldLines - 1, 0)})`
+      lines.push(`  hunk ${h.id}: ${h.file}:${range}${fn}${echo}`)
     }
-    const compEdges = graph.edges.filter((e) => comp.hunkIds.includes(e.fromId) && e.kind !== "external-caller")
-    for (const edge of compEdges.slice(0, 12)) {
-      lines.push(`    edge: ${edge.fromId} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edge.toId}`)
+    const edges = graph.edges.filter((e) => e.kind !== "external-caller" && hunkSet.has(e.fromId) && hunkSet.has(e.toId))
+    for (const edge of edges.slice(0, MAX_EDGES_PER_BATCH)) {
+      lines.push(`  edge: ${edge.fromId} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edge.toId}`)
     }
-    if (compEdges.length > 12) lines.push(`    ... +${compEdges.length - 12} more internal edges`)
-    for (const callerId of comp.externalCallerIds.slice(0, 5)) {
+    if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
+    for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
       const c = graph.externalCallers[callerId]!
-      lines.push(`    ext: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 80)}`)
+      lines.push(`  external-caller: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
     }
-    if (comp.externalCallerIds.length > 5) lines.push(`    ... +${comp.externalCallerIds.length - 5} more external callers`)
+    if (batch.externalCallerIds.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
+      lines.push(`  ... +${batch.externalCallerIds.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${batch.externalCallerIds.length})`)
+    }
   }
 
   return lines.join("\n")
-}
-
-/** Emits a Mermaid `graph LR` diagram of components, hunks, causal edges, and external-caller counts. */
-export function formatChangeGraphMermaid(graph: ChangeGraph): string {
-  const lines = ["graph LR"]
-  for (const comp of graph.components) {
-    const label = comp.symbols.length > 0 ? `${comp.id}: ${comp.symbols.slice(0, 3).join(", ")}` : comp.id
-    lines.push(`  subgraph ${comp.id}["${escapeMermaid(label)}"]`)
-    for (const hunkId of comp.hunkIds) {
-      const h = graph.hunks[hunkId]!
-      const base = path.basename(h.file)
-      const fn = h.enclosingSymbol ? ` · ${h.enclosingSymbol}` : ""
-      lines.push(`    ${h.id}["${escapeMermaid(`${h.id} ${base}:${h.newStart}${fn}`)}"]`)
-    }
-    lines.push("  end")
-    if (comp.externalCallerIds.length > 0) {
-      const extNode = `EXT_${comp.id}`
-      lines.push(`  ${extNode}(("${comp.externalCallerIds.length} external callers"))`)
-      lines.push(`  ${comp.id} -.-> ${extNode}`)
-    }
-  }
-  for (const edge of graph.edges) {
-    if (edge.kind === "external-caller") continue
-    const label = edge.symbol ? `${edge.kind}: ${edge.symbol}` : edge.kind
-    lines.push(`  ${edge.fromId} -->|"${escapeMermaid(label)}"| ${edge.toId}`)
-  }
-  return lines.join("\n")
-}
-
-function escapeMermaid(text: string) {
-  return text.replace(/"/g, "'")
 }

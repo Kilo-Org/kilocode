@@ -1,11 +1,17 @@
+import { Ripgrep } from "@opencode/core/ripgrep"
+import { Entry, Match } from "@opencode/schema/filesystem"
+import { RelativePath } from "@opencode/schema/schema"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
+import { formatGraphForReview, packReviewBatches } from "../src/review/graph-format"
+import { generatePrompt } from "../src/review/prompt"
+import type { Scope } from "../src/review/scope"
 
 const makePatch = (file: string, body: string, opts?: { oldFile?: string; status?: FileDiff.Info["status"] }): FileDiff.Info => {
   const header = opts?.oldFile
@@ -442,5 +448,237 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     const orphanComp = graph.components.find((c) => c.id !== alphaComp.id && c.id !== betaComp.id)!
     expect(orphanComp.hunkIds).toHaveLength(2)
     expect(orphanComp.hunkIds.every((id) => graph.hunks[id]!.file === "src/multi.ts")).toBe(true)
+  })
+
+  test("SSCCE: two unrelated function changes in a single file produce two separate components", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-review-graph-sscce-"))
+    try {
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(
+        path.join(dir, "src", "utils.ts"),
+        [
+          "export function calculateTax(amount: number, rate: number) {",
+          "  return Math.round(amount * rate * 100) / 100",
+          "}",
+          "",
+          "export function formatReceipt(label: string, total: number) {",
+          "  return `${label.toUpperCase()}: $${total.toFixed(2)}`",
+          "}",
+          "",
+        ].join("\n"),
+      )
+
+      const patches: FileDiff.Info[] = [
+        makePatch(
+          "src/utils.ts",
+          [
+            "@@ -1,3 +1,3 @@",
+            " export function calculateTax(amount: number, rate: number) {",
+            "-  return amount * rate",
+            "+  return Math.round(amount * rate * 100) / 100",
+            " }",
+            "@@ -5,3 +5,3 @@",
+            " export function formatReceipt(label: string, total: number) {",
+            "-  return `${label}: $${total}`",
+            "+  return `${label.toUpperCase()}: $${total.toFixed(2)}`",
+            " }",
+          ].join("\n"),
+        ),
+      ]
+
+      const graph = await Effect.runPromise(buildChangeGraph({ patches, directory: dir }))
+
+      expect(graph.stats.totalFiles).toBe(1)
+      expect(graph.stats.totalHunks).toBe(2)
+      expect(graph.components).toHaveLength(2)
+      expect(graph.components.map((c) => c.symbols).sort()).toEqual([["calculateTax"], ["formatReceipt"]])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("packReviewBatches + generatePrompt injects <change-graph> with vertical batch fan-out and external-caller allowance", () => {
+    const patches: FileDiff.Info[] = [
+      makePatch("src/auth.ts", "@@ -1,2 +1,2 @@\n-export function checkAuth(tok: string) {\n+export function checkAuth(tok: string, strict: boolean) {\n   return tok.length > 0"),
+      makePatch("src/a.ts", "@@ -3,1 +3,1 @@\n-const res = checkAuth(request.tok)\n+const res = checkAuth(request.tok, true)"),
+      makePatch("src/b.ts", "@@ -4,1 +4,1 @@\n-const val = checkAuth(session.tok)\n+const val = checkAuth(session.tok, true)"),
+      makePatch("src/c.ts", "@@ -5,1 +5,1 @@\n-const out = checkAuth(payload.tok)\n+const out = checkAuth(payload.tok, true)"),
+    ]
+
+    const graph = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "checkAuth", startLine: 1, endLine: 3, nameLine: 1, exported: true }],
+          references: [],
+        },
+      },
+      externalCallers: [
+        {
+          id: "E1",
+          file: "src/legacy.ts",
+          line: 12,
+          symbol: "checkAuth",
+          snippet: "if (!checkAuth(raw)) return 401",
+        },
+      ],
+    })
+
+    const batches = packReviewBatches(graph)
+    expect(batches.length).toBeGreaterThanOrEqual(1)
+    const rendered = formatGraphForReview(graph, batches)
+    expect(rendered).toContain("external-caller: src/legacy.ts:12 [checkAuth]")
+
+    const scope: Scope = {
+      target: "uncommitted",
+      files: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+      size: { lines: 120, files: 4, tier: "medium" },
+      patches,
+    }
+    const args = { target: { kind: "uncommitted" as const }, effort: "normal" as const, guidance: "" }
+
+    const withGraph = generatePrompt(args, scope, graph)
+    expect(withGraph).toContain("## Semantic Change Graph")
+    expect(withGraph).toContain("<change-graph>")
+    expect(withGraph).toContain("unchanged external callers listed in the Semantic Change Graph")
+    expect(withGraph).toContain("2. Spawn one sub-agent per review batch in the Semantic Change Graph")
+    expect(withGraph).not.toContain("sub-agent per track")
+    expect(withGraph).toContain("tag each finding with its `track`")
+    expect(generatePrompt({ ...args, effort: "quick" }, scope, graph)).toContain("do NOT spawn sub-agents")
+
+    const withoutGraph = generatePrompt(args, scope)
+    expect(withoutGraph).not.toContain("## Semantic Change Graph")
+    expect(withoutGraph).toContain("spawn 3-4 sub-agents in parallel")
+  })
+
+  test("packReviewBatches respects targetChars without forced merges, isolates pure-echo batches, and prompts waves past concurrency cap", () => {
+    // Eight unrelated files, each too large to share a 12k batch, with distinct line counts so none is an echo.
+    const large = Array.from({ length: 8 }, (_, file) => {
+      const lines = Array.from({ length: 20 + file }, (_, line) => `+const v${file}_${line} = "${"x".repeat(400)}"`)
+      return makePatch(`src/big${file}/mod.ts`, [`@@ -0,0 +1,${lines.length} @@`, ...lines].join("\n"))
+    })
+    const patches: FileDiff.Info[] = [
+      ...large,
+      makePatch("src/e1.ts", "@@ -3,1 +3,1 @@\n-const result = legacyCall(request.tok)\n+const result = modernCall(request.tok, true)"),
+      makePatch("src/e2.ts", "@@ -4,1 +4,1 @@\n-const value = legacyCall(session.tok)\n+const value = modernCall(session.tok, true)"),
+      makePatch("src/e3.ts", "@@ -5,1 +5,1 @@\n-const output = legacyCall(payload.tok)\n+const output = modernCall(payload.tok, true)"),
+      makePatch("src/gone.ts", "@@ -1,3 +0,0 @@\n-export function gone() {\n-  return 1\n-}", { status: "deleted" }),
+    ]
+
+    const graph = buildDeterministicGraph({ patches })
+    const batches = packReviewBatches(graph)
+
+    // 8 large batches (+ src/gone.ts packed with one or its own) + 1 pure-echo batch -> exceeds 5, never force-merged
+    expect(batches.length).toBeGreaterThan(5)
+    expect(batches.filter((batch) => batch.isPureEcho)).toHaveLength(1)
+    expect(batches.at(-1)!.isPureEcho).toBe(true)
+    expect(batches.flatMap((batch) => batch.hunkIds).sort()).toEqual(Object.keys(graph.hunks).sort())
+    expect(formatGraphForReview(graph, batches)).toContain("src/gone.ts:1 (deletes old lines 1-3)")
+
+    const scope: Scope = {
+      target: "uncommitted",
+      files: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+      size: { lines: 200, files: patches.length, tier: "large" },
+      patches,
+    }
+    const prompt = generatePrompt({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, scope, graph)
+    expect(prompt).toContain("in parallel waves of at most 5 at a time")
+  })
+
+  test("buildChangeGraph prefers Ripgrep.Service from Effect context (no PATH rg needed) and verifies matches with Tree-sitter", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-review-graph-rg-svc-"))
+    try {
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export function checkSession(id: string) {\n  return id.length > 0\n}\n")
+      await writeFile(
+        path.join(dir, "src", "consumer.ts"),
+        [
+          'import { checkSession } from "./auth"',
+          "// comment mentioning checkSession should be rejected by Tree-sitter",
+          "export function run(id: string) {",
+          "  return checkSession(id)",
+          "}",
+          "",
+        ].join("\n"),
+      )
+
+      const patches: FileDiff.Info[] = [
+        makePatch(
+          "src/auth.ts",
+          "@@ -1,3 +1,3 @@\n export function checkSession(id: string) {\n-  return Boolean(id)\n+  return id.length > 0\n }",
+        ),
+      ]
+
+      let grepCalls = 0
+      const stubRipgrep = Layer.succeed(Ripgrep.Service, {
+        find: () => Effect.succeed([]),
+        glob: () => Effect.succeed([]),
+        grep: (input) => {
+          grepCalls += 1
+          if (!input.pattern.includes("checkSession")) return Effect.succeed([])
+          const entry = Entry.make({ path: RelativePath.make("src/consumer.ts"), type: "file" })
+          return Effect.succeed([
+            // Line 2 is a comment -> Tree-sitter must filter it out
+            Match.make({ entry, line: 2, offset: 0, text: "// comment mentioning checkSession should be rejected", submatches: [] }),
+            // Line 4 is a real AST call -> Tree-sitter must keep it
+            Match.make({ entry, line: 4, offset: 0, text: "  return checkSession(id)", submatches: [] }),
+          ])
+        },
+      })
+
+      // Pass path: "" to prove PATH rg is never needed when Ripgrep.Service is in context.
+      const graph = await Effect.runPromise(
+        buildChangeGraph({ patches, directory: dir, path: "" }).pipe(Effect.provide(stubRipgrep)),
+      )
+
+      expect(grepCalls).toBe(1)
+      const callers = Object.values(graph.externalCallers)
+      expect(callers).toHaveLength(1)
+      expect(callers[0]!.file).toBe("src/consumer.ts")
+      expect(callers[0]!.line).toBe(4)
+
+      // 25 exported symbols should chunk into 2 multi-symbol scans (20 + 5), not 25 separate scans.
+      const manyLines = Array.from({ length: 25 }, (_, i) => `export function fnExport_${i}() { return ${i} }`)
+      await writeFile(path.join(dir, "src", "many.ts"), `${manyLines.join("\n")}\n`)
+      const manyPatch = makePatch("src/many.ts", [`@@ -0,0 +1,${manyLines.length} @@`, ...manyLines.map((l) => `+${l}`)].join("\n"), {
+        status: "added",
+      })
+      grepCalls = 0
+      await Effect.runPromise(
+        buildChangeGraph({ patches: [manyPatch], directory: dir, path: "" }).pipe(Effect.provide(stubRipgrep)),
+      )
+      expect(grepCalls).toBe(2)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("generatePrompt keeps the small-tier rule for one batch, fans out per track on deep, and lists unindexed files", () => {
+    const patches: FileDiff.Info[] = [
+      makePatch("src/one.ts", "@@ -1,1 +1,1 @@\n-const limit = 10\n+const limit = 20"),
+    ]
+    const graph = buildDeterministicGraph({ patches })
+    expect(packReviewBatches(graph)).toHaveLength(1)
+
+    const files = [
+      ...patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+      { file: "src/huge.ts", additions: 9000, deletions: 0, status: "modified" as const },
+    ]
+    const scope: Scope = { target: "uncommitted", files, size: { lines: 2, files: 2, tier: "small" }, patches }
+    const args = { target: { kind: "uncommitted" as const }, effort: "normal" as const, guidance: "" }
+
+    const small = generatePrompt(args, scope, graph)
+    expect(small).toContain("Small change: review the relevant tracks yourself without sub-agents")
+    expect(small).not.toContain("sub-agent per review batch")
+    expect(small).toContain('unindexed-files (changed, but without parsed hunks, so in no batch): "src/huge.ts"')
+
+    const medium = generatePrompt(args, { ...scope, size: { lines: 120, files: 2, tier: "medium" } }, graph)
+    expect(medium).toContain("2. Spawn one sub-agent per review batch in the Semantic Change Graph")
+    expect(medium).toContain("The files under `unindexed-files` in the Semantic Change Graph belong to no batch")
+
+    const deep = generatePrompt({ ...args, effort: "deep" }, scope, graph)
+    expect(deep).toContain("2. Deep review: for each review batch in the Semantic Change Graph, spawn one sub-agent per track")
+    expect(deep).toContain("in parallel waves of at most 5 at a time")
+    expect(deep).toContain("evaluate its batch for its assigned track only")
   })
 })
