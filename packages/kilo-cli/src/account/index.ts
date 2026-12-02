@@ -139,7 +139,6 @@ export async function runAccount(args: string[], binary: string): Promise<number
           }
           throw error
         }
-        console.log("Signed in to the Kilo personal account")
         // D312: the same cleanup as the plugin's post-publish path. A failure is retryable with `account login`.
         try {
           await cleanupLegacyDatabase(process.env)
@@ -149,7 +148,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
               binary +
               " account login again to finish the cleanup.",
           )
+          return 1
         }
+        console.log("Signed in to the Kilo personal account")
         return 0
       }
     })
