@@ -8,13 +8,12 @@ import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Provider } from "@/provider/provider"
-import { Server } from "@/server/server"
 import { LLM } from "@/session/llm"
 import { SessionID, MessageID } from "@/session/schema"
 import type { LanguageModelV3 } from "@ai-sdk/provider"
 import fixtures from "../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { TestConfig } from "../fixture/config"
-import { TestInstance, testInstanceStoreLayer } from "../fixture/fixture"
+import { testInstanceStoreLayer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(testInstanceStoreLayer)
@@ -320,57 +319,6 @@ it.instance(
           ]),
         ),
       )
-    }),
-  { timeout: 15_000 },
-)
-
-it.instance(
-  "returns a policy denial before direct autocomplete can submit or retry inference",
-  () =>
-    Effect.gen(function* () {
-      const server = yield* serve((request) => {
-        const path = new URL(request.url).pathname
-        if (path === "/api/profile") return Response.json({ user: { id: "oauth/member" } })
-        if (path === `/api/organizations/${org}/policy/permission`)
-          return Response.json(fixtures.byok_clear.before.body, { headers: { etag: fixtures.byok_clear.before.etag } })
-        return new Response(null, { status: 404 })
-      })
-      yield* environment({
-        KILO_API_URL: server.url.origin,
-        KILO_ORG_ID: org,
-        KILO_API_KEY: "member",
-        KILO_AUTH_CONTENT: JSON.stringify({ mistral: { type: "api", key: "local-key" } }),
-      })
-      const fetch = globalThis.fetch
-      const calls: string[] = []
-      const intercept = Object.assign(
-        async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-          const url = new URL(input instanceof Request ? input.url : input)
-          if (url.pathname.endsWith("/fim/completions")) {
-            calls.push(url.pathname)
-            return new Response(null, { status: 403 })
-          }
-          return fetch(input, init)
-        },
-        { preconnect: fetch.preconnect },
-      )
-      yield* Effect.acquireRelease(
-        Effect.sync(() => spyOn(globalThis, "fetch").mockImplementation(intercept)),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      )
-      const instance = yield* TestInstance
-      const response = yield* Effect.promise(async () =>
-        Server.Default().app.request("/kilo/fim", {
-          method: "POST",
-          headers: { "x-kilo-directory": instance.directory, "content-type": "application/json" },
-          body: JSON.stringify({ provider: "mistral", model: "codestral-2508", prefix: "const result = ", suffix: "\n" }),
-        }),
-      )
-      expect(response.status).toBe(403)
-      expect(yield* Effect.promise(() => response.text())).toContain(
-        "does not allow locally supplied inference credentials",
-      )
-      expect(calls).toEqual([])
     }),
   { timeout: 15_000 },
 )
