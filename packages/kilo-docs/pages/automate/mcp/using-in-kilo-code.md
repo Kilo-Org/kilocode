@@ -167,6 +167,7 @@ In the VS Code extension, open **Settings → MCP**, click **Add Server**, and c
 |---|---|---|---|
 | `type` | String | Yes | Must be `"local"`. |
 | `command` | Array | Yes | Command and arguments to run the MCP server. |
+| `cwd` | String | No | Working directory for the MCP server process. Relative paths resolve from the workspace directory. Without it, the server starts in the workspace directory. |
 | `environment` | Object | No | Environment variables to set when running the server. |
 | `enabled` | Boolean | No | Enable or disable the MCP server on startup. |
 | `timeout` | Number | No | Timeout in ms for fetching tools from the MCP server. Default: 30000. |

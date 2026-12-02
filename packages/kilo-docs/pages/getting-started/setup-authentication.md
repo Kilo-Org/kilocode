@@ -42,6 +42,10 @@ You can use ChatGPT to sign in to Kilo, connect your subscription for model requ
 
 You can use your Claude account to sign in to Kilo. Signing in does not change who pays for model requests. To have Anthropic bill your Claude usage directly, see [Claude linked billing](/docs/ai-providers/claude-linked-billing).
 
+### Passkeys
+
+Add a passkey to your Kilo account from your [profile page](https://app.kilo.ai/profile) to authenticate with your device's biometrics or a security key. When you add a passkey from the browser, Kilo sends a 6-digit code to your account email address and asks you to enter it first, so a stale or stolen browser session cannot add a passkey on its own.
+
 {% callout type="tip" title="Add Credits" %}
 [Add credits to your account](https://app.kilo.ai/profile), or sign up for [Kilo Pass](https://kilo.ai/pricing/kilo-pass).
 {% /callout %}

@@ -722,3 +722,7 @@ There is no `--org` or `--team` flag on `kilo run`. Instead, the organization is
 1. **`KILO_ORG_ID` environment variable** — Best for non-interactive and CI environments.
 
 2. **`Persisted selection from the last `/teams` pick`** — If you've run an interactive session and selected an organization via `/teams`, that selection is stored in the CLI auth file and reused automatically.
+
+### Organization permissions
+
+When your organization sets a [permission policy](/docs/collaborate/enterprise/groups#permission-policies), the CLI enforces it for every session that runs in that organization. The policy is fetched for the operating system the backend runs on and can deny tool calls and shell commands, require interactive approval before an action runs, disable auto-approve, refuse locally configured provider keys, hide session dollar amounts, and restrict model selection to the organization's eligible catalog. A refusal explains the reason, and the policy is rechecked before an approved action runs.

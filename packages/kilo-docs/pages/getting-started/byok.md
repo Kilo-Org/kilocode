@@ -159,3 +159,4 @@ These rules apply to saved API keys. Eligible requests use a connected ChatGPT s
 - Kilo Gateway models that can use one of your enabled personal or organization BYOK providers display a `BYOK` badge in the model picker. The badge does not apply to models selected through other providers.
 - Select a model with the `BYOK` badge, for example Claude Sonnet 4.5 if you configured BYOK for Anthropic, or GLM-4.7 if you configured the Z.ai Coding Plan.
 - (Optional) Validate with the provider that traffic is being served by that key.
+- An organization [permission policy](/docs/collaborate/enterprise/groups#permission-policies) can disallow locally supplied inference credentials. When it does, Kilo refuses requests that use a provider key configured on your machine; keys saved through the [BYOK page](https://app.kilo.ai/byok) are not affected.
