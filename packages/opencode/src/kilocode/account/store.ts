@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
 import { keyring } from "./keyring"
+import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -37,14 +38,19 @@ export type AccountStore = {
   verifiedSubject: () => string | null
   /** Records the issuer-verified subject for the next active publish; an active write without one is refused. */
   verify: (subject: string) => void
-  read: (signal?: AbortSignal) => Promise<Record | undefined>
+  read: (signal?: AbortSignal, operation?: "logout") => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
   fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
 }
 
 async function protect(file: string) {
-  const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
+  if (process.platform === "win32") {
+    windowsAccountFile(file)
+    return
+  }
+  const flags = constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW
+  const fd = await open(file, flags, 0o600)
   try {
     const stat = await fd.stat()
     if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
@@ -57,10 +63,14 @@ async function protect(file: string) {
 
 export function accountStoreVersion(dir: string, env: Environment): string | null {
   const file = join(dir, env + ".keyring.sqlite")
-  const stat = lstatSync(file, { throwIfNoEntry: false })
-  if (!stat) return null
-  if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account metadata is not private", "store_unavailable")
+  if (process.platform === "win32") {
+    if (!windowsAccountDirectory(dir, false) || !windowsAccountFile(file)) return null
+  } else {
+    const stat = lstatSync(file, { throwIfNoEntry: false })
+    if (!stat) return null
+    if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+      throw new AccountError("Kilo account metadata is not private", "store_unavailable")
+    }
   }
   using metadata = new Database(file, { readonly: true })
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
@@ -72,10 +82,13 @@ export async function withAccountStore<T>(
   fn: (store: AccountStore) => Promise<T>,
   native = keyring,
 ) {
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  const stat = await lstat(dir)
-  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account directory is not private", "store_unavailable")
+  if (process.platform === "win32") windowsAccountDirectory(dir, true)
+  else {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const stat = await lstat(dir)
+    if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+      throw new AccountError("Kilo account directory is not private", "store_unavailable")
+    }
   }
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
@@ -141,6 +154,14 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       })
   }
 
+  async function readRecord(handle: string, signal?: AbortSignal) {
+    const raw = await native(env, handle).read(signal)
+    if (raw === undefined) return undefined
+    const parsed = Record.safeParse(JSON.parse(raw))
+    if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
+    return parsed.data
+  }
+
   return {
     version: () => accountVersion(pointer.get()),
     verifiedSubject: () => Metadata.parse(pointer.get()).verified_sub,
@@ -152,14 +173,26 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
         throw new AccountError("Kilo account credential is missing", "store_unavailable")
       }
     },
-    async read(signal?: AbortSignal) {
-      const { handle, revoking } = Metadata.parse(pointer.get())
+    async read(signal, operation) {
+      const { handle, revoking, verified_sub } = Metadata.parse(pointer.get())
       if (!handle) return undefined
-      const raw = await native(env, handle).read(signal)
-      if (raw === undefined) return undefined
-      const parsed = Record.safeParse(JSON.parse(raw))
-      if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
-      const record = parsed.data
+      let record = await readRecord(handle, signal)
+      if (!record && operation === "logout") {
+        // Publication inserts its predecessor as the newest confirmed retirement in the same transaction.
+        const [previous] = Retired.parse(
+          metadata.query("SELECT handle FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
+        )
+        const retained = previous && await readRecord(previous.handle, signal)
+        if (retained?.phase === "verifying" && (verified_sub === null || retained.grant.sub === verified_sub)) {
+          record = retained
+        }
+      }
+      if (!record) {
+        throw new AccountError(
+          "The saved Kilo credential is missing; run account logout to recover the account, then sign in again",
+          "store_inconsistent",
+        )
+      }
       if (revoking && (record.phase === "verifying" || record.phase === "active")) {
         return { phase: "revoking", refresh: record.grant.refresh }
       }
@@ -177,7 +210,7 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       }
       verified = undefined
       const previous = publish(handle, subject)
-      // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
+      // Keep the preceding verifying grant so logout can still revoke if the published item disappears.
       if (record.phase === "active") return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous, true, signal).catch(() => undefined)

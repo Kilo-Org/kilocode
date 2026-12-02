@@ -1396,13 +1396,18 @@ class KiloBackendAppService private constructor(
     private fun directoryQuery(directory: String?): String =
         directory?.takeIf { it.isNotBlank() }?.let { "?directory=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
-    private suspend fun loopbackPost(path: String, body: String, timeoutSeconds: Long? = 15): String {
-        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
-        return withContext(Dispatchers.IO) {
-            val request = Request.Builder()
+    private suspend fun loopbackPost(path: String, body: String, timeoutSeconds: Long? = 15): String =
+        loopbackAccountRequest(
+            Request.Builder()
                 .url("http://127.0.0.1:$port$path")
                 .post(body.toRequestBody("application/json".toMediaType()))
-                .build()
+                .build(),
+            timeoutSeconds,
+        )
+
+    private suspend fun loopbackAccountRequest(request: Request, timeoutSeconds: Long?): String {
+        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+        return withContext(Dispatchers.IO) {
             val client = timeoutSeconds?.let { KiloBackendHttpClients.bounded(http, it) } ?: http
             client.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
@@ -1451,7 +1456,7 @@ class KiloBackendAppService private constructor(
      * from an empty hosted manager. A refused removal changes nothing.
      */
     suspend fun logout(): Boolean = logoutLock.withLock {
-        val client = connection.api ?: throw IllegalStateException("Not connected")
+        checkNotNull(connection.apiClient) { "Not connected" }
         val request = synchronized(loadLock) { accounts.beginSignOut() }
         var removalError: Exception? = null
         val removed: Boolean
@@ -1459,7 +1464,10 @@ class KiloBackendAppService private constructor(
         val observed: ManagedAuthStatus?
         try {
             removed = try {
-                client.authRemove(providerID = "kilo")
+                // Read both the older boolean and the managed local-only success on the same wire.
+                val logoutRequest = Request.Builder().url("http://127.0.0.1:$port/auth/kilo").delete().build()
+                val result = Json.parseToJsonElement(loopbackAccountRequest(logoutRequest, null))
+                result == JsonPrimitive(true) || result == JsonPrimitive("local_reset")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

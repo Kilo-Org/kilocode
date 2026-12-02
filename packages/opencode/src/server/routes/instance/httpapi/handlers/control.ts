@@ -36,8 +36,8 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
     }) {
       // kilocode_change start
       if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
-        yield* managedAccountOperation((account) => account.logout())
-        return true
+        const outcome = yield* managedAccountOperation((account) => account.logout())
+        return outcome === "local_reset" ? outcome : true
       }
       yield* removeAuth(ctx.params.providerID)
       if (ctx.params.providerID === "kilo") yield* invalidatePresence()

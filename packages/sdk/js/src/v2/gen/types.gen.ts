@@ -287,6 +287,8 @@ export type KiloManagedAccountError = {
     | "inactive"
     | "invalid_request"
     | "revocation_pending"
+    | "store_inconsistent"
+    | "store_prerequisite_absent"
     | "store_unavailable"
     | "unavailable"
     | "sign_in_in_progress"
@@ -3401,6 +3403,8 @@ export type ProviderAuthError1 = {
       | "inactive"
       | "invalid_request"
       | "revocation_pending"
+      | "store_inconsistent"
+      | "store_prerequisite_absent"
       | "store_unavailable"
       | "unavailable"
       | "sign_in_in_progress"
@@ -11759,7 +11763,7 @@ export type AuthRemoveResponses = {
   /**
    * Successfully removed authentication credentials
    */
-  200: boolean
+  200: boolean | "local_reset"
 }
 
 export type AuthRemoveResponse = AuthRemoveResponses[keyof AuthRemoveResponses]
@@ -17569,6 +17573,8 @@ export type KiloAuthStatusResponses = {
             | "inactive"
             | "invalid_request"
             | "revocation_pending"
+            | "store_inconsistent"
+            | "store_prerequisite_absent"
             | "store_unavailable"
             | "unavailable"
             | "sign_in_in_progress"

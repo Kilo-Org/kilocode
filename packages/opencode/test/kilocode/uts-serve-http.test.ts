@@ -2,7 +2,9 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withAccountStore } from "../../src/kilocode/account/store"
 
+import { secretServiceTools } from "../fixture/uts-process"
 const entry = join(import.meta.dir, "../../src/index.ts")
 const compiled = process.env.KILO_MANAGED_ACCOUNT_TEST_BINARY
 const baseline = process.env.KILO_MANAGED_ACCOUNT_TEST_BASE_BINARY
@@ -24,7 +26,9 @@ async function listening(stdout: ReadableStream<Uint8Array>) {
 
 function cli(root: string, args: string[], env: Record<string, string>, binary = compiled) {
   const cmd = binary ? [binary, ...args] : [process.execPath, "--conditions=browser", entry, ...args]
-  return Bun.spawn(cmd, {
+  const tools = env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && env.DBUS_SESSION_BUS_ADDRESS === undefined
+    ? secretServiceTools() : undefined
+  const child = Bun.spawn(cmd, {
     cwd: root,
     env: {
       PATH: process.env.PATH,
@@ -39,11 +43,14 @@ function cli(root: string, args: string[], env: Record<string, string>, binary =
       KILO_DISABLE_DEFAULT_PLUGINS: "true",
       KILO_DISABLE_MODELS_FETCH: "1",
       KILO_TELEMETRY_LEVEL: "off",
+      ...tools?.env,
       ...env,
     },
     stdout: "pipe",
     stderr: "pipe",
   })
+  if (tools) void child.exited.then(tools.dispose)
+  return child
 }
 
 function serve(root: string, env: Record<string, string>, binary?: string) {
@@ -62,6 +69,53 @@ function request(base: string, root: string, path: string, method = "GET", paylo
     signal: AbortSignal.timeout(path === "/doc" ? 15_000 : 4_000),
   })
 }
+
+linux("selects the issuer in the CLI with only trusted Secret Service helpers and a minimal probe environment", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-host-default-"))
+  const workspace = join(root, "workspace")
+  const trust = join(root, "trust")
+  const relativeProbeRan = join(root, "relative-ran")
+  const trustedProbe = join(root, "trusted-ran")
+  await mkdir(workspace)
+  await mkdir(trust)
+  for (const tool of ["gdbus", "secret-tool"]) {
+    await writeFile(join(workspace, tool), `#!/bin/sh\nprintf unexpected > '${relativeProbeRan}'\n`, { mode: 0o700 })
+  }
+  await writeFile(join(trust, "secret-tool"), "#!/bin/sh\nexit 1\n", { mode: 0o700 })
+  try {
+    for (const available of [true, false]) {
+      await writeFile(join(trust, "gdbus"), [
+        "#!/bin/sh",
+        `printf '%s:%s:%s' "$PWD" "\${KILO_BROWSER_BROKER_TOKEN-unset}" "$*" > '${trustedProbe}'`,
+        available ? `printf "(objectpath '/org/freedesktop/secrets/collection/login',)\\n"` : "exit 1",
+        "",
+      ].join("\n"), { mode: 0o700 })
+      const child = serve(workspace, {
+        PATH: `.:${workspace}:${trust}:/usr/bin:/bin`,
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
+        KILO_CLI_TOKEN_ISSUER: available ? "legacy" : "uts",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_BROWSER_BROKER_TOKEN: "synthetic-marker",
+        KILO_SERVER_PASSWORD: password,
+      })
+      try {
+        const base = await listening(child.stdout)
+        const reply = await request(base, workspace, "/kilo/auth-status", "GET", undefined, basic(password))
+        expect(reply.status).toBe(200)
+        const body = await reply.json()
+        if (available) expect(body).toMatchObject({ authenticated: false, uts: { state: "signed_out" } })
+        else expect(body).toEqual({ authenticated: false })
+        expect(await Bun.file(relativeProbeRan).exists()).toBe(false)
+        expect(await readFile(trustedProbe, "utf8")).toMatch(/^\/:unset:.*Secret.Service.ReadAlias default$/)
+      } finally {
+        child.kill()
+        await child.exited
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
 
 linux("managed serve refuses account routes without a configured password", passwordless, 20_000)
 
@@ -115,7 +169,7 @@ async function hostCompatibility() {
   const modes: { label: string; issuer?: string; capability?: string; managed?: true; binary?: string }[] = [
     ...(baseline ? [{ label: "pre-PR default", binary: baseline }] : []),
     { label: "default" },
-    { label: "explicit legacy", issuer: "legacy", capability: "1" },
+    { label: "matched host with inherited legacy", issuer: "legacy", capability: "1", managed: true },
     { label: "old host", issuer: "uts" },
     { label: "non-matching capability", issuer: "uts", capability: "true" },
     { label: "matched host", issuer: "uts", capability: "1", managed: true },
@@ -371,3 +425,37 @@ async function fenced() {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+linux("managed logout reports local reset to the host when no credential is available", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-reset-"))
+  const dir = join(root, "data", "kilo-uts")
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+  try {
+    await writeFile(join(root, "gdbus"), "#!/bin/sh\nprintf '(@ao [], @ao [])\\n'\n", { mode: 0o700 })
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "enrolling", key: "fixture-key" }), () => ({
+      async read() { return undefined },
+      async write() {},
+      async clear() { return false },
+    }))
+    child = serve(root, {
+      PATH: root + ":" + process.env.PATH,
+      KILO_CLI_TOKEN_ISSUER: "uts",
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+      KILO_SERVER_PASSWORD: password,
+    })
+    const base = await listening(child.stdout)
+    const host = (path: string, method?: string) => request(base, root, path, method, undefined, basic(password))
+    const before = await (await host("/kilo/auth-status")).json()
+    expect(before.uts).toEqual({ state: "failed", reason: "store_inconsistent" })
+    const reset = await host("/auth/kilo", "DELETE")
+    expect(reset.status).toBe(200)
+    expect(await reset.json()).toBe("local_reset")
+    expect(await (await host("/auth/kilo", "DELETE")).json()).toBe(true)
+    const after = await (await host("/kilo/auth-status")).json()
+    expect(after.uts).toEqual({ state: "signed_out", version: null })
+  } finally {
+    child?.kill()
+    await child?.exited
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)
