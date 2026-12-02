@@ -64,6 +64,9 @@ async function until(condition: () => boolean) {
   throw new Error("the fixture did not reach the expected state")
 }
 
+/** The scripted CLI's approval answer, unless the test supplied its own. */
+const approving = (confirm?: () => Promise<unknown>) => confirm ?? (async () => true)
+
 function createFixture(options?: {
   root?: string
   worktrees?: string[]
@@ -120,7 +123,7 @@ function createFixture(options?: {
           options?.authorize ??
           (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
         callback: options?.callback ?? (async () => ({ data: true })),
-        confirmKilo: options?.confirm ?? (async () => true),
+        confirmKilo: approving(options?.confirm),
         cancelKilo: options?.cancel ?? (async () => true),
       },
     },

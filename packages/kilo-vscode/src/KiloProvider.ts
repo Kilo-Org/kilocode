@@ -498,8 +498,9 @@ const noCancellation: Promise<void> = Promise.resolve()
 async function acknowledged(work: Promise<unknown>): Promise<boolean> {
   const { promise, resolve } = Promise.withResolvers<boolean>()
   const timer = setTimeout(() => resolve(false), MANAGED_CANCEL_ACK_MS)
+  const answered = work.then(() => true, () => false)
   try {
-    return await Promise.race([work.then(() => true, () => false), promise])
+    return await Promise.race([answered, promise])
   } finally {
     clearTimeout(timer)
   }

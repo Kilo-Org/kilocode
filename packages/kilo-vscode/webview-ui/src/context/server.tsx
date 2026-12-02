@@ -104,6 +104,18 @@ export const ServerProvider: ParentComponent = (props) => {
     successTimer = undefined
     return deviceFlow
   }
+  /**
+   * A new connection means a replaced CLI client: a preflight that never named an attempt cannot outlive it.
+   * Only the flow that opened that card settles it, never a newer card.
+   */
+  const settleLostPreflight = (state: ConnectionState) => {
+    if (state === "connected" || preflight === undefined || deviceFlow !== preflight) return
+    if (deviceAuth().status === "initiating") {
+      nextFlow()
+      setDeviceAuth(initialDeviceAuth)
+    }
+    preflight = undefined
+  }
   const gitSub = vscode.onMessage((m: ExtensionMessage) => {
     if (m.type === "gitStatus") setGitInstalled(m.repo)
   })
@@ -194,13 +206,7 @@ export const ServerProvider: ParentComponent = (props) => {
           }
           // A new connection means a replaced CLI client: a preflight that never named an attempt cannot
           // outlive it. Only the flow that opened that card settles it, never a newer card.
-          if (message.state !== "connected" && preflight !== undefined && deviceFlow === preflight) {
-            if (deviceAuth().status === "initiating") {
-              nextFlow()
-              setDeviceAuth(initialDeviceAuth)
-            }
-            preflight = undefined
-          }
+          settleLostPreflight(message.state)
           break
 
         case "error":
