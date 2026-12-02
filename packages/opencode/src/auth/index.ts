@@ -76,7 +76,7 @@ const layer = Layer.effect(
     // kilocode_change start
     const readFile = fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))
     const decodeEntry = (value: unknown, key: string) =>
-      isKiloAuthKey(key) && usesManagedKiloAccount()
+      usesManagedKiloAccount() && isKiloAuthKey(key)
         ? Result.fail(undefined)
         : Result.fromOption(decode(value), () => undefined)
     const writable = Effect.fn("Auth.writable")(function* () {
@@ -102,13 +102,13 @@ const layer = Layer.effect(
     })
     // kilocode_change end
     const get = Effect.fn("Auth.get")(function* (providerID: string) {
-      if (isKiloAuthKey(providerID) && usesManagedKiloAccount()) return undefined // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(providerID)) return undefined // kilocode_change
       return (yield* all())[providerID]
     })
 
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
       const norm = key.replace(/\/+$/, "")
-      if (isKiloAuthKey(norm) && usesManagedKiloAccount()) // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(norm)) // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
       if (norm !== key) delete data[key]
@@ -120,7 +120,7 @@ const layer = Layer.effect(
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
       const norm = key.replace(/\/+$/, "")
-      if (isKiloAuthKey(norm) && usesManagedKiloAccount()) // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(norm)) // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
       delete data[key]

@@ -1,6 +1,6 @@
 import { Context } from "effect"
 import { OpenApi, type HttpApi, type HttpApiGroup } from "effect/unstable/httpapi"
-import { selectsManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 const media = "application/json"
 const accountErrors = {
@@ -12,7 +12,7 @@ const managed = `#/components/schemas/${accountErrors[409]}`
 const providerError = /^ProviderAuthError\d*$/
 
 export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any>(api: HttpApi.HttpApi<Id, Groups>) {
-  if (selectsManagedKiloAccount()) return api
+  if (usesManagedKiloAccount()) return api
 
   const transform = Context.getUnsafe(api.annotations, OpenApi.Transform)
   // Effect gives this separately annotated API its own generated spec and cache.

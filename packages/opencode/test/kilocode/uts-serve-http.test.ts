@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test"
-import { Database } from "bun:sqlite"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -152,7 +151,7 @@ async function passwordless() {
       }
       expect((await request(base, root, "/config/overlay?scope=global")).status).toBe(200)
     } finally {
-      child.kill("SIGKILL")
+      child.kill()
       await child.exited
       await rm(root, { recursive: true, force: true })
     }
@@ -213,9 +212,9 @@ async function hostCompatibility() {
             })
       if (doc) expect(doc.status, mode.label).toBe(200)
       if (mode.managed) {
-        expect(statusBody).toEqual({ authenticated: true, type: "api", uts: { state: "signed_out", version: null }, legacyAccount: true })
+        expect(statusBody).toEqual({ authenticated: false, uts: { state: "signed_out", version: null }, legacyAccount: false })
         expect(callbackBody).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
-        expect(JSON.parse(await readFile(auth, "utf8"))).toEqual(persisted)
+        expect(await Bun.file(auth).exists()).toBe(false)
         expect(await Bun.file(utsStore).exists()).toBe(true)
         expect((await doc?.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
       } else {
@@ -335,70 +334,6 @@ linux(
   20_000,
 )
 
-linux("serve keeps the legacy catalog and chat credential while offering reconnect", async () => {
-  const root = await mkdtemp(join(tmpdir(), "kilo-uts-dual-accept-"))
-  const requests: Array<string | null> = []
-  const model = "fixture/legacy-chat"
-  using gateway = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request) {
-      const path = new URL(request.url).pathname
-      if (path.endsWith("/models")) {
-        return Response.json({ data: [{ id: model, name: "Legacy Chat", context_length: 16000 }] })
-      }
-      if (!path.endsWith("/chat/completions")) return new Response(null, { status: 404 })
-      const bearer = request.headers.get("authorization")
-      requests.push(bearer)
-      if (bearer !== `Bearer ${persisted.kilo.key}`) return new Response(null, { status: 401 })
-      const chunk = { id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model }
-      return new Response(
-        `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { content: "legacy reply" } }] })}\n\n` +
-        `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n` +
-        "data: [DONE]\n\n",
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    },
-  })
-  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
-  try {
-    const data = join(root, "data", "kilo")
-    await mkdir(data, { recursive: true })
-    await writeFile(join(data, "auth.json"), JSON.stringify(persisted), { mode: 0o600 })
-    child = serve(root, {
-      KILO_CLI_TOKEN_ISSUER: "uts",
-      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
-      KILO_SERVER_PASSWORD: password,
-      KILO_API_URL: gateway.url.origin,
-      KILO_AI_GATEWAY_URL: gateway.url.origin + "/api/v1",
-    })
-    const base = await listening(child.stdout)
-    const call = (path: string, method = "GET", payload?: object) =>
-      request(base, root, path, method, payload, basic(password))
-    expect(await (await call("/kilo/auth-status")).json()).toMatchObject({
-      authenticated: true,
-      type: "api",
-      legacyAccount: true,
-      uts: { state: "signed_out", version: null },
-    })
-    expect(await (await call("/provider")).json()).toMatchObject({
-      connected: expect.arrayContaining(["kilo"]),
-      all: expect.arrayContaining([expect.objectContaining({ id: "kilo", models: { [model]: expect.any(Object) } })]),
-    })
-    const { id } = await (await call("/session", "POST", { title: "Legacy chat" })).json()
-    const message = await call(`/session/${id}/message`, "POST", {
-      model: { providerID: "kilo", modelID: model },
-      parts: [{ type: "text", text: "Reply once." }],
-    })
-    expect(await message.text()).toContain("legacy reply")
-    expect(requests).toEqual([`Bearer ${persisted.kilo.key}`])
-  } finally {
-    child?.kill()
-    await child?.exited
-    await rm(root, { recursive: true, force: true })
-  }
-}, 20_000)
-
 linux("managed serve fences stored, configured and env Kilo credentials", fenced, 15_000)
 
 async function fenced() {
@@ -418,13 +353,6 @@ async function fenced() {
   try {
     await mkdir(join(data, "kilo"), { recursive: true })
     await writeFile(auth, JSON.stringify(persisted), { mode: 0o600 })
-    const store = join(data, "kilo-uts")
-    await mkdir(store, { mode: 0o700 })
-    const pointer = join(store, "development.keyring.sqlite")
-    await writeFile(pointer, "", { mode: 0o600 })
-    using metadata = new Database(pointer)
-    metadata.run("CREATE TABLE account (id INTEGER PRIMARY KEY, handle TEXT, verified_sub TEXT)")
-    metadata.run("INSERT INTO account VALUES (1, '00000000-0000-4000-8000-000000000001', 'test-subject')")
     const config = JSON.stringify({
       provider: { kilo: { options: { apiKey: "test-config-canary", baseURL: legacy.url.toString() } } },
       indexing: { provider: "kilo", kilo: { apiKey: "test-indexing-canary", baseUrl: legacy.url.toString() } },
@@ -447,10 +375,8 @@ async function fenced() {
     const authenticated = (path: string, method = "GET", payload?: object) =>
       request(base, root, path, method, payload, basic(password))
     const status = await authenticated("/kilo/auth-status")
-    expect(await status.json()).toMatchObject({ authenticated: false, legacyAccount: false, uts: expect.any(Object) })
-    const profile = await authenticated("/kilo/profile")
-    expect(profile.status).toBe(409)
-    expect(await profile.json()).toMatchObject({ error: "store_unavailable" })
+    expect(await status.json()).toEqual({ authenticated: false, uts: { state: "signed_out", version: null }, legacyAccount: true })
+    expect((await authenticated("/kilo/profile")).status).toBe(401)
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
     expect(invalid.status).toBe(400)
     expect(await invalid.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
@@ -477,7 +403,7 @@ async function fenced() {
     const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
     expect(cancel.status).toBe(409)
     expect(await cancel.json()).toEqual({ error: "invalid_request" })
-    expect(await (await authenticated("/auth/kilo", "DELETE")).json()).toEqual({ error: "store_unavailable" })
+    expect(await (await authenticated("/auth/kilo", "DELETE")).json()).toBe(true)
     expect(await (await authenticated("/config")).text()).not.toMatch(/test-(config|indexing)-canary/)
     const overlay = await authenticated("/config/overlay?scope=global")
     expect(overlay.status).toBe(200)
@@ -486,7 +412,11 @@ async function fenced() {
     await writeFile(auth, "null")
     const statusWithNull = await authenticated("/kilo/auth-status")
     expect(statusWithNull.status).toBe(200)
-    expect(await statusWithNull.json()).toMatchObject({ authenticated: false, legacyAccount: false, uts: expect.any(Object) })
+    expect(await statusWithNull.json()).toEqual({
+      authenticated: false,
+      uts: { state: "signed_out", version: null },
+      legacyAccount: false,
+    })
     expect(legacyRequests).toBe(0)
   } finally {
     child?.kill()

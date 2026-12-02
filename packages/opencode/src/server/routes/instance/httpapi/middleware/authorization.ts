@@ -6,7 +6,7 @@ import { hasPtyConnectTicketURL } from "@/server/shared/pty-ticket"
 import { isPublicUIPath } from "@/server/shared/public-ui"
 // kilocode_change start
 import { isLocalAccountRoute } from "@/kilocode/account/local-routing"
-import { selectsManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 // kilocode_change end
 export {
   Authorization as ServerAuthorization,
@@ -137,7 +137,7 @@ export const authorizationLayer = Layer.effect(
         const url = new URL(request.url, "http://localhost") // kilocode_change - inspect endpoint-specific auth policy
         // kilocode_change start - a managed account cannot be used on a passwordless server
         if (!required) {
-          if (selectsManagedKiloAccount()) {
+          if (usesManagedKiloAccount()) {
             const { route, params } = yield* HttpRouter.RouteContext
             if (isLocalAccountRoute(route.method, url.pathname, { path: route.path, params }))
               return yield* unauthorized()

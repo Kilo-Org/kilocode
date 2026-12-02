@@ -38,7 +38,6 @@ import {
 } from "@/kilocode/cli/lazy-commands"
 // kilocode_change end
 import { probeSecretService } from "@/kilocode/account/keyring" // kilocode_change
-import { setManagedKiloAccountGrantProbe } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 
 const args = hideBin(process.argv)
 
@@ -52,15 +51,7 @@ const command = () =>
   }).argv._[0]
 if (command() === "serve") {
   const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
-  if (capable) {
-    // Only the Linux server owns the Secret Service account store.
-    const { localAccountOwnsGateway } = await import("@/kilocode/account/local")
-    const managed = localAccountOwnsGateway() || (await probeSecretService())
-    process.env.KILO_CLI_TOKEN_ISSUER = managed ? "uts" : "legacy"
-    if (managed) setManagedKiloAccountGrantProbe(localAccountOwnsGateway)
-  } else {
-    process.env.KILO_CLI_TOKEN_ISSUER = "legacy"
-  }
+  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer !== undefined && issuer !== "legacy") {

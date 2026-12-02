@@ -17,7 +17,7 @@ import {
 import { providerMetadata } from "@/kilocode/provider/metadata" // kilocode_change
 import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" // kilocode_change
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
-import { isKiloAuthKey, selectsManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
+import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
@@ -173,7 +173,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     }) {
       const body = yield* Effect.orDie(ctx.request.text)
       // kilocode_change start
-      if (selectsManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
         const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(OAuthAuthorizeInput))(body).pipe(
           Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })),
         )
@@ -227,7 +227,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       payload: typeof OAuthCallbackInput.Type // kilocode_change
     }) {
       // kilocode_change start
-      if (selectsManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
         if (ctx.payload.method !== 0 || ctx.payload.code !== undefined || !ctx.payload.attemptID) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
@@ -260,7 +260,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const cancelKiloOAuth = Effect.fn("ProviderHttpApi.cancelKiloOAuth")(function* (ctx: {
       query: { attemptID?: string }
     }) {
-      if (!selectsManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const { attemptID } = ctx.query
       if (!attemptID) return yield* new ManagedAccountApiError({ error: "invalid_request" })
@@ -273,7 +273,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const confirmKiloOAuth = Effect.fn("ProviderHttpApi.confirmKiloOAuth")(function* (ctx: {
       payload: { attemptID: string }
     }) {
-      if (!selectsManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
+      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       return yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
     })

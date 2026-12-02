@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { AccountError, client, environment, type AccountClient, type Display, type Environment, type Grant } from "./uts"
-import { accountStoreOwnsGateway, accountStoreVersion, withAccountStore, type AccountStore } from "./store"
+import { accountStoreVersion, withAccountStore, type AccountStore } from "./store"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 
@@ -28,16 +28,6 @@ export const localAccount: LocalAccount = (run) => {
 export function localAccountVersion() {
   const { dir, env } = accountLocation()
   return accountStoreVersion(dir, env)
-}
-
-export function localAccountOwnsGateway() {
-  try {
-    const { dir, env } = accountLocation()
-    return accountStoreOwnsGateway(dir, env)
-  } catch {
-    // An unreadable pointer cannot authorize a downgrade to the legacy credential.
-    return true
-  }
 }
 
 export async function enroll<T>(
