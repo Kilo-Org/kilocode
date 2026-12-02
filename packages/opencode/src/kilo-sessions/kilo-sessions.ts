@@ -763,31 +763,64 @@ export namespace KiloSessions {
     token: string
     account: string | null | undefined
     organization: string | null | undefined
-    directory: string | undefined
+    directory: string
+    override: string | undefined
+    kind: "meta" | "diff"
   }
   const itemAccounts = new WeakMap<IngestQueue.Data, AccountSnapshot>()
 
-  async function readAccountSnapshot(directory: string | undefined): Promise<AccountSnapshot | undefined> {
-    const { AppRuntime } = await import("@/effect/app-runtime")
-    const result = await AppRuntime.runPromise(Auth.readKiloCredential()).catch(() => undefined)
-    if (!result || result.kind === "unavailable") return undefined
-    const auth = result.kind === "credential" ? result.value : undefined
-    const token = credentialToken(auth)
-    if (!token) return undefined
-    const account = auth?.type === "oauth" && auth.access.length > 0 ? (auth.accountId ?? null) : undefined
-    const config = directory
-      ? await provide({ directory, fn: () => AppRuntime.runPromise(Config.Service.use((svc) => svc.get())) }).catch(
-          () => undefined,
+  function metaOrganization(override: string | undefined, scope: KiloCatalog.ScopeBindings) {
+    if (override) return override
+    const env = process.env["KILO_ORG_ID"]
+    if (isUuid(env)) return env
+    return scope.kind === "selected" ? scope.organization : scope.kind === "personal" ? null : undefined
+  }
+
+  async function readAccountSnapshot(
+    directory: string,
+    override: string | undefined,
+    kind: "meta" | "diff",
+    afterConfig?: () => Promise<void>,
+  ): Promise<AccountSnapshot | undefined> {
+    const state = await provide({
+      directory,
+      fn: async () => {
+        const { AppRuntime } = await import("@/effect/app-runtime")
+        return AppRuntime.runPromise(
+          Effect.gen(function* () {
+            const provider = (yield* (yield* Config.Service).get()).provider?.kilo as
+              | KiloCatalog.ScopeProvider
+              | undefined
+            if (afterConfig) yield* Effect.promise(afterConfig)
+            const content = process.env["KILO_AUTH_CONTENT"]
+            if (content !== undefined) {
+              try {
+                JSON.parse(content)
+              } catch {
+                return { provider, info: undefined, unreadable: true }
+              }
+            }
+            const info = yield* (yield* Auth.Service)
+              .get("kilo")
+              .pipe(Effect.catch(() => Effect.succeed(undefined)))
+            return { provider, info, unreadable: false }
+          }),
         )
-      : undefined
-    const options = config?.provider?.kilo?.options
-    const selected = KiloCatalog.organization(options, auth)
-    const organization = isUuid(selected)
-      ? selected
-      : selected === undefined && config && account === null && KiloCatalog.token(options, auth) === token
-        ? null
-        : undefined
-    return { token, account, organization, directory }
+      },
+    }).catch(() => undefined)
+    if (!state || state.unreadable) return undefined
+    const token = credentialToken(state.info)
+    if (!token) return undefined
+    const account = state.info?.type === "oauth" && state.info.access.length > 0 ? (state.info.accountId ?? null) : undefined
+    const scope = KiloCatalog.resolveScope({
+      provider: state.provider,
+      info: state.info,
+      env: process.env["KILO_ORG_ID"],
+      override,
+    })
+    const organization =
+      kind === "meta" ? metaOrganization(override, scope) : scope.kind === "selected" ? scope.organization : scope.kind === "personal" ? null : undefined
+    return { token, account, organization, directory, override, kind }
   }
 
   function bindItem(item: IngestQueue.Data, snapshot: AccountSnapshot | undefined): IngestQueue.Data {
@@ -796,9 +829,8 @@ export namespace KiloSessions {
   }
 
   async function prepareDiffProvenance(client: Client, items: IngestQueue.Data[]) {
-    let directory: string | undefined
     let current: AccountSnapshot | undefined
-    let resolved = false
+    let lane: string | undefined
     let payload = items
     for (let index = 0; index < items.length; index++) {
       const item = items[index]
@@ -811,11 +843,11 @@ export namespace KiloSessions {
       )
         continue
       const bound = itemAccounts.get(item)
-      if (bound && bound.token === clientTokens.get(client)) {
-        if (!resolved || directory !== bound.directory) {
-          directory = bound.directory
-          current = await readAccountSnapshot(directory)
-          resolved = true
+      if (bound && bound.token === clientTokens.get(client) && bound.directory !== undefined) {
+        const key = `${bound.directory}\u0000${bound.override ?? ""}\u0000${bound.kind}`
+        if (lane !== key) {
+          lane = key
+          current = await readAccountSnapshot(bound.directory, bound.override, bound.kind)
         }
         if (
           current?.token === bound.token &&
@@ -835,10 +867,9 @@ export namespace KiloSessions {
     return payload
   }
 
-  function itemOrganization(session: Session.Info, snapshot: AccountSnapshot | undefined) {
-    if (!snapshot) return undefined
-    const reported = session.metadata?.orgId
-    return reported != null ? (isUuid(reported) ? reported : undefined) : snapshot.organization
+  function sessionOverride(session: Session.Info | undefined) {
+    const reported = session?.metadata?.orgId
+    return typeof reported === "string" && isUuid(reported) ? reported : undefined
   }
 
   async function diffItem(
@@ -848,13 +879,13 @@ export namespace KiloSessions {
     snapshot: AccountSnapshot | undefined,
   ): Promise<IngestQueue.Data> {
     const data = await cumulative(sessionId, local)
-    const orgId = session ? itemOrganization(session, snapshot) : undefined
+    const orgId = snapshot?.organization
     return bindItem({ type: "session_diff", data, ...(orgId !== undefined && { orgId }) }, snapshot)
   }
 
   async function metadataItem(session: Session.Info, snapshot: AccountSnapshot | undefined) {
-    const organization = itemOrganization(session, snapshot)
-    return bindItem({ type: "kilo_meta", data: await meta(session.id, session, organization ?? undefined) }, snapshot)
+    const organization = snapshot?.organization ?? undefined
+    return bindItem({ type: "kilo_meta", data: await meta(session.id, session, organization) }, snapshot)
   }
 
   export const layer: Layer.Layer<Service, never, Config.Service | Session.Service> = Layer.effect(
@@ -1998,7 +2029,7 @@ export namespace KiloSessions {
     )
 
     await ingest.sync(sessionId, [
-      await metadataItem(session, scope),
+      await metadataItem(session, await readAccountSnapshot(session.directory, override, "meta")),
       {
         type: "session",
         data: transport(session),

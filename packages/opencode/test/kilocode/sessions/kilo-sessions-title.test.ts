@@ -213,6 +213,8 @@ for (const scenario of [
   "unavailable",
   "retry after account switch",
   "provider organization",
+  "provider endpoint organization",
+  "conflicting provider organization",
   "queued metadata after account switch",
 ] as const)
   it.instance(
@@ -307,6 +309,15 @@ for (const scenario of [
           yield* assertDiff(personal.id, "provider-org.ts", ORG_ENV)
           return
         }
+        if (scenario === "provider endpoint organization") {
+          yield* assertDiff(personal.id, "provider-endpoint.ts", ORG_ENV)
+          return
+        }
+        if (scenario === "conflicting provider organization") {
+          patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: { ...oauth, accountId: ORG_AUTH } }) })
+          yield* assertDiff(personal.id, "conflicting.ts", undefined)
+          return
+        }
         if (metadataSwitch) {
           patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: { ...oauth, accountId: ORG_AUTH } }) })
           emitUpdated(instance.directory, personal.id, "queued metadata")
@@ -347,13 +358,33 @@ for (const scenario of [
     },
     {
       config:
-        scenario === "provider organization"
+        scenario === "provider organization" || scenario === "conflicting provider organization"
           ? { provider: { kilo: { options: { kilocodeOrganizationId: ORG_ENV } } } }
-          : {},
+          : scenario === "provider endpoint organization"
+            ? { provider: { kilo: { api: `https://kilo.test/api/organizations/${ORG_ENV}` } } }
+            : {},
     },
     15_000,
   )
 // kilocode_change end
+
+it.instance("a same-bearer account switch during config resolution is not certified", () => {
+  const access = "switch-token"
+  const oauth = { type: "oauth" as const, access, refresh: "fixture-refresh", expires: Date.now() + 60_000 }
+  patchEnv({ KILO_API_KEY: access, KILO_AUTH_CONTENT: JSON.stringify({ kilo: oauth }) })
+
+  return Effect.gen(function* () {
+    const instance = yield* TestInstance
+    const snapshot = yield* Effect.promise(() =>
+      KiloSessions._accountSnapshotForTests(instance.directory, undefined, async () => {
+        patchEnv({ KILO_AUTH_CONTENT: JSON.stringify({ kilo: { ...oauth, accountId: ORG_AUTH } }) })
+      }),
+    )
+    expect(snapshot?.token).toBe(access)
+    expect(snapshot?.account).toBe(ORG_AUTH)
+    expect(snapshot?.organization).toBe(ORG_AUTH)
+  }).pipe(Effect.provide(layer()))
+})
 
 it.instance("meta org precedence: session metadata > KILO_ORG_ID > auth accountId", () => {
   const requests: Req[] = []
