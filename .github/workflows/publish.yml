@@ -418,6 +418,8 @@ jobs:
           tar --zstd -xf /tmp/kilo-cli-signed.tar.zst -C dist
 
       - name: Run CLI smoke test
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           test "$(uname -m)" = "${{ matrix.uname }}"
 
@@ -425,7 +427,7 @@ jobs:
             binary="$1"
             "$binary" --version
             helper="$(dirname "$binary")/bwrap"
-            if [[ "${{ matrix.target }}" == linux-* ]]; then
+            if [[ "$TARGET" == linux-* ]]; then
               test -x "$helper"
               grep -q '^SPDX-License-Identifier: LGPL-2.0-or-later$' "$(dirname "$binary")/licenses/bubblewrap/NOTICE"
               "$helper" --version
@@ -576,13 +578,16 @@ jobs:
   sign-cli-macos:
     name: Sign CLI (macOS Developer ID)
     needs: [release-draft, build-cli]
-    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && needs.release-draft.outputs.release != ''
     runs-on: macos-15
     environment: release-macos
     timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
+    defaults:
+      run:
+        shell: bash
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
       zips-sha256: ${{ steps.pack.outputs.zips-sha256 }}
@@ -635,6 +640,7 @@ jobs:
           password="$(openssl rand -hex 32)"
           base64 --decode -i "$CERTIFICATE_BASE64_FILE" -o "$temp/certificate.p12"
           security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 1200 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$temp/certificate.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm -f -- "$temp/certificate.p12" "$CERTIFICATE_BASE64_FILE"
@@ -666,7 +672,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/macos-zips"
           for dir in @kilocode/cli-darwin-*; do
             archive="kilo-${dir#@kilocode/cli-}.zip"
-            (cd "$dir/bin" && zip -q -X -r "$RUNNER_TEMP/macos-zips/$archive" *)
+            (cd "$dir/bin" && zip -q -X -r "$RUNNER_TEMP/macos-zips/$archive" ./*)
           done
           cd "$RUNNER_TEMP/macos-zips"
           {
