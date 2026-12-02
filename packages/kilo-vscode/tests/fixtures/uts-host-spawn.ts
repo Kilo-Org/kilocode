@@ -47,7 +47,7 @@ const manager = new ServerManager({
 try {
   const server = await manager.getServer()
   assert.equal(server.port, 43210)
-  assert.equal(readFileSync(stamp, "utf8"), "\n1\n")
+  assert.equal(readFileSync(stamp, "utf8"), "\n\n")
   assert.equal(existsSync(probe), false, "the host must not run an account probe")
 } finally {
   manager.dispose()

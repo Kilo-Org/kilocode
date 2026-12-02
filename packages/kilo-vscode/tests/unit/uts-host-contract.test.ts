@@ -18,6 +18,7 @@ type Recorded = { method: string; pathname: string; query: URLSearchParams; body
 function standin(options: { callbackStatus?: number; credentials?: boolean }) {
   const requests: Recorded[] = []
   const authorize = {
+    attemptID: "attempt-1",
     url: "https://example.test/device",
     instructions: "Open URL and enter code: ABCD-1234",
     ...(options.credentials ? CLI_CREDENTIALS : {}),
@@ -165,7 +166,7 @@ function isType(message: unknown, type: string): boolean {
 describe("the VS Code backend selects the account issuer", () => {
   for (const mode of ["linux", "macos", "windows"]) {
     test.skipIf(process.platform !== "linux")(
-      `the ${mode} launcher advertises the wire without selecting an issuer`,
+      `the ${mode} launcher passes no inherited account selector`,
       () => {
         const child = Bun.spawnSync(
           [
