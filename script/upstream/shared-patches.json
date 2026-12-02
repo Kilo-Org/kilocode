@@ -1,12 +1,16 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 186,
-    "markedLines": 4015,
+    "files": 187,
+    "markedLines": 4032,
     "unmarkedLines": 853,
     "deletedFiles": 0
   },
   "files": {
+    "packages/core/test/tool-execute.test.ts": {
+      "rung": 4,
+      "seam": "Backport of the upstream 804b0f23065 regression assertion: rebuilding a Code Mode inventory using the same schema identity must not convert it a second time. Remove the marker when syncing v2.4.3."
+    },
     "packages/schema/src/integration.ts": {
       "rung": 4,
       "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema."
@@ -289,7 +293,7 @@
     },
     "packages/core/src/tool/runtime.ts": {
       "rung": 4,
-      "seam": "Defect fix: Zod 4.6+ (pinned 4.6.7) emits the non-standard JSON Schema formats `starts_with`, `ends_with` and `includes` next to the equivalent `pattern`, and strict providers reject tool schemas that carry them. The marked block passes the Kilo-owned Zod `override` (`core/src/kilocode/tool/zod-format.ts`) to both Zod conversions in `standardJsonSchema`: Standard JSON Schema `libraryOptions` (Zod vendor only) and the `toJSONSchema` fallback (zod/mini). `pattern` and standard formats stay; Effect Schema and raw JSON Schema tools are untouched. No lower rung: the conversion runs inside the tool runtime when definitions are derived, after every tool editor transform, so a plugin cannot reach every Zod tool (including third-party plugin tools registered later), and request-body hooks would be per-protocol and miss WebSocket transports. Upstream `dev` has the same defect; the block goes away when upstream fixes it. Raises files 124 to 125 and markedLines 2105 to 2112 (7 lines: import plus the 6-line block)."
+      "seam": "Startup: backport upstream 804b0f23065 until v2.4.3. Repeated registry builds re-convert identical tool schemas as the sandbox wraps tools. Plugins cannot cache the conversion performed by register(). Defect fix: Zod 4.6+ (pinned 4.6.7) emits the non-standard JSON Schema formats `starts_with`, `ends_with` and `includes` next to the equivalent `pattern`, and strict providers reject tool schemas that carry them. The marked block passes the Kilo-owned Zod `override` (`core/src/kilocode/tool/zod-format.ts`) to both Zod conversions in `standardJsonSchema`: Standard JSON Schema `libraryOptions` (Zod vendor only) and the `toJSONSchema` fallback (zod/mini). `pattern` and standard formats stay; Effect Schema and raw JSON Schema tools are untouched. No lower rung: the conversion runs inside the tool runtime when definitions are derived, after every tool editor transform, so a plugin cannot reach every Zod tool (including third-party plugin tools registered later), and request-body hooks would be per-protocol and miss WebSocket transports. Upstream `dev` has the same defect; the block goes away when upstream fixes it. Raises files 124 to 125 and markedLines 2105 to 2112 (7 lines: import plus the 6-line block)."
     },
     "packages/core/src/tool/plugin/patch.ts": {
       "rung": 4,
