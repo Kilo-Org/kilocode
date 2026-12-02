@@ -12,6 +12,7 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Command } from "@/command"
 import { Permission } from "@/permission"
+import { enablesUnrestricted } from "@/kilocode/permission/managed" // kilocode_change
 import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
@@ -179,6 +180,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateInput }) {
+      // kilocode_change start
+      if (enablesUnrestricted(ctx.payload?.permission) && !(yield* permissionSvc.canEnableUnrestricted())) {
+        return yield* new HttpApiError.BadRequest({})
+      }
+      // kilocode_change end
       return yield* shareSvc.create(ctx.payload)
     })
 
@@ -211,6 +217,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof UpdatePayload.Type
     }) {
       const current = yield* requireSession(ctx.params.sessionID)
+      // kilocode_change start
+      if (enablesUnrestricted(ctx.payload.permission) && !(yield* permissionSvc.canEnableUnrestricted())) {
+        return yield* new HttpApiError.BadRequest({})
+      }
+      // kilocode_change end
       if (ctx.payload.title !== undefined) {
         yield* session.setTitle({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
       }
@@ -428,7 +439,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof PermissionResponsePayload.Type
     }) {
       yield* requireSession(ctx.params.sessionID)
-      yield* permissionSvc.reply({ requestID: ctx.params.permissionID, reply: ctx.payload.response }).pipe(
+      // kilocode_change start - preserve the refused reply result
+      return yield* permissionSvc.reply({ requestID: ctx.params.permissionID, reply: ctx.payload.response }).pipe(
         Effect.catchTag("Permission.NotFoundError", (error) =>
           Effect.fail(
             new PermissionNotFoundError({
@@ -438,7 +450,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           ),
         ),
       )
-      return true
+      // kilocode_change end
     })
 
     const deleteMessage = Effect.fn("SessionHttpApi.deleteMessage")(function* (ctx: {

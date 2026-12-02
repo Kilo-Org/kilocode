@@ -40,15 +40,13 @@ function runActive(options: Options, scenario: ActiveScenario) {
       yield* trace(options, scenario, "expect start")
       // kilocode_change start - append the actual response to assertion failures so CI logs
       // show what the route returned, not just which expectation broke
-      yield* scenario.expect(ctx, ctx.state, result).pipe(
-        Effect.catchCause((cause) =>
-          Effect.die(
-            new Error(
-              `${Cause.pretty(cause)}\n  response ${result.status}: ${result.text.slice(0, 1000)}`,
-            ),
+      yield* scenario
+        .expect(ctx, ctx.state, result)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.die(new Error(`${Cause.pretty(cause)}\n  response ${result.status}: ${result.text.slice(0, 1000)}`)),
           ),
-        ),
-      )
+        )
       // kilocode_change end
       yield* trace(options, scenario, "expect done")
     }),
@@ -196,6 +194,7 @@ function withContext<A, E>(
           worktreeRemove: (directory) =>
             run(modules.Worktree.Service.use((svc) => svc.remove({ directory })).pipe(Effect.ignore)),
           llmText: (value) => Effect.suspend(() => llm().text(value)),
+          llmTool: (name, input) => Effect.suspend(() => llm().tool(name, input)), // kilocode_change
           llmWait: (count) => Effect.suspend(() => llm().wait(count)),
           tuiRequest: (request) => Effect.sync(() => modules.Tui.submitTuiRequest(request)),
         }

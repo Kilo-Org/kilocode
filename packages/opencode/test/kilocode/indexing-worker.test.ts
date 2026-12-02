@@ -114,6 +114,7 @@ test("waits for the primary index instead of scanning a worktree independently",
     },
   })
   const failures: unknown[] = []
+  let approved = false
   const engine = IndexingWorker.create(worktree, tmp.path, {
     status() {},
     telemetry() {},
@@ -122,20 +123,25 @@ test("waits for the primary index instead of scanning a worktree independently",
     failure(err) {
       failures.push(err)
     },
+    async authorize() {
+      if (!approved) throw new Error("Embedding credentials blocked")
+    },
   })
 
   try {
-    const status = await engine.init(
-      {
-        enabled: true,
-        embedderProvider: "openai-compatible",
-        vectorStoreProvider: "lancedb",
-        modelId: "fixture-model",
-        modelDimension: 3,
-        openAiCompatibleBaseUrl: `http://127.0.0.1:${server.port}/v1`,
-      },
-      main,
-    )
+    const config = {
+      enabled: true,
+      embedderProvider: "openai-compatible",
+      vectorStoreProvider: "lancedb",
+      modelId: "fixture-model",
+      modelDimension: 3,
+      openAiCompatibleBaseUrl: `http://127.0.0.1:${server.port}/v1`,
+    } as const
+    const err = await engine.init(config, main).catch((err: unknown) => err)
+    expect(err).toEqual(new Error("Embedding credentials blocked"))
+    expect(requests).toEqual([])
+    approved = true
+    const status = await engine.init(config, main)
 
     expect(status.state).toBe("Standby")
     expect(status.message).toContain("primary worktree index")

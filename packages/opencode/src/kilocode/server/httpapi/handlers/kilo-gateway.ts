@@ -31,7 +31,9 @@ import { KilocodeConfig } from "@/kilocode/config/config"
 import { ClaudeMigration } from "@/kilocode/config/claude-migration"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
+import { EffectBridge } from "@/effect/bridge"
 import { organization as catalogOrganization } from "@/kilocode/provider/catalog"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Storage } from "@/storage/storage"
 import { Instance } from "@/kilocode/instance"
@@ -63,18 +65,20 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     const events = yield* EventV2Bridge.Service
     const database = yield* Database.Service
     const storage = yield* Storage.Service
+    const checkInference = ManagedInference.check(auth, config)
 
     const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* () {
       if (usesManagedKiloAccount()) {
         const result = yield* managedAccountOperation((account) => account.read(true)).pipe(
           Effect.mapError((error) =>
-            error.error === "not_available_in_this_mode"
-              ? new AccountUnavailable({ error: error.error })
-              : error,
+            error.error === "not_available_in_this_mode" ? new AccountUnavailable({ error: error.error }) : error,
           ),
         )
         if (!("profile" in result)) {
-          if (result.state.state === "signed_out" || (result.state.state === "failed" && result.state.reason === "inactive"))
+          if (
+            result.state.state === "signed_out" ||
+            (result.state.state === "failed" && result.state.reason === "inactive")
+          )
             return yield* new HttpApiError.Unauthorized({})
           if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
             return yield* new AccountUnavailable({ error: result.state.reason })
@@ -86,7 +90,10 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           )
         }
         return {
-          profile: { email: result.profile.email, ...(result.profile.name == null ? {} : { name: result.profile.name }) },
+          profile: {
+            email: result.profile.email,
+            ...(result.profile.name == null ? {} : { name: result.profile.name }),
+          },
           balance: result.balance === undefined ? null : { balance: result.balance },
           kiloPass: null,
           currentOrgId: null,
@@ -175,9 +182,18 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         request.source instanceof Request
           ? AbortSignal.any([request.source.signal, AbortSignal.timeout(FIM_TIMEOUT_MS)])
           : AbortSignal.timeout(FIM_TIMEOUT_MS)
+      const bridge = yield* EffectBridge.make()
       const response = yield* Effect.promise(async () => {
         try {
           const run = async (url: string): Promise<Response> => {
+            await bridge.promise(
+              checkInference({
+                credential:
+                  target.provider === "kilo"
+                    ? ManagedInference.kilo(token, info?.organizationId, URL.parse(url))
+                    : { local: true },
+              }),
+            )
             console.info(`[FIM] request provider=${target.provider} model=${target.model} url=${url}`)
             return fetch(url, {
               method: "POST",
@@ -200,15 +216,17 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
               }),
             })
           }
-          if (target.provider === "mistral") return requestMistralFim(run)
-          return run(target.url)
+          if (target.provider === "mistral") return await requestMistralFim(run)
+          return await run(target.url)
         } catch (err) {
+          if (err instanceof ManagedInference.ManagedInferenceError) return err
           if (err instanceof DOMException && err.name === "TimeoutError")
             return Response.json({ error: "FIM request timed out" }, { status: 504 })
           if (signal.aborted) return Response.json({ error: "FIM request canceled" }, { status: 499 })
           throw err
         }
       })
+      if (response instanceof ManagedInference.ManagedInferenceError) return jsonError(response.message, 403)
       if (!response.ok) {
         const text = yield* Effect.promise(() => response.text())
         return HttpServerResponse.jsonUnsafe(
@@ -241,9 +259,14 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       if (!info.token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
 
       const request = yield* HttpServerRequest.HttpServerRequest
+      const url = resolveKiloGatewayUrl("audio/transcriptions")
+      const grant = yield* checkInference({
+        credential: ManagedInference.kilo(info.token, info.organizationId, URL.parse(url)),
+      }).pipe(Effect.result)
+      if (grant._tag === "Failure") return jsonError(grant.failure.message, 403)
       const response = yield* Effect.tryPromise({
         try: () =>
-          fetch(resolveKiloGatewayUrl("audio/transcriptions"), {
+          fetch(url, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
