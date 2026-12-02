@@ -45,6 +45,8 @@ class MockCliServer : AutoCloseable {
     @Volatile var profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":null}"""
     @Volatile var path = """{"home":"/tmp","state":"${createTempDirectory("kilo-model-state").toAbsolutePath()}","config":"/tmp","worktree":"/tmp","directory":"/tmp"}"""
     @Volatile var profileStatus = 200
+    @Volatile var profileEntered: CountDownLatch? = null
+    @Volatile var profileRelease: CountDownLatch? = null
     @Volatile var transcriptionModels = """[{"id":"openai/whisper-1","name":"Whisper"}]"""
     @Volatile var transcriptionModelsStatus = 200
     @Volatile var transcription = """{"text":"transcribed prompt"}"""
@@ -64,14 +66,46 @@ class MockCliServer : AutoCloseable {
     @Volatile var warningsStatus = 200
     @Volatile var notificationsStatus = 200
 
+    /** `GET /kilo/auth-status`; the managed projection lives in the optional `uts` member. */
+    @Volatile var authStatus = """{"authenticated":false}"""
+    @Volatile var authStatusStatus = 200
+
     // Auth / OAuth responses
     @Volatile var authorizeResponse = """{"url":"https://auth.kilo.ai/device","method":"code","instructions":"Open URL and enter code: TEST-1234"}"""
     @Volatile var authorizeStatus = 200
     @Volatile var callbackStatus = 200
+    @Volatile var callbackBody = "true"
+
+    /** Response headers for the OAuth endpoints (for example a bounded Retry-After). */
+    @Volatile var authorizeHeaders: Map<String, String> = emptyMap()
+    @Volatile var callbackHeaders: Map<String, String> = emptyMap()
+
+    /** Holds the callback open like the real long poll; null = answer immediately. */
+    @Volatile var callbackEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var callbackRelease: java.util.concurrent.CountDownLatch? = null
+    @Volatile var callbackDelayMs = 0L
+
+    /** Holds the global config PATCH open before it merges, for an independent probe mid-save. */
+    @Volatile var patchEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var patchRelease: java.util.concurrent.CountDownLatch? = null
+
+    /** Last exact-cancel request (`DELETE /provider/kilo/oauth?attemptID=...`) and its status. */
+    @Volatile var lastCancelPath: String? = null
+    @Volatile var cancelStatus = 200
+    @Volatile var cancelBody = "true"
+    @Volatile var cancelEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var cancelRelease: java.util.concurrent.CountDownLatch? = null
+
+    /** Last confirmation (`POST /provider/kilo/oauth/confirm`) and its status. */
+    @Volatile var lastConfirmBody: String? = null
+    @Volatile var confirmStatus = 200
+    @Volatile var confirmBody = "true"
     @Volatile var authRemoveStatus = 200
 
     /** Response body of `DELETE /auth/{id}`; `false` models a CLI that refused the removal. */
     @Volatile var authRemoveBody = "true"
+    @Volatile var authRemoveEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var authRemoveRelease: java.util.concurrent.CountDownLatch? = null
     @Volatile var authPutStatus = 200
     @Volatile var disposeStatus = 200
     @Volatile var organizationSetStatus = 200
@@ -168,7 +202,14 @@ class MockCliServer : AutoCloseable {
     @Volatile var hostedWorkspaceStatus = """{"id":{"providerID":"cloud","workspaceID":"wrk_1"},"deletionState":"active","compute":{"status":"active","detailCode":"sandbox_ready","observedAt":1.0,"estimatedSleepAt":null},"activity":{"activeSessionCount":1,"hasActiveTurn":false},"wakeOnInput":{"available":true,"blockedReason":null},"billing":{"payer":null,"sku":null,"blocked":false,"enforcementRequested":false,"intervalStartedAt":null,"rate":{"rateCentsPerSecond":"0","estimatedHourlyMicrodollars":1000000}},"observedAt":1.0,"deletion":{"started":false,"completed":false,"startedAt":null,"phase":"not_started","sessionCount":0,"runtimeLocationCount":0,"completedRuntimeLocationCount":0,"remainingRuntimeLocationCount":0}}"""
     @Volatile var hostedProfiles = """{"personalProfiles":[{"id":"00000000-0000-4000-8000-000000000001","name":"Default","description":null,"ownerType":"user","isPersonalDefault":true,"isOrganizationDefault":false}],"organizationProfiles":[{"id":"00000000-0000-4000-8000-000000000002","name":"Org","description":null,"ownerType":"organization","isPersonalDefault":false,"isOrganizationDefault":true}],"personalDefaultProfileID":"00000000-0000-4000-8000-000000000001","organizationDefaultProfileID":"00000000-0000-4000-8000-000000000002","effectiveDefaultProfileID":"00000000-0000-4000-8000-000000000001"}"""
     @Volatile var hostedProfileDefault = """{"success":true}"""
+    @Volatile var hostedRepositories = "{}"
+    @Volatile var hostedRepositoriesStatus = 200
+    val hostedRepositoryCalls = CopyOnWriteArrayList<PullRequestCall>()
     @Volatile var hostedCreate = """{"workspace":{"providerID":"cloud","workspaceID":"wrk_1"},"session":{"providerID":"cloud","sessionID":"ses_cloud"},"messageID":"msg_create","replayed":false}"""
+    @Volatile var hostedCreateStatus: Int? = null
+    val hostedCreateCalls = CopyOnWriteArrayList<PullRequestCall>()
+    val hostedCreateBodies: List<String> get() = hostedCreateCalls.map { it.body }
+    @Volatile var beforeHostedResponse: (() -> Unit)? = null
     @Volatile var hostedStart = """{"workspace":{"providerID":"cloud","workspaceID":"wrk_1"},"session":{"providerID":"cloud","sessionID":"ses_cloud_2"},"messageID":"msg_start","replayed":false}"""
     @Volatile var hostedDelete = """{"workspace":{"providerID":"cloud","workspaceID":"wrk_1"},"success":true}"""
     @Volatile var hostedManagementStatus = 200
@@ -299,6 +340,7 @@ class MockCliServer : AutoCloseable {
 
     /** Holds `/experimental/capabilities` so a test can simulate a hung optional probe. */
     @Volatile var capabilitiesGate: CountDownLatch? = null
+    @Volatile var healthGate: CountDownLatch? = null
 
     /** Request counts by bare path (e.g. "/session" or "/global/config"). Thread-safe. */
     private val counts = ConcurrentHashMap<String, AtomicInteger>()
@@ -535,12 +577,15 @@ class MockCliServer : AutoCloseable {
             if (bare !in setOf("/global/event", "/event", "/cloud-agent/event")) responseGate?.await()
             if (bare.startsWith("/config/warnings")) warningsGate?.await()
             if (bare == "/experimental/capabilities") capabilitiesGate?.await()
+            if (bare == "/global/health") healthGate?.await()
 
             when {
                 path == "/global/health" -> respond(output, 200, health)
                 bare == "/global/config" && method == "GET" -> respond(output, configStatus, config)
                 bare == "/global/config" && method == "PATCH" -> {
                     lastConfigPatchBody = body
+                    patchEntered?.countDown()
+                    patchRelease?.await()
                     config = mergeConfig(config, body)
                     respond(output, configStatus, config)
                 }
@@ -590,12 +635,15 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/config" -> respond(output, workspaceConfigStatus, workspaceConfig)
                 path.startsWith("/kilo/notifications") -> respond(output, notificationsStatus, notifications)
+                bare == "/kilo/auth-status" && method == "GET" -> respond(output, authStatusStatus, authStatus)
                 path.startsWith("/kilo/profile") && method == "GET" -> {
-                    if (profileStatus == 401) {
-                        respond(output, 401, """{"message":"Unauthorized"}""")
-                    } else {
-                        respond(output, profileStatus, profile)
+                    val status = profileStatus
+                    val body = if (status == 401) """{"message":"Unauthorized"}""" else profile
+                    profileRelease?.let { release ->
+                        profileEntered?.countDown()
+                        release.await()
                     }
+                    respond(output, status, body)
                 }
                 bare == "/kilo/models/transcriptions" && method == "GET" -> {
                     lastTranscriptionModelsPath = path
@@ -610,14 +658,32 @@ class MockCliServer : AutoCloseable {
                 }
                 path.matches(Regex("/provider/[^/]+/oauth/authorize.*")) && method == "POST" -> {
                     lastAuthorizeBody = body
-                    respond(output, authorizeStatus, authorizeResponse)
+                    respond(output, authorizeStatus, authorizeResponse, authorizeHeaders)
                 }
                 path.matches(Regex("/provider/[^/]+/oauth/callback.*")) && method == "POST" -> {
                     lastCallbackBody = body
-                    respond(output, callbackStatus, "true")
+                    val status = callbackStatus
+                    val reply = callbackBody
+                    val headers = callbackHeaders
+                    callbackEntered?.countDown()
+                    callbackRelease?.await(60, TimeUnit.SECONDS)
+                    if (callbackDelayMs > 0) Thread.sleep(callbackDelayMs)
+                    respond(output, status, reply, headers)
+                }
+                bare == "/provider/kilo/oauth" && method == "DELETE" -> {
+                    lastCancelPath = path
+                    cancelEntered?.countDown()
+                    cancelRelease?.await()
+                    respond(output, cancelStatus, cancelBody)
+                }
+                bare == "/provider/kilo/oauth/confirm" && method == "POST" -> {
+                    lastConfirmBody = body
+                    respond(output, confirmStatus, confirmBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "DELETE" -> {
                     lastAuthDeletePath = bare
+                    authRemoveEntered?.countDown()
+                    authRemoveRelease?.await()
                     respond(output, authRemoveStatus, authRemoveBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "PUT" -> {
@@ -764,6 +830,10 @@ class MockCliServer : AutoCloseable {
                     lastHostedProfilesPath = path
                     respond(output, hostedManagementStatus, hostedProfiles)
                 }
+                bare == "/kilocode/session-host/workspace/repositories" && method == "GET" -> {
+                    hostedRepositoryCalls.add(PullRequestCall(method, path, body, authorization))
+                    respond(output, hostedRepositoriesStatus, hostedRepositories)
+                }
                 bare == "/kilocode/session-host/workspace/profiles/personal-default" && method == "POST" -> {
                     lastHostedProfileDefaultPath = path
                     lastHostedProfileDefaultBody = body
@@ -771,7 +841,9 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/kilocode/session-host/workspace" && method == "POST" -> {
                     lastHostedCreateBody = body
-                    respond(output, hostedManagementStatus, hostedCreate)
+                    hostedCreateCalls.add(PullRequestCall(method, path, body, authorization))
+                    beforeHostedResponse?.invoke()
+                    respond(output, hostedCreateStatus ?: hostedManagementStatus, hostedCreate)
                 }
                 bare.matches(Regex("/kilocode/session-host/workspace/[^/]+/[^/]+/session")) && method == "POST" -> {
                     lastHostedStartBody = body
@@ -908,7 +980,12 @@ class MockCliServer : AutoCloseable {
         }
     }
 
-    private fun respond(writer: BufferedWriter, status: Int, body: String) {
+    private fun respond(
+        writer: BufferedWriter,
+        status: Int,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+    ) {
         val phrase = when (status) {
             200 -> "OK"
             401 -> "Unauthorized"
@@ -920,6 +997,7 @@ class MockCliServer : AutoCloseable {
         val bytes = body.toByteArray(Charsets.UTF_8)
         writer.write("HTTP/1.1 $status $phrase\r\n")
         writer.write("Content-Type: application/json\r\n")
+        headers.forEach { (name, value) -> writer.write("$name: $value\r\n") }
         writer.write("Content-Length: ${bytes.size}\r\n")
         writer.write("Connection: close\r\n")
         writer.write("\r\n")

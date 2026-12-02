@@ -593,6 +593,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Waiting for authorization...",
   "deviceAuth.status.success": "Login successful!",
   "deviceAuth.status.failed": "Login failed",
+  "deviceAuth.error.rateLimited": "Too many sign-in attempts. Try again in {{delay}}.",
   "deviceAuth.status.cancelled": "Login cancelled",
   "deviceAuth.action.copyError": "Copy error",
   "deviceAuth.action.showDetails": "View details",
@@ -796,6 +797,8 @@ export const dict = {
 
   "dialog.model.noProviders": "No providers",
   "dialog.model.unavailable": "Kilo models unavailable",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is unavailable. Reconnect the provider or choose another model.",
   "dialog.model.loadFailed": "Could not load providers for this project.",
 
   "prompt.placeholder.connecting": "Connecting to server...",

@@ -686,6 +686,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Čekanje na autorizaciju...",
   "deviceAuth.status.success": "Prijava uspješna!",
   "deviceAuth.status.failed": "Prijava neuspješna",
+  "deviceAuth.error.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalji greške pri prijavi",
   "deviceAuth.status.cancelled": "Prijava otkazana",
   "deviceAuth.action.tryAgain": "Pokušajte ponovo",
@@ -821,6 +822,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Nema pružatelja",
   "dialog.model.unavailable": "Kilo modeli nisu dostupni",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) nije dostupan. Ponovo se povežite s pružateljem ili odaberite drugi model.",
   "dialog.model.loadFailed": "Nije moguće učitati pružatelje za ovaj projekat.",
 
   "prompt.placeholder.connecting": "Povezivanje na server...",

@@ -15,6 +15,7 @@ import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.list.ActiveListRenderer
 import ai.kilocode.client.ui.active.activeLayout
 import ai.kilocode.client.ui.PrIcons
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.style
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.GhChecks
@@ -74,17 +75,21 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertNull(row(HostedWorkspaceRowData(dto.copy(branch = " \t"))).description)
     }
 
-    fun `test compute status stays discoverable in the tooltip without tree badges`() {
+    fun `test non-startup compute status stays discoverable in the tooltip without tree badges`() {
         val item = HostedWorkspaceDto(
             HostedWorkspaceRefDto("cloud", "wrk_1"),
             name = "Cloud workspace",
             branch = "feature/cloud",
         )
         val cases = mapOf(
+            "active" to "Active",
+            "running" to "Active",
             "failed" to "Failed",
             "error" to "Unavailable",
+            "stopping" to "Stopping",
             "stopped" to "Stopped",
             "sleeping" to "Sleeping",
+            "unknown" to "Unknown",
         )
         for ((state, text) in cases) {
             val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
@@ -149,6 +154,17 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         }.get()
         assertNull(first)
         assertEquals("Workspace 256", latest?.name)
+    }
+
+    fun `test startup compute states show a themed tree badge`() {
+        val item = row().data.dto
+        for ((state, text) in mapOf("starting" to "Starting", "setting_up" to "Setting Up")) {
+            val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
+            val badge = row(HostedWorkspaceRowData(item, status)).badges.single()
+            assertEquals("cloud-compute", badge.id)
+            assertEquals(text, badge.text)
+            assertSame(UiStyle.Badge.Secondary, badge.style)
+        }
     }
 
     fun `test workspace busy and attention icons reuse local worktree indicators`() {

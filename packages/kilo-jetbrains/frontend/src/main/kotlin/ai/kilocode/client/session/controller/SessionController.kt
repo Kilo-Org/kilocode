@@ -3250,6 +3250,14 @@ class SessionController(
         cs.launch {
             try {
                 val result = app.setOrganization(org)
+                if (result.superseded) {
+                    edt {
+                        if (disposed || target != next) return@edt
+                        target = null
+                        refreshAccountOverlay()
+                    }
+                    return@launch
+                }
                 val error = result.error
                 if (error != null) {
                     capture("Account Connect Failed", mapOf("stage" to "organization", "errorClass" to accountErrorToken(error)))

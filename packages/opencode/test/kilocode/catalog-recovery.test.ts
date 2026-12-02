@@ -8,6 +8,7 @@ import * as ModelsRefresh from "@opencode-ai/core/kilocode/models-refresh"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
+import fixtures from "../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { Plugin } from "../../src/plugin"
@@ -21,7 +22,8 @@ import { provideInstance, testInstanceStoreLayer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 type Options = Parameters<ModelCache.KiloModels["fetch"]>[0]
-const options = { kilocodeOrganizationId: "org-a", kilocodeToken: "org-token" }
+const org = fixtures.disabled.organization_id
+const options = { kilocodeOrganizationId: org, kilocodeToken: "org-token" }
 const catalog = {
   models: {
     allowed: {
@@ -59,6 +61,44 @@ const it = testEffect(testInstanceStoreLayer)
 
 it.effect("refreshes initialized provider state after a prolonged outage and reports the catalog failure", () =>
   Effect.gen(function* () {
+    const paths: string[] = []
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch(request) {
+            const path = new URL(request.url).pathname
+            paths.push(path)
+            if (request.headers.get("authorization") !== "Bearer org-token") return new Response(null, { status: 401 })
+            if (path === "/api/profile") return Response.json({ user: { id: "oauth/catalog-recovery" } })
+            if (path === `/api/organizations/${org}/policy/permission`)
+              return Response.json(fixtures.disabled, { headers: { etag: '"catalog-recovery"' } })
+            return new Response(null, { status: 404 })
+          },
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    )
+    const env = {
+      KILO_API_URL: server.url.origin,
+      KILO_AI_GATEWAY_URL: undefined,
+      KILO_API_KEY: undefined,
+      KILO_ORG_ID: undefined,
+    }
+    const prior = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const [key, value] of Object.entries(prior)) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
+      }),
+    )
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
     const calls = yield* Ref.make<Options[]>([])
     const notifications = yield* Ref.make(0)
     yield* ModelsRefresh.watch(() => Ref.update(notifications, (count) => count + 1))
@@ -89,6 +129,12 @@ it.effect("refreshes initialized provider state after a prolonged outage and rep
         expect(FormatError({ name: "ProviderModelNotFoundError", data: missing })).toContain(message)
         expect(unavailable(missing)).toBe(message)
         expect((yield* provider.list())[id]).toBeUndefined()
+        expect((yield* Ref.get(calls)).at(0)).toMatchObject({
+          ...options,
+          baseURL: `${server.url.origin}/api/gateway/v1/organizations/${org}`,
+          memberOnly: true,
+        })
+        expect(paths).toEqual(["/api/profile", `/api/organizations/${org}/policy/permission`])
         expect(yield* Ref.get(notifications)).toBe(0)
         // Continue beyond the former six-retry cutoff without another caller or hourly refresh.
         for (const delay of [30, 60, 120, 240, 300, 300, 300, 300]) {

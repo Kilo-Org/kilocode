@@ -4,6 +4,10 @@ import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "e
 import { HttpApiError, HttpApiMiddleware } from "effect/unstable/httpapi"
 import { hasPtyConnectTicketURL } from "@/server/shared/pty-ticket"
 import { isPublicUIPath } from "@/server/shared/public-ui"
+// kilocode_change start
+import { isLocalAccountRoute } from "@/kilocode/account/local-routing"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+// kilocode_change end
 export {
   Authorization as ServerAuthorization,
   authorizationLayer as serverAuthorizationLayer,
@@ -44,6 +48,14 @@ function emptyCredential() {
   }
 }
 
+// kilocode_change start
+function unauthorized() {
+  return HttpEffect.appendPreResponseHandler((_request, response) =>
+    Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),
+  ).pipe(Effect.andThen(Effect.fail(new HttpApiError.Unauthorized({}))))
+}
+// kilocode_change end
+
 function validateCredential<A, E, R>(
   effect: Effect.Effect<A, E, R>,
   credential: ServerAuth.DecodedCredentials,
@@ -52,21 +64,10 @@ function validateCredential<A, E, R>(
 ) {
   return Effect.gen(function* () {
     if (!force) return yield* effect // kilocode_change
-    if (!ServerAuth.authorized(credential, config)) {
-      yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-        Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),
-      )
-      return yield* new HttpApiError.Unauthorized({})
-    }
+    if (!ServerAuth.authorized(credential, config)) return yield* unauthorized() // kilocode_change
     return yield* effect
   })
 }
-
-// kilocode_change start - fail closed for high-risk unauthenticated endpoints
-function guarded(url: URL, config: ServerAuth.Info) {
-  return ServerAuth.required(config) || REQUIRED_AUTH_PATHS.has(url.pathname)
-}
-// kilocode_change end
 
 function decodeCredential(input: string) {
   return Effect.fromResult(Encoding.decodeBase64String(input)).pipe(
@@ -82,10 +83,6 @@ function decodeCredential(input: string) {
       },
     }),
   )
-}
-
-function credentialFromRequest(request: HttpServerRequest.HttpServerRequest) {
-  return credentialFromURL(new URL(request.url, "http://localhost"), request)
 }
 
 function credentialFromURL(url: URL, request: HttpServerRequest.HttpServerRequest) {
@@ -133,14 +130,24 @@ export const authorizationLayer = Layer.effect(
   Authorization,
   Effect.gen(function* () {
     const config = yield* ServerAuth.Config
+    const required = ServerAuth.required(config) // kilocode_change
     return Authorization.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const url = new URL(request.url, "http://localhost") // kilocode_change - inspect endpoint-specific auth policy
-        if (!guarded(url, config)) return yield* effect // kilocode_change
-        return yield* credentialFromRequest(request).pipe(
-          Effect.flatMap((credential) => validateCredential(effect, credential, config, true)), // kilocode_change
+        // kilocode_change start - a managed account cannot be used on a passwordless server
+        if (!required) {
+          if (usesManagedKiloAccount()) {
+            const { route, params } = yield* HttpRouter.RouteContext
+            if (isLocalAccountRoute(route.method, url.pathname, { path: route.path, params }))
+              return yield* unauthorized()
+          }
+          if (!REQUIRED_AUTH_PATHS.has(url.pathname)) return yield* effect
+        }
+        return yield* credentialFromURL(url, request).pipe(
+          Effect.flatMap((credential) => validateCredential(effect, credential, config, true)),
         )
+        // kilocode_change end
       }),
     )
   }),
