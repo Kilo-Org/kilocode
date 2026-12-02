@@ -5478,7 +5478,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     // A Cancel before the CLI named the attempt cannot DELETE it yet. Gate a replacement on this shared
     // connection until the in-flight start returns and the CLI reports the enrollment settled, for both flows.
     const pending = pendingStarts.get(this.connectionService)
-    if (pending && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
+    const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
+    if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
       const gate = pending.then(() => this.awaitEnrollmentSettled(this.client))
       settlementGates.set(this.connectionService, gate)
       void gate.finally(() => {

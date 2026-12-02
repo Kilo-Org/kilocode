@@ -465,6 +465,12 @@ function shouldRereadCommitted(
 }
 
 /** Publish one stable recovery snapshot and settle the card it belongs to. */
+function stopped(ctx: AuthContext, attempt: number, getAttempt: () => number) {
+  if (ctx.ownsBackend?.() !== false) return false
+  if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+  return true
+}
+
 function postCommittedProfile(
   ctx: AuthContext,
   attempt: number,
@@ -472,10 +478,7 @@ function postCommittedProfile(
   capturedCurrent: boolean,
   data: unknown,
 ) {
-  if (ctx.ownsBackend?.() === false) {
-    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
-    return
-  }
+  if (stopped(ctx, attempt, getAttempt)) return
   const version = profileAccountVersion(data)
   if (capturedCurrent && version !== undefined) ctx.recordCliAccountVersion?.(version)
   // A valid profile captured under a stable generation is CLI truth. If the host still calls that state
