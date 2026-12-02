@@ -109,8 +109,8 @@ test.skipIf(process.platform !== "linux")("serve keeps legacy Kilo chat working 
     })
     const location = { directory }
     const rpc = client.rpc(KiloGatewayRpc.Definition)
-    const auth = await eventually(() => rpc.authStatus({}, { location }), (result) => result.authenticated)
-    expect(auth).toMatchObject({ legacyAccount: true, uts: { state: "signed_out", version: null } })
+    const auth = await eventually(() => rpc.authStatus({}, { location }), (result) => result.legacyAccount === true)
+    expect(auth).toMatchObject({ authenticated: true, legacyAccount: true, uts: { state: "signed_out", version: null } })
     expect((await client.integration.get({ integrationID: "kilo", location })).data.methods).toContainEqual(
       expect.objectContaining({ id: "loopback", type: "oauth" }),
     )

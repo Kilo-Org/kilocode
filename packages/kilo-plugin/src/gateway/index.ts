@@ -1080,6 +1080,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           }),
         models: (_input, context) =>
           Effect.gen(function* () {
+            if (managed?.ownsGateway?.()) return []
             if (catalog.failed) {
               const failure = catalog.failure ?? { kind: "network" as const, status: undefined }
               return yield* Effect.fail(
