@@ -15,9 +15,7 @@ describe("IDE enrollment handoff", () => {
   it("accepts every path the web sign-in page emits", () => {
     // URLs produced by getExtensionUrl for source=vscode (with and without a path).
     expect(isIdeEnrollmentHandoff("/kilocode", `handoff=${IDE_ENROLLMENT_HANDOFF}`)).toBe(true)
-    expect(
-      isIdeEnrollmentHandoff("/kilocode/profile", `handoff=${IDE_ENROLLMENT_HANDOFF}`),
-    ).toBe(true)
+    expect(isIdeEnrollmentHandoff("/kilocode/profile", `handoff=${IDE_ENROLLMENT_HANDOFF}`)).toBe(true)
   })
 
   it("ignores other paths and links without the marker", () => {
@@ -58,9 +56,9 @@ describe("IDE enrollment handoff", () => {
       called = true
     }
 
-    expect(
-      await handleIdeEnrollmentUri({ path: "/kilocode/s/abc", query: "handoff=ide-enrollment" }, provider),
-    ).toBe(false)
+    expect(await handleIdeEnrollmentUri({ path: "/kilocode/s/abc", query: "handoff=ide-enrollment" }, provider)).toBe(
+      false,
+    )
     expect(called).toBe(false)
   })
 
