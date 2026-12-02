@@ -1,5 +1,5 @@
 import * as vscode from "vscode"
-import { ServerManager } from "./server-manager"
+import { ServerManager, type ServerInstance } from "./server-manager"
 import { createKiloClient, type EventSessionTurnClose, type KiloClient } from "@kilocode/sdk/v2/client"
 import { SdkSSEAdapter, type SSEPayload } from "./sdk-sse-adapter"
 import type { ServerConfig } from "./types"
@@ -244,6 +244,11 @@ export class KiloConnectionService {
    */
   getServerInfo(): { port: number } | null {
     return this.info
+  }
+
+  /** The live CLI process identity, so state owned by an enrollment survives an SDK client replacement. */
+  getServerInstance(): ServerInstance | null {
+    return this.serverManager.getInstance()
   }
 
   /**

@@ -53,6 +53,14 @@ export class ServerManager {
   ) {}
 
   /**
+   * The live CLI process, or null before start and after exit. Its identity is stable while one process serves and
+   * changes only when a replacement process starts.
+   */
+  getInstance(): ServerInstance | null {
+    return this.instance
+  }
+
+  /**
    * Get or start the server instance
    */
   async getServer(): Promise<ServerInstance> {

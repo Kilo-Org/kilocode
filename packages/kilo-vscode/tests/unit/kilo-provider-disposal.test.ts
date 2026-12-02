@@ -136,6 +136,7 @@ function createFixture(options?: {
     connect: async () => {},
     getClient: () => activeClient,
     getServerInfo: () => null,
+    getServerInstance: () => null,
     getServerConfig: () => ({ baseUrl: "http://127.0.0.1:9999", password: "test" }),
     getConnectionState: () => "connected" as const,
     getConnectionError: () => null,
@@ -1108,5 +1109,56 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(confirms).toBe(0)
     expect(owner.messages).toContainEqual({ type: "deviceAuthCancelled" })
     expect(released).toEqual(["managed-attempt"])
+  })
+})
+
+describe("enrollment gate ownership", () => {
+  it("a second panel cannot replace the CLI's in-flight start", async () => {
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    const owner = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+    })
+    await owner.internal.initializeConnection()
+    const first = owner.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    const other = createFixture({ service: owner.service })
+    await other.internal.initializeConnection()
+    void other.internal.handleAccountAction("login")
+    await until(() => other.messages.some((message) => message.type === "deviceAuthFailed"))
+    // The pending start stays owned by the first panel, so the CLI sees one authorization and one owner.
+    expect(authorizations).toBe(1)
+    callback.resolve({ data: true })
+    await first
+  })
+
+  it("a replaced SDK client keeps the live CLI's pending start", async () => {
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    const owner = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+    })
+    await owner.internal.initializeConnection()
+    const first = owner.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    // The service replaces its SDK object without restarting the CLI that still owns the enrollment.
+    owner.replaceClient({ ...owner.client })
+    const other = createFixture({ service: owner.service })
+    await other.internal.initializeConnection()
+    void other.internal.handleAccountAction("login")
+    await until(() => other.messages.some((message) => message.type === "deviceAuthFailed"))
+    expect(authorizations).toBe(1)
+    callback.resolve({ data: true })
+    await first
   })
 })

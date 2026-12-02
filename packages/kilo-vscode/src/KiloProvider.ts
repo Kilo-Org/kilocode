@@ -493,9 +493,31 @@ type ManagedCancellation = {
   phase: "waiting" | "unconfirmed" | "settled"
 }
 const managedCancellations = new WeakMap<KiloConnectionService, ManagedCancellation>()
-/** In-flight starts and the settlement gate they leave behind, shared by every panel on this connection. */
-const pendingStarts = new WeakMap<KiloClient, Promise<void>>()
-const settlementGates = new WeakMap<KiloClient, Promise<void>>()
+/**
+ * One pending start and one settlement gate per live CLI process, shared by every panel. The SDK client can be
+ * replaced while the same CLI keeps running, so a client object cannot own an in-flight enrollment. Both slots are
+ * claimed rather than overwritten, and stay until authoritative settlement or the process itself is replaced.
+ */
+type ServerEnrollmentGate = { pending?: Promise<void>; settlement?: Promise<void> }
+const serverGates = new WeakMap<object, ServerEnrollmentGate>()
+
+function serverGate(server: object): ServerEnrollmentGate {
+  let gate = serverGates.get(server)
+  if (!gate) {
+    gate = {}
+    serverGates.set(server, gate)
+  }
+  return gate
+}
+
+function claimGate(gate: ServerEnrollmentGate, slot: "pending" | "settlement", promise: Promise<void>): boolean {
+  if (gate[slot]) return false
+  gate[slot] = promise
+  void promise.finally(() => {
+    if (gate[slot] === promise) gate[slot] = undefined
+  })
+  return true
+}
 
 type EnrollmentOwner = { token: number; client: KiloClient; directory: string }
 type Enrollment =
@@ -5466,6 +5488,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     }
   }
 
+  /** The live CLI process every panel shares; a replaced SDK client still belongs to the same owner. */
+  private serverKey(): object {
+    return this.connectionService.getServerInstance() ?? this.connectionService
+  }
+
   private cancelLogin(attemptID?: string): void {
     const enrollment = this.enrollment
     if (attemptID !== undefined) {
@@ -5475,18 +5502,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       }
       if (enrollment.kind !== "login" || enrollment.attemptID !== attemptID) return
     }
-    // A Cancel before the CLI named the attempt cannot DELETE it yet. Gate a replacement on this shared
-    // connection until the in-flight start returns and the CLI reports the enrollment settled, for both flows.
-    const client = this.client
-    const pending = client ? pendingStarts.get(client) : undefined
+    // A Cancel before the CLI named the attempt cannot DELETE it yet. Gate a replacement on this live CLI until the
+    // in-flight start returns and the CLI reports the enrollment settled, for both flows.
+    const server = this.serverKey()
+    const pending = serverGate(server).pending
     const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
-    if (client && pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
+    if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
       // The gate stays registered until authoritative settlement; a UI timeout below ends only the user's wait.
-      const gate = pending.then(() => this.awaitEnrollmentSettled(client))
-      settlementGates.set(client, gate)
-      void gate.finally(() => {
-        if (settlementGates.get(client) === gate) settlementGates.delete(client)
-      })
+      claimGate(serverGate(server), "settlement", pending.then(() => this.awaitEnrollmentSettled(server)))
     }
     this.retireEnrollment()
     this.postMessage({ type: "deviceAuthCancelled" })
@@ -5498,11 +5521,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     return promise
   }
 
-  /** Wait for authoritative CLI truth that no enrollment is still in flight; a replacement client ends the wait. */
-  private async awaitEnrollmentSettled(client: KiloClient): Promise<void> {
-    while (this.client === client) {
+  /** Wait for authoritative CLI truth that no enrollment is still in flight; a replaced process ends the wait. */
+  private async awaitEnrollmentSettled(server: object): Promise<void> {
+    while (this.serverKey() === server) {
+      const client = this.client
+      if (!client) return
       const status = await this.readEnrollmentStatus(client)
-      if (managedEnrollmentSettled(status) || this.client !== client) return
+      if (managedEnrollmentSettled(status) || this.serverKey() !== server) return
       const waited = Promise.withResolvers<void>()
       setTimeout(waited.resolve, 250)
       await waited.promise
@@ -5552,7 +5577,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "login", owner }
     const current = () => this.ownsEnrollment(owner) && this.client === owner.client
     const authorizeSettled = Promise.withResolvers<void>()
-    pendingStarts.set(owner.client, authorizeSettled.promise)
+    if (!claimGate(serverGate(this.serverKey()), "pending", authorizeSettled.promise)) {
+      // Another surface owns this CLI's in-flight start; never overwrite it or its Cancel would find nothing.
+      this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
+      return
+    }
     try {
       await handleLogin(
         {
@@ -5588,9 +5617,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         () => (current() ? owner.token : -1),
       )
     } finally {
-      if (pendingStarts.get(owner.client) === authorizeSettled.promise) {
-        pendingStarts.delete(owner.client)
-      }
       authorizeSettled.resolve()
     }
     if (this.ownsEnrollment(owner) && this.client !== owner.client) this.cancelLogin()
@@ -5728,16 +5754,21 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private async startEnrollment(reconnect: boolean): Promise<void> {
     const owner = this.openEnrollment()
     if (!owner) return
-    const gate = settlementGates.get(owner.client)
-    if (gate) {
-      const bounded = await Promise.race([gate.then(() => true), this.waitBounded()])
+    const server = this.serverKey()
+    const gate = serverGate(server)
+    if (gate.settlement) {
+      const bounded = await Promise.race([gate.settlement.then(() => true), this.waitBounded()])
       if (!bounded) {
-        if (this.client === owner.client) {
+        if (this.serverKey() === server) {
           this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
           return
         }
       }
       if (!this.ownsEnrollment(owner)) return
+    } else if (gate.pending) {
+      // Another surface owns this CLI's in-flight start; replacing it would strand that panel's Cancel.
+      this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
+      return
     }
     const current = () => this.ownsEnrollment(owner) && this.client === owner.client
     const cancellation = managedCancellations.get(this.connectionService)
@@ -5761,13 +5792,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "reconnect", owner, flow }
     this.postMessage({ type: "reconnectAvailability", available: false })
     const started = Promise.withResolvers<void>()
-    pendingStarts.set(owner.client, started.promise)
+    if (!claimGate(serverGate(this.serverKey()), "pending", started.promise)) {
+      this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
+      return
+    }
     try {
       await flow.start()
     } finally {
-      if (pendingStarts.get(owner.client) === started.promise) {
-        pendingStarts.delete(owner.client)
-      }
       started.resolve()
     }
   }
