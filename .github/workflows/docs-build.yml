@@ -5,9 +5,13 @@ on:
     branches: [main]
     paths:
       - "packages/kilo-docs/**"
+      - ".github/ci-inference/container.mjs"
+      - ".github/workflows/docs-build.yml"
   pull_request:
     paths:
       - "packages/kilo-docs/**"
+      - ".github/ci-inference/container.mjs"
+      - ".github/workflows/docs-build.yml"
   workflow_dispatch:
 
 # kilocode_change start
@@ -23,12 +27,21 @@ jobs:
       - name: Checkout repository
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
+        with:
+          cache: false
+          install: false
 
-      - name: Build site
-        run: bun run --filter @kilocode/kilo-docs build
+      - name: Install locked documentation dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Run tests
-        run: bun run --filter @kilocode/kilo-docs test
+      - name: Build and test site offline
+        run: |
+          marker="$(node -p 'require("node:crypto").randomUUID()')"
+          printf '::stop-commands::%s\n' "$marker"
+          trap 'printf "\n::%s::\n" "$marker"' EXIT
+          node .github/ci-inference/container.mjs --verify-docs

@@ -195,11 +195,16 @@ jobs:
           prompt="$(cat "$CI_INFERENCE_TOOLS/.github/v2-port/prompt.md")"
           attempt=1
           while :; do
-            if node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" kilo run "$prompt" \
-              -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
-              --dir "$GITHUB_WORKSPACE" \
-              -f v2-port-out/pr.json -f v2-port-out/pr.diff \
-              2>&1 | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs"; then
+            if (
+              marker="$(node -p 'require("node:crypto").randomUUID()')" || exit 1
+              printf '::stop-commands::%s\n' "$marker"
+              trap 'printf "\n::%s::\n" "$marker"' EXIT
+              node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" kilo run "$prompt" \
+                -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
+                --dir "$GITHUB_WORKSPACE" \
+                -f v2-port-out/pr.json -f v2-port-out/pr.diff \
+                2>&1 | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs"
+            ); then
               break
             fi
             if [ "$attempt" -ge 2 ]; then

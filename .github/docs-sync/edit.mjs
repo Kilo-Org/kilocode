@@ -31,12 +31,16 @@ const AGENT_OUT_DIR = `${OUT_DIR}/agent`
 const SUMMARY_MAX_BYTES = 262144
 
 function readBatchSummary(name) {
+  let bytes
   try {
-    return readOutput(AGENT_OUT_DIR, name, SUMMARY_MAX_BYTES)
+    bytes = readOutput(AGENT_OUT_DIR, name, SUMMARY_MAX_BYTES)
   } catch (error) {
     if (error.code !== "ENOENT") throw error
     return null
   }
+  const entries = JSON.parse(bytes)
+  if (!Array.isArray(entries)) throw new Error("Edit summary must be an array")
+  return entries
 }
 export const SUMMARY_FILE = ".docs-sync-summary.json"
 
@@ -116,7 +120,13 @@ Batch specifics for this run: the PRs to handle are in the attached ${batchFile}
       label: `edit batch ${index} attempt ${attempt}`,
     })
 
-    if (readBatchSummary(summaryName) !== null) return true
+    try {
+      const entries = readBatchSummary(summaryName)
+      if (entries) return entries
+    } catch {
+      lastCause = `edit batch ${index}: rejected summary`
+      break
+    }
 
     // Exit 0 is not success: missing summary is a failure logged WITH the
     // captured stderrTail and exit code on every attempt.
@@ -143,7 +153,7 @@ Batch specifics for this run: the PRs to handle are in the attached ${batchFile}
 
   console.warn(`::warning::edit batch ${index} failed after up to ${ATTEMPTS} attempts; ${batch.length} PRs pending`)
   for (const d of batch) pendingCauses.set(d.url, lastCause)
-  return false
+  return []
 }
 
 const batches = []
@@ -154,6 +164,8 @@ console.log(`editing docs for ${ordered.length} PRs in ${batches.length} batches
 
 const budgetDeadline = deadline(EDIT_BUDGET_MINUTES)
 let deferredFrom = -1
+const merged = []
+const seen = new Set()
 
 for (let i = 0; i < batches.length; i++) {
   const left = remainingMs(budgetDeadline)
@@ -169,7 +181,14 @@ for (let i = 0; i < batches.length; i++) {
     }
     break
   }
-  editBatch(batches[i], i, budgetDeadline)
+  const batch = batches[i]
+  for (const entry of editBatch(batch, i, budgetDeadline)) {
+    if (typeof entry?.url !== "string" || typeof entry.action !== "string" || typeof entry.reason !== "string") continue
+    const source = batch.find((pr) => pr.url === entry.url)
+    if (!source || seen.has(source.url)) continue
+    seen.add(source.url)
+    merged.push({ pr: source.number, url: source.url, action: entry.action, reason: entry.reason })
+  }
 }
 
 if (deferredFrom >= 0) {
@@ -178,32 +197,6 @@ if (deferredFrom >= 0) {
   )
 }
 
-// Merge batch summaries. Coverage: every worthy PR gets an entry so the PR
-// body accounts for it; failed/deferred batches show up as pending (not skipped).
-const merged = []
-const seen = new Set()
-for (let i = 0; i < batches.length; i++) {
-  const summary = readBatchSummary(`edit-summary-${i}.json`)
-  if (!summary) continue
-  let entries
-  try {
-    entries = JSON.parse(summary)
-  } catch {
-    continue
-  }
-  if (!Array.isArray(entries)) continue
-  for (const e of entries) {
-    const url = String(e?.url ?? "")
-    if (!url.startsWith("http") || seen.has(url)) continue
-    seen.add(url)
-    merged.push({
-      pr: Number(e.pr) || 0,
-      url,
-      action: String(e.action ?? "skipped"),
-      reason: String(e.reason ?? ""),
-    })
-  }
-}
 for (const d of ordered) {
   if (seen.has(d.url)) continue
   const cause = pendingCauses.get(d.url) || "edit pass failed or timed out for this PR"

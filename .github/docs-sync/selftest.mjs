@@ -110,9 +110,7 @@ let chunk = [];
 if (fileArg && fs.existsSync(fileArg)) {
   try { chunk = JSON.parse(fs.readFileSync(fileArg, "utf8")); } catch { chunk = []; }
 }
-if (mode === "write-edit-summary") {
-  // Success path: write the batch summary so edit.mjs returns true, while still
-  // emitting stderr so selftest can assert runKilo persisted it unconditionally.
+if (mode === "write-edit-summary" || mode === "link-first-edit-summary") {
   process.stderr.write(stderrText + "\\n");
   const m = fileArg && String(fileArg).match(/edit-batch-(\\d+)\\.json/);
   const index = m ? m[1] : "0";
@@ -123,7 +121,14 @@ if (mode === "write-edit-summary") {
     reason: "selftest stub",
   }));
   fs.mkdirSync("docs-sync-out/agent", { recursive: true });
-  fs.writeFileSync("docs-sync-out/agent/edit-summary-" + index + ".json", JSON.stringify(summary));
+  const summaryPath = "docs-sync-out/agent/edit-summary-" + index + ".json";
+  if (mode === "link-first-edit-summary" && index === "0") {
+    const target = path.resolve("docs-sync-out", "synthetic-summary.json");
+    fs.writeFileSync(target, JSON.stringify(summary));
+    fs.symlinkSync(target, summaryPath);
+  } else {
+    fs.writeFileSync(summaryPath, JSON.stringify(summary));
+  }
   process.exit(0);
 }
 if (mode === "partial-triage") {
@@ -646,6 +651,23 @@ function case2c_stderrLogAlways() {
     assert.ok(fs.existsSync(logPath), `expected ${logPath} on success path`)
     assert.match(fs.readFileSync(logPath, "utf8"), /SUCCESSPATH-STDERR-MARKER/)
   }
+}
+
+function case2j_rejectedSummaryIsBatchLocal() {
+  const worthy = Array.from({ length: 6 }, (_, index) => samplePr(index + 1))
+  const cwd = setupEditCwd(worthy, [])
+  const kiloDir = makeStubKiloDir({ mode: "link-first-edit-summary" })
+  const result = runNodeScript(EDIT_SCRIPT, {
+    cwd,
+    kiloDir,
+    env: { EDIT_MODEL: "test/model", EDIT_BATCH_TIMEOUT_MINUTES: "1" },
+  })
+  assert.equal(result.status, 0, result.output)
+  const summary = JSON.parse(fs.readFileSync(path.join(cwd, ".docs-sync-summary.json"), "utf8"))
+  assert.deepEqual(
+    summary.map(({ pr, action }) => [pr, action]).sort(([a], [b]) => a - b),
+    [[1, "pending"], [2, "pending"], [3, "pending"], [4, "pending"], [5, "pending"], [6, "skipped"]],
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -4952,6 +4974,7 @@ async function main() {
     case2g_redactStream,
     case2h_pendingCauseIsReadable,
     case2i_budgetsFitWork,
+    case2j_rejectedSummaryIsBatchLocal,
     case3_watermark,
     case4_routing,
     case5_recollection,
