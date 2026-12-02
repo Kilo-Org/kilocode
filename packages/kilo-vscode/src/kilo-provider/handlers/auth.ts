@@ -328,7 +328,8 @@ export async function publishConfirmedAccount(
   ownsFlow = () => true,
 ): Promise<"published" | "cancelled" | "failed"> {
   await ctx.awaitSignOuts?.()
-  if (!ownsFlow() || ctx.ownsBackend?.() === false) return "cancelled"
+  // The caller's ownership closure includes its CLI backend, so a replaced client cannot claim or dispose.
+  if (!ownsFlow()) return "cancelled"
   // Claim only from the phase this flow's proof began on (when the caller has it): a Cancel or newer flow
   // that ran while the replay was in flight retires the receipt instead of letting it claim afterwards.
   const claimed = claimForProof(ctx, basis)

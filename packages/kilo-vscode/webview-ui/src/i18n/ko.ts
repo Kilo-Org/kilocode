@@ -658,7 +658,8 @@ export const dict = {
   "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
   "profile.action.login": "Kilo Code로 로그인",
   "profile.reconnect.title": "Kilo 계정 모드",
-  "profile.reconnect.description": "이 계정을 새로운 보안 로그인으로 옮기려면 Kilo를 다시 연결하세요. 계정은 그대로 유지됩니다.",
+  "profile.reconnect.description":
+    "이 계정을 새로운 보안 로그인으로 옮기려면 Kilo를 다시 연결하세요. 계정은 그대로 유지됩니다.",
   "profile.reconnect.action": "Kilo 다시 연결",
   "profile.reconnect.confirm": "{account}(으)로 다시 연결",
   "profile.reconnect.confirm.title": "이 Kilo 계정이 맞나요?",

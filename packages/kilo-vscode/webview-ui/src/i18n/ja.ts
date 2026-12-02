@@ -699,7 +699,8 @@ export const dict = {
   "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
   "profile.action.login": "Kilo Codeでログイン",
   "profile.reconnect.title": "Kilo アカウントモード",
-  "profile.reconnect.description": "このアカウントを新しい安全なサインインに移行するには、Kilo を再接続します。アカウントは変わりません。",
+  "profile.reconnect.description":
+    "このアカウントを新しい安全なサインインに移行するには、Kilo を再接続します。アカウントは変わりません。",
   "profile.reconnect.action": "Kilo を再接続",
   "profile.reconnect.confirm": "{account} として再接続",
   "profile.reconnect.confirm.title": "これはあなたの Kilo アカウントですか？",

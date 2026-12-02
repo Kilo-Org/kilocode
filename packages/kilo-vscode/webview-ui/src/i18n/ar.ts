@@ -650,8 +650,7 @@ export const dict = {
   "profile.stale": "تعذّر تحديث ملفك الشخصي. يتم عرض آخر بيانات تم تحميلها.",
   "profile.action.login": "تسجيل الدخول باستخدام Kilo Code",
   "profile.reconnect.title": "وضع حساب Kilo",
-  "profile.reconnect.description":
-    "أعد توصيل Kilo لنقل هذا الحساب إلى تسجيل الدخول الآمن الجديد. يبقى حسابك كما هو.",
+  "profile.reconnect.description": "أعد توصيل Kilo لنقل هذا الحساب إلى تسجيل الدخول الآمن الجديد. يبقى حسابك كما هو.",
   "profile.reconnect.action": "إعادة توصيل Kilo",
   "profile.reconnect.confirm": "إعادة التوصيل باسم {account}",
   "profile.reconnect.confirm.title": "هل هذا حساب Kilo الخاص بك؟",

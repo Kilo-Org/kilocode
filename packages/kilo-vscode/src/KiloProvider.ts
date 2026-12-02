@@ -5555,7 +5555,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           ownsBackend: () => this.client === owner.client,
           postMessage: (message) => {
             // A committed ordinary login is still CLI truth after Cancel. Its card messages are not.
-            if (typeof message === "object" && message !== null && "type" in message && message.type === "profileData") {
+            if (
+              typeof message === "object" &&
+              message !== null &&
+              "type" in message &&
+              message.type === "profileData"
+            ) {
               if (this.client === owner.client) this.postMessage(message)
             } else {
               this.postEnrollment(owner, message)

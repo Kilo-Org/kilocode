@@ -388,47 +388,47 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
           fallback={
             <Show when={!props.reconnectConfirm}>
               <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
-              <Show
-                when={props.deviceAuth.status !== "idle"}
-                fallback={
-                  <>
-                    <p
-                      style={{
-                        "font-size": "var(--kilo-font-size-13)",
-                        color: "var(--vscode-descriptionForeground)",
-                        margin: "0 0 8px 0",
-                      }}
-                    >
-                      {notice()}
-                    </p>
-                    <Show
-                      when={props.profileStatus === "unavailable"}
-                      fallback={
-                        <Button variant="primary" onClick={handleLogin}>
-                          {language.t("profile.action.login")}
+                <Show
+                  when={props.deviceAuth.status !== "idle"}
+                  fallback={
+                    <>
+                      <p
+                        style={{
+                          "font-size": "var(--kilo-font-size-13)",
+                          color: "var(--vscode-descriptionForeground)",
+                          margin: "0 0 8px 0",
+                        }}
+                      >
+                        {notice()}
+                      </p>
+                      <Show
+                        when={props.profileStatus === "unavailable"}
+                        fallback={
+                          <Button variant="primary" onClick={handleLogin}>
+                            {language.t("profile.action.login")}
+                          </Button>
+                        }
+                      >
+                        <Button variant="secondary" onClick={handleRefresh}>
+                          {language.t("common.retry")}
                         </Button>
-                      }
-                    >
-                      <Button variant="secondary" onClick={handleRefresh}>
-                        {language.t("common.retry")}
-                      </Button>
-                    </Show>
-                    {reconnectCard()}
-                  </>
-                }
-              >
-                <DeviceAuthCard
-                  status={props.deviceAuth.status}
-                  code={pendingAuth()?.code}
-                  verificationUrl={pendingAuth()?.verificationUrl}
-                  expiresIn={pendingAuth()?.expiresIn}
-                  error={failedAuth()?.error}
-                  retryAfterSeconds={failedAuth()?.retryAfterSeconds}
-                  kind={props.deviceAuth.kind}
-                  onCancel={handleCancelLogin}
-                  onRetry={props.deviceAuth.kind === "reconnect" ? reconnect : handleLogin}
-                />
-              </Show>
+                      </Show>
+                      {reconnectCard()}
+                    </>
+                  }
+                >
+                  <DeviceAuthCard
+                    status={props.deviceAuth.status}
+                    code={pendingAuth()?.code}
+                    verificationUrl={pendingAuth()?.verificationUrl}
+                    expiresIn={pendingAuth()?.expiresIn}
+                    error={failedAuth()?.error}
+                    retryAfterSeconds={failedAuth()?.retryAfterSeconds}
+                    kind={props.deviceAuth.kind}
+                    onCancel={handleCancelLogin}
+                    onRetry={props.deviceAuth.kind === "reconnect" ? reconnect : handleLogin}
+                  />
+                </Show>
               </div>
             </Show>
           }
