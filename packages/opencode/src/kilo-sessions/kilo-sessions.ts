@@ -800,9 +800,7 @@ export namespace KiloSessions {
                 return { provider, info: undefined, unreadable: true }
               }
             }
-            const info = yield* (yield* Auth.Service)
-              .get("kilo")
-              .pipe(Effect.catch(() => Effect.succeed(undefined)))
+            const info = yield* (yield* Auth.Service).get("kilo").pipe(Effect.catch(() => Effect.succeed(undefined)))
             return { provider, info, unreadable: false }
           }),
         )
@@ -811,7 +809,8 @@ export namespace KiloSessions {
     if (!state || state.unreadable) return undefined
     const token = credentialToken(state.info)
     if (!token) return undefined
-    const account = state.info?.type === "oauth" && state.info.access.length > 0 ? (state.info.accountId ?? null) : undefined
+    const account =
+      state.info?.type === "oauth" && state.info.access.length > 0 ? (state.info.accountId ?? null) : undefined
     const scope = KiloCatalog.resolveScope({
       provider: state.provider,
       info: state.info,
@@ -819,7 +818,13 @@ export namespace KiloSessions {
       override,
     })
     const organization =
-      kind === "meta" ? metaOrganization(override, scope) : scope.kind === "selected" ? scope.organization : scope.kind === "personal" ? null : undefined
+      kind === "meta"
+        ? metaOrganization(override, scope)
+        : scope.kind === "selected"
+          ? scope.organization
+          : scope.kind === "personal"
+            ? null
+            : undefined
     return { token, account, organization, directory, override, kind }
   }
 
@@ -979,7 +984,10 @@ export namespace KiloSessions {
             knownTitles.set(sessionID, session.title)
             try {
               await ingest.sync(sessionID, [
-                await metadataItem(session, await readAccountSnapshot(session.directory, sessionOverride(session), "meta")),
+                await metadataItem(
+                  session,
+                  await readAccountSnapshot(session.directory, sessionOverride(session), "meta"),
+                ),
                 { type: "session", data: transport(session) },
               ])
             } catch (error) {
