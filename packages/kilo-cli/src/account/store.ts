@@ -126,7 +126,14 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
     }
-    return await fn(credentialStore(metadata, env, dir, backend, keys))
+    const store = credentialStore(metadata, env, dir, backend, keys)
+    const files = Retired.parse(metadata.query("SELECT handle, backend FROM retired WHERE backend = 'file'").all())
+    for (const { handle } of files) {
+      // File writes are synchronous with respect to this lock; nothing can publish an abandoned handle later.
+      await fileKeyring(dir, env, handle).clear()
+      metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
+    }
+    return await fn(store)
   } finally {
     lock.run("ROLLBACK")
   }
@@ -160,7 +167,7 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
 
   async function cleanupUncertain(signal?: AbortSignal) {
     const [first] = Retired.parse(
-      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 ORDER BY checked LIMIT 1").all(),
+      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 AND backend = 'keyring' ORDER BY checked LIMIT 1").all(),
     )
     if (first)
       await cleanup(first.handle, first.backend, false, signal).catch(() => {
@@ -202,8 +209,11 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       await factory(selected)(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
       const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, selected)
-      // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
-      if (record.phase === "active") return handle
+      if (record.phase === "active" && previous?.backend !== "file") return handle
+      if (record.phase === "active") {
+        await cleanup(previous.handle, previous.backend, true).catch(() => undefined)
+        return handle
+      }
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)

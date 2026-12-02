@@ -1279,7 +1279,7 @@ export function toModelInfo(
   }
 }
 
-function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Record<string, string>): Model.Info {
+export function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Record<string, string>, accountVersion?: string): Model.Info {
   const modelID = Model.ID.make(source.id)
   return {
     id: modelID,
@@ -1291,7 +1291,7 @@ function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Re
     // The Kilo host builds these models itself (the Gateway serves images on chat completions), so the package marks
     // them for the host resolver instead of naming an AI package.
     package: "@kilocode/gateway-images",
-    settings: { baseURL },
+    settings: { baseURL, ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }) },
     headers: { ...headers },
     capabilities: {
       tools: false,
@@ -1343,7 +1343,7 @@ function device(server: () => string, data: string) {
 }
 
 /** `experimental.image_generate` is on only when a document sets it to `true` or a `{ model }` object. */
-function imageGenerationEnabled(entries: readonly Entry[]): boolean {
+export function imageGenerationEnabled(entries: readonly Entry[]): boolean {
   const document = entries.findLast(
     (entry): entry is Extract<Entry, { type: "document" }> =>
       entry.type === "document" && entry.info.experimental?.image_generate !== undefined,

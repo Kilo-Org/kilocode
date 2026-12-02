@@ -12,15 +12,19 @@ export const LEGACY_INTEGRATION_ID = "kilo"
 export const cleanupLegacyCredentials = (credentials: Credential.Interface) =>
   credentials.removeIntegration(IntegrationID.make(LEGACY_INTEGRATION_ID))
 
-/** The standalone command's cleanup in the same database, with the same exact predicate. */
-export async function cleanupLegacyDatabase(env: Record<string, string | undefined> = process.env) {
-  const file = await KiloDatabase.select(env)
+async function withLegacyDatabase(operation: (db: Database) => boolean) {
+  const file = await KiloDatabase.select(process.env)
   if (!existsSync(file)) return false
-  const db = new Database(file)
-  try {
-    db.run("PRAGMA busy_timeout = 2000")
-    return db.run("DELETE FROM credential WHERE integration_id = ?", [LEGACY_INTEGRATION_ID]).changes > 0
-  } finally {
-    db.close()
-  }
+  using db = new Database(file)
+  db.run("PRAGMA busy_timeout = 2000")
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential'").get()) return false
+  return operation(db)
 }
+
+export const legacyDatabasePresent = () => withLegacyDatabase((db) =>
+  Boolean(db.query("SELECT 1 FROM credential WHERE integration_id = ? LIMIT 1").get(LEGACY_INTEGRATION_ID)),
+)
+
+export const cleanupLegacyDatabase = () => withLegacyDatabase((db) =>
+  db.run("DELETE FROM credential WHERE integration_id = ?", [LEGACY_INTEGRATION_ID]).changes > 0,
+)

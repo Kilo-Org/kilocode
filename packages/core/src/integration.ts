@@ -330,8 +330,7 @@ type PendingAttempt = {
   integrationID: ID
   methodID: MethodID
   managed: boolean // kilocode_change(managed-account) - settlement skips the credential store
-  // kilocode_change start - managed-account: only an explicit reconnect holds this exact attempt's grant
-  reconnect: boolean
+  // kilocode_change start - managed-account: a credentialless attempt can hold its grant for confirmation
   confirmation?: {
     displayName: string
     email: string
@@ -568,7 +567,7 @@ const layer = Layer.effect(
     ) {
       const pending = (yield* SynchronizedRef.get(attempts)).get(attemptID)
       const managed = pending?.status === "pending" && pending.managed
-      if (allowHold && managed && pending.reconnect && Exit.isSuccess(exit)) {
+      if (allowHold && managed && Exit.isSuccess(exit)) {
         const value = exit.value
         if (value.type === "confirm") {
           yield* SynchronizedRef.update(attempts, (current) => {
@@ -601,10 +600,10 @@ const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const value = settlement.value
         if (attempt.managed) {
-          // kilocode_change(managed-account): a confirmation without the explicit selection cannot be held
+          // kilocode_change(managed-account): the confirmation action cannot hold the same grant again
           if (value.type === "confirm") {
             const failure = new ManagedFailure({
-              cause: new Error("A held reconnect requires an explicit reconnect selection"),
+              cause: new Error("The managed confirmation did not publish the account"),
             })
             yield* record(attempts, attemptID, attempt, Exit.fail(failure))
             return yield* Effect.fail(new AuthorizationError({ cause: failure }))
@@ -623,11 +622,7 @@ const layer = Layer.effect(
         }
         if (isManagedCompletion(value)) {
           const failure = new ManagedFailure({
-            cause: new Error(
-              value.type === "confirm"
-                ? "A held reconnect requires an explicit reconnect selection"
-                : "A managed completion requires a managed method",
-            ),
+            cause: new Error("A managed completion requires a managed method"),
           })
           yield* record(attempts, attemptID, attempt, Exit.fail(failure))
           return yield* Effect.fail(new AuthorizationError({ cause: failure }))
@@ -767,7 +762,6 @@ const layer = Layer.effect(
           integrationID: input.integrationID,
           methodID: input.methodID,
           managed: method.managed === true, // kilocode_change(managed-account) - remembers the credentialless settlement
-          reconnect: input.reconnect === true, // kilocode_change(managed-account) - the explicit host selection
           label: input.label,
           scope: attemptScope,
           time,
@@ -1052,7 +1046,7 @@ const layer = Layer.effect(
                 const match = current.get(input.attemptID)
                 if (!match || match.integrationID !== input.integrationID || match.status !== "pending")
                   return [{ kind: "missing" }, current]
-                if (!match.confirmation || !match.managed || !match.reconnect || match.completing || match.persisting)
+                if (!match.confirmation || !match.managed || match.completing || match.persisting)
                   return [{ kind: "not_held" }, current]
                 const now = clock.currentTimeMillisUnsafe()
                 if (match.time.expires <= now)

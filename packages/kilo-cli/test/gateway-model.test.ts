@@ -11,7 +11,7 @@ const it = testEffect(PluginTestLayer)
 const kilo = Provider.ID.make("kilo")
 const other = Provider.ID.make("openrouter")
 
-it.effect("an empty Kilo credential keeps image and decision models off the stale lower-priority key", () =>
+it.effect("delegates configured media providers it does not own without changing account selection", () =>
   Effect.gen(function* () {
     const calls: string[] = []
     const base = Layer.succeed(ModelResolver.Service, {
@@ -22,7 +22,6 @@ it.effect("an empty Kilo credential keeps image and decision models off the stal
       resolveVideo: () => Effect.undefined,
       resolveDecision: (ref) => Effect.sync(() => calls.push(`decision:${ref.providerID}`)).pipe(Effect.as(undefined)),
     })
-    const providers = yield* Provider.Service
     const media = Effect.gen(function* () {
       const resolver = yield* ModelResolver.Service
       for (const providerID of [kilo, other]) {
@@ -32,23 +31,8 @@ it.effect("an empty Kilo credential keeps image and decision models off the stal
       }
     }).pipe(Effect.provide(KiloGatewayModel.resolverLayer(base)))
 
-    yield* providers.transform((editor) =>
-      editor.update(kilo, (provider) => {
-        provider.settings = { kiloEmptyToken: true }
-      }),
-    )
     yield* media
-    expect(calls).toEqual(["image:openrouter", "decision:openrouter"])
-
-    calls.length = 0
-    yield* providers.transform((editor) =>
-      editor.update(kilo, (provider) => {
-        provider.settings = { kiloEmptyToken: false }
-      }),
-    )
-    yield* media
-    // A Kilo image model is built by the wrapper itself; only the decision model reaches the base resolver.
-    expect(calls).toEqual(["decision:kilo", "image:openrouter", "decision:openrouter"])
+    expect(calls).toEqual(["image:kilo", "decision:kilo", "image:openrouter", "decision:openrouter"])
   }),
 )
 
@@ -71,7 +55,7 @@ it.effect("builds Kilo image models from the provider settings instead of a prov
           name: "Kilo Gateway",
           activation: "enabled",
           package: "@opencode/ai/providers/openrouter",
-          settings: { apiKey: "test", baseURL: "https://gateway.test/v1" },
+          settings: { baseURL: "https://gateway.test/v1" },
         },
         models: [
           Model.Info.make({
@@ -81,7 +65,7 @@ it.effect("builds Kilo image models from the provider settings instead of a prov
             type: "image",
             name: "Image",
             package: "@kilocode/gateway-images",
-            settings: { baseURL: "https://gateway.test/v1" },
+            settings: { baseURL: "https://gateway.test/v1", kiloManagedAccountVersion: "image-selected-version" },
             capabilities: { tools: false, input: ["text"], output: ["image"] },
             variants: [],
             time: { released: 0 },
@@ -97,8 +81,8 @@ it.effect("builds Kilo image models from the provider settings instead of a prov
       const resolver = yield* ModelResolver.Service
       return yield* resolver.resolveImage(Model.Ref.make({ providerID: kilo, id: Model.ID.make("google/image") }))
     }).pipe(Effect.provide(KiloGatewayModel.resolverLayer(base)))
-    expect(model).toBeDefined()
-    expect(String(model?.provider)).toBe("kilo")
+    expect(model?.model.provider).toBe("kilo")
+    expect(model?.settings?.kiloManagedAccountVersion).toBe("image-selected-version")
     expect(calls).toEqual([])
   }),
 )

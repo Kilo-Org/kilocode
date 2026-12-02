@@ -400,7 +400,7 @@ export const layer = Layer.effect(
               const request = yield* HttpClientRequest.toWeb(req)
               const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
               const res = yield* (managedGateway
-                ? ManagedGatewaySend.send(gatewayInput, before.request, handler)
+                ? ManagedGatewaySend.send(gatewayInput, before.request)
                 : Effect.gen(function* () {
                     const outgoing = before.request
                     const target = HttpClientRequest.fromWeb(outgoing)

@@ -297,18 +297,39 @@ test("refuses a symlinked or malformed file-backed account record", async () => 
   }
 })
 
-test("removes the file-backed grant when publication moves to the keyring", async () => {
+test("removes the verifying file when the active grant is published to the keyring", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-account-custody-"))
   try {
     const grant = grantFor()
-    const old = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined, "file")
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "verifying", grant }), undefined, "file")
     const keys = memoryKeyring()
     await withAccountStore(dir, "development", async (store) => {
-      const next = await store.write({ phase: "revoking", refresh: grant.refresh })
-      expect(next).not.toBe(old)
-      expect(await store.read()).toEqual({ phase: "revoking", refresh: grant.refresh })
+      await store.write({ phase: "active", grant })
+      expect(await store.read()).toEqual({ phase: "active", grant })
       expect(await readdir(join(dir, "development.secrets"))).toEqual([])
     }, keys.factory, "keyring")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("the next account lock removes an interrupted file publication without touching the live grant", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-interrupted-"))
+  try {
+    const grant = grantFor()
+    const live = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined, "file")
+    const abandoned = randomUUID()
+    const root = join(dir, "development.secrets")
+    {
+      using metadata = new Database(join(dir, "development.keyring.sqlite"))
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
+    }
+    await writeFile(join(root, `${abandoned}.${randomUUID()}.tmp`), JSON.stringify({ phase: "verifying", grant }), { mode: 0o600 })
+
+    await withAccountStore(dir, "development", async (store) => {
+      expect(await store.read()).toEqual({ phase: "active", grant })
+      expect(await readdir(root)).toEqual([`${live}.json`])
+    }, undefined, "file")
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -319,9 +340,15 @@ test("refuses a macOS grant whose ACL grants a second user access despite mode 0
   const root = join(dir, "development.secrets")
   const record = join(root, "fixture.json")
   let widened: string | undefined
-  const run: Run = async (command, args) => ({
-    stdout: command === "ls" && args[1] === widened ? "-rw-------+\n 0: user:someone allow read\n" : "",
-  })
+  const run: Run = async (command, args) => {
+    if (command === "/bin/chmod") {
+      expect(args[0]).toBe("-N")
+      expect(args[1]).not.toBe(widened)
+      return { stdout: "" }
+    }
+    expect(command).toBe("/bin/ls")
+    return { stdout: args[1] === widened ? "-rw-------+\n 0: user:someone allow read\n" : "-rw------- " }
+  }
   try {
     const key = fileKeyring(dir, "development", "fixture", run, "darwin")
     await key.write("fixture")
@@ -329,6 +356,7 @@ test("refuses a macOS grant whose ACL grants a second user access despite mode 0
       widened = path
       await expect(key.read()).rejects.toThrow(/not private/)
     }
+    await expect(key.write("replacement")).rejects.toThrow(/not private/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -363,11 +391,11 @@ test("does not leave an unpublished file when the credential write fails after o
   const root = join(dir, "development.secrets")
   const run: Run = async (command, args) => {
     const path = args[1]
-    if (command === "chmod" && path?.endsWith(".tmp")) {
+    if (command === "/bin/chmod" && path?.endsWith(".tmp")) {
       expect(await readdir(root)).toContain(path.slice(root.length + 1))
       throw new Error("fixture permission failure")
     }
-    return { stdout: "" }
+    return { stdout: "drwx------ " }
   }
   try {
     await expect(fileKeyring(dir, "development", "fixture", run, "darwin").write("fixture")).rejects.toThrow("fixture permission failure")

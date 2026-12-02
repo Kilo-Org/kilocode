@@ -35,6 +35,8 @@ export interface TransformOptions {
   readonly dataCollection?: "allow" | "deny"
   /** Refuse a body this rewrite cannot decode or verify instead of forwarding it unchanged. */
   readonly strict?: boolean
+  readonly expectedModel?: string
+  readonly allowBodyless?: boolean
 }
 
 function own(record: Record<string, unknown>, key: string) {
@@ -68,17 +70,20 @@ export function transformBody(
   body: string | undefined,
   options?: TransformOptions,
 ): string | undefined {
+  const required = options?.strict || options?.expectedModel !== undefined
   if (typeof body !== "string" || body.length === 0) {
-    if (options?.strict) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
+    if (required) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
     return body
   }
   const parsed = decodeJsonRecord(body)
   if (Option.isNone(parsed)) {
     // Fail closed: an undecodable body cannot carry the deny instruction, so it must not be forwarded.
-    if (options?.strict) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
+    if (required) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
     return body
   }
   const data = parsed.value
+  if (options?.expectedModel !== undefined && (!own(data, "model") || data.model !== options.expectedModel))
+    throw new Error("The requested Gateway model does not match the resolved model")
 
   let changed = false
   // A null-prototype object never inherits a `provider` from an own `__proto__` key.
@@ -132,14 +137,20 @@ export async function rewriteRequestBytes(request: Request, options?: TransformO
     headers.delete("x-api-key")
   }
 
-  if (request.method === "GET" || request.method === "HEAD") return { headers }
+  if (options?.expectedModel !== undefined) {
+    const encoding = headers.get("content-encoding")
+    if (encoding && encoding.toLowerCase() !== "identity")
+      throw new Error("The managed Gateway requires an unencoded JSON request body")
+  }
+  if ((request.method === "GET" || request.method === "HEAD") &&
+    (options?.expectedModel === undefined || options.allowBodyless)) return { headers }
   if (!request.body) {
     transformBody(request.url, undefined, options)
     return { headers }
   }
 
   const bytes = new Uint8Array(await request.clone().arrayBuffer())
-  const raw = new TextDecoder().decode(bytes)
+  const raw = new TextDecoder("utf-8", { fatal: options?.expectedModel !== undefined }).decode(bytes)
   const transformed = transformBody(request.url, raw, options)
   if (transformed === raw) return { headers, body: bytes }
   headers.delete("content-length")

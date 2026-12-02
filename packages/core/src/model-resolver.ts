@@ -149,17 +149,19 @@ export type MediaError =
   | UnresolvedProviderVariablesError
   | Integration.AuthorizationError
 
+export type ResolvedMedia<Model> = { readonly model: Model; readonly settings?: Readonly<Record<string, unknown>> }
+
 export interface Interface {
   readonly resolve: (requested?: Ref) => Effect.Effect<Resolved | undefined, Error>
   /** The model used when nothing is selected: the configured default, or the first available text model. */
   readonly fallback: () => Effect.Effect<Info | undefined>
   readonly resolveModel: (model: Info, variant?: VariantID) => Effect.Effect<Resolved, Error>
   /** An enabled image model by ref, or undefined when no image model has that ref. */
-  readonly resolveImage: (ref: Ref) => Effect.Effect<ImageModel | undefined, MediaError>
+  readonly resolveImage: (ref: Ref) => Effect.Effect<ResolvedMedia<ImageModel> | undefined, MediaError>
   /** An enabled video model by ref, or undefined when no video model has that ref. */
-  readonly resolveVideo: (ref: Ref) => Effect.Effect<VideoModel | undefined, MediaError>
+  readonly resolveVideo: (ref: Ref) => Effect.Effect<ResolvedMedia<VideoModel> | undefined, MediaError>
   /** An enabled decision model by ref, or undefined when no decision model has that ref. */
-  readonly resolveDecision: (ref: Ref) => Effect.Effect<DecisionModel | undefined, MediaError>
+  readonly resolveDecision: (ref: Ref) => Effect.Effect<ResolvedMedia<DecisionModel> | undefined, MediaError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ModelResolver") {}
@@ -528,7 +530,7 @@ export const layer = Layer.effect(
       type: Model.Type,
       is: (value: unknown) => value is Runtime,
     ) {
-      const info = (yield* models.available([type])).find(
+      const info = (yield* models.available([type], ref.providerID)).find(
         (model) => model.providerID === ref.providerID && model.id === ref.id,
       )
       if (!info) return undefined
@@ -540,12 +542,13 @@ export const layer = Layer.effect(
         credential === undefined &&
         !hasConfiguredAuth(runtimeInfo) &&
         usesAPIKeyAuth(runtimeInfo.package)
-      return yield* fromCatalogMedia(
+      const model = yield* fromCatalogMedia(
         keyless ? { ...runtimeInfo, settings: { ...runtimeInfo.settings, apiKey: false } } : runtimeInfo,
         is,
         credential,
         dependencies,
       )
+      return { model, settings: runtimeInfo.settings }
     })
     const fallback = Effect.fn("ModelResolver.fallback")(function* () {
       const model = yield* models.default()

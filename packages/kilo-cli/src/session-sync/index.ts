@@ -46,48 +46,13 @@ const authenticationErrors = [
   "credential_unavailable",
 ]
 
-// Install semantic intent before native projection, then clear it in the global service's AFTER
-// hooks. Both happen in the bus transaction; unrelated direct/maintenance deletes remain refused.
-// The host provides this layer before the original SessionProjector layer, without replacing it.
 export const captureLayer = <A, E, R>(native: Layer.Layer<A, E, R>) =>
-  native.pipe(
-    Layer.provideMerge(
-      Layer.effectDiscard(
-        Effect.gen(function* () {
-          // mapLayer preserves an opaque native environment; these are the projector's existing deps,
-          // not new graph inputs. Fail closed if that upstream contract ever changes.
-          const database = yield* Effect.serviceOption(Database.Service)
-          const events = yield* Effect.serviceOption(Bus.Service)
-          if (database._tag === "None" || events._tag === "None")
-            return yield* Effect.die("Session sync capture requires the native projector Database and Bus")
-          const db = database.value.db
-          const bus = events.value
-          yield* Store.initialize(db)
-          yield* bus.project(SessionEvent.InboxDelivered, (event) =>
-            db
-              .run(
-                sql`INSERT OR REPLACE INTO _kilo_sync_intent(session_id,cause,target_id) VALUES(${event.data.sessionID},'consumed',${event.data.inboxID})`,
-              )
-              .pipe(Effect.orDie, Effect.asVoid),
-          )
-          yield* bus.project(SessionEvent.InboxCancelled, (event) =>
-            db
-              .run(
-                sql`INSERT OR REPLACE INTO _kilo_sync_intent(session_id,cause,target_id) VALUES(${event.data.sessionID},'cancel',${event.data.inboxID})`,
-              )
-              .pipe(Effect.orDie, Effect.asVoid),
-          )
-          yield* bus.project(SessionEvent.RevertEvent.Committed, (event) =>
-            db
-              .run(
-                sql`INSERT OR REPLACE INTO _kilo_sync_intent(session_id,cause) VALUES(${event.data.sessionID},'revert')`,
-              )
-              .pipe(Effect.orDie, Effect.asVoid),
-          )
-        }),
-      ),
-    ),
-  )
+  native.pipe(Layer.provideMerge(Layer.effectDiscard(Effect.gen(function* () {
+    const database = yield* Effect.serviceOption(Database.Service)
+    if (database._tag === "None") return yield* Effect.die("Session sync capture requires the native Database")
+    yield* Store.initialize(database.value.db)
+    yield* Store.pauseCapture(database.value.db)
+  }))))
 
 // Public for scoped consumer tests: the same database, filesystem and HTTP implementation used by
 // the global host node, with explicit live services rather than a second native runtime.
@@ -173,6 +138,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     reconciledAt = Date.now()
   })
   yield* Store.initialize(db)
+  yield* Store.pauseCapture(db)
   yield* reportPrune(true)
   for (const definition of [
     SessionEvent.InboxDelivered,
@@ -906,7 +872,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
         )
       })),
     disable: (input) =>
-      refuse(() => Effect.gen(function* () {
+      Effect.gen(function* () {
         ++consentIntent
         const directory = yield* Store.canonical(input.directory).pipe(
           Effect.orElseSucceed(() => path.resolve(input.directory)),
@@ -920,8 +886,8 @@ export const make = Effect.fn("SessionSync.make")(function* (
             return yield* status({ directory })
           }),
         )
-      })),
-    status: (input) => refuse(() => status(input)),
+      }),
+    status,
     flush: (input) =>
       refuse(() => lock.withPermit(
         Effect.gen(function* () {

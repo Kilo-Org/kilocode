@@ -279,12 +279,23 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
   }),
 )
 
-testEffect(tempLocationLayer).effect("stateless Kilo text sends only the managed bearer to inference", () =>
+testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer and does not replay an authentication refusal", () =>
   Effect.gen(function* () {
     const location = yield* Location.Service
     const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
-    const url = "https://fixture.example.test/api/v1"
-    const seen: (string | undefined)[] = []
+    const seen: (string | null)[] = []
+    let deny = false
+    let evictions = 0
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      seen.push(request.headers.get("authorization"))
+      if (deny && seen.length === 2) return Response.json({ error: { message: "fixture refusal" } }, {
+        status: 401, headers: { "x-should-retry": "true" },
+      })
+      const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: ref.id,
+        choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }
+      return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+    } })
+    const url = endpoint.url.origin + "/api/v1"
     const model = OpenAIChat.route.with({ endpoint: { baseURL: url } }).model({ id: ref.id, provider: "kilo" })
     const resolved = SessionRunnerModel.resolved(model, {
       capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
@@ -295,26 +306,20 @@ testEffect(tempLocationLayer).effect("stateless Kilo text sends only the managed
         const body = new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()))
         const headers = new Headers(request.headers)
         headers.set("authorization", "Bearer managed-fixture")
-        return { request, headers, body }
+        return { request, headers, body, refused: () => Effect.sync(() => { evictions++ }) }
       }))),
       (release) => Effect.sync(release),
     )
-    const executor = RequestExecutor.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient,
-      HttpClient.make((request) => Effect.sync(() => {
-        seen.push(request.headers.authorization)
-        const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: ref.id,
-          choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }
-        return HttpClientResponse.fromWeb(request, new Response(
-          "data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n",
-          { headers: { "content-type": "text/event-stream" } },
-        ))
-      })),
-    )))
+    const executor = RequestExecutor.fetchLayer
     const native = LLMClient.layer.pipe(Layer.provide(executor))
     const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
     const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor)))))
     expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
     expect(seen).toEqual(["Bearer managed-fixture"])
+    deny = true
+    expect(Exit.isFailure(yield* generate.text({ model: ref, prompt: "Refuse once" }).pipe(Effect.exit))).toBe(true)
+    expect(seen).toEqual(["Bearer managed-fixture", "Bearer managed-fixture"])
+    expect(evictions).toBe(1)
   }),
 )
 

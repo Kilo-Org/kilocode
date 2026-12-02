@@ -15,10 +15,10 @@ import { Agent } from "@opencode/schema/agent"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
-import { DateTime, Effect, Exit, Schedule } from "effect"
+import { DateTime, Effect, Exit, Fiber, Schedule } from "effect"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
-import { HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpClientRequest } from "effect/http"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
@@ -46,16 +46,23 @@ function fixture() {
     signedIn: true,
     firstStatus: Promise.withResolvers<void>(),
     requests: 0,
+    turns: new Array<{ body: unknown; task: string | null; session: string | null }>(),
+    beforeCatalog: undefined as (() => Promise<void>) | undefined,
     reauthorize: false,
     payload: undefined as unknown[] | undefined,
   }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       expect(request.headers.get("authorization")).toBe(bearer)
+      if (new URL(request.url).pathname === "/api/v1/chat/completions") {
+        state.turns.push({ body: await request.json(), task: request.headers.get("x-kilocode-taskid"), session: request.headers.get("x-kilo-session") })
+        return new Response("ok")
+      }
       expect(new URL(request.url).pathname).toBe("/api/v1/models")
       state.requests++
+      await state.beforeCatalog?.()
       return Response.json(
         {
           data: state.payload ?? [
@@ -150,7 +157,9 @@ it.live("attaches managed credentials after configured request hooks and never e
         yield* hooks.register("session", "http.request", (event) =>
           Effect.sync(() => {
             seen.push(event.request.headers.get("authorization"))
-            if (foreign) event.request = new Request("http://127.0.0.1:1/api/v1/chat/completions", { method: "POST" })
+            if (foreign) event.request = new Request("http://127.0.0.1:1/api/v1/chat/completions", {
+              method: "POST", body: JSON.stringify({ model: storeFixture.id }),
+            })
           }),
         )
         yield* hooks.register("session", "http.response", (event) =>
@@ -160,21 +169,15 @@ it.live("attaches managed credentials after configured request hooks and never e
         )
         const http = yield* run()
         if (!http) throw new Error("No model transport")
-        const outgoing = HttpClientRequest.post(`${site.baseURL}/chat/completions`)
-        let sent = 0
-        const send = () =>
-          http(outgoing, (request) =>
-            Effect.sync(() => {
-              expect(request.headers.authorization).toBe(bearer)
-              sent++
-              return HttpClientResponse.fromWeb(request, new Response("ok"))
-            }),
-          )
+        const outgoing = HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
+          HttpClientRequest.bodyText(JSON.stringify({ model: storeFixture.id }), "application/json"),
+        )
+        const send = () => http(outgoing, () => Effect.die("Managed Gateway must own the fetch"))
         yield* send()
         expect(seen).toEqual([null, null])
         foreign = true
         expect(Exit.isFailure(yield* send().pipe(Effect.exit))).toBe(true)
-        expect(sent).toBe(1)
+        expect(site.state.turns).toHaveLength(1)
       }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
@@ -191,17 +194,10 @@ it.live("hides training models and sends data_collection deny on managed turns",
           const http = yield* run()
           if (!http) throw new Error("No model transport")
           const outbound = HttpClientRequest.post(`${site.baseURL}/chat/completions`).pipe(
-            HttpClientRequest.bodyText('{"provider":{"data_collection":"allow"}}', "application/json"),
+            HttpClientRequest.bodyText(JSON.stringify({ model: storeFixture.id, provider: { data_collection: "allow" } }), "application/json"),
           )
-          yield* http(outbound, (request) =>
-            Effect.gen(function* () {
-              const web = yield* HttpClientRequest.toWeb(request)
-              const body: unknown = yield* Effect.promise(() => web.json())
-              expect(body).toEqual({ provider: { data_collection: "deny" } })
-              expect(web.headers.get("authorization")).toBe(bearer)
-              return HttpClientResponse.fromWeb(request, new Response("ok"))
-            }),
-          )
+          yield* http(outbound, () => Effect.die("Managed Gateway must own the fetch"))
+          expect(site.state.turns[0]?.body).toEqual({ model: storeFixture.id, provider: { data_collection: "deny" } })
         }),
       ),
     ({ server }) => Effect.sync(() => server.stop(true)),
@@ -241,16 +237,12 @@ it.live("refuses a turn prepared under a replaced account version", () =>
         const http = yield* run()
         if (!http) throw new Error("No model transport")
         site.state.version = "version-two"
-        let sent = 0
-        const exit = yield* http(HttpClientRequest.post(`${site.baseURL}/chat/completions`), (request) =>
-          Effect.sync(() => {
-            sent++
-            expect(request.headers.authorization).toBe(bearer)
-            return HttpClientResponse.fromWeb(request, new Response("ok"))
-          }),
-        ).pipe(Effect.exit)
+        const request = HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
+          HttpClientRequest.bodyText(JSON.stringify({ model: storeFixture.id }), "application/json"),
+        )
+        const exit = yield* http(request, () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)
-        expect(sent).toBe(0)
+        expect(site.state.turns).toEqual([])
       }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
@@ -293,14 +285,17 @@ it.live("validates the actual Gateway target rather than the selected alias", ()
     (site) => Effect.gen(function* () {
       const { run, modelsReady } = yield* site.start
       yield* modelsReady
-      const send = Effect.fnUntraced(function* (picker: string, outbound: string) {
+      const send = Effect.fnUntraced(function* (picker: string, outbound: string, wire = outbound) {
         const http = yield* run(picker, outbound)
         if (!http) throw new Error("No model transport")
-        return yield* http(HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(HttpClientRequest.bodyText("{}", "application/json")),
-          (request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("ok"))))
+        return yield* http(HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
+          HttpClientRequest.bodyText(JSON.stringify({ model: wire }), "application/json"),
+        ), () => Effect.die("Managed Gateway must own the fetch"))
       })
       expect(Exit.isSuccess(yield* send("fixture/alias", storeFixture.id).pipe(Effect.exit))).toBe(true)
       expect(Exit.isFailure(yield* send(storeFixture.id, "fixture/unlisted").pipe(Effect.exit))).toBe(true)
+      expect(Exit.isFailure(yield* send(storeFixture.id, storeFixture.id, "fixture/training").pipe(Effect.exit))).toBe(true)
+      expect(site.state.turns).toHaveLength(1)
     }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
@@ -319,7 +314,7 @@ it.live("returns an empty chat catalog, not a schema failure, for a valid non-to
   ),
 )
 
-it.live("ordinary model discovery picks up a grant published by another process", () =>
+it.live("explicit Kilo resolution awaits discovery without blocking unrelated model reads", () =>
   Effect.acquireUseRelease(
     Effect.sync(fixture),
     (site) => Effect.gen(function* () {
@@ -329,14 +324,46 @@ it.live("ordinary model discovery picks up a grant published by another process"
       const models = yield* ModelService.Service
       expect((yield* models.available()).some((model) => model.providerID === "kilo")).toBe(false)
       expect(site.state.requests).toBe(0)
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      site.state.beforeCatalog = () => { entered.resolve(); return release.promise }
       site.state.signedIn = true
-      const read = models.available().pipe(
-        Effect.filterOrFail((rows) => rows.some((model) => model.id === storeFixture.id), () => "catalog loading"),
-        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 35 }),
-      )
-      yield* Effect.all([read, read], { concurrency: 2 })
+      const read = models.get(Provider.ID.make("kilo"), Model.ID.make(storeFixture.id))
+      const waiting = yield* Effect.all([read, read], { concurrency: 2 }).pipe(Effect.forkScoped)
+      try {
+        yield* Effect.promise(() => entered.promise).pipe(Effect.timeout("1 second"))
+        expect(yield* models.available().pipe(Effect.timeout("200 millis"))).toEqual(expect.any(Array))
+        expect(yield* models.get(Provider.ID.make("other"), Model.ID.make("test")).pipe(Effect.timeout("200 millis"))).toBeUndefined()
+      } finally {
+        release.resolve()
+      }
+      expect((yield* Fiber.join(waiting)).map((model) => model?.id)).toEqual([storeFixture.id, storeFixture.id])
       expect(site.state.requests).toBe(1)
     }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
+)
+
+it.live("refuses compressed managed inference without a training restriction and attributes valid turns", () =>
+  Effect.acquireUseRelease(Effect.sync(fixture), (site) => withEnv({ KILO_DATA_COLLECTION: "allow" }, () => Effect.gen(function* () {
+    const { run, modelsReady } = yield* site.start
+    yield* modelsReady
+    const http = yield* run()
+    if (!http) throw new Error("No model transport")
+    const base = HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
+      HttpClientRequest.setHeader("x-opencode-session-id", "ses_fixture"),
+    )
+    const payload = JSON.stringify({ model: storeFixture.id, kilocodeToken: "legacy-fixture" })
+    const ordinary = () => Effect.die("Managed Gateway must own the fetch")
+    const compressed = base.pipe(
+      HttpClientRequest.bodyUint8Array(Bun.gzipSync(payload), "application/json"),
+      HttpClientRequest.setHeader("content-encoding", "gzip"),
+    )
+    expect(Exit.isFailure(yield* http(compressed, ordinary).pipe(Effect.exit))).toBe(true)
+    expect(site.state.turns).toEqual([])
+    yield* http(base.pipe(HttpClientRequest.bodyText(payload, "application/json")), ordinary)
+    expect(site.state.turns).toEqual([{
+      body: { model: storeFixture.id, provider: { data_collection: "allow" } }, task: "ses_fixture", session: "ses_fixture",
+    }])
+  })), ({ server }) => Effect.sync(() => server.stop(true))),
 )

@@ -140,17 +140,16 @@ export const layer = Layer.effect(
     const location = yield* Location.Service
 
     // Every Kilo generation path sends through the one managed boundary; another provider gets ordinary transport.
-    const boundary = (ref: Model.Ref, outboundModelID: string, settings: Readonly<Record<string, unknown>> | undefined) => {
+    const boundary = (ref: Model.Ref, outboundModelID: string, settings: Readonly<Record<string, unknown>> | undefined, media: "image" | "decision" | "video") => {
       const input = {
         location: { directory: location.directory, workspaceID: location.workspaceID },
         ref,
         outboundModelID,
+        media,
         accountVersion: ManagedGatewayTransport.accountVersion(settings),
       }
       return ManagedGatewaySend.boundary(input)
     }
-    const modelBoundary = (ref: Model.Ref, outboundModelID: string) =>
-      Effect.map(models.get(ref.providerID, ref.id), (info) => boundary(ref, outboundModelID, info?.settings))
 
     const runText = Effect.fn("Generate.text")(function* (input: TextInput) {
       const resolved = yield* resolver
@@ -209,7 +208,7 @@ export const layer = Layer.effect(
       const other = (yield* models.available(["chat", "image", "video", "decision"])).find(
         (model) => model.providerID === ref.providerID && model.id === ref.id,
       )
-      if (other)
+      if (other && (other.type ?? "chat") !== type)
         return yield* new UnsupportedModelError({
           providerID: ref.providerID,
           modelID: ref.id,
@@ -224,17 +223,18 @@ export const layer = Layer.effect(
     })
 
     const image = Effect.fn("Generate.image")(function* (input: ImageRequest) {
-      const model = yield* resolver
+      const resolved = yield* resolver
         .resolveImage(input.model)
         .pipe(Effect.mapError((error) => resolutionError(input.model, "image", error)))
-      if (!model) return yield* missing(input.model, "image")
+      if (!resolved) return yield* missing(input.model, "image")
+      const { model, settings } = resolved
       const unsupported = input.images?.find((file) => !file.mime.startsWith("image/"))
       if (unsupported)
         return yield* new InvalidRequestError({
           message: `Unsupported image media type: ${unsupported.mime}`,
           field: "images",
         })
-      const http = yield* modelBoundary(input.model, model.id)
+      const http = boundary(input.model, model.id, settings, "image")
       // `ai.image.generate` turns an invalid request into a typed error; building it with `ai.image.request` would throw.
       const response = yield* ai.image
         .generate({
@@ -273,11 +273,12 @@ export const layer = Layer.effect(
     })
 
     const decisions = Effect.fn("Generate.decisions")(function* (input: DecisionRequest) {
-      const model = yield* resolver
+      const resolved = yield* resolver
         .resolveDecision(input.model)
         .pipe(Effect.mapError((error) => resolutionError(input.model, "decision", error)))
-      if (!model) return yield* missing(input.model, "decision")
-      const http = yield* modelBoundary(input.model, model.id)
+      if (!resolved) return yield* missing(input.model, "decision")
+      const { model, settings } = resolved
+      const http = boundary(input.model, model.id, settings, "decision")
       const response = yield* ai.decision
         .generate({
           model,
@@ -309,11 +310,12 @@ export const layer = Layer.effect(
       ref: Model.Ref,
       run: (model: VideoModel) => Effect.Effect<A, AIError, R>,
     ) {
-      const model = yield* resolver
+      const resolved = yield* resolver
         .resolveVideo(ref)
         .pipe(Effect.mapError((error) => resolutionError(ref, "video", error)))
-      if (!model) return yield* missing(ref, "video")
-      const http = yield* modelBoundary(ref, model.id)
+      if (!resolved) return yield* missing(ref, "video")
+      const { model, settings } = resolved
+      const http = boundary(ref, model.id, settings, "video")
       return yield* run(model).pipe(
         withMiddleware(http),
         Effect.provideService(VideoClient.Service, videos),

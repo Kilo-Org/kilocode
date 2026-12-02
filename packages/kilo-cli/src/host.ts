@@ -31,6 +31,7 @@ import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
 import { KiloMcpRecovery } from "@opencode/core/kilocode/mcp/recovery"
 import { KiloMcpRefresh } from "@opencode/core/kilocode/mcp/refresh"
 import { Model } from "@opencode/core/model"
+import { ModelResolver } from "@opencode/core/model-resolver"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Automation } from "@opencode/core/automation"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
@@ -52,6 +53,7 @@ import { KiloApp } from "./app"
 import { cleanupLegacyCredentials, LEGACY_INTEGRATION_ID } from "./account/legacy"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
 import { KiloGatewayErrors } from "./gateway-errors"
+import { KiloGatewayModel } from "./gateway-model"
 import { KiloPluginNpm } from "./plugin-npm"
 import { KiloSessionRevert } from "./session-revert"
 import { KiloSmallModel } from "./small-model"
@@ -178,6 +180,7 @@ export function schedulingOverrides(overrides: string | undefined) {
 export const overrides: LayerNode.Replacements = [
   KiloWorkflowDelivery.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
+  ModelResolver.node.replace(KiloGatewayModel.resolverNode),
   SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   ToolOutput.node.replace(SessionSyncOutput.node),
   // Read Office documents and notebooks as text through the native read tool (rung 2, service

@@ -315,7 +315,7 @@ describe("managed integration", () => {
     }),
   )
 
-  it.effect("refuses a confirmation when the host did not select reconnect", () =>
+  it.effect("requires confirmation when a managed method holds an ordinary sign-in", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
       const integrationID = Integration.ID.make("kilocode")
@@ -343,10 +343,10 @@ describe("managed integration", () => {
 
       const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
       yield* Effect.yieldNow
-      expect((yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).status).toBe("failed")
-      expect(
-        yield* integrations.oauth.confirm!({ integrationID, attemptID: attempt.attemptID }).pipe(Effect.flip),
-      ).toBeInstanceOf(Integration.AttemptNotFoundError)
+      const input = { integrationID, attemptID: attempt.attemptID }
+      expect((yield* integrations.oauth.status(input)).status).toBe("confirm")
+      expect(yield* integrations.oauth.confirm!(input)).toMatchObject({ confirmationRequired: false })
+      expect((yield* integrations.oauth.status(input)).status).toBe("complete")
     }),
   )
 

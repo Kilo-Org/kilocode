@@ -23,6 +23,7 @@ export interface PrepareInput {
   readonly ref: Model.Ref
   /** The provider API id that will receive the prompt (an alias may resolve to another catalog model). */
   readonly outboundModelID: string
+  readonly media?: "image" | "decision" | "video"
   /** The exact account version the model was published under, when the selection carried it. */
   readonly accountVersion?: string
 }
@@ -31,11 +32,11 @@ export type Outbound = {
   request: Request
   headers: Headers
   /** Exact body bytes materialized before the account fence. */
-  body?: Uint8Array
+  readonly body?: Uint8Array<ArrayBuffer>
   /** A 401/403 from the Gateway; evicts the exact minted bearer that authorized this request. */
   refused?: (status: number) => Effect.Effect<void>
 }
-export type Prepare = (input: PrepareInput, request: Request) => Effect.Effect<Outbound>
+export type Prepare = (input: PrepareInput, request: Request) => Effect.Effect<Outbound, Error>
 
 // A Location can be registered more than once (a reload builds a new instance before the old one disposes). Keep the
 // registrations in order and remove exactly the one that closes, so closing the newer instance restores the older

@@ -38,7 +38,6 @@ const respond = (request: HttpClientRequest.HttpClientRequest, body: unknown) =>
 const model = KiloGatewayImage.model({
   id: "google/gemini-2.5-flash-image",
   baseURL: "https://gateway.test/v1",
-  apiKey: "test-key",
   headers: { "x-kilocode-version": "test", "x-kilocode-organizationid": "org" },
 })
 
@@ -66,7 +65,7 @@ test("generates on the Gateway chat completions route with an image modality", a
   )
 
   expect(seen.url).toBe("https://gateway.test/v1/chat/completions")
-  expect(seen.authorization).toBe("Bearer test-key")
+  expect(seen.authorization).toBeNull()
   expect(seen.organization).toBe("org")
   expect(seen.body).toEqual({
     model: "google/gemini-2.5-flash-image",

@@ -14,7 +14,7 @@ import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
 import * as GatewayPrivacy from "./privacy"
 import { KiloHeaders, KiloModels } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
-import { toModelInfo } from "./index"
+import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 
 const id = IntegrationID.make("kilo")
 const providerID = Provider.ID.make("kilo")
@@ -213,8 +213,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
     const privacy = KiloConfigPolicy.get(config.value)
     let hideTraining = (yield* privacy).hide_prompt_training_models
+    let imageGeneration = imageGenerationEnabled(yield* config.value.entries())
     type Catalog =
-      | { version: string; models: readonly KiloModels.Model[]; fetchedAt: number }
+      | { version: string; models: readonly KiloModels.Model[]; images: readonly KiloModels.Model[]; fetchedAt: number }
       | { failure: KiloGatewayRpc.CatalogFailure; remedy?: string }
     let catalog: Catalog | undefined
     let pending: { version: string; result: Promise<Catalog> } | undefined
@@ -242,7 +243,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         const { models, decoded } = KiloModels.catalogDecode(parsed.value, false)
         // A nonempty payload with no decodable row is a schema failure, not an empty chat catalog.
         if (decoded === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
-        return { version, models, fetchedAt: Date.now() }
+        return { version, models, images: KiloModels.catalogImageModels(parsed.value), fetchedAt: Date.now() }
       } catch (error) {
         if (
           typeof error === "object" &&
@@ -276,8 +277,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS
       ) {
         const next = (yield* privacy).hide_prompt_training_models
-        if (hideTraining !== next) {
+        const images = imageGenerationEnabled(yield* config.value.entries())
+        if (hideTraining !== next || imageGeneration !== images) {
           hideTraining = next
+          imageGeneration = images
           yield* ctx.provider.reload()
         }
         return catalog
@@ -296,19 +299,28 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         return undefined
       }
       hideTraining = next
+      imageGeneration = imageGenerationEnabled(yield* config.value.entries())
       catalog = result
       yield* ctx.provider.reload()
       return result
     })
 
-    const discover = yield* Effect.cachedWithTTL(refreshCatalog().pipe(Effect.asVoid), "1 second")
+    const discover = yield* Effect.cachedWithTTL(
+      refreshCatalog().pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid),
+      "1 second",
+    )
 
     yield* ctx.provider.transform((editor) => {
-      const models =
-        catalog && "models" in catalog
-          ? catalog.models.filter((model) => GatewayPrivacy.visible(model, hideTraining))
-          : []
-      if (models.length === 0) {
+      const current = catalog
+      if (!current || "failure" in current) {
+        editor.remove(providerID)
+        return
+      }
+      const models = current.models.filter((model) => GatewayPrivacy.visible(model, hideTraining))
+      const images = imageGeneration ? current.images.filter((image) =>
+        !current.models.some((chat) => chat.id === image.id) && GatewayPrivacy.visible(image, hideTraining),
+      ) : []
+      if (models.length === 0 && images.length === 0) {
         editor.remove(providerID)
         return
       }
@@ -322,7 +334,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           settings: { baseURL, apiKey: "managed-account", transport: "http" },
           headers,
         },
-        models: models.map((model) => toModelInfo(model, baseURL, headers, true, catalog && "version" in catalog ? catalog.version : undefined)),
+        models: [
+          ...models.map((model) => toModelInfo(model, baseURL, headers, true, current.version)),
+          ...images.map((model) => toImageModelInfo(model, baseURL, headers, current.version)),
+        ],
       })
     })
     const unregister = Transport.register(ctx.location, (input, request) =>
@@ -337,19 +352,24 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         // Validate the model that will actually receive the prompt: config can override the provider model id, and an
         // alias resolves to its catalog model before this point.
         if (
-          !current.models.some(
+          !(input.media === "image" ? (imageGeneration ? current.images : []) : current.models).some(
             (entry) =>
               entry.id === input.outboundModelID && GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
           )
         ) {
           throw new Error("The Kilo model is not in the managed account catalog.")
         }
-        const { body, headers } = yield* GatewayPrivacy.rewriteBytes(request, rules.hide_prompt_training_models)
+        const { body, headers } = yield* GatewayPrivacy.rewriteBytes(request, rules.hide_prompt_training_models, input.outboundModelID, input.media === "video")
         const authorization = new Request(request.url, {
           method: request.method,
           headers,
         })
         authorization.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
+        const session = headers.get("x-opencode-session-id") ?? headers.get("x-opencode-session")
+        if (session) {
+          authorization.headers.set(KiloHeaders.HEADER_TASK, session)
+          authorization.headers.set("x-kilo-session", session)
+        }
         const refusal = yield* Effect.tryPromise((signal) =>
           account.authorizeGateway(accountVersion, authorization, signal),
         ).pipe(Effect.orDie)
@@ -380,23 +400,21 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       }
     })
     yield* Effect.forkScoped(loadWithRetry)
+    yield* Effect.forkScoped(Effect.forever(Effect.sleep("15 seconds").pipe(Effect.andThen(discover))))
 
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
-        // An explicit reconnect is refused before any challenge unless the legacy entry exists.
-        if (reconnect) {
-          const legacy = yield* legacyPresent
-          if (!legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
-        }
+        const legacy = yield* legacyPresent
+        if (reconnect && !legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
         const attempt = yield* Effect.tryPromise({
-          try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
+          try: () => (legacy ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
           catch: (error) => authorizationFailure(error),
         })
         // D312: only a verified active publish lets the exact persisted legacy row go. Cancel, failure and an
         // unconfirmed hold leave it untouched; the cleanup itself is idempotent.
-        const published = (account.cleanupLegacyAccount ?? Effect.void).pipe(
+        const published = (legacy ? account.cleanupLegacyAccount ?? Effect.void : Effect.void).pipe(
           Effect.catchCause(() => Effect.logWarning("Could not remove the legacy Kilo account row")),
           Effect.andThen(refreshCatalog()),
         )
@@ -423,7 +441,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               if (result.confirmationRequired !== true)
                 return published.pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
               const { confirm } = attempt
-              if (!reconnect || !result.account || !confirm)
+              if (!legacy || !result.account || !confirm)
                 return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
               return Effect.succeed({
                 type: "confirm" as const,
@@ -547,7 +565,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             return { failure: current && "failure" in current ? current.failure : null }
           }),
         "models.images": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+          Effect.gen(function* () {
+            const current = yield* refreshCatalog()
+            if (current && "failure" in current)
+              return yield* context.error("failed", KiloGatewayRpc.catalogFailureMessage(current.failure))
+            return (current?.images ?? []).filter((model) => GatewayPrivacy.visible(model, hideTraining)).map(
+              ({ id, name, description }) => ({ id, name, ...(description === undefined ? {} : { description }) }),
+            )
+          }),
         "models.transcriptions": (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "audio.transcriptions": (_input, context) =>

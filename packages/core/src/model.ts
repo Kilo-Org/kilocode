@@ -80,7 +80,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly get: (providerID: Provider.ID, modelID: ID) => Effect.Effect<Info | undefined>
   readonly all: () => Effect.Effect<readonly Info[]>
   /** Enabled models of the given types, chat when none are given. Only chat models are offered for sessions. */
-  readonly available: (types?: readonly Model.Type[]) => Effect.Effect<readonly Info[]>
+  readonly available: (types?: readonly Model.Type[], providerID?: Provider.ID) => Effect.Effect<readonly Info[]>
   readonly default: () => Effect.Effect<Info | undefined>
   readonly small: (providerID: Provider.ID) => Effect.Effect<Info | undefined>
 }
@@ -255,7 +255,9 @@ const layer = Layer.effect(
         return cached
       }
     })
-    const discover = Effect.suspend(() => ManagedGatewayTransport.discover(location) ?? Effect.void)
+    const discover = (providerID: Provider.ID | undefined) => Effect.suspend(() =>
+      providerID === "kilo" ? ManagedGatewayTransport.discover(location) ?? Effect.void : Effect.void,
+    )
     const prepare = providers.snapshot().pipe(
       Effect.tap((current) =>
         Effect.sync(() => {
@@ -287,11 +289,11 @@ const layer = Layer.effect(
       transform: (update) => prepare.pipe(Effect.andThen(state.transform(update))),
       reload,
       get: Effect.fn("Model.get")((providerID, modelID) =>
-        read().pipe(Effect.map((value) => value.byProvider.get(providerID)?.get(modelID))),
+        discover(providerID).pipe(Effect.andThen(read()), Effect.map((value) => value.byProvider.get(providerID)?.get(modelID))),
       ),
       all: Effect.fn("Model.all")(() => read().pipe(Effect.map((value) => value.all))),
-      available: Effect.fn("Model.available")((types?: readonly Model.Type[]) =>
-        discover.pipe(
+      available: Effect.fn("Model.available")((types?: readonly Model.Type[], providerID?: Provider.ID) =>
+        discover(providerID).pipe(
           Effect.andThen(read()),
           Effect.map((value) =>
             types === undefined || types.length === 0
@@ -300,11 +302,13 @@ const layer = Layer.effect(
                   type === "chat" ? value.available : (value.other.get(type) ?? []),
                 ),
           ),
+          Effect.map((models) => providerID === undefined ? models : models.filter((model) => model.providerID === providerID)),
         ),
       ),
       default: Effect.fn("Model.default")(function* () {
-        yield* discover
-        const value = yield* read()
+        const initial = yield* read()
+        yield* discover(initial.data.defaultModel?.providerID)
+        const value = initial.data.defaultModel?.providerID === "kilo" ? yield* read() : initial
         const requested = value.data.defaultModel
         const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
         return model?.enabled ? model : value.available.find(supportsText)

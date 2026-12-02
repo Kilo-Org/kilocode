@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
+import { createInterface } from "node:readline/promises"
 import { AccountError, client } from "./uts"
-import { cleanupLegacyDatabase } from "./legacy"
+import { cleanupLegacyDatabase, legacyDatabasePresent } from "./legacy"
 import { accountLocation } from "./location"
 import { withAccountStore } from "./store"
 
@@ -52,17 +53,10 @@ export async function runAccount(args: string[], binary: string): Promise<number
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
       if (action === "login") {
         if (record?.phase === "active") {
-          // The grant is already published; the only work left is the post-publish legacy cleanup, so a retry of
-          // `account login` finishes a cleanup that failed the first time.
-          try {
-            await cleanupLegacyDatabase(process.env)
-          } catch {
-            console.error(
-              "Kilo is signed in, but the legacy Kilo credentials could not be removed; run " +
-                binary +
-                " account login again to finish the cleanup.",
-            )
-            return 1
+          if (await legacyDatabasePresent()) {
+            requireConfirmationTerminal()
+            await confirmLegacy((await oauth.profile(record.grant, signal)).email)
+            if (!(await finishCleanup())) return 1
           }
           console.log("Already signed in to the Kilo personal account")
           return 0
@@ -85,7 +79,35 @@ export async function runAccount(args: string[], binary: string): Promise<number
       await written.promise
       return 0
 
+      function requireConfirmationTerminal() {
+        if (!process.stdin.isTTY || !process.stdout.isTTY)
+          throw new AccountError("Reconnect to Kilo in an interactive terminal to confirm the verified account.")
+      }
+
+      async function confirmLegacy(email: string) {
+        requireConfirmationTerminal()
+        const input = createInterface({ input: process.stdin, output: process.stdout })
+        try {
+          const answer = await input.question("Reconnect to the verified Kilo account " + JSON.stringify(email) + "? [y/N] ", { signal })
+          if (answer.trim().toLowerCase() !== "y") throw new AccountError("Kilo reconnect cancelled")
+        } finally {
+          input.close()
+        }
+      }
+
+      async function finishCleanup() {
+        try {
+          await cleanupLegacyDatabase()
+          return true
+        } catch {
+          console.error("Kilo is signed in, but the legacy credentials could not be removed; retry account login interactively.")
+          return false
+        }
+      }
+
       async function signIn() {
+        const expected = (await store.metadata()).accountId
+        if (expected === null && await legacyDatabasePresent()) requireConfirmationTerminal()
         const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
@@ -122,10 +144,15 @@ export async function runAccount(args: string[], binary: string): Promise<number
             throw error
           })
         let verifying = false
+        let reconnect = false
         try {
           await store.write({ phase: "verifying", grant })
           verifying = true
-          await oauth.profile(grant, signal)
+          const profile = await oauth.profile(grant, signal)
+          reconnect = await legacyDatabasePresent()
+          if (reconnect && expected === null) await confirmLegacy(profile.email)
+          if (reconnect && expected !== null && expected !== grant.sub)
+            throw new AccountError("That Kilo account does not match the account this profile expects.")
           signal.throwIfAborted()
           await store.write({ phase: "active", grant }, signal)
         } catch (error) {
@@ -139,17 +166,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
           }
           throw error
         }
-        // D312: the same cleanup as the plugin's post-publish path. A failure is retryable with `account login`.
-        try {
-          await cleanupLegacyDatabase(process.env)
-        } catch {
-          console.error(
-            "Kilo is signed in, but the legacy Kilo credentials could not be removed; run " +
-              binary +
-              " account login again to finish the cleanup.",
-          )
-          return 1
-        }
+        if (reconnect && !(await finishCleanup())) return 1
         console.log("Signed in to the Kilo personal account")
         return 0
       }

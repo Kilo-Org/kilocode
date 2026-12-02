@@ -1,8 +1,9 @@
+import { dlopen, ptr } from "bun:ffi"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, mkdir, open, rename, unlink } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises"
+import { dirname, join, resolve, win32 } from "node:path"
 import { AccountError } from "./uts"
 
 // D311: without an OS keyring, UTS material rests in an owner-only file under the private account directory. POSIX
@@ -18,27 +19,71 @@ export type Run = (
   env?: Readonly<Record<string, string>>,
 ) => Promise<{ stdout: string }>
 
-const execute: Run = (file, args, env) => {
+let windowsDirectories: { system: string; windows: string } | undefined
+
+function getWindowsDirectories() {
+  if (windowsDirectories) return windowsDirectories
+  // Kernel32 is a Windows KnownDLL; the directory APIs do not consult the process environment.
+  const kernel = dlopen("kernel32.dll", {
+    GetSystemDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
+    GetSystemWindowsDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
+  })
+  try {
+    const buffer = Buffer.alloc(32768 * 2)
+    const systemLength = kernel.symbols.GetSystemDirectoryW(ptr(buffer), 32768)
+    const system = buffer.toString("utf16le", 0, systemLength * 2)
+    const windowsLength = kernel.symbols.GetSystemWindowsDirectoryW(ptr(buffer), 32768)
+    const windows = buffer.toString("utf16le", 0, windowsLength * 2)
+    if (!win32.isAbsolute(system) || !win32.isAbsolute(windows) || systemLength >= 32768 || windowsLength >= 32768)
+      throw new AccountError("Kilo account store is not private")
+    return (windowsDirectories = { system, windows })
+  } finally {
+    kernel.close()
+  }
+}
+
+function missing(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "ENOENT"
+}
+
+async function removeFile(file: string) {
+  try {
+    if (!(await lstat(file)).isFile()) throw new AccountError("Kilo account credential is not a regular file")
+    await unlink(file)
+    return true
+  } catch (error) {
+    if (missing(error)) return false
+    throw error
+  }
+}
+
+const execute: Run = async (file, args, env) => {
+  let cwd = "/"
+  let environment: Record<string, string> = { LC_ALL: "C" }
+  if (process.platform === "win32") {
+    const { system, windows } = getWindowsDirectories()
+    const powershell = win32.join(system, "WindowsPowerShell", "v1.0")
+    file = win32.join(file === "powershell" ? powershell : system, file + ".exe")
+    cwd = system
+    environment = {
+      ...env,
+      SystemRoot: windows,
+      WINDIR: windows,
+      PATH: system,
+      PSModulePath: win32.join(powershell, "Modules"),
+    }
+  }
   const pending = Promise.withResolvers<{ stdout: string }>()
   execFile(
     file,
     [...args],
-    { windowsHide: true, env: env ? { ...process.env, ...env } : undefined },
+    { windowsHide: true, cwd, env: environment, timeout: 5_000, maxBuffer: 64 * 1024 },
     (error, stdout) => {
       if (error) pending.reject(new AccountError("Kilo account store is not private"))
       else pending.resolve({ stdout })
     },
   )
   return pending.promise
-}
-
-// macOS keeps ACLs beside the POSIX mode. Removing inherited entries and then requiring none keeps 0700/0600 the
-// whole truth; an ACL that still names anyone fails closed.
-async function macosPrivate(path: string, directory: boolean, run: Run) {
-  await run("chmod", [directory ? "-RN" : "-N", path])
-  const { stdout } = await run("ls", ["-lde", path])
-  // `ls -le` prints one ACE per line as " 0: user:name allow read" after the mode line.
-  if (/^\s+\d+:\s/m.test(stdout)) throw new AccountError("Kilo account store is not private")
 }
 
 const WINDOWS_ACL = [
@@ -77,14 +122,15 @@ async function windowsVerify(path: string, run: Run) {
 }
 
 async function establish(path: string, directory: boolean, run: Run, platform: NodeJS.Platform) {
-  if (platform === "darwin") await macosPrivate(path, directory, run)
+  if (platform === "darwin") await run("/bin/chmod", ["-N", resolve(path)])
   else if (platform === "win32") await windowsEstablish(path, directory, run)
 }
 
 async function verify(path: string, run: Run, platform: NodeJS.Platform) {
   if (platform === "darwin") {
-    const { stdout } = await run("ls", ["-lde", path])
-    if (/^\s+\d+:\s/m.test(stdout)) throw new AccountError("Kilo account store is not private")
+    const { stdout } = await run("/bin/ls", ["-ldbe", resolve(path)])
+    if (!/^[d-][rwxstST-]{9}[ @]/.test(stdout) || /^\s+\d+:\s/m.test(stdout))
+      throw new AccountError("Kilo account store is not private")
   } else if (platform === "win32") await windowsVerify(path, run)
 }
 
@@ -111,11 +157,13 @@ export async function ensurePrivateDirectory(
   run: Run = execute,
   platform: NodeJS.Platform = process.platform,
 ) {
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  if ((platform === "darwin" || platform === "win32") && !(await lstat(dir)).isDirectory())
-    throw new AccountError("Kilo account directory is not private")
-  // The ACL is tightened before anything is written inside it.
-  await establish(dir, true, run, platform)
+  await mkdir(dirname(dir), { recursive: true, mode: 0o700 })
+  try {
+    await mkdir(dir, { mode: 0o700 })
+    await establish(dir, true, run, platform)
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+  }
   await privateDirectory(dir, run, platform)
 }
 
@@ -158,7 +206,7 @@ export function fileKeyring(
       try {
         return await privateFile(file, run, platform)
       } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+        if (missing(error)) return undefined
         throw error
       }
     },
@@ -171,6 +219,7 @@ export function fileKeyring(
       try {
         try {
           await establish(temporary, false, run, platform)
+          if (platform === "darwin") await verify(temporary, run, platform)
           await fd.writeFile(value, "utf8")
           await fd.sync()
         } finally {
@@ -190,17 +239,22 @@ export function fileKeyring(
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
-      let stat
+      let files: string[]
       try {
-        stat = await lstat(file)
+        await privateDirectory(root, run, platform)
+        files = await readdir(root)
       } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false
+        if (missing(error)) return false
         throw error
       }
-      if (!stat.isFile()) throw new AccountError("Kilo account credential is not a regular file")
-      await unlink(file)
+      const prefix = handle + "."
+      const suffix = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/i
+      for (const name of files) {
+        if (name.startsWith(prefix) && suffix.test(name.slice(prefix.length))) await removeFile(join(root, name))
+      }
+      const removed = await removeFile(file)
       signal?.throwIfAborted()
-      return true
+      return removed
     },
   }
 }

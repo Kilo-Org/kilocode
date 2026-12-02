@@ -15,7 +15,12 @@ export const rewrite = (request: Request, hideTraining: boolean) => {
   return Effect.promise(() => KiloRequests.rewriteRequest(request, { dataCollection: collection, strict: collection === "deny" }))
 }
 
-export const rewriteBytes = (request: Request, hideTraining: boolean) => {
+export const rewriteBytes = (request: Request, hideTraining: boolean, expectedModel: string, allowBodyless?: boolean) => {
   const collection = dataCollection(hideTraining)
-  return Effect.promise(() => KiloRequests.rewriteRequestBytes(request, { dataCollection: collection, strict: collection === "deny" }))
+  return Effect.tryPromise({
+    try: () => KiloRequests.rewriteRequestBytes(request, {
+      dataCollection: collection, strict: collection === "deny", expectedModel, allowBodyless,
+    }),
+    catch: (error) => error instanceof Error ? error : new Error("Cannot inspect the managed Gateway request"),
+  })
 }
