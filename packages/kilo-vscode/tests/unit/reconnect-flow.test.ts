@@ -40,7 +40,7 @@ interface Standin {
   committed: number[]
   versions: string[]
   emails: string[]
-  failures: number
+  reconciled: string[]
   callbackEntered: Promise<void>
   statusEntered: Promise<void>
   availabilityRefreshed: Promise<void>
@@ -110,7 +110,7 @@ function standin(options: {
   const committed: number[] = []
   const versions: string[] = []
   const emails: string[] = []
-  let failures = 0
+  const reconciled: string[] = []
   let confirmedYet = false
   const flow = createReconnect(
     transport,
@@ -118,7 +118,7 @@ function standin(options: {
       post: (message) => posted.push(message),
       refreshAvailability: () => availabilityRefreshed.resolve(),
       reconcileAfterFailure: () => {
-        failures++
+        reconciled.push("failure")
       },
       commit: async (_attemptID, version, email) => {
         versions.push(version)
@@ -147,7 +147,7 @@ function standin(options: {
     committed,
     versions,
     emails,
-    failures,
+    reconciled,
     callbackEntered: callbackEntered.promise,
     statusEntered: statusEntered.promise,
     availabilityRefreshed: availabilityRefreshed.promise,
@@ -473,7 +473,7 @@ describe("Reconnect Kilo keeps the same account", () => {
 
     expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
     expect(site.committed).toHaveLength(0)
-    expect(site.failures).toBe(1)
+    expect(site.reconciled).toEqual(["failure"])
   })
 
   test("a terminal confirm failure drops the attempt instead of stranding its chooser", async () => {
