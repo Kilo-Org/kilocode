@@ -3,12 +3,14 @@ import {
   accountCurrent,
   accountGeneration,
   accountPhase,
+  accountPhaseSnapshot,
   awaitSignOutSettlement,
   beginReconnect,
   endReconnect,
   nameReconnectAttempt,
   beginSignOut,
   claimAccount,
+  claimFrom,
   completeSignOut,
   cliAccountVersion,
   cliAccountVersionIs,
@@ -122,6 +124,8 @@ function surface() {
     beginSignOut,
     completeSignOut,
     awaitSignOuts: awaitSignOutSettlement,
+    accountPhaseSnapshot,
+    claimFrom,
     broadcastProfile: (message: unknown) => broadcasts.push(message),
   } as unknown as AuthContext
   return {
@@ -668,7 +672,7 @@ const rows: Row[] = [
     "reconnect publish: a failed sign-out during disposal is repaired through the shared reconcile",
     async () => {
       const site = surface()
-      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!)
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a")
       await tick() // claimed; disposal held
       const out = surface()
       const logout = handleLogout(out.ctx)
@@ -691,7 +695,7 @@ const rows: Row[] = [
     "reconnect publish: a completed sign-out during disposal wins and nothing publishes",
     async () => {
       const site = surface()
-      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!)
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a")
       await tick() // claimed; disposal held
       const out = surface()
       const logout = handleLogout(out.ctx)

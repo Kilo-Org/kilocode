@@ -31,6 +31,7 @@ interface Standin {
   cancelled: (string | undefined)[]
   posted: unknown[]
   committed: number[]
+  versions: string[]
 }
 
 function standin(options: {
@@ -53,27 +54,34 @@ function standin(options: {
       completed.push(attemptID)
       if (options.completeError) throw options.completeError
       if (options.hold?.complete) return options.hold.complete.promise
+      // The CLI's replay answers for the state it is in now: once confirm committed, the terminal projection.
+      if (confirmedYet) return PROJECTION
       return options.completion ?? true
     },
     confirm: async (attemptID) => {
       confirmed.push(attemptID)
       if (options.confirmError) throw options.confirmError
-      if (options.hold?.confirm) return options.hold.confirm.promise
+      if (options.hold?.confirm) await options.hold.confirm.promise
+      confirmedYet = true
     },
     cancel: async (attemptID) => {
       cancelled.push(attemptID)
     },
+    status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
   }
   const posted: unknown[] = []
   const committed: number[] = []
+  const versions: string[] = []
+  let confirmedYet = false
   const flow = createReconnect(transport, {
     post: (message) => posted.push(message),
-    commit: async () => {
+    commit: async (_attemptID, version) => {
+      versions.push(version)
       committed.push(committed.length + 1)
       return true
     },
   })
-  return { flow, started, completed, confirmed, cancelled, posted, committed }
+  return { flow, started, completed, confirmed, cancelled, posted, committed, versions }
 }
 
 function types(posted: unknown[]) {
@@ -168,6 +176,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     site.flow.cancel()
     complete.resolve(PROJECTION)
     await running
+    while (site.cancelled.length === 0) await Promise.resolve() // the revoke is fire-and-forget
 
     expect(site.cancelled).toEqual(["attempt-1"])
     expect(site.committed).toHaveLength(0)
@@ -197,6 +206,7 @@ describe("Reconnect Kilo keeps the same account", () => {
         complete: async () => PROJECTION,
         confirm: async () => undefined,
         cancel: async () => undefined,
+        status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
       },
       {
         post: (message) => posted.push(message),
@@ -241,6 +251,29 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(site.cancelled).toEqual(["attempt-1"])
   })
 
+  test("a publication failure after the flow's own claim still ends its card", async () => {
+    const posted: unknown[] = []
+    const flow = createReconnect(
+      {
+        start: async () => ({ attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }),
+        complete: async () => PROJECTION,
+        confirm: async () => undefined,
+        cancel: async () => undefined,
+        status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
+      },
+      {
+        post: (message) => posted.push(message),
+        commit: async () => {
+          throw new Error("profile unavailable")
+        },
+      },
+    )
+    await flow.start()
+
+    expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(posted[1]).toMatchObject({ error: "profile unavailable" })
+  })
+
   test("a terminal confirm failure drops the attempt instead of stranding its chooser", async () => {
     const site = standin({ completion: HELD, confirmError: failure("AccountError", { reason: "expired" }) })
     await site.flow.start()
@@ -270,6 +303,7 @@ describe("Reconnect Kilo keeps the same account", () => {
           confirmed.push(attemptID)
         },
         cancel: async () => undefined,
+        status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
       },
       {
         post: (message) => posted.push(message),

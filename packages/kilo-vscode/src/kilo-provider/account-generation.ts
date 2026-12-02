@@ -86,16 +86,38 @@ export function nameReconnectAttempt(token: number, attemptID: string) {
   if (reconnecting?.generation === token) reconnecting.attemptID = attemptID
 }
 
-/** The exact CLI attempt the current reconnect flow owns, if it has named one. */
-export function reconnectAttempt() {
-  return reconnecting?.attemptID
-}
-
 /** End a reconnect flow without a commit, superseding its late answers. A stale token ends nothing. */
 export function endReconnect(token: number) {
   if (reconnecting?.generation !== token) return
   reconnecting = undefined
   generation++
+}
+
+/** The account phase a flow is about to act on, so a later claim can prove nothing moved since. */
+export type AccountPhaseSnapshot = {
+  generation: number
+  signOutEpoch: number
+  signedOut: number
+  completed: number
+}
+
+export function accountPhaseSnapshot(): AccountPhaseSnapshot {
+  return { generation, signOutEpoch: signOutTransitions, signedOut: completedWins, completed: completedSerial }
+}
+
+/**
+ * Claim the account only if no sign-out and no newer commit landed since `basis` was read. Publication of a
+ * flow's own grant must not steal ownership from a transition that happened in between.
+ */
+export function claimFrom(basis: AccountPhaseSnapshot): number | undefined {
+  if (generation !== basis.generation) return undefined
+  if (
+    signOutTransitions !== basis.signOutEpoch ||
+    completedWins !== basis.signedOut ||
+    completedSerial !== basis.completed
+  )
+    return undefined
+  return claimAccount()
 }
 
 /**

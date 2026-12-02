@@ -213,7 +213,9 @@ export const ServerProvider: ParentComponent = (props) => {
 
         case "deviceAuthComplete": {
           console.log("[Kilo New] Device auth complete")
+          // The account is on the managed sign-in now: the action must not reappear once the card resets.
           setReconnectConfirm(undefined)
+          setReconnectAvailable(false)
           const flow = nextFlow()
           setDeviceAuth({ status: "success" })
           // Reset to idle after a short delay, only while this flow still owns the card.

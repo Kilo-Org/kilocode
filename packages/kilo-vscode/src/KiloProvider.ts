@@ -18,6 +18,8 @@ import {
   accountCurrent,
   accountGeneration,
   accountPhase,
+  accountPhaseSnapshot,
+  claimFrom,
   awaitSignOutSettlement,
   beginSignOut,
   beginReconnect,
@@ -5454,6 +5456,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       beginSignOut,
       completeSignOut,
       awaitSignOuts: awaitSignOutSettlement,
+      accountPhaseSnapshot,
+      claimFrom,
       broadcastProfile: (msg) => this.connectionService.notifyProfileChanged(msg),
     }
   }
@@ -5509,7 +5513,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       return
     }
     const flow = this.reconnectFlowFor(client)
-    if (flow) await flow.start()
+    if (!flow) return
+    // The account is moving now; do not keep offering the action under an in-progress card.
+    this.postMessage({ type: "reconnectAvailability", available: false })
+    await flow.start()
   }
 
   private reconnectFlowFor(client: KiloClient): ReconnectFlow | undefined {
@@ -5518,7 +5525,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.reconnectFlow?.cancel()
       const host: ReconnectHost = {
         post: (message) => this.postMessage(message),
-        commit: () => publishConfirmedAccount(this.authCtx, client),
+        commit: async (_attemptID, accountVersion) => {
+          const published = await publishConfirmedAccount(this.authCtx, client, accountVersion)
+          // A landed publication means this account is on the managed sign-in: stop offering Reconnect.
+          if (published) this.postMessage({ type: "reconnectAvailability", available: false })
+          return published
+        },
       }
       this.reconnectFlow = createReconnect(
         cliReconnect(client, () => this.getWorkspaceDirectory()),

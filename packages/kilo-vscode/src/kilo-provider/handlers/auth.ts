@@ -9,7 +9,7 @@ import type { KiloClient } from "@kilocode/sdk/v2/client"
 import { getErrorMessage } from "../../kilo-provider-utils"
 import type { DeviceAuthFailedMessage } from "../../../webview-ui/src/types/messages"
 import type { ProfileData } from "../../../webview-ui/src/types/messages/profile"
-import type { AccountPhase } from "../account-generation"
+import type { AccountPhase, AccountPhaseSnapshot } from "../account-generation"
 
 export interface AuthContext {
   readonly client: KiloClient | null
@@ -61,6 +61,10 @@ export interface AuthContext {
   completeSignOut?(serial: number, gone: boolean): void
   /** Wait until no sign-out is in flight, so a decision keys on the confirmed account state. */
   awaitSignOuts?(): Promise<void>
+  /** The account phase a flow acted on, so its claim can prove nothing moved in between. */
+  accountPhaseSnapshot?(): AccountPhaseSnapshot
+  /** Claim the account only if no sign-out or newer commit landed since the snapshot. */
+  claimFrom?(basis: AccountPhaseSnapshot): number | undefined
   /** Publish a profile message to every surface, not only the panel that asked. */
   broadcastProfile?(msg: unknown): void
 }
@@ -269,24 +273,46 @@ async function commitLogin(
   await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
 }
 
+function postProfileFailure(ctx: AuthContext, error: unknown) {
+  ctx.postMessage({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
+}
+
 /**
  * Publish an account another flow just had the CLI commit (Reconnect Kilo's confirmed grant), through the
- * same reconcile an ordinary commit uses: wait out any sign-out in flight, claim, dispose under that claim,
- * then finish from a fresh profile read whose explicit account version is recorded only while the claim
- * still owns the account. The caller's card keeps its own terminal message, so the shared finish runs with
- * a sentinel attempt that never matches. Returns whether the account is signed in when the dust settles:
- * published here, or already owned by a newer signed-in commit.
+ * same reconcile an ordinary commit uses: wait out any sign-out in flight, claim only while the account phase
+ * is unchanged, dispose under that claim, then read the profile and publish it only if it carries the exact
+ * CLI account version the flow proved for its attempt. A same-identity replacement between the proof and the
+ * read fails that comparison rather than publishing the wrong account.
+ *
+ * The caller's card keeps its own terminal message; returns true only when the account is signed in under
+ * this version and the publication landed.
  */
-export async function publishConfirmedAccount(ctx: AuthContext, client: KiloClient): Promise<boolean> {
+export async function publishConfirmedAccount(
+  ctx: AuthContext,
+  client: KiloClient,
+  expectedVersion: string,
+): Promise<boolean> {
   await ctx.awaitSignOuts?.()
-  const generation = ctx.claimAccount?.() ?? ctx.accountGeneration?.() ?? 0
+  const claimed =
+    ctx.accountPhaseSnapshot !== undefined && ctx.claimFrom !== undefined
+      ? ctx.claimFrom(ctx.accountPhaseSnapshot())
+      : (ctx.claimAccount?.() ?? ctx.accountGeneration?.() ?? 0)
+  if (claimed === undefined) return false
+  const generation = claimed
   const signOutEpoch = ctx.signOutEpoch?.() ?? 0
   const current = () => ctx.accountCurrent?.(generation) !== false
-  ctx.invalidateProviderUsage()
-  ctx.invalidateProviders()
-  await ctx.disposeGlobal(current)
-  const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
-  await finishCommit(ctx, client, 0, () => -1, generation, ctx.signOutSerial?.() ?? 0, signOutEpoch, current, profile)
+  try {
+    ctx.invalidateProviderUsage()
+    ctx.invalidateProviders()
+    await ctx.disposeGlobal(current)
+    if (!current()) return false
+    const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
+    if (profileAccountVersion(profile) !== expectedVersion) return false
+    await finishCommit(ctx, client, 0, () => -1, generation, ctx.signOutSerial?.() ?? 0, signOutEpoch, current, profile)
+  } catch (error) {
+    postProfileFailure(ctx, error)
+    return false
+  }
   const phase = ctx.accountPhase?.()
   return phase === undefined || phase.kind === "signed-in"
 }

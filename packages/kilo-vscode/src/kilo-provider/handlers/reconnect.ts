@@ -29,7 +29,7 @@ export type ReconnectReason =
   | "rate_limited"
   | "unavailable"
 
-export const RECONNECT_ACCOUNT_MISMATCH = "account_mismatch" satisfies ReconnectReason
+const RECONNECT_ACCOUNT_MISMATCH = "account_mismatch" satisfies ReconnectReason
 
 const REASONS: Record<ReconnectReason, true> = {
   account_mismatch: true,
@@ -81,16 +81,18 @@ export interface ReconnectTransport {
   /** Approve the held grant for this exact attempt. */
   confirm(attemptID: string): Promise<void>
   cancel(attemptID: string): Promise<void>
+  /** The CLI's current account status; the managed `uts` block carries the active record version. */
+  status(): Promise<unknown>
 }
 
 /** What the flow reports to the view and how it publishes a committed account. */
 export interface ReconnectHost {
   post(message: unknown): void
   /**
-   * Publish the freshly committed account through the shared account reconcile; true when the account is
-   * signed in when it settles (published here or already owned by a newer commit), false when a sign-out won.
+   * Publish the freshly committed account through the shared account reconcile, tied to the exact CLI
+   * account version proved for this attempt; true when the account is signed in when it settles.
    */
-  commit(attemptID: string): Promise<boolean>
+  commit(attemptID: string, accountVersion: string): Promise<boolean>
 }
 
 /**
@@ -168,23 +170,23 @@ export function readCompletion(value: unknown): CompletionRead {
   }
 }
 
-/** The CLI's reason code from whichever error shape the SDK wrapped. */
+/** The CLI's reason code from whichever error shape the SDK wrapped, including a top-level `{ error }` envelope. */
 export function failureReason(error: unknown): ReconnectReason | undefined {
   if (!record(error)) return undefined
-  const direct = error.reason
+  const direct = error.reason ?? error.error
   if (typeof direct === "string" && direct in REASONS) return direct as ReconnectReason
   const cause = parsed(error.cause)
   if (!cause) return undefined
   const body = parsed(cause.body)
   if (!body) return undefined
-  for (const candidate of [body.reason, record(body.data) ? body.data.reason : undefined]) {
+  for (const candidate of [body.reason, body.error, record(body.data) ? body.data.reason : undefined]) {
     if (typeof candidate === "string" && candidate in REASONS) return candidate as ReconnectReason
   }
   return undefined
 }
 
 /** A bounded retry hint, only for a rate-limited answer. */
-export function retryAfter(error: unknown): number | undefined {
+function retryAfter(error: unknown): number | undefined {
   if (failureReason(error) !== "rate_limited" || !record(error)) return undefined
   const cause = parsed(error.cause)
   const body = cause ? parsed(cause.body) : undefined
@@ -222,12 +224,21 @@ export function reconnectRefusal(status: unknown): string | undefined {
 const MISMATCH =
   "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first."
 
-/** Confirm outcomes after which the CLI no longer holds the attempt, so exact Retry would only repeat them. */
-const TERMINAL_CONFIRM: Partial<Record<ReconnectReason, true>> = {
-  account_mismatch: true,
-  cancelled: true,
-  expired: true,
-  invalid_request: true,
+/** Every CLI call this flow makes answers within a bound; a hung answer settles the card instead of hanging it. */
+const BOUND_MS = 20_000
+
+async function bound<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The Kilo CLI did not answer in time")), BOUND_MS)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The phase semantics of the shared account generation, for a flow with no host phase supplied. */
@@ -261,22 +272,61 @@ export function createReconnect(
   let held: ReconnectCompletion | undefined
   let pending = false
 
+  /**
+   * The CLI's current account version while a managed grant is active, or undefined when unknown. The v1
+   * status carries it explicitly; it is the one stable token the publish gate can compare against.
+   */
+  const statusVersion = async () => {
+    const status = await transport.status().catch(() => undefined)
+    const record = status !== null && typeof status === "object" ? status : undefined
+    const uts =
+      record && "uts" in record && typeof record.uts === "object" && record.uts !== null ? record.uts : undefined
+    const version = uts && "version" in uts ? uts.version : undefined
+    return uts && "state" in uts && uts.state === "signed_in" && typeof version === "string" ? version : undefined
+  }
+
+  /**
+   * Prove this exact attempt owns what the CLI would publish now: read the active account version, replay the
+   * exact callback, and hand the version to the publish gate, which requires the profile it reads to carry
+   * that same version. A same-email replacement between the replay and the profile read therefore fails the
+   * gate instead of publishing the wrong account.
+   */
+  const owned = async (exact: string): Promise<string | undefined> => {
+    const version = await bound(statusVersion())
+    if (version === undefined) return undefined
+    const read = readCompletion(await bound(transport.complete(exact).catch(() => undefined)))
+    if (read.kind !== "projection" || read.completion.confirmationRequired) return undefined
+    return version
+  }
+
   const settle = async (mine: number, exact: string) => {
-    const current = () => phase.current(mine)
     let published: boolean
     try {
-      published = await host.commit(exact)
+      const version = await owned(exact)
+      if (version === undefined) {
+        if (mine !== token) return
+        attemptID = undefined
+        held = undefined
+        phase.end(mine)
+        host.post({
+          type: "deviceAuthFailed",
+          reason: "account_mismatch",
+          error: MISMATCH,
+        })
+        return
+      }
+      published = await host.commit(exact, version)
     } catch (error) {
-      if (!current()) return
-      if (attemptID === exact) attemptID = undefined
+      // Only a newer flow silences this card. Its own claim spent the phase token, so the phase cannot answer.
+      if (mine !== token) return
+      attemptID = undefined
       held = undefined
       phase.end(mine)
       host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
       return
     }
     // A newer flow owns the card now: a settle that lands after it started must not wipe the attempt handle
-    // (or held account) of the flow that replaced this one. The flow's own successful claim also ends its
-    // phase token, so the phase alone cannot answer this; only a newer `token` can.
+    // (or held account) of the flow that replaced this one.
     if (mine !== token) return
     if (attemptID === exact) attemptID = undefined
     held = undefined
@@ -293,7 +343,7 @@ export function createReconnect(
     const current = () => phase.current(mine)
     pending = true
     try {
-      const challenge = await transport.start()
+      const challenge = await bound(transport.start())
       // A cancel (or a newer attempt) landed while start was on the wire. End the
       // exact attempt it named and publish nothing, so no card is left behind.
       if (!current()) {
@@ -365,39 +415,36 @@ export function createReconnect(
     }
   }
 
-  async function approve(exact: string): Promise<void> {
-    // A stale chooser confirms nothing: only the exact attempt this flow still holds may be approved.
-    if (exact !== attemptID) return
-    const mine = token
-    const current = () => phase.current(mine)
-    pending = true
-    try {
-      await transport.confirm(exact)
-      if (!current()) return
+  /** Resolve a failed confirm: definitive answers end the flow, ambiguous ones replay the exact callback. */
+  async function reconcileConfirm(mine: number, exact: string, error: unknown): Promise<void> {
+    const current = () => mine === token
+    const reason = failureReason(error)
+    const end = () => {
+      attemptID = undefined
+      held = undefined
+      phase.end(mine)
+    }
+    if (reason === RECONNECT_ACCOUNT_MISMATCH) {
+      end()
+      host.post({ type: "deviceAuthFailed", reason, error: MISMATCH })
+      return
+    }
+    // A definitive CLI answer means the attempt is no longer held; anything else is resolved by replaying
+    // the exact callback: committed publishes, held re-offers its chooser.
+    if (reason === "expired" || reason === "cancelled" || reason === "invalid_request") {
+      end()
+      host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed", reason })
+      return
+    }
+    const replay = readCompletion(await bound(transport.complete(exact).catch(() => undefined)))
+    if (!current()) return
+    if (replay.kind === "projection" && !replay.completion.confirmationRequired) {
       await settle(mine, exact)
-    } catch (error) {
-      if (!current()) return
-      const reason = failureReason(error)
-      if (reason === RECONNECT_ACCOUNT_MISMATCH) {
-        attemptID = undefined
-        held = undefined
-        phase.end(mine)
-        host.post({ type: "deviceAuthFailed", reason, error: MISMATCH })
-        return
-      }
-      if (reason !== undefined && TERMINAL_CONFIRM[reason]) {
-        attemptID = undefined
-        held = undefined
-        phase.end(mine)
-        host.post({
-          type: "deviceAuthFailed",
-          error: getErrorMessage(error) || "Reconnect failed",
-          reason,
-        })
-        return
-      }
-      // Ambiguous: the confirm may not have reached the CLI, which still holds the grant for this exact
-      // attempt. Keep the handle and show its chooser again so Retry confirms it and Cancel revokes it.
+      return
+    }
+    if (replay.kind === "projection" || replay.kind === "unreadable") {
+      // The attempt is still held (or its state is unknown): keep it exact so Retry confirms it and
+      // Cancel revokes it, re-offering the same chooser with the failure.
       host.post({
         type: "reconnectConfirmRequired",
         attemptID: exact,
@@ -405,8 +452,38 @@ export function createReconnect(
         displayName: held?.displayName,
         error: getErrorMessage(error) || "Reconnect failed",
       })
+      return
+    }
+    end()
+    host.post(
+      replay.kind === "legacy"
+        ? {
+            type: "deviceAuthFailed",
+            reason: "not_available_in_this_mode",
+            error: "This Kilo version cannot move an account to the new sign-in. Update Kilo and try again.",
+          }
+        : {
+            type: "deviceAuthFailed",
+            error: getErrorMessage(error) || "Reconnect failed",
+            ...(reason ? { reason } : {}),
+          },
+    )
+  }
+
+  async function approve(exact: string): Promise<void> {
+    // A stale chooser confirms nothing: only the exact attempt this flow still holds may be approved.
+    if (exact !== attemptID) return
+    const mine = token
+    pending = true
+    try {
+      await bound(transport.confirm(exact))
+      if (mine !== token) return
+      await settle(mine, exact)
+    } catch (error) {
+      if (mine !== token) return
+      await reconcileConfirm(mine, exact, error)
     } finally {
-      if (phase.current(mine)) pending = false
+      if (mine === token) pending = false
     }
   }
 
@@ -478,6 +555,10 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
       await client.provider.oauth
         .cancelKilo({ directory: directory(), attemptID }, { throwOnError: true })
         .catch((error: unknown) => console.warn("[Kilo New] managed reconnect cancel failed:", error))
+    },
+    status: async () => {
+      const { data } = await client.kilo.authStatus(undefined, { throwOnError: true })
+      return data
     },
   }
 }
