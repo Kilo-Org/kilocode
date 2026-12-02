@@ -5524,7 +5524,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
     if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
       // The gate stays registered until authoritative settlement; a UI timeout below ends only the user's wait.
-      claimSettlement(gate, pending.then(() => this.awaitEnrollmentSettled(server)))
+      claimSettlement(
+        gate,
+        pending.then(() => this.awaitEnrollmentSettled(server)),
+      )
     }
     // A cancelled enrollment no longer owns the next start. Releasing the claim lets the retry it starts take over
     // while a later answer from the retired start cannot release the retry's claim.
