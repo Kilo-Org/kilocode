@@ -61,7 +61,7 @@ export class CodeIndexManager {
     public readonly workspacePath: string,
     private readonly cacheDirectory: string,
     public readonly baselinePath?: string,
-    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | void>,
+    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | undefined>,
   ) {
     this._stateManager = new CodeIndexStateManager()
   }

@@ -75,7 +75,7 @@ export class CodeIndexServiceFactory {
     private readonly cacheManager: CacheManager,
     private readonly cacheDirectory: string,
     private readonly onTelemetry?: IndexingTelemetryReporter,
-    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | void>,
+    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | undefined>,
   ) {}
 
   private getTelemetryMeta(): IndexingTelemetryMeta {

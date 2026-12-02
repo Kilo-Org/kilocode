@@ -21,7 +21,7 @@ export namespace IndexingWorker {
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
-    authorize?(): Promise<EmbeddingCredential | void>
+    authorize?(): Promise<EmbeddingCredential | undefined>
   }
 
   export type Driver = {
@@ -35,7 +35,7 @@ export namespace IndexingWorker {
   type Host = Driver & {
     use(hooks: Hooks): void
     event(message: Event): void
-    authorize(message: Authorize): Promise<EmbeddingCredential | void>
+    authorize(message: Authorize): Promise<EmbeddingCredential | undefined>
     fail(err: unknown): void
   }
 

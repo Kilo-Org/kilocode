@@ -18,7 +18,7 @@ const cacheDirectory = "/tmp/cache"
 
 function createFactory(
   input?: Partial<ConstructorParameters<typeof CodeIndexConfigManager>[0]>,
-  beforeEmbedding?: () => Promise<EmbeddingCredential | void>,
+  beforeEmbedding?: () => Promise<EmbeddingCredential | undefined>,
 ) {
   const cfg = new CodeIndexConfigManager({
     enabled: true,
