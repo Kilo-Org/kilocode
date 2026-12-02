@@ -55,7 +55,8 @@ jobs:
       bun: ${{ github.event_name != 'push' && 'true' || steps.filter.outputs.bun }}
       gradle: ${{ github.event_name != 'push' && 'true' || steps.filter.outputs.gradle }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         if: github.event_name == 'push'
         with:
           persist-credentials: false
@@ -87,7 +88,8 @@ jobs:
     permissions:
       contents: write # required by the dependency submission API
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
@@ -115,7 +117,8 @@ jobs:
     permissions:
       contents: write # required by the dependency submission API
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 

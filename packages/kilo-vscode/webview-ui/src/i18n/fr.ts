@@ -697,6 +697,7 @@ export const dict = {
   "deviceAuth.status.waiting": "En attente d'autorisation...",
   "deviceAuth.status.success": "Connexion réussie !",
   "deviceAuth.status.failed": "Échec de la connexion",
+  "deviceAuth.error.rateLimited": "Trop de tentatives de connexion. Réessayez dans {{delay}}.",
   "deviceAuth.error.detailsTitle": "Détails de l'erreur de connexion",
   "deviceAuth.status.cancelled": "Connexion annulée",
   "deviceAuth.action.tryAgain": "Réessayer",
@@ -835,6 +836,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Aucun fournisseur",
   "dialog.model.unavailable": "Modèles Kilo indisponibles",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) est indisponible. Reconnectez le fournisseur ou choisissez un autre modèle.",
   "dialog.model.loadFailed": "Impossible de charger les fournisseurs de ce projet.",
 
   "prompt.placeholder.connecting": "Connexion au serveur...",

@@ -23,13 +23,14 @@ import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "../../fixture/fixture"
 
-function fakeConn() {
+function fakeConn(onSend?: () => void) {
   const sent: any[] = []
   let beats = 0
   return {
     conn: {
       send(msg: any) {
         sent.push(msg)
+        onSend?.()
       },
       close() {},
       async heartbeat() {
@@ -69,7 +70,7 @@ const nolog = {
 function permissions(items: Permission.Request[] = []) {
   return {
     list: async () => items,
-    reply: async () => {},
+    reply: async () => true,
   }
 }
 
@@ -1642,9 +1643,11 @@ describe("RemoteSender", () => {
     expect(sent[0]).toEqual({ type: "response", id: "req_q", result: {} })
   })
 
-  test("permission_respond sends response after work completes", async () => {
-    const { conn, sent } = fakeConn()
-    const calls: Permission.ReplyInput[] = []
+  test.each([true, false])("permission_respond reports settlement %s after work completes", async (settled) => {
+    const done = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<Permission.ReplyInput>()
+    const reply = Promise.withResolvers<boolean>()
+    const { conn, sent } = fakeConn(done.resolve)
     const sender = RemoteSender.create({
       conn,
       directory: "/tmp/test",
@@ -1652,24 +1655,28 @@ describe("RemoteSender", () => {
       subscribe: fakeBus().subscribe,
       provide: async <R>(input: { directory: string; init?: Effect.Effect<void>; fn: () => R }) => input.fn(),
       permission: {
-        list: async () => [],
-        reply: async (input) => {
-          calls.push(input)
+        ...permissions(),
+        reply: (input) => {
+          started.resolve(input)
+          return reply.promise
         },
       },
     })
 
-    sender.handle({
-      type: "command",
-      id: "req_permission",
-      command: "permission_respond",
-      data: { requestID: PermissionV1.ID.make("permission_1"), reply: "once" },
-    })
+    const data = { requestID: PermissionV1.ID.make("permission_1"), reply: "once" as const }
+    sender.handle({ type: "command", id: "req_permission", command: "permission_respond", data })
 
-    await new Promise((r) => setTimeout(r, 10))
-
-    expect(calls).toEqual([{ requestID: PermissionV1.ID.make("permission_1"), reply: "once" }])
-    expect(sent).toContainEqual({ type: "response", id: "req_permission", result: {} })
+    expect(await started.promise).toEqual(data)
+    expect(sent).toHaveLength(0)
+    reply.resolve(settled)
+    await done.promise
+    expect(sent).toEqual([
+      {
+        type: "response",
+        id: "req_permission",
+        ...(settled ? { result: {} } : { error: "Error: Permission reply was refused; the request is still pending." }),
+      },
+    ])
   })
 
   test("question_reply error sends error response", async () => {

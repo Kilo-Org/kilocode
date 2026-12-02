@@ -17,17 +17,16 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.tabs.JBTabs
 import com.intellij.ui.tabs.JBTabsFactory
 import com.intellij.ui.tabs.JBTabsPosition
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabsListener
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import java.awt.Component
-import java.awt.GridBagConstraints
 import javax.swing.JComponent
 
 private const val NAME_COLUMNS = 67
@@ -86,8 +85,8 @@ internal class NewWorktreeDialog @RequiresEdt constructor(
     app: KiloAppService = service(),
     workspaces: KiloWorkspaceService = service(),
     private val draft: PendingWorktreePrompt.Entry? = service<PendingWorktreePrompt>().draft(directory),
-    private val sections: List<AgentManagerLayout.Section> = emptyList(),
-    private val section: String? = null,
+    sections: List<AgentManagerLayout.Section> = emptyList(),
+    section: String? = null,
 ) : AgentManagerDialog(parent, project, directory, true, app, workspaces), NewWorktreeHandle {
 
     // Sizes the dialog: the name field is its widest fixed-width child.
@@ -104,6 +103,13 @@ internal class NewWorktreeDialog @RequiresEdt constructor(
         emptyText.text = KiloBundle.message("worktree.import.pr.placeholder")
     }
     private val pick = BranchPicker(branches)
+    private val picker = sectionPicker(sections, section)
+    private val slot = BorderLayoutPanel()
+    private val footer = BorderLayoutPanel(UiStyle.Gap.md(), 0).apply {
+        border = JBUI.Borders.empty(UiStyle.Gap.sm())
+        addToLeft(JBLabel(KiloBundle.message("agentManager.section.label")).apply { labelFor = picker })
+        isVisible = false
+    }
     private var tab = DialogTab.NEW
 
     private var plan: NewWorktreePlan? = null
@@ -118,7 +124,11 @@ internal class NewWorktreeDialog @RequiresEdt constructor(
     }
 
     @RequiresEdt
-    override fun createCenterPanel(): JComponent = sectioned(tabs(), sections, section).also { center = it }
+    override fun createCenterPanel(): JComponent = BorderLayoutPanel()
+        .addToCenter(tabs()).addToBottom(footer).also {
+            placeSection()
+            center = it
+        }
 
     /** The built content, so tests can drive the real Swing tree before the dialog is shown. */
     internal fun centerComponent(): JComponent = center ?: error("center panel not built")
@@ -170,6 +180,7 @@ internal class NewWorktreeDialog @RequiresEdt constructor(
                         newSelection === local -> DialogTab.BRANCH
                         else -> DialogTab.NEW
                     }
+                    placeSection()
                     setOKButtonText(KiloBundle.message(if (tab == DialogTab.NEW) "worktree.dialog.create" else "worktree.dialog.import"))
                     ui { focus().requestFocusInWindow() }
                 }
@@ -201,15 +212,28 @@ internal class NewWorktreeDialog @RequiresEdt constructor(
         return BorderLayoutPanel().apply { addToTop(body) }
     }
 
-    // A FormBuilder that stretches every field to the full width, so the base-branch combo matches
-    // the name field and prompt above it.
-    private fun fields(): JComponent = object : FormBuilder() {
-        override fun getFill(component: JComponent) = GridBagConstraints.HORIZONTAL
-    }
+    private fun fields(): JComponent = form()
         .addLabeledComponent(KiloBundle.message("worktree.configure.branch"), branch)
         .addLabeledComponent(KiloBundle.message("worktree.configure.base"), base)
         .addComponent(fetch)
+        .apply {
+            val label = JBLabel(KiloBundle.message("agentManager.section.label"))
+            addLabeledComponent(label, slot)
+            label.labelFor = picker
+        }
         .panel
+
+    @RequiresEdt
+    private fun placeSection() {
+        val target = if (tab == DialogTab.NEW) slot else footer
+        if (picker.parent !== target) {
+            val previous = picker.parent
+            target.addToCenter(picker)
+            previous?.revalidate()
+            target.revalidate()
+        }
+        footer.isVisible = target === footer
+    }
 
     private fun validBase(value: String?): Boolean {
         if (base.known(value)) return true

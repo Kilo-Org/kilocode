@@ -139,6 +139,7 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   if (profile?.balance) profile.balance = nullable(profile.balance)
   if (profile?.kiloPass) profile.kiloPass = nullable(profile.kiloPass)
   if (profile?.currentOrgId) profile.currentOrgId = nullable(profile.currentOrgId)
+  if (profile?.accountVersion) profile.accountVersion = nullable(profile.accountVersion)
 
   const sessions = json("/kilo/cloud-sessions")?.schema?.properties
   const session = sessions?.cliSessions?.items?.properties

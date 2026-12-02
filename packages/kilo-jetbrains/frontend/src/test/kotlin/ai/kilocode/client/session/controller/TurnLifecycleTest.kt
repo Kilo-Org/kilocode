@@ -614,6 +614,7 @@ class TurnLifecycleTest : SessionControllerTestBase() {
 
     fun `test rejected login clears the held account and resumes after sign in`() {
         val (m, _, _) = prompted()
+        appRpc.publishAccountState = true
         appRpc.state.value = ready(ProfileDto(email = "user@example.com"))
         flush()
         rpc.prompts.clear()
@@ -628,8 +629,6 @@ class TurnLifecycleTest : SessionControllerTestBase() {
         assertTrue(m.model.state is SessionState.LoginRequired)
         assertTrue(rpc.prompts.isEmpty())
 
-        appRpc.state.value = ready(null)
-        flush()
         appRpc.state.value = ready(ProfileDto(email = "user@example.com"))
         flush()
 
@@ -638,6 +637,7 @@ class TurnLifecycleTest : SessionControllerTestBase() {
 
     fun `test rejected login does not resume while the account still reads signed in`() {
         val (m, _, _) = prompted()
+        appRpc.publishAccountState = true
         appRpc.fakeProfile = ProfileDto(email = "user@example.com")
         appRpc.state.value = ready(ProfileDto(email = "user@example.com"))
         flush()

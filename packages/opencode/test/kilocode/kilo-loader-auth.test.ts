@@ -15,6 +15,7 @@ import { Provider } from "../../src/provider/provider"
 import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 import { provideInstance, testInstanceStoreLayer } from "../fixture/fixture"
+import fixtures from "../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 
 const input = {
   id: "kilo",
@@ -134,6 +135,25 @@ function layer(options?: { config?: Config.Info; info?: Auth.Info; fetch?: Model
 }
 
 const it = testEffect(testInstanceStoreLayer)
+const org = fixtures.disabled.organization_id
+const other = "fa973648-1258-4037-907a-d99830df96b8"
+
+const serve = Effect.acquireRelease(
+  Effect.sync(() =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url)
+        if (url.pathname === "/api/profile") return Response.json({ user: { id: "oauth/member" } })
+        if (url.pathname === `/api/organizations/${org}/policy/permission`)
+          return Response.json(fixtures.disabled, { headers: { etag: '"test"' } })
+        return new Response(null, { status: 404 })
+      },
+    }),
+  ),
+  (server) => Effect.promise(() => server.stop(true)),
+)
 
 function environment(values: Record<string, string | undefined>) {
   return Effect.acquireRelease(
@@ -189,13 +209,23 @@ for (const context of ["config", "oauth", "env", "url"] as const) {
   for (const outcome of ["empty", "unauthorized", "network", "throw"] as const) {
     it.live(`keeps ${context} Org ${outcome} catalogs unavailable without public fallback or detached refresh`, () =>
       Effect.gen(function* () {
-        yield* environment({ KILO_API_KEY: undefined, KILO_ORG_ID: context === "env" ? "org-env" : undefined })
+        const server = yield* serve
+        yield* environment({
+          KILO_API_URL: server.url.origin,
+          KILO_AI_GATEWAY_URL: undefined,
+          KILO_API_KEY: context === "env" ? "env-token" : undefined,
+          KILO_ORG_ID: context === "env" ? org : undefined,
+        })
         const calls: Parameters<ModelCache.KiloModels["fetch"]>[0][] = []
         const config: Config.Info =
           context === "config"
-            ? { provider: { kilo: { options: { kilocodeOrganizationId: "org-config" } } } }
+            ? { provider: { kilo: { options: { kilocodeOrganizationId: org } } } }
             : context === "url"
-              ? { provider: { kilo: { options: { baseURL: "https://gateway.test/api/organizations/org-url" } } } }
+              ? {
+                  provider: {
+                    kilo: { options: { baseURL: `${server.url.origin}/api/gateway/v1/organizations/${org}` } },
+                  },
+                }
               : {}
         const info =
           context === "env"
@@ -205,7 +235,7 @@ for (const context of ["config", "oauth", "env", "url"] as const) {
                 access: "test-token",
                 refresh: "test-refresh",
                 expires: 0,
-                ...(context === "oauth" ? { accountId: "org-oauth" } : {}),
+                ...(context === "oauth" ? { accountId: org } : {}),
               })
         const fetch: ModelCache.KiloModels["fetch"] = (options) =>
           Effect.gen(function* () {
@@ -218,7 +248,7 @@ for (const context of ["config", "oauth", "env", "url"] as const) {
             expect((yield* models.get()).kilo.models).toEqual({})
             expect((yield* models.get()).kilo.models).toEqual({})
             expect(calls).toHaveLength(outcome === "throw" ? 2 : 1)
-            expect(calls.at(0)?.kilocodeOrganizationId).toBe(`org-${context}`)
+            expect(calls.at(0)?.kilocodeOrganizationId).toBe(org)
           }),
         ).pipe(Effect.provide(layer({ config, info, fetch })), provideInstance(process.cwd()))
       }),
@@ -229,44 +259,39 @@ for (const context of ["config", "oauth", "env", "url"] as const) {
 for (const scenario of [
   {
     name: "environment",
-    env: "org-env",
-    account: "org-oauth",
-    configured: "org-config",
-    baseURL: "https://gateway.test",
-    org: "org-env",
-    url: "https://gateway.test/api/organizations/org-env",
+    env: org,
+    account: org,
+    configured: org,
   },
   {
     name: "OAuth",
     env: undefined,
-    account: "org-oauth",
-    configured: "org-config",
-    baseURL: "https://gateway.test",
-    org: "org-oauth",
-    url: "https://gateway.test/api/organizations/org-oauth",
+    account: org,
+    configured: org,
   },
   {
     name: "configured",
     env: undefined,
     account: undefined,
-    configured: "org-config",
-    baseURL: "https://gateway.test",
-    org: "org-config",
-    url: "https://gateway.test/api/organizations/org-config",
+    configured: org,
   },
   {
     name: "scoped URL",
     env: undefined,
     account: undefined,
     configured: undefined,
-    baseURL: "https://gateway.test/api/organizations/org-url",
-    org: "org-url",
-    url: "https://gateway.test/api/organizations/org-url",
+    scoped: true,
   },
 ]) {
   it.live(`wrapper and cache use the same ${scenario.name} organization and credentials`, () =>
     Effect.gen(function* () {
-      yield* environment({ KILO_ORG_ID: scenario.env, KILO_API_KEY: "env-token" })
+      const server = yield* serve
+      yield* environment({
+        KILO_API_URL: server.url.origin,
+        KILO_AI_GATEWAY_URL: undefined,
+        KILO_ORG_ID: scenario.env,
+        KILO_API_KEY: "env-token",
+      })
       const calls: Parameters<ModelCache.KiloModels["fetch"]>[0][] = []
       const config: Config.Info = {
         provider: {
@@ -274,7 +299,7 @@ for (const scenario of [
             options: {
               apiKey: "configured-token",
               kilocodeOrganizationId: scenario.configured,
-              baseURL: scenario.baseURL,
+              baseURL: scenario.scoped ? `${server.url.origin}/api/gateway/v1/organizations/${org}` : undefined,
             },
           },
         },
@@ -304,9 +329,10 @@ for (const scenario of [
       expect(Object.keys(providers.kilo.models)).toEqual(["allowed"])
       expect(calls).toHaveLength(1)
       expect(calls.at(0)).toMatchObject({
-        kilocodeOrganizationId: scenario.org,
+        kilocodeOrganizationId: org,
         kilocodeToken: "env-token",
-        baseURL: scenario.url,
+        baseURL: `${server.url.origin}/api/gateway/v1/organizations/${org}`,
+        memberOnly: true,
       })
     }),
   )
@@ -314,18 +340,25 @@ for (const scenario of [
 
 it.live("does not serve a warm or public catalog after an Org-scoped URL conflicts with the selected Org", () =>
   Effect.gen(function* () {
-    yield* environment({ KILO_ORG_ID: "org-env", KILO_API_KEY: "env-token" })
-    const options = { baseURL: "https://gateway.test/api/organizations/org-env" }
+    const server = yield* serve
+    yield* environment({
+      KILO_API_URL: server.url.origin,
+      KILO_AI_GATEWAY_URL: undefined,
+      KILO_ORG_ID: org,
+      KILO_API_KEY: "env-token",
+    })
+    const url = `${server.url.origin}/api/gateway/v1/organizations/`
+    const options = { baseURL: url + org }
     const calls: Parameters<ModelCache.KiloModels["fetch"]>[0][] = []
     yield* ModelsDev.Service.use((models) =>
       Effect.gen(function* () {
         expect(Object.keys((yield* models.get()).kilo.models)).toEqual(["allowed"])
-        options.baseURL = "https://gateway.test/api/organizations/org-other"
+        options.baseURL = url + other
         expect((yield* models.get()).kilo.models).toEqual({})
         expect((yield* models.get()).kilo.models).toEqual({})
-        options.baseURL = "https://gateway.test/api/organizations/org-env"
+        options.baseURL = url + org
         expect(Object.keys((yield* models.get()).kilo.models)).toEqual(["allowed"])
-        expect(calls).toHaveLength(1)
+        expect(calls).toHaveLength(2)
       }),
     ).pipe(
       Effect.provide(

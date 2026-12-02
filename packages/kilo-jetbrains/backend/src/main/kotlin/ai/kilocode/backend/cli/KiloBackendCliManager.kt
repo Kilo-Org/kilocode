@@ -4,6 +4,7 @@ import ai.kilocode.backend.dev.KiloDevMode
 
 import ai.kilocode.KiloPlugin
 import ai.kilocode.log.KiloLog
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import com.intellij.execution.process.OSProcessUtil
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.PathManager
@@ -609,6 +610,8 @@ internal fun buildKiloCliEnv(
     // The CLI watches this PID and exits if the IDE process is hard-killed without a chance
     // to signal or run the JVM shutdown hook, so it is never orphaned. See parent-watchdog.ts.
     put("KILO_PARENT_PID", ProcessHandle.current().pid().toString())
+    // Host capability: this build understands the managed account wire. Older CLIs ignore it.
+    put(ManagedAccountWire.CAPABILITY_ENV, "1")
     put("KILO_CLIENT", "jetbrains")
     put("KILO_ENABLE_QUESTION_TOOL", "true")
     put("KILO_PLATFORM", "jetbrains")
