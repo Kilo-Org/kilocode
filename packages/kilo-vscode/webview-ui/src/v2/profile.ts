@@ -28,7 +28,8 @@ type HeldPhase = Held & { status: "held"; retry?: "confirm" | "status" }
 export type ReconnectSettlement = DeviceFlow & {
   status: "settling"
   attemptID: string
-  reason: "stop" | "expired"
+  /** Who owns the stop: the user's Cancel, an expired attempt, or a transport recovery that never cancelled. */
+  reason: "stop" | "expired" | "recover"
   step: "ready" | "deleting" | "checking" | "cleanup" | "checking-cleanup"
 }
 type DeviceAuthState =
@@ -114,8 +115,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [offer, setOffer] = createSignal<number>()
   let generation = 0
   let readGeneration = 0
-  let statusGeneration = 0
-  let statusApplied = 0
+  // One owner token per account observation: a reply publishes only while it is the newest applied observation.
+  let observation = 0
+  let applied = 0
   let invalidated = 0
   let issuer: "legacy" | "managed" | undefined
   let refreshing: number | undefined
@@ -197,10 +199,13 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const phase = auth()
     if (live(phase)) return
     const read = (refreshing = ++readGeneration)
+    const token = ++observation
     const epoch = invalidated
     try {
       const { next, current } = await readSnapshot()
-      if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
+      if (disposed || read !== readGeneration || token <= applied || epoch !== invalidated || auth() !== phase || signingOut)
+        return
+      applied = token
       showSnapshot(next, current, phase)
     } finally {
       if (refreshing === read) refreshing = undefined
@@ -231,13 +236,13 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (disposed || signingOut || live(phase)) return
       // A newer observation owns the first publication too, even when there is no painted account to compare.
       if (data() === undefined) return void refresh().catch(v2.report)
-      // A newer observation owns the account whenever it applies; a later probe alone does not supersede it.
-      const read = readGeneration
-      const status = ++statusGeneration
+      // A newer observation owns the account whenever it applies; a later probe alone does not supersede it,
+      // and a probe stays eligible across the refresh an earlier probe started.
+      const token = ++observation
       void authStatus()
         .then((current) => {
-          if (disposed || read !== readGeneration || status <= statusApplied || auth() !== phase || signingOut) return
-          statusApplied = status
+          if (disposed || token <= applied || auth() !== phase || signingOut) return
+          applied = token
           noteIssuer(current)
           return applyAccountStatus(current)
         })
@@ -257,18 +262,17 @@ export function createProfile(v2: V2 = useV2()): Profile {
   async function observeOffer() {
     if (disposed || !visible || !watchingOffer || observingOffer) return
     if (refreshing === readGeneration) return scheduleOfferObservation()
-    const read = readGeneration
-    const status = ++statusGeneration
+    const token = ++observation
     const showing = visibility
     observingOffer = true
     try {
       const current = await authStatus()
-      if (disposed || showing !== visibility || read !== readGeneration || status <= statusApplied) return
-      statusApplied = status
+      if (disposed || showing !== visibility || token <= applied) return
+      applied = token
       noteIssuer(current)
       await applyAccountStatus(current)
     } catch (error) {
-      if (!disposed && showing === visibility && read === readGeneration && status > statusApplied) v2.report(error)
+      if (!disposed && showing === visibility && token > applied) v2.report(error)
     } finally {
       observingOffer = false
       scheduleOfferObservation()
@@ -342,7 +346,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
             flow: pending.flow,
             mode: pending.mode,
             attemptID: pending.attemptID,
-            reason: "stop",
+            reason: "recover",
             step: "ready",
           },
           false,
@@ -459,12 +463,38 @@ export function createProfile(v2: V2 = useV2()): Profile {
       })
       if (auth() !== checking) return
       if (result.status === "complete") return complete(phase)
-      if (result.status === "failed" || (result.status === "expired" && released))
+      if (result.status === "confirm" && phase.reason === "recover") {
+        // A transient poll error never cancelled this attempt: a live hold stays the user's to approve.
+        const confirmation = result.confirmation
+        if (typeof confirmation?.email !== "string" || typeof confirmation.displayName !== "string") {
+          void settle(phase.attemptID, true)
+          return fail(phase)
+        }
+        const { email, displayName, name } = confirmation
+        return setAuth({
+          status: "held",
+          mode: phase.mode,
+          flow: phase.flow,
+          attemptID: phase.attemptID,
+          confirmation: { email, displayName, ...(typeof name === "string" && { name }) },
+        })
+      }
+      if (result.status === "failed") {
+        // Only the user's own Cancel may report a cancellation; a recovery reports the refusal.
+        if (phase.reason === "recover") return fail(phase)
         return checkRelease(phase, CLEANUP_POLLS)
-      if (result.status === "expired") return void setAuth({ ...phase, reason: "expired", step: "ready" })
+      }
+      if (result.status === "expired") {
+        if (phase.reason === "recover") return releaseExpired(phase)
+        if (released) return checkRelease(phase, CLEANUP_POLLS)
+        return void setAuth({ ...phase, reason: "expired", step: "ready" })
+      }
     } catch (error) {
       if (auth() !== checking) return
-      if (isMissingAttempt(error, phase.attemptID)) return checkRelease(phase, CLEANUP_POLLS)
+      if (isMissingAttempt(error, phase.attemptID)) {
+        if (phase.reason === "recover") return fail(phase)
+        return checkRelease(phase, CLEANUP_POLLS)
+      }
     }
     setAuth({ ...phase, step: "ready" })
   }
@@ -550,17 +580,21 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (auth() !== phase) return
       await v2.data.location.integration.sync()
       if (auth() !== phase) return
-      const current = await authStatus().then(
-        (value) => {
-          noteIssuer(value)
-          return value
-        },
-        (error: unknown) => {
-          // A connection already known to be legacy still starts the ordinary Connect; an unknown mode never guesses.
-          if (mode !== "login" || issuer !== "legacy") throw error
-          return undefined
-        },
-      )
+      // A connection already known to be legacy sends the ordinary Connect without an unbounded preflight.
+      const current =
+        mode === "login" && issuer === "legacy"
+          ? undefined
+          : await authStatus().then(
+              (value) => {
+                noteIssuer(value)
+                return value
+              },
+              (error: unknown) => {
+                // A rejected read on a known legacy connection still starts the ordinary Connect; an unknown mode never guesses.
+                if (mode !== "login" || issuer !== "legacy") throw error
+                return undefined
+              },
+            )
       if (auth() !== phase) return
       const mayReconnect = current !== undefined && eligible(current)
       if (mode === "reconnect" && !mayReconnect) {
@@ -684,10 +718,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
     checkSettlement(phase) {
       if (auth() !== phase) return
       if (phase.step === "cleanup") void checkRelease(phase, CLEANUP_POLLS)
-      else if (phase.step === "ready" && phase.reason === "stop") void recoverSettlement(phase, false)
+      else if (phase.step === "ready" && phase.reason !== "expired") void recoverSettlement(phase, false)
     },
     releaseSettlement(phase) {
-      if (auth() === phase && phase.step === "ready") void recoverSettlement(phase, true)
+      if (auth() !== phase || phase.step !== "ready") return
+      // Pressing Cancel re-owns a recovery as the user's own cancellation; an expiry keeps its release.
+      void recoverSettlement({ ...phase, reason: phase.reason === "expired" ? "expired" : "stop" }, true)
     },
     cancel,
     logout() {

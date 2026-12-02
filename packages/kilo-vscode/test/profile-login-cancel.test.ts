@@ -31,6 +31,7 @@ type Scope = {
   event(): void
   authReads(): number
   deferAuthRead(index: number): () => void
+  deferLazyAuthRead(index: number): () => void
   failAuthRead(index: number): () => void
   deferExactStatus(): () => void
   setConfirm(fn: () => Promise<{ confirmationRequired: false } | void>): void
@@ -53,11 +54,12 @@ function scope(): Scope {
   let connectError: unknown
   let authReads = 0
   const authGates = new Map<number, Promise<void>>()
+  const lazyReads = new Set<number>()
   const exactGates: Promise<void>[] = []
   const gateway = {
     authStatus: async (_input?: unknown, options?: { signal?: AbortSignal }) => {
       const read = ++authReads
-      const snapshot = {
+      const snapshot = () => ({
         authenticated: account.signedIn,
         method: account.signedIn ? "oauth" : "none",
         organizationID: null,
@@ -69,10 +71,15 @@ function scope(): Scope {
               ? { state: "signed_in", displayName: "Dev", version: account.version }
               : { state: "signed_out", version: null }),
         }),
-      }
+      })
       if (options?.signal?.aborted) throw options.signal.reason
+      if (lazyReads.has(read)) {
+        await authGates.get(read)
+        return snapshot()
+      }
+      const value = snapshot()
       await authGates.get(read)
-      return snapshot
+      return value
     },
     profile: async () => {
       if (account.unavailable) throw new Error("profile unavailable")
@@ -173,6 +180,12 @@ function scope(): Scope {
     authReads: () => authReads,
     deferAuthRead(index) {
       const { promise, resolve } = Promise.withResolvers<void>()
+      authGates.set(index, promise)
+      return resolve
+    },
+    deferLazyAuthRead(index) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      lazyReads.add(index)
       authGates.set(index, promise)
       return resolve
     },
@@ -380,6 +393,18 @@ describe("profile sign-in cancellation", () => {
       expect(site.connectCalls()).toBe(0)
       expect(profile.auth()).toMatchObject({ status: "error", mode: "login" })
     }))
+
+  it("starts a legacy Connect without waiting for an unanswered account read", () =>
+    run(async (profile, site) => {
+      profile.refresh()
+      await flush()
+      const unanswered = site.deferAuthRead(site.authReads() + 1)
+      profile.login()
+      await flush()
+      expect(site.connectCalls()).toBe(1)
+      expect(profile.auth()).toMatchObject({ status: "pending", attemptID: "attempt-1" })
+      unanswered()
+    }))
 })
 
 function missingAttempt(attemptID: string) {
@@ -578,6 +603,37 @@ describe("guided v2 reconnect", () => {
       expect(profile.offer()).toBeUndefined()
     }))
 
+  it("keeps a later inactive probe able to fence the refresh an earlier probe started", () =>
+    run(async (profile, site) => {
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      // An ordinary legacy account: the refresh this probe starts can complete its whole snapshot.
+      Object.assign(site.account, { signedIn: true })
+      const firstProbe = site.authReads() + 1
+      const replacement = site.deferAuthRead(firstProbe)
+      site.event()
+      const secondProbe = firstProbe + 1
+      const inactive = site.deferLazyAuthRead(secondProbe)
+      site.event()
+      expect(site.authReads()).toBe(secondProbe)
+      // The refresh starts only after the first probe applies, and stops on its last status read.
+      const lastRefreshRead = secondProbe + 2
+      const publish = site.deferAuthRead(lastRefreshRead)
+
+      replacement()
+      await flush()
+      expect(site.authReads()).toBe(lastRefreshRead)
+
+      site.account.legacy = true
+      site.account.managed = { state: "failed", reason: "inactive" }
+      inactive()
+      await flush()
+      publish()
+      await flush()
+      expect(profile.data()).toBeNull()
+    }))
+
   for (const failure of ["rejected", "timed out"] as const) {
     it(`recovers an exact late attempt after its first release ${failure}`, () =>
       run(async (profile, site) => {
@@ -635,7 +691,7 @@ describe("guided v2 reconnect", () => {
       await flush()
       const settlement = profile.auth()
       if (settlement.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${settlement.status}`)
-      expect(settlement).toMatchObject({ attemptID: "attempt-1", reason: "stop", step: "ready" })
+      expect(settlement).toMatchObject({ attemptID: "attempt-1", reason: "recover", step: "ready" })
       // A transport failure releases nothing: the exact ID stays actionable.
       expect(site.cancels).toHaveLength(0)
 
@@ -647,6 +703,51 @@ describe("guided v2 reconnect", () => {
       await flush()
       expect(profile.auth()).toMatchObject({ status: "cancelled", attemptID: "attempt-1" })
     }))
+
+  it("restores a reconnect's Confirm card after a transient poll error", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      site.statuses.set("attempt-1", new TypeError("connection lost"))
+      profile.refresh()
+      await flush()
+      profile.reconnect(profile.offer()!)
+      await flush()
+      const recovered = profile.auth()
+      if (recovered.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${recovered.status}`)
+      expect(recovered).toMatchObject({ reason: "recover", attemptID: "attempt-1", step: "ready" })
+
+      site.statuses.set("attempt-1", held)
+      profile.checkSettlement(recovered)
+      await flush()
+      expect(profile.auth()).toMatchObject({
+        status: "held",
+        attemptID: "attempt-1",
+        confirmation: { email: "dev@example.test" },
+      })
+    }))
+
+  for (const outcome of ["failed", "missing"] as const) {
+    it(`reports a recovered ${outcome} attempt as a refusal, not a cancellation`, () =>
+      run(async (profile, site) => {
+        site.account.legacy = true
+        site.statuses.set("attempt-1", new TypeError("connection lost"))
+        profile.refresh()
+        await flush()
+        profile.reconnect(profile.offer()!)
+        await flush()
+        const recovered = profile.auth()
+        if (recovered.status !== "settling")
+          throw new Error(`Expected a recoverable settlement, got ${recovered.status}`)
+
+        site.statuses.set(
+          "attempt-1",
+          outcome === "failed" ? { status: "failed", message: "denied", time } : missingAttempt("attempt-1"),
+        )
+        profile.checkSettlement(recovered)
+        await flush()
+        expect(profile.auth()).toMatchObject({ status: "error", mode: "reconnect" })
+      }))
+  }
 
   it("lets the user leave a cancelled connect that never names its attempt, then releases the late ID", () =>
     run(async (profile, site) => {

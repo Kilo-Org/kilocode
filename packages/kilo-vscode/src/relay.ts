@@ -49,7 +49,8 @@ export function bridge(input: {
 }) {
   const requests = new Map<number, AbortController>()
   const run = input.fetch ?? globalThis.fetch
-  let reconnect: Target | undefined
+  // One cleanup owner per exact attempt: out-of-order Connect replies each keep their own hold.
+  const reconnects = new Map<string, Target>()
   let disposed = false
 
   const release = (attempt: Target) => {
@@ -82,15 +83,14 @@ export function bridge(input: {
           exact.pathname += `/${id}`
           const owned = { url: exact.href, authorization }
           if (connectOwner.aborted) release(owned)
-          else reconnect = owned
+          else reconnects.set(owned.url, owned)
         })
     }
-    if (!reconnect) return
-    if (method === "DELETE" && request.href === reconnect.url) reconnect = undefined
+    if (method === "DELETE") reconnects.delete(request.href)
     else if (method === "POST" && request.pathname.endsWith("/confirm")) {
-      const exact = new URL(reconnect.url)
-      exact.pathname += "/confirm"
-      if (request.href === exact.href) reconnect = undefined
+      const exact = new URL(request)
+      exact.pathname = exact.pathname.slice(0, -"/confirm".length)
+      reconnects.delete(exact.href)
     }
   }
 
@@ -167,8 +167,8 @@ export function bridge(input: {
     },
     dispose() {
       disposed = true
-      if (reconnect) release(reconnect)
-      reconnect = undefined
+      for (const target of reconnects.values()) release(target)
+      reconnects.clear()
       requests.forEach((abort) => abort.abort())
       requests.clear()
     },

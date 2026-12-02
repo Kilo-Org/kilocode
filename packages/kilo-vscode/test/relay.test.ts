@@ -204,4 +204,60 @@ describe("bridge", () => {
     const stray: ToWebview = { type: "chunk", id: 99, data: new Uint8Array() }
     expect(() => web.receive(stray)).not.toThrow()
   })
+
+  test("tracks cleanup per exact attempt when guided replies arrive out of order", async () => {
+    const pending: Array<PromiseWithResolvers<Response>> = []
+    const ended = new Map<number, PromiseWithResolvers<void>>()
+    const both = Promise.withResolvers<void>()
+    const released = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const deleted: string[] = []
+    let releases = 0
+    const host = bridge({
+      releaseProfileReconnect: true,
+      target: async () => ({ url: "http://127.0.0.1:4096", authorization: "Basic test" }),
+      post: (message) => {
+        if (message.type === "end" || message.type === "error") ended.get(message.id)?.resolve()
+      },
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        if (request.method === "POST") {
+          const response = Promise.withResolvers<Response>()
+          pending.push(response)
+          if (pending.length === 2) both.resolve()
+          return response.promise
+        }
+        if (request.method === "DELETE") {
+          deleted.push(new URL(request.url).pathname)
+          released[releases++]?.resolve()
+          return new Response(null, { status: 204 })
+        }
+        return new Response(null, { status: 404 })
+      }) as typeof fetch,
+    })
+    const connect = (id: number) => {
+      ended.set(id, Promise.withResolvers())
+      host.receive({
+        type: "fetch",
+        id,
+        method: "POST",
+        path: "/api/integration/kilo/connect/oauth",
+        headers: [],
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+    }
+    connect(1)
+    connect(2)
+    await both.promise
+    // The newer reply lands first; the older one must not overwrite its cleanup hold.
+    pending[1].resolve(Response.json({ data: { attemptID: "newer" } }))
+    await ended.get(2)!.promise
+    pending[0].resolve(Response.json({ data: { attemptID: "older" } }))
+    await ended.get(1)!.promise
+    host.dispose()
+    await Promise.all(released.map((waiter) => waiter.promise))
+    expect(deleted.sort()).toEqual([
+      "/api/integration/kilo/connect/oauth/newer",
+      "/api/integration/kilo/connect/oauth/older",
+    ])
+  })
 })
