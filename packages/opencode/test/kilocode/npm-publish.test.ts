@@ -28,6 +28,28 @@ test("refuses an unsigned executable in an existing Darwin npm tarball", async (
   }
 })
 
+test("refuses a tarball whose final executable member overwrites the signed bytes", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "kilo-darwin-npm-"))
+  try {
+    await mkdir(path.join(dir, "package/bin"), { recursive: true })
+    const signed = path.join(dir, "kilo")
+    const packed = path.join(dir, "package/bin/kilo")
+    const tar = path.join(dir, "package.tar")
+    const archive = `${tar}.gz`
+    await Bun.write(signed, "fully signed macOS binary")
+    await Bun.write(packed, "fully signed macOS binary")
+    await $`tar -cf ${tar} -C ${dir} package`
+    await Bun.write(packed, "")
+    await $`tar -rf ${tar} -C ${dir} package/bin/kilo`
+    await $`gzip ${tar}`
+    await expect(NpmPublish.verifyExecutable(archive, signed, "@kilocode/cli-darwin-x64@1.2.3")).rejects.toThrow(
+      "does not match the signed build",
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 describe("npm publish retry", () => {
   test("returns after the first successful attempt", async () => {
     const calls = { run: 0, exists: 0, sleep: 0 }

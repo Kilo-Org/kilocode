@@ -1,5 +1,7 @@
 import { $ } from "bun"
-import { mkdtemp, rm } from "node:fs/promises"
+import { lstatSync } from "node:fs"
+import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { digest } from "../../../../script/kilocode/sbom/artifact"
@@ -30,11 +32,25 @@ export namespace NpmPublish {
   }
 
   export async function verifyExecutable(tarball: string, executable: string, spec: string) {
-    const archive = Bun.spawn(["tar", "-xzOf", tarball, "package/bin/kilo"], { stdout: "pipe", stderr: "inherit" })
-    const digestInArchive = new Bun.CryptoHasher("sha256")
-    for await (const chunk of archive.stdout) digestInArchive.update(chunk)
-    if ((await archive.exited) !== 0 || digestInArchive.digest("hex") !== (await digest(executable))) {
-      throw new Error(`Registry executable for ${spec} does not match the signed build`)
+    const npm = Bun.which("npm")
+    if (!npm) throw new Error("npm is required to verify the registry executable")
+    // Use the runner's npm unpacker so duplicate members and link entries behave as they do at install time.
+    const pacote: { extract(file: string, dest: string, options: { offline: true; cache: string }): Promise<unknown> } =
+      createRequire(await realpath(npm))("pacote")
+    const dir = await mkdtemp(path.join(await realpath(tmpdir()), "kilo-npm-extract-"))
+    try {
+      const unpacked = path.join(dir, "package")
+      await pacote.extract(path.resolve(tarball), unpacked, { offline: true, cache: path.join(dir, "cache") })
+      const binary = path.join(unpacked, "bin", "kilo")
+      if (
+        !lstatSync(binary, { throwIfNoEntry: false })?.isFile() ||
+        (await realpath(binary)) !== binary ||
+        (await digest(binary)) !== (await digest(executable))
+      ) {
+        throw new Error(`Registry executable for ${spec} does not match the signed build`)
+      }
+    } finally {
+      await rm(dir, { force: true, recursive: true })
     }
   }
 

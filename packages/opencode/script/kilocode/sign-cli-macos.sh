@@ -17,16 +17,20 @@ read_search_list() {
 
 cleanup() {
   [[ -d "$temp" ]] || return 0
-  rm -f -- "$temp/certificate.p12" "$temp/OSX_BUILD_CERTIFICATE_BASE64" "$temp/OSX_P12_PASSWORD" || return
-  rm -rf -- "$temp"/kilo-credentials.* || return
+  local failed=0
+  rm -f -- "$temp/certificate.p12" "$temp/OSX_BUILD_CERTIFICATE_BASE64" "$temp/OSX_P12_PASSWORD" || failed=1
+  rm -rf -- "$temp"/kilo-credentials.* || failed=1
   if [[ -f "$temp/search-list" ]]; then
-    read_search_list
-    security list-keychains -d user -s ${original[@]+"${original[@]}"} || return
-    rm -f -- "$temp/search-list" || return
+    if read_search_list && security list-keychains -d user -s ${original[@]+"${original[@]}"}; then
+      rm -f -- "$temp/search-list" || failed=1
+    else
+      failed=1
+    fi
   fi
   if [[ -f "$keychain" ]]; then
-    security delete-keychain "$keychain" || return
+    security delete-keychain "$keychain" || failed=1
   fi
+  ((failed == 0)) || return 1
   rm -rf -- "$temp"
 }
 

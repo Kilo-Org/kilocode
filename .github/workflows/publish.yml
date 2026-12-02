@@ -620,7 +620,7 @@ jobs:
           zstd -dc "$archive" | tar -xf - -C dist
 
       - name: Read credentials, sign and verify Darwin executables
-        run: bash packages/opencode/script/kilocode/sign-cli-macos.sh
+        run: exec bash packages/opencode/script/kilocode/sign-cli-macos.sh
 
       - name: Clean up macOS signing credentials and keychain
         if: always()
