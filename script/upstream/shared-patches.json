@@ -1,12 +1,16 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 187,
-    "markedLines": 4032,
+    "files": 188,
+    "markedLines": 4037,
     "unmarkedLines": 845,
     "deletedFiles": 0
   },
   "files": {
+    "packages/tui/src/context/prompt.tsx": {
+      "rung": 3,
+      "seam": "Expose an opt-in reactive accessor for the mounted prompt. The composer-top plugin slot outlives individual prompts, and neither the plugin API nor host composition exposes prompt replacement. Existing current reads stay untracked."
+    },
     "packages/schema/src/integration.ts": {
       "rung": 4,
       "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema."
