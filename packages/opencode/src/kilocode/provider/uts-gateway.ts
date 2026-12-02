@@ -74,14 +74,16 @@ export function languageModel(model: Model, denyTraining: boolean) {
       }
     },
   })
-  switch (model.ai_sdk_provider) {
-    case "anthropic":
-      return gateway.anthropic(model.api.id)
-    case "openai":
-      return gateway.openai(model.api.id)
-    case "openai-compatible":
-      return gateway.openaiCompatible(model.api.id)
-    default:
-      return gateway.languageModel(model.api.id)
+  const language =
+    model.ai_sdk_provider === "anthropic"
+      ? gateway.anthropic(model.api.id)
+      : model.ai_sdk_provider === "openai"
+        ? gateway.openai(model.api.id)
+        : model.ai_sdk_provider === "openai-compatible"
+          ? gateway.openaiCompatible(model.api.id)
+          : gateway.languageModel(model.api.id)
+  if (typeof language === "string" || language.specificationVersion !== "v3") {
+    throw new Error("Kilo Gateway returned an unsupported language model.")
   }
+  return language
 }

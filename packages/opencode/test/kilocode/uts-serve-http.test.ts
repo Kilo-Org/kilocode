@@ -63,6 +63,52 @@ function request(base: string, root: string, path: string, method = "GET", paylo
   })
 }
 
+linux("selects the issuer in the CLI with only trusted Secret Service helpers and a minimal probe environment", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-host-default-"))
+  const workspace = join(root, "workspace")
+  const trust = join(root, "trust")
+  const relativeProbeRan = join(root, "relative-ran")
+  const trustedProbe = join(root, "trusted-ran")
+  await mkdir(workspace)
+  await mkdir(trust)
+  for (const tool of ["gdbus", "secret-tool"]) {
+    await writeFile(join(workspace, tool), `#!/bin/sh\nprintf unexpected > '${relativeProbeRan}'\n`, { mode: 0o700 })
+  }
+  await writeFile(join(trust, "secret-tool"), "#!/bin/sh\nexit 1\n", { mode: 0o700 })
+  try {
+    for (const available of [true, false]) {
+      await writeFile(join(trust, "gdbus"), [
+        "#!/bin/sh",
+        `printf '%s:%s:%s' "$PWD" "\${KILO_BROWSER_BROKER_TOKEN-unset}" "$*" > '${trustedProbe}'`,
+        available ? `printf "(objectpath '/org/freedesktop/secrets/collection/login',)\\n"` : "exit 1",
+        "",
+      ].join("\n"), { mode: 0o700 })
+      const child = serve(workspace, {
+        PATH: `.:${workspace}:${trust}:/usr/bin:/bin`,
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_BROWSER_BROKER_TOKEN: "synthetic-marker",
+        KILO_SERVER_PASSWORD: password,
+      })
+      try {
+        const base = await listening(child.stdout)
+        const reply = await request(base, workspace, "/kilo/auth-status", "GET", undefined, basic(password))
+        expect(reply.status).toBe(200)
+        const body = await reply.json()
+        if (available) expect(body).toMatchObject({ authenticated: false, uts: { state: "signed_out" } })
+        else expect(body).toEqual({ authenticated: false })
+        expect(await Bun.file(relativeProbeRan).exists()).toBe(false)
+        expect(await readFile(trustedProbe, "utf8")).toMatch(/^\/:unset:.*Secret.Service.ReadAlias default$/)
+      } finally {
+        child.kill()
+        await child.exited
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
+
 linux("managed serve refuses account routes without a configured password", passwordless, 20_000)
 
 async function passwordless() {
