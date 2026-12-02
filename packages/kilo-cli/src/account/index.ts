@@ -16,7 +16,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     return 1
   }
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | status | profile | logout"
+  const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | logout"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
     return 0
@@ -28,7 +28,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
   if (
     command !== "account" ||
     !action ||
-    !["login", "status", "profile", "logout"].includes(action) ||
+    !["login", "status", "profile", "balance", "logout"].includes(action) ||
     rest.length ||
     (option !== undefined && (action !== "login" || option !== "--device"))
   ) {
@@ -54,14 +54,16 @@ export async function runAccount(args: string[], binary: string): Promise<number
       const record = await store.read(signal)
       if (action === "logout") {
         if (record && record.phase !== "enrolling") {
-          const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
-          if (record.phase === "active") await store.write({ phase: "revoking", refresh }, signal)
+          const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
+          if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
           await oauth.revoke(refresh, signal)
         }
         await store.clear(signal)
         console.log("Signed out of the Kilo personal account")
         return 0
       }
+      if (record?.phase === "verifying")
+        throw new AccountError("A Kilo sign-in is pending revocation; run " + binary + " account logout")
       if (record?.phase === "revoking")
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
       if (action === "login") {
@@ -79,7 +81,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
         console.log("Signed in to the Kilo personal account")
         return 0
       }
-      const payload = JSON.stringify(await oauth.profile(grant, signal))
+      const payload = JSON.stringify(
+        action === "balance" ? await oauth.balance(grant, signal) : await oauth.profile(grant, signal),
+      )
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
       await written.promise
@@ -121,14 +125,20 @@ export async function runAccount(args: string[], binary: string): Promise<number
             await store.clear()
             throw error
           })
+        let verifying = false
         try {
+          await store.write({ phase: "verifying", grant })
+          verifying = true
+          await oauth.profile(grant, signal)
           signal.throwIfAborted()
           await store.write({ phase: "active", grant }, signal)
         } catch (error) {
+          if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
             await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
             await store.clear()
           } catch {
+            if (!verifying) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
             console.error("Kilo could not finish revoking the unsaved grant; revoke the device from your account.")
           }
           throw error

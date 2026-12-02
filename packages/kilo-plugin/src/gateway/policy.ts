@@ -18,8 +18,12 @@ export const KiloGatewayPolicyPlugin = define({
       const models = policy.hide_prompt_training_models
         ? yield* gateway.models({}).pipe(Effect.orElseSucceed(() => []))
         : []
-      training = new Set(models.filter((model) => model.mayTrainOnYourPrompts === true).map((model) => model.id))
-      recommended = models.find((model) => model.recommended)?.id
+      const next = new Set(models.filter((model) => model.mayTrainOnYourPrompts === true).map((model) => model.id))
+      const fallback = models.find((model) => model.recommended)?.id
+      // Provider updates already refresh the catalog. Invalidate it again only if this filter changed.
+      if (fallback === recommended && next.size === training.size && [...next].every((id) => training.has(id))) return
+      training = next
+      recommended = fallback
       yield* ctx.model.reload()
     })
     yield* ctx.event.subscribe().pipe(
@@ -29,6 +33,7 @@ export const KiloGatewayPolicyPlugin = define({
     )
     yield* reload
     yield* ctx.model.transform((editor) => {
+      if (!training.size) return
       const selected = editor.default.get()
       const selectedModel = selected && editor.get(selected.providerID, selected.modelID)
       const rejected = selected?.providerID === "kilo" && training.has(selectedModel?.modelID ?? selected.modelID)

@@ -44,14 +44,13 @@ test("the host's server names Kilo when a model has no API it can call", async (
       },
     },
   }
-  await using directory = await temporary()
-  await host({ KILO2_CONFIG_DIR: directory.path, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }, async (url) => {
+  await host({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }, async (url, configDir) => {
     const headers = { authorization: `Basic ${btoa("opencode:secret")}` }
     const client = OpenCode.make({ baseUrl: url, headers })
-    // Generation uses the global config location. A listening server can still be loading its models.
+    // Generate uses the global config Location. Wait for this model, not just the first active plugin.
     const signal = AbortSignal.timeout(10_000)
     while (true) {
-      const models = await client.model.list({ location: { directory: directory.path }, types: ["image"] }, { signal })
+      const models = await client.model.list({ location: { directory: configDir }, types: ["image"] }, { signal })
       if (models.data.some((model) => model.providerID === "fake" && model.id === "picture")) break
       await Bun.sleep(25)
     }
@@ -61,8 +60,9 @@ test("the host's server names Kilo when a model has no API it can call", async (
       body: JSON.stringify({ model: { providerID: "fake", id: "picture" }, prompt: "a cat" }),
       signal: AbortSignal.timeout(30_000),
     })
-    expect(response.status).toBe(422)
-    expect(((await response.json()) as { message: string }).message).toBe(
+    const error = (await response.json()) as { message: string }
+    expect(response.status, error.message).toBe(422)
+    expect(error.message).toBe(
       "fake/picture has no image API Kilo can call (package @opencode/ai/providers/openai-compatible)",
     )
   })

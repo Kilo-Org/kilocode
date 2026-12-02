@@ -4044,8 +4044,11 @@ describe("MCP events", () => {
   )
 
   // Lists "job.finished" and holds each `events/stream` open so a test can send notifications on it or close it.
+  // kilocode_change start - MCP test synchronisation, upstream 292cb5a1647
+  // The first `failedOpens` opens fail, each only once the test releases it with `failOpen`.
   const streamServer = Effect.fnUntraced(function* (input: { events?: boolean; failedOpens?: number } = {}) {
     const attempts: unknown[] = []
+    const failures = yield* Queue.unbounded<void>()
     const streams = yield* Queue.unbounded<{
       params: unknown
       aborted: Effect.Effect<void>
@@ -4071,8 +4074,10 @@ describe("MCP events", () => {
           })
         if (!isRecord(body) || body.method !== "events/stream") return undefined
         attempts.push(body.params)
-        if (attempts.length <= (input.failedOpens ?? 0))
+        if (attempts.length <= (input.failedOpens ?? 0)) {
+          await Effect.runPromise(Queue.take(failures))
           return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32603, message: "Temporary failure" } })
+        }
         const meta = { "io.modelcontextprotocol/subscriptionId": body.id }
         const controller = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>()
         const aborted = Deferred.makeUnsafe<void>()
@@ -4100,9 +4105,10 @@ describe("MCP events", () => {
         )
       },
     })
-    return { url: server.url, attempts, opened: Queue.take(streams) }
+    return { url: server.url, attempts, opened: Queue.take(streams), failOpen: Queue.offer(failures, undefined) }
   })
 
+  // kilocode_change end
   // A bus whose published events reach its subscribers, recorded in order.
   const workingBus = Effect.gen(function* () {
     const hub = yield* PubSub.unbounded<{ readonly type: string; readonly data: unknown }>()
@@ -4239,18 +4245,24 @@ describe("MCP events", () => {
             return open(input).pipe(Stream.onError(() => Queue.offer(failed, undefined)))
           })
           // Each reopen waits its backoff delay after the stream ended, jittered to between 0.8 and 1.2 times it.
-          // The test clock only moves when adjusted, so reading it once the end is seen gives the exact time.
+          // kilocode_change start - MCP test synchronisation
+          // The test clock only moves when adjusted, so reading it once the end is seen gives the exact time. A failed
+          // open is released only after the adjust that started it returns: an HTTP reply that landed mid-adjust would
+          // start the next delay at an earlier clock time than the one read here.
+          // kilocode_change end
           const waited = (delay: number, since: number) => {
             const gap = openedAt[openedAt.length - 1] - since
             expect(gap).toBeGreaterThanOrEqual(delay * 0.8)
             expect(gap).toBeLessThanOrEqual(delay * 1.2)
           }
           yield* mcp.subscribe("resources", { name: "job.finished" })
+          yield* server.failOpen // kilocode_change - upstream 292cb5a1647
           yield* Queue.take(failed)
           const firstFailure = clock.currentTimeMillisUnsafe()
           yield* TestClock.adjust("1200 millis")
           expect(openedAt).toHaveLength(2)
           waited(1000, firstFailure)
+          yield* server.failOpen // kilocode_change - upstream 292cb5a1647
           yield* Queue.take(failed)
           const secondFailure = clock.currentTimeMillisUnsafe()
           yield* TestClock.adjust("2400 millis")

@@ -102,8 +102,8 @@ async function catalog(input: { env?: Record<string, string | undefined>; config
               )
               return (await response.json()).data
             })
-          // A cold model list can precede the post-phase policy and the asynchronous Gateway catalog.
           yield* loadPlugins(context, directory)
+          // The Gateway catalog fetch may finish after plugin activation.
           yield* eventually(get("/api/model") as Effect.Effect<CatalogModel[]>, (list) =>
             input.modelsStatus
               ? backend.requests.some((request) => request.path.endsWith("/models"))

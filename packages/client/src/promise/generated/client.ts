@@ -140,6 +140,8 @@ import type {
   IntegrationOauthStatusOutput,
   IntegrationOauthCompleteInput,
   IntegrationOauthCompleteOutput,
+  IntegrationOauthConfirmInput,
+  IntegrationOauthConfirmOutput,
   IntegrationOauthCancelInput,
   IntegrationOauthCancelOutput,
   IntegrationCommandConnectInput,
@@ -1980,7 +1982,12 @@ export function make(options: ClientOptions) {
               method: "POST",
               path: `/api/integration/${encodeURIComponent(input.integrationID)}/connect/oauth`,
               query: { location: input["location"] },
-              body: { methodID: input["methodID"], answer: input["answer"], label: input["label"] },
+              body: {
+                methodID: input["methodID"],
+                answer: input["answer"],
+                label: input["label"],
+                reconnect: input["reconnect"],
+              },
               successStatus: 200,
               declaredStatuses: [400, 401, 404],
               empty: false,
@@ -2012,6 +2019,19 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        confirm: (input: IntegrationOauthConfirmInput, requestOptions?: RequestOptions) =>
+          request<IntegrationOauthConfirmOutput>(
+            {
+              method: "POST",
+              path: `/api/integration/${encodeURIComponent(input.integrationID)}/connect/oauth/${encodeURIComponent(input.attemptID)}/confirm`,
+              query: { location: input["location"] },
+              body: { accept: input["accept"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         cancel: (input: IntegrationOauthCancelInput, requestOptions?: RequestOptions) =>
           request<IntegrationOauthCancelOutput>(
             {
@@ -2019,7 +2039,7 @@ export function make(options: ClientOptions) {
               path: `/api/integration/${encodeURIComponent(input.integrationID)}/connect/oauth/${encodeURIComponent(input.attemptID)}`,
               query: { location: input["location"] },
               successStatus: 204,
-              declaredStatuses: [400, 401, 404],
+              declaredStatuses: [400, 401, 403, 404],
               empty: true,
             },
             requestOptions,

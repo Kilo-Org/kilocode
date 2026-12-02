@@ -6,6 +6,8 @@ import type { ToWebview } from "../../../src/protocol"
 import { getVSCodeAPI } from "../context/vscode"
 import { events } from "./events"
 import { createHostConnection } from "./host-connection"
+import { syncManagedSessions } from "./managed-sessions"
+import { oauthFetch } from "./oauth"
 import { createV2Scope, type V2 } from "./scope"
 import { transport } from "./transport"
 
@@ -16,7 +18,7 @@ function create(directory: string, chat: boolean) {
   const post = (message: Parameters<typeof transport>[0] extends (m: infer M) => void ? M : never) =>
     vscode.postMessage(message as never)
   const bridge = transport(post)
-  const api: OpenCodeClient = OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: bridge.fetch })
+  const api: OpenCodeClient = OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: oauthFetch(bridge.fetch) })
   const event = events()
   const [bindings, setBindings] = createSignal<Record<string, string>>({})
   const [selection, setSelection] = createSignal(false)
@@ -24,10 +26,12 @@ function create(directory: string, chat: boolean) {
   const host = createHostConnection({ api, onEvent: event.emit, post, pageLifecycle: true })
   const connection = host.connection
 
-  const receive = (event: MessageEvent<ToWebview>) => {
-    const message = event.data
+  const receive = (incoming: MessageEvent<ToWebview>) => {
+    const message = incoming.data
     if (!message || typeof message !== "object" || !("type" in message)) return
     if (host.receive(message)) return
+    if (message.type === "managedSessionEvent") return event.emit(message.event)
+    if (message.type === "managedSessions") return syncManagedSessions(scope, message.state)
     if (message.type === "command") return commands.forEach((handler) => handler(message.name))
     if (message.type === "keybindings") {
       setBindings(message.bindings)
@@ -40,7 +44,7 @@ function create(directory: string, chat: boolean) {
   onCleanup(() => window.removeEventListener("message", receive))
   onCleanup(event.clear)
 
-  return createV2Scope({
+  const scope = createV2Scope({
     api,
     connection,
     event,
@@ -54,6 +58,7 @@ function create(directory: string, chat: boolean) {
     },
     open: (url, external) => vscode.postMessage({ type: "open", url, external } as never),
   })
+  return scope
 }
 
 const Context = createContext<V2>()

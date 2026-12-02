@@ -268,4 +268,21 @@ describe("Credential", () => {
       ])
     }),
   )
+  // kilocode_change start - managed-account: presence only, no value is materialized
+  it.effect("reports a stored integration credential without reading it", () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const kilo = Integration.ID.make("kilo")
+      const other = Integration.ID.make("other")
+      expect(yield* credentials.present!(kilo)).toBe(false)
+      yield* credentials.create({
+        integrationID: kilo,
+        label: "Legacy",
+        value: Credential.Key.make({ type: "key", key: "legacy-value" }),
+      })
+      expect(yield* credentials.present!(kilo)).toBe(true)
+      expect(yield* credentials.present!(other)).toBe(false)
+    }),
+  )
+  // kilocode_change end
 })

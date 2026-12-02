@@ -192,7 +192,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     const readOrganizationSelection = (key: string) =>
       ctx.storage.get(key).pipe(Effect.map((value) => Option.getOrUndefined(GatewayAccountSelection.decodeSelection(value))))
 
-    const resolveCurrentAccount = Effect.gen(function* () {
+    const resolveCurrentAccount = Effect.fnUntraced(function* (mode?: "read-only") {
       const input = GatewayAccountSelection.overrides(yield* config.entries(), process.env)
       const connection = input.content === undefined ? yield* ctx.integration.connection.active(id) : undefined
       const credential = connection
@@ -207,14 +207,12 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           : undefined
       const scope = GatewayAccountSelection.selectOrganization(input, selected, route.base, stored ?? legacy, process.env)
       // Adopt the old unscoped selection once, then keep all future choices bound to this credential identity.
-      if (route.selectionKey && legacy && scope.account && KiloAccount.compatible(scope.account)) {
+      if (!mode && route.selectionKey && legacy && scope.account && KiloAccount.compatible(scope.account)) {
         if (!stored) yield* ctx.storage.set(route.selectionKey, legacy)
         yield* ctx.storage.remove(LEGACY_ORGANIZATION_KEY)
       }
-      yield* invalidateReportedAccount(
-        GatewayAccountSelection.activeOrganization(scope, route.base, process.env),
-        scope.account?.token,
-      )
+      const organizationID = GatewayAccountSelection.activeOrganization(scope, route.base, process.env)
+      if (!mode) yield* invalidateReportedAccount(organizationID, scope.account?.token)
       return {
         server: KiloServer.apiBase(input.gateway),
         gateway: input.gateway,
@@ -224,7 +222,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         selectionKey: route.selectionKey,
         personalSelected: scope.personalSelected,
         account: scope.account,
-        organizationID: GatewayAccountSelection.activeOrganization(scope, route.base, process.env),
+        organizationID,
       }
     })
 
@@ -249,7 +247,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       targetEpoch: number,
       attempt = 0,
     ): Effect.fn.Return<void> {
-      const resolved = yield* resolveCurrentAccount
+      const resolved = yield* resolveCurrentAccount()
       if (targetEpoch !== epoch) return
       yield* resetOrganizationModes(resolved)
       server = resolved.server
@@ -454,7 +452,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         Effect.gen(function* () {
           if (targetEpoch !== epoch) return
           if (GatewayCatalog.isUnauthorized(catalog)) return
-          const resolved = yield* resolveCurrentAccount
+          const resolved = yield* resolveCurrentAccount()
           if (targetEpoch !== epoch || resolved.account?.token !== rejectedToken) return
           yield* cancelRetry
           yield* loadCatalog(targetEpoch, 0)
@@ -471,7 +469,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       const previous = catalog
       const previousServer = previous.account?.server ?? server
       const previousGateway = previous.account?.baseURL ?? gateway
-      const resolved = yield* resolveCurrentAccount
+      const resolved = yield* resolveCurrentAccount()
       if (targetEpoch !== epoch) return
       // Refreshes keep usable models; scope changes invalidate them before any Gateway request.
       if (
@@ -538,7 +536,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     // A later start in a personal or anonymous scope with a stored catalog for that exact scope starts with it, so
     // activation does not wait for the network. The fresh catalog loads in the plugin scope and reloads the provider
     // once, as a retry does.
-    const start = yield* resolveCurrentAccount
+    const start = yield* resolveCurrentAccount()
     server = start.server
     gateway = start.gateway
     const stored = start.organizationID
@@ -950,8 +948,10 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           ),
         profile: (_input, context) =>
           Effect.gen(function* () {
-            const account = activeAccount()
-            if (!account) return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
+            // Device authorization stores the credential before the model catalog settles.
+            const { account } = yield* resolveCurrentAccount("read-only")
+            if (!account?.token || !KiloAccount.compatible(account))
+              return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
             const profile = yield* KiloProfile.get(account.server, account.token).pipe(
               Effect.mapError((error) =>
                 context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
@@ -1017,7 +1017,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           }),
         "organization.set": (input, context) =>
           Effect.gen(function* () {
-            const resolved = yield* resolveCurrentAccount
+            const resolved = yield* resolveCurrentAccount()
             if (!resolved.selectionKey || !resolved.account?.token)
               return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
             if (!KiloAccount.compatible({ ...resolved.account, organizationID: input.organizationID })) {

@@ -1804,7 +1804,7 @@ it.live(
     }),
 )
 
-it.effect("the flush deadline aborts a hanging HTTP pass without changing its frozen packet", () =>
+it.live("the flush deadline aborts a hanging HTTP pass without changing its frozen packet", () =>
   Effect.gen(function* () {
     const f = yield* fixture
     const s = yield* boot(f)
@@ -1816,13 +1816,13 @@ it.effect("the flush deadline aborts a hanging HTTP pass without changing its fr
     const before = yield* Store.packet(s.db, id)
     expect(before).toBeDefined()
     f.backend.control.mode = "hang"
-    const flushing = yield* s.sync.flush({ directory: f.directory }).pipe(Effect.result, Effect.forkScoped)
-    yield* Effect.promise(() => f.backend.entered.promise)
-    yield* TestClock.adjust("30 seconds")
-    expect(yield* Fiber.join(flushing)).toMatchObject({
-      _tag: "Failure",
-      failure: { code: "flush_timeout" },
-    })
+    // Let real SQLite and HTTP reach the hanging request before advancing the flush timer.
+    yield* Effect.gen(function* () {
+      const flush = yield* s.sync.flush({ directory: f.directory }).pipe(Effect.result, Effect.forkScoped)
+      yield* Effect.promise(() => f.backend.entered.promise)
+      yield* TestClock.adjust("30 seconds")
+      expect(yield* Fiber.join(flush)).toMatchObject({ _tag: "Failure", failure: { code: "flush_timeout" } })
+    }).pipe(Effect.provide(TestClock.layer()))
     expect(yield* Store.packet(s.db, id)).toEqual(before)
     f.backend.control.mode = "online"
     f.backend.gate.resolve()

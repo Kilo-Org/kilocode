@@ -661,6 +661,7 @@ export const dict = {
   "profile.expired": "Je Kilo-aanmelding is verlopen of ingetrokken. Meld je opnieuw aan om door te gaan.",
   "profile.unavailable": "Je Kilo-profiel kon niet worden geladen. Kilo is mogelijk tijdelijk onbereikbaar.",
   "profile.stale": "Je profiel kon niet worden vernieuwd. De laatst geladen gegevens worden getoond.",
+  "profile.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{seconds}} seconden opnieuw.",
   "profile.action.login": "Inloggen met Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Saldo vernieuwen",

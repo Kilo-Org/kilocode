@@ -102,6 +102,23 @@ describe("bridge", () => {
     expect(calls).toEqual([])
   })
 
+  test("normalizes the path without treating it as a host when routing to a session owner", async () => {
+    const seen = Promise.withResolvers<Request>()
+    const host = bridge({
+      target: async () => ({ url: "http://window", authorization: "Basic window" }),
+      route: async () => ({ url: "http://owner", authorization: "Basic owner" }),
+      post: () => {},
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        seen.resolve(new Request(input, init))
+        return new Response(null, { status: 204 })
+      }) as typeof fetch,
+    })
+    host.receive({ type: "fetch", id: 1, path: "/path/..//other-host?test=1", method: "GET", headers: [] })
+    const request = await seen.promise
+    expect(request.url).toBe("http://owner//other-host?test=1")
+    expect(request.headers.get("authorization")).toBe("Basic owner")
+  })
+
   test("opens web links only", () => {
     const opened: string[] = []
     const host = bridge({
