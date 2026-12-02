@@ -68,7 +68,7 @@ export async function runStdioServe(parsed: StdioServeArgs): Promise<void> {
       port: parsed.port,
       cors: parsed.cors,
       overrides: KiloHost.overrides,
-      managedReconnect: KiloHost.managedReconnect,
+      managedReconnect: KiloHost.managed,
     }),
   )
 }

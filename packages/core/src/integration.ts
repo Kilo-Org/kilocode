@@ -99,7 +99,7 @@ export interface OAuthImplementation {
    * Opts the method into credentialless completion. A successful attempt stores no credential, and the plugin
    * exposes the signed-in account through its own RPC; core never resolves the managed state.
    */
-  readonly managed?: true | (() => boolean)
+  readonly managed?: true
   // kilocode_change end
 }
 
@@ -457,8 +457,7 @@ const layer = Layer.effect(
     /** Whether any of an integration's OAuth methods opted into credentialless completion. */
     const managedIntegration = (entry: Entry | undefined) => {
       for (const implementation of entry?.implementations.values() ?? []) {
-        const owner = implementation.managed
-        if (owner === true || owner?.()) return true
+        if (implementation.managed) return true
       }
       return false
     }
@@ -767,7 +766,7 @@ const layer = Layer.effect(
           authorization,
           integrationID: input.integrationID,
           methodID: input.methodID,
-          managed: method.managed !== undefined, // kilocode_change(managed-account) - remembers the credentialless settlement
+          managed: method.managed === true, // kilocode_change(managed-account) - remembers the credentialless settlement
           reconnect: input.reconnect === true, // kilocode_change(managed-account) - the explicit host selection
           label: input.label,
           scope: attemptScope,

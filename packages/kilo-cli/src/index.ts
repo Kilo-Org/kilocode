@@ -10,14 +10,7 @@ export { ensurePluginRuntime }
 
 if (process.argv[2] === "serve") {
   const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
-  if (capable) {
-    // Only the Linux server owns the Secret Service account store; an existing grant stays authoritative.
-    const { managedAccount } = await import("./managed-mode")
-    const managed = managedAccount(true) || (await probeSecretService())
-    process.env.KILO_CLI_TOKEN_ISSUER = managed ? "uts" : "legacy"
-  } else {
-    process.env.KILO_CLI_TOKEN_ISSUER = "legacy"
-  }
+  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer && issuer !== "legacy") {

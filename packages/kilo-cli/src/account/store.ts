@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
-import { constants, lstatSync } from "node:fs"
+import { constants } from "node:fs"
 import { lstat, mkdir, open } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -19,7 +19,6 @@ const Metadata = z.object({
   handle: Handle.nullable(),
   revoking: z.literal([0, 1]).default(0),
   verified_sub: z.string().min(1).nullable().default(null),
-  published: z.literal([0, 1]).nullable().default(null),
 })
 const Retired = z.array(z.object({ handle: Handle }))
 // `accountId` is the subject of the last grant this store published as active. The publisher is the verified
@@ -44,18 +43,6 @@ type Keyring = {
   clear(signal?: AbortSignal): Promise<boolean>
 }
 type KeyringFactory = (env: Environment, handle: string) => Keyring
-
-export function accountStoreOwnsGateway(dir: string, env: Environment) {
-  const file = join(dir, env + ".keyring.sqlite")
-  const stat = lstatSync(file, { throwIfNoEntry: false })
-  if (!stat) return false
-  if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account store is not private")
-  }
-  using metadata = new Database(file, { readonly: true })
-  const row = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
-  return row.handle !== null && (row.published === null ? row.verified_sub !== null : row.published === 1)
-}
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch((error: unknown) => {
@@ -118,7 +105,7 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, published INTEGER) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
@@ -127,9 +114,6 @@ export async function withAccountStore<T>(
     }
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
-    }
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'published'").get()) {
-      metadata.run("ALTER TABLE account ADD COLUMN published INTEGER")
     }
     return await fn(credentialStore(metadata, env, keys))
   } finally {
@@ -144,10 +128,7 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
   const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
     const { handle: previous } = Metadata.parse(pointer.get())
     if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
-    metadata.run("UPDATE account SET handle = ?, revoking = 0, published = ? WHERE id = 1", [
-      next,
-      verified === undefined ? 0 : 1,
-    ])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
@@ -212,10 +193,10 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
         // leaves the grant-bearing record readable and logout can resume.
         await keys(env, live).clear(signal)
         signal?.throwIfAborted()
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0, published = 0 WHERE id = 1")
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
         metadata.run("DELETE FROM retired WHERE handle = ?", [live])
       } else {
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0, published = 0 WHERE id = 1")
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
       }
       const retired = Retired.parse(metadata.query("SELECT handle FROM retired WHERE confirmed = 1 LIMIT 8").all())
       for (const { handle } of retired) await cleanup(handle, true, signal)

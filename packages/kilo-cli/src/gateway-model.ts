@@ -13,7 +13,6 @@ import { Model } from "@opencode/schema/model"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Effect, Layer } from "effect"
 import { KiloGatewayImage } from "./gateway-image"
-import { managedAccount } from "./managed-mode"
 
 // v1 preserves an explicitly empty Kilo credential instead of falling through to another account.
 // Keep native validation unchanged elsewhere; the Kilo HTTP boundary still owns final request headers.
@@ -24,7 +23,7 @@ const emptyCredentialsLayer = Layer.effect(
       const providers = yield* Provider.Service
       const integrations = yield* Integration.Service
       const emptyAuth = (resolved: ModelResolver.Resolved) => Effect.gen(function* () {
-        if (resolved.ref.providerID !== "kilo" || managedAccount()) return resolved
+        if (resolved.ref.providerID !== "kilo") return resolved
         const provider = yield* providers.get(resolved.ref.providerID)
         const route = resolved.model.route
         // The marker selects the empty-credential auth below; it must never reach the Gateway body. The model copies
@@ -41,7 +40,7 @@ const emptyCredentialsLayer = Layer.effect(
         }
       })
       const emptyToken = (ref: Model.Ref) =>
-        ref.providerID !== "kilo" || managedAccount()
+        ref.providerID !== "kilo"
           ? Effect.succeed(false)
           : providers.get(ref.providerID).pipe(Effect.map((provider) => provider?.settings?.kiloEmptyToken === true))
       // The Gateway serves its image models on the chat completions route, which no provider package speaks, so Kilo
@@ -80,7 +79,7 @@ const emptyCredentialsLayer = Layer.effect(
           emptyToken(ref).pipe(
             Effect.flatMap((empty) => {
               if (empty) return Effect.undefined
-              if (ref.providerID !== "kilo" || managedAccount()) return resolver.resolveImage(ref)
+              if (ref.providerID !== "kilo") return resolver.resolveImage(ref)
               return gatewayImage(ref)
             }),
           ),
@@ -151,7 +150,6 @@ const layer = Layer.effect(
         runner.resolve(session, available, request).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
-              if (managedAccount()) return yield* error
               if (
                 !(error instanceof SessionRunnerModel.ModelNotSelectedError) &&
                 !(error instanceof SessionRunnerModel.ModelUnavailableError && error.providerID === "kilo")

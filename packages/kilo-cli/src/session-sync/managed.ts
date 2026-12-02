@@ -8,6 +8,7 @@ import { Effect } from "effect"
 import { managedAccount } from "../managed-mode"
 import { fail } from "./protocol"
 
+export const managed = managedAccount(process.env)
 const MESSAGE = "Session sync is not available in the managed account mode"
 const credentialFailure = fail("credential_unavailable", MESSAGE)
 const syncFailure = fail("sync_disabled", MESSAGE)
@@ -15,7 +16,7 @@ const syncFailure = fail("sync_disabled", MESSAGE)
 /** The legacy Kilo credential read, refused in managed mode before any environment or store access. */
 export function makeCredential(credentials: Credential.Interface) {
   return Effect.fn("SessionSync.credential")(function* () {
-    if (managedAccount()) return yield* Effect.fail(credentialFailure)
+    if (managed) return yield* Effect.fail(credentialFailure)
     const override = KiloAccount.envToken() ?? KiloAccount.authContent()
     if (override) return override.token
     if (override === null)
@@ -29,5 +30,5 @@ export function makeCredential(credentials: Credential.Interface) {
 
 /** Wraps an RPC that can still enter so managed mode refuses it with the existing typed failure. */
 export function refuse<A, E, R>(run: () => Effect.Effect<A, E, R>) {
-  return Effect.suspend<A, E | typeof syncFailure, R>(() => (managedAccount() ? Effect.fail(syncFailure) : run()))
+  return managed ? Effect.fail(syncFailure) : run()
 }

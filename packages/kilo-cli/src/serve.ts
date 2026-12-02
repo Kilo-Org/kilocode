@@ -16,7 +16,7 @@ export default Runtime.handler(
       port: Option.getOrUndefined(input.port),
       cors: input.cors.length > 0 ? input.cors : undefined,
       overrides: KiloHost.overrides,
-      managedReconnect: KiloHost.managedReconnect,
+      managedReconnect: KiloHost.managed,
     })
   }),
 )
