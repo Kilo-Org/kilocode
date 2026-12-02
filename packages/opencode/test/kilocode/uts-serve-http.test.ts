@@ -477,7 +477,7 @@ async function fenced() {
     const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
     expect(cancel.status).toBe(409)
     expect(await cancel.json()).toEqual({ error: "invalid_request" })
-    expect(await (await authenticated("/auth/kilo", "DELETE")).json()).toBe(true)
+    expect(await (await authenticated("/auth/kilo", "DELETE")).json()).toEqual({ error: "store_unavailable" })
     expect(await (await authenticated("/config")).text()).not.toMatch(/test-(config|indexing)-canary/)
     const overlay = await authenticated("/config/overlay?scope=global")
     expect(overlay.status).toBe(200)
