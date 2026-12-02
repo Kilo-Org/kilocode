@@ -354,7 +354,8 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
         using stack = new DisposableStack()
         const query = dict(stack, [...credential(stack, name), search(stack), [attr.data, yes]])
         const token = lookup(stack, query, "read the refresh token")
-        return token ? new TextDecoder("utf-8", { fatal: true }).decode(view(token, 73)) : undefined
+        // Custody validates a refresh token; the account store keeps its small JSON record in the same primitive.
+        return token ? new TextDecoder("utf-8", { fatal: true }).decode(view(token, 1, 8_192)) : undefined
       })
     },
     writeRefresh(name, token) {

@@ -1,4 +1,7 @@
+import { systemNative, type NativeCredentials } from "./native"
 import { AccountError, type Environment } from "./uts"
+
+export type Keyring = NativeCredentials
 
 const SERVICE = "ai.kilo.cli.uts"
 const TIMEOUT_MS = 5_000
@@ -47,7 +50,7 @@ async function command(args: string[], signal?: AbortSignal, input?: string) {
   }
 }
 
-export function keyring(env: Environment, handle: string) {
+function keyringLinux(env: Environment, handle: string): Keyring {
   const name = env + ":" + handle
   const attributes = ["service", SERVICE, "account", name]
   async function search(signal?: AbortSignal) {
@@ -98,4 +101,9 @@ export function keyring(env: Environment, handle: string) {
       return true
     },
   }
+}
+
+// Linux keeps Secret Service; macOS and Windows keep the same record in their native key custody primitive.
+export function keyring(env: Environment, handle: string): Keyring {
+  return process.platform === "linux" ? keyringLinux(env, handle) : systemNative(env, handle)
 }

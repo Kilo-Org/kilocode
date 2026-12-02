@@ -2,6 +2,12 @@ import { spawn } from "node:child_process"
 import { AccountError } from "./uts"
 import { enroll, localAccount, revokeAccount } from "./local"
 
+function browserCommand(url: string): [string, string[]] {
+  if (process.platform === "darwin") return ["open", [url]]
+  if (process.platform === "win32") return ["cmd", ["/c", "start", "", url]]
+  return ["xdg-open", [url]]
+}
+
 export async function runAccount(args: string[], binary: string): Promise<number> {
   if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
     console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
@@ -28,10 +34,6 @@ export async function runAccount(args: string[], binary: string): Promise<number
       "UTS is available for the personal account commands and serve; unset KILO_CLI_TOKEN_ISSUER for ordinary CLI features.",
     )
     console.error(usage)
-    return 1
-  }
-  if (process.platform !== "linux") {
-    console.error("Kilo UTS account commands currently require Linux with Secret Service, gdbus, and secret-tool.")
     return 1
   }
   const cancel = new AbortController()
@@ -66,7 +68,8 @@ export async function runAccount(args: string[], binary: string): Promise<number
           },
           (url) => {
             const launched = Promise.withResolvers<void>()
-            const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
+            const [program, args] = browserCommand(url)
+            const browser = spawn(program, args, { detached: true, stdio: "ignore" })
             browser.once("error", launched.reject)
             browser.once("spawn", () => {
               browser.unref()

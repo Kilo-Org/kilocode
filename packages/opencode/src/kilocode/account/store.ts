@@ -44,7 +44,9 @@ export type AccountStore = {
 }
 
 async function protect(file: string) {
-  const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
+  // Windows has no symbolic-link open flag; its directory ACLs, not POSIX modes, guard the store.
+  const flags = constants.O_CREAT | constants.O_RDWR | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW)
+  const fd = await open(file, flags, 0o600)
   try {
     const stat = await fd.stat()
     if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {

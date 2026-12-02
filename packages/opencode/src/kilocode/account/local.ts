@@ -6,14 +6,24 @@ import { accountStoreVersion, withAccountStore, type AccountStore } from "./stor
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 
-function accountLocation() {
-  if (process.platform !== "linux") {
-    throw new AccountError("Kilo UTS requires Linux with Secret Service, gdbus, and secret-tool", "store_unavailable")
+export function accountLocation(
+  platform: NodeJS.Platform = process.platform,
+  source: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = homedir(),
+) {
+  const env = environment(source.KILO_CLI_UTS_ENVIRONMENT)
+  if (platform === "linux") {
+    const xdg = source.XDG_DATA_HOME
+    return { dir: join(xdg && isAbsolute(xdg) ? xdg : join(home, ".local", "share"), "kilo-uts"), env }
   }
-  const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
-  const xdg = process.env.XDG_DATA_HOME
-  const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
-  return { dir, env }
+  if (platform === "darwin") {
+    return { dir: join(home, "Library", "Application Support", "kilo-uts"), env }
+  }
+  if (platform === "win32") {
+    const local = source.LOCALAPPDATA
+    return { dir: join(local && isAbsolute(local) ? local : join(home, "AppData", "Local"), "kilo-uts"), env }
+  }
+  throw new AccountError("Kilo UTS requires a supported system credential store", "store_unavailable")
 }
 
 export const localAccount: LocalAccount = (run) => {
