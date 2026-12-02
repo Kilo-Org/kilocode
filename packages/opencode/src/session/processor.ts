@@ -144,9 +144,10 @@ const layer = Layer.effect(
         if (accountVersion === undefined) return undefined
         const info = yield* session.get(input.sessionID).pipe(Effect.orElseSucceed(() => undefined))
         if (!info || (yield* sessionOrganization(auth, config, info.metadata?.orgId)) !== null) return undefined
-        return yield* Effect.try(() => serveAccount.sessionSubject(accountVersion)).pipe(
-          Effect.orElseSucceed(() => undefined),
-        )
+        return yield* Effect.try({
+          try: () => serveAccount.sessionSubject(accountVersion),
+          catch: () => undefined,
+        }).pipe(Effect.orElseSucceed(() => undefined))
       })
       let snapshotProducer = yield* readDiffProducer()
       const initialSnapshot = yield* snapshot.track({

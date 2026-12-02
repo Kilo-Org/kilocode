@@ -55,7 +55,7 @@ export function createSessionIngestWriter(options: {
       const client: IngestQueue.Client = {
         url,
         fetch: async (input, init) => {
-          const target = new URL(input)
+          const target = new URL(input instanceof Request ? input.url : input)
           if (
             target.origin !== url ||
             target.username ||

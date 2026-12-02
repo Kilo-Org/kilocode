@@ -762,7 +762,7 @@ export namespace KiloSessions {
     if (item?.type !== "session_diff") return items
     const binding = diffOrigins.get(item)
     if (!binding) return items
-    const authorized = await writer.authorizesPersonalDiff(client, binding.producer, () =>
+    const authorized = await writer.authorizesPersonalDiff(client, binding.producer, async () =>
       provide({
         directory: binding.directory,
         fn: async () => {
@@ -2043,6 +2043,9 @@ export namespace KiloSessions {
       ...(gitBranch ? { gitBranch } : {}),
     }
   }
+
+  export const _metaForTests = meta
+
   async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
     if (usesManagedKiloAccount()) return undefined
     // Per-session org from metadata (remote create_session) wins over process-global env/auth.
