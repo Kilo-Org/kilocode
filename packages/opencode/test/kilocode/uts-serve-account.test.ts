@@ -30,6 +30,7 @@ function fixture(timeout?: number) {
   }
   const store: AccountStore = {
     version: () => storeState.version,
+    backend: () => null,
     verifiedSubject: () => storeState.subject,
     verify(subject) {
       storeState.pending = subject
