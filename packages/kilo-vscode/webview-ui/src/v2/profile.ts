@@ -115,9 +115,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [offer, setOffer] = createSignal<number>()
   let generation = 0
   let readGeneration = 0
-  // One owner token per account observation: a reply publishes only while it is the newest applied observation.
+  // Owner tokens for account observations: probes publish in dispatch order, and only while no later refresh
+  // has published; a refresh publishes only while its own read is current and nothing invalidated it.
   let observation = 0
   let applied = 0
+  let published = 0
   let invalidated = 0
   let issuer: "legacy" | "managed" | undefined
   let refreshing: number | undefined
@@ -199,13 +201,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const phase = auth()
     if (live(phase)) return
     const read = (refreshing = ++readGeneration)
-    const token = ++observation
     const epoch = invalidated
     try {
       const { next, current } = await readSnapshot()
-      if (disposed || read !== readGeneration || token <= applied || epoch !== invalidated || auth() !== phase || signingOut)
-        return
-      applied = token
+      if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
+      published = read
       showSnapshot(next, current, phase)
     } finally {
       if (refreshing === read) refreshing = undefined
@@ -237,11 +237,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
       // A newer observation owns the first publication too, even when there is no painted account to compare.
       if (data() === undefined) return void refresh().catch(v2.report)
       // A newer observation owns the account whenever it applies; a later probe alone does not supersede it,
-      // and a probe stays eligible across the refresh an earlier probe started.
+      // and a probe stays eligible across the refresh an earlier probe started until that refresh publishes.
+      const read = readGeneration
       const token = ++observation
       void authStatus()
         .then((current) => {
-          if (disposed || token <= applied || auth() !== phase || signingOut) return
+          if (disposed || read < published || token <= applied || auth() !== phase || signingOut) return
           applied = token
           noteIssuer(current)
           return applyAccountStatus(current)
@@ -262,17 +263,18 @@ export function createProfile(v2: V2 = useV2()): Profile {
   async function observeOffer() {
     if (disposed || !visible || !watchingOffer || observingOffer) return
     if (refreshing === readGeneration) return scheduleOfferObservation()
+    const read = readGeneration
     const token = ++observation
     const showing = visibility
     observingOffer = true
     try {
       const current = await authStatus()
-      if (disposed || showing !== visibility || token <= applied) return
+      if (disposed || showing !== visibility || read < published || token <= applied) return
       applied = token
       noteIssuer(current)
       await applyAccountStatus(current)
     } catch (error) {
-      if (!disposed && showing === visibility && token > applied) v2.report(error)
+      if (!disposed && showing === visibility && read >= published && token > applied) v2.report(error)
     } finally {
       observingOffer = false
       scheduleOfferObservation()
