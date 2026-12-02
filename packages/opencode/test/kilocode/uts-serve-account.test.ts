@@ -118,9 +118,9 @@ test("presence credential is minted only for a signed-in account", async () => {
   issued.resolve(grant)
   await completed
   const credential = await account.presenceCredential()
-  expect(credential).toMatchObject({ token: "fixture-events-token", isCurrent: expect.any(Function) })
-  expect(credential?.owner).toMatch(/^[0-9a-f]{64}$/)
   expect(credential?.isCurrent()).toBe(true)
+  expect(credential).toMatchObject({ token: "fixture-events-token" })
+  expect(credential?.owner).toMatch(/^[0-9a-f]{64}$/)
   expect(counts.events).toBe(1)
   await account.logout()
   expect(await account.presenceCredential()).toBeUndefined()
