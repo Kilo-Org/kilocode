@@ -2,10 +2,12 @@ import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { AccountError, client, environment, type AccountClient, type Display, type Grant } from "./uts"
-import { accountStoreVersion, withAccountStore, type AccountStore } from "./store"
+import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "./store"
 import { probeNativeAccountStore } from "./native"
+import { windowsLocalAppData } from "./windows-shell"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
+export type LogoutOutcome = "signed_out" | "local_reset"
 
 export function accountLocation(
   platform: NodeJS.Platform = process.platform,
@@ -20,15 +22,7 @@ export function accountLocation(
   if (platform === "darwin") {
     return { dir: join(home, "Library", "Application Support", "kilo-uts"), env }
   }
-  if (platform === "win32") {
-    const local = source.LOCALAPPDATA
-    const parent = local && win32.isAbsolute(local) ? local : win32.join(home, "AppData", "Local")
-    const relative = win32.relative(home, parent)
-    if (relative === ".." || relative.startsWith("..\\") || win32.isAbsolute(relative)) {
-      throw new AccountError("Kilo account data must be inside the Windows user profile", "store_unavailable")
-    }
-    return { dir: win32.join(parent, "kilo-uts"), env }
-  }
+  if (platform === "win32") return { dir: win32.join(windowsLocalAppData(), "kilo-uts"), env }
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }
 
@@ -114,14 +108,15 @@ async function revokeGrant(
   if (persistence) throw persistence.cause
 }
 
-export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
-  const record = await store.read(signal).catch(async (error: unknown) => {
+export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal): Promise<LogoutOutcome> {
+  let record: AccountRecord | undefined
+  try {
+    record = await store.read(signal, "logout")
+  } catch (error) {
     if (!(error instanceof AccountError) || error.reason !== "store_inconsistent") throw error
-    // There is no refresh credential to revoke on the issuer. Explicit logout can still clear the local pointer.
     await store.clear(signal)
-    return "credential_missing" as const
-  })
-  if (record === "credential_missing") return record
+    return "local_reset"
+  }
   if (record && record.phase !== "enrolling") {
     await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, true)
   } else {

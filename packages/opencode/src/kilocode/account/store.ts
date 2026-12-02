@@ -38,7 +38,7 @@ export type AccountStore = {
   verifiedSubject: () => string | null
   /** Records the issuer-verified subject for the next active publish; an active write without one is refused. */
   verify: (subject: string) => void
-  read: (signal?: AbortSignal) => Promise<Record | undefined>
+  read: (signal?: AbortSignal, operation?: "logout") => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
   fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
@@ -154,6 +154,14 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       })
   }
 
+  async function readRecord(handle: string, signal?: AbortSignal) {
+    const raw = await native(env, handle).read(signal)
+    if (raw === undefined) return undefined
+    const parsed = Record.safeParse(JSON.parse(raw))
+    if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
+    return parsed.data
+  }
+
   return {
     version: () => accountVersion(pointer.get()),
     verifiedSubject: () => Metadata.parse(pointer.get()).verified_sub,
@@ -165,19 +173,26 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
         throw new AccountError("Kilo account credential is missing", "store_unavailable")
       }
     },
-    async read(signal?: AbortSignal) {
-      const { handle, revoking } = Metadata.parse(pointer.get())
+    async read(signal, operation) {
+      const { handle, revoking, verified_sub } = Metadata.parse(pointer.get())
       if (!handle) return undefined
-      const raw = await native(env, handle).read(signal)
-      if (raw === undefined) {
+      let record = await readRecord(handle, signal)
+      if (!record && operation === "logout") {
+        // Publication inserts its predecessor as the newest confirmed retirement in the same transaction.
+        const [previous] = Retired.parse(
+          metadata.query("SELECT handle FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
+        )
+        const retained = previous && await readRecord(previous.handle, signal)
+        if (retained?.phase === "verifying" && (verified_sub === null || retained.grant.sub === verified_sub)) {
+          record = retained
+        }
+      }
+      if (!record) {
         throw new AccountError(
-          "The saved Kilo credential is missing; run account logout to reset the local account, then sign in again",
+          "The saved Kilo credential is missing; run account logout to recover the account, then sign in again",
           "store_inconsistent",
         )
       }
-      const parsed = Record.safeParse(JSON.parse(raw))
-      if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
-      const record = parsed.data
       if (revoking && (record.phase === "verifying" || record.phase === "active")) {
         return { phase: "revoking", refresh: record.grant.refresh }
       }
@@ -195,7 +210,7 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       }
       verified = undefined
       const previous = publish(handle, subject)
-      // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
+      // Keep the preceding verifying grant so logout can still revoke if the published item disappears.
       if (record.phase === "active") return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous, true, signal).catch(() => undefined)

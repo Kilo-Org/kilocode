@@ -39,7 +39,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     return await localAccount(async (store, oauth) => {
       if (action === "logout") {
         const result = await revokeAccount(store, oauth, signal)
-        if (result === "credential_missing") {
+        if (result === "local_reset") {
           console.log(
             "Removed local Kilo account metadata. The old session could not be revoked because its credential was missing.",
           )

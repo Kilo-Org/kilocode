@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount } from "./local"
+import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount, type LogoutOutcome } from "./local"
 import type { AccountStore } from "./store"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import {
@@ -41,7 +41,7 @@ type FlowState =
       reconnect?: Waiting
     }
   | { phase: "cancelling"; attemptID: string; finished: Promise<void> }
-  | { phase: "logging_out"; finished: Promise<void> }
+  | { phase: "logging_out"; finished: Promise<LogoutOutcome> }
   | { phase: "cooldown"; retryNotBefore: number }
 
 type Lease = { version: string | null; oauth: AccountClient; grant: Grant }
@@ -414,8 +414,9 @@ export function managedAccount(
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        await run((store, oauth) => revokeAccount(store, oauth, signal))
+        const outcome = await run((store, oauth) => revokeAccount(store, oauth, signal))
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
+        return outcome
       } catch (error) {
         const failure = accountFailure(error)
         state = { phase: "idle", failure }

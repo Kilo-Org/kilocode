@@ -1,5 +1,5 @@
 import type * as FFI from "bun:ffi"
-import { lstatSync } from "node:fs"
+import { lstatSync, type Stats } from "node:fs"
 import { win32 } from "node:path"
 import { windowsSystem32 } from "./custody/windows"
 import { AccountError } from "./uts"
@@ -77,13 +77,15 @@ function attributes(path: string) {
   return result
 }
 
-function privateAcl(path: string, directory: boolean) {
+function privateAcl(path: string, directory: boolean, allowMissing = false): boolean {
   const { kernel, acl, read, user, ptr } = api()
   const sid = BigInt(read.ptr(ptr(user)))
   const owner = new BigUint64Array(1)
   const dacl = new BigUint64Array(1)
   const descriptor = new BigUint64Array(1)
-  if (acl.GetNamedSecurityInfoW(wide(path), 1, OWNER_AND_DACL, owner, null, dacl, null, descriptor) !== 0) {
+  const status = acl.GetNamedSecurityInfoW(wide(path), 1, OWNER_AND_DACL, owner, null, dacl, null, descriptor)
+  if (status !== 0) {
+    if (allowMissing && missing.has(status)) return false
     throw unsafe("permissions could not be inspected")
   }
   const security = descriptor[0] ?? 0n
@@ -106,6 +108,7 @@ function privateAcl(path: string, directory: boolean) {
   } finally {
     kernel.LocalFree(security)
   }
+  return true
 }
 
 function createDirectory(path: string) {
@@ -160,16 +163,24 @@ export function windowsAccountDirectory(dir: string, create: boolean): boolean {
   return true
 }
 
-export function windowsAccountFile(file: string): boolean {
+type SqliteProbe = {
+  attributes: typeof attributes
+  stat: (path: string, options: { throwIfNoEntry: boolean }) => Pick<Stats, "isFile" | "nlink"> | undefined
+  privateAcl: typeof privateAcl
+}
+const sqliteProbe: SqliteProbe = { attributes, stat: lstatSync, privateAcl }
+
+export function windowsAccountFile(file: string, probe = sqliteProbe): boolean {
   let exists = false
   // SQLite may open these files implicitly while reading metadata or recovering a hot journal.
   for (const suffix of ["", "-journal", "-wal", "-shm"]) {
     const path = file + suffix
-    if (attributes(path) === undefined) continue
-    if (!suffix) exists = true
-    const stats = lstatSync(path)
+    if (probe.attributes(path) === undefined) continue
+    const sidecar = suffix !== ""
+    const stats = probe.stat(path, { throwIfNoEntry: !sidecar })
+    if (!stats) continue
     if (!stats.isFile() || stats.nlink !== 1) throw unsafe("requires private, regular SQLite files")
-    privateAcl(path, false)
+    if (probe.privateAcl(path, false, sidecar) && !sidecar) exists = true
   }
   return exists
 }

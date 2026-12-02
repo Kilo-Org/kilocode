@@ -444,7 +444,7 @@ test("SQLite retains the revoking pointer until native deletion is confirmed", a
   }
 })
 
-test("published credentials that disappear require explicit local logout before signing in again", async () => {
+test("when no credential survives, explicit logout reports a local reset", async () => {
   const root = await mkdtemp(join(tmpdir(), "kilo-uts-missing-credential-"))
   const dir = join(root, "store")
   const values = new Map<string, string>()
@@ -467,10 +467,53 @@ test("published credentials that disappear require explicit local logout before 
     await rejects(account.start("device"), { reason: "store_inconsistent" })
     expect(version()).toBe(published)
     expect(events).toEqual([])
-    await account.logout()
+    expect(await account.logout()).toBe("local_reset")
     expect(version()).toBeNull()
     expect(await account.read()).toEqual({ state: { state: "signed_out" } })
     expect(events).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("logout uses the retained enrollment credential and keeps it until issuer revocation succeeds", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-recovery-"))
+  const dir = join(root, "store")
+  const values = new Map<string, string>()
+  const { issuer, issued, faults, events } = fixture()
+  const native = (_env: string, handle: string) => ({
+    async read() { return values.get(handle) },
+    async write(value: string) { values.set(handle, value) },
+    async clear() { return values.delete(handle) },
+  })
+  const version = () => accountStoreVersion(dir, "development")
+  const create = () => managedAccount(
+    (run) => withAccountStore(dir, "development", (store) => run(store, issuer), native),
+    version,
+    () => 0,
+  )
+  try {
+    const enrollment = create()
+    const started = await enrollment.start("device")
+    issued.resolve(grant)
+    await enrollment.complete(started.attemptID)
+    const published = version()
+    if (!published) throw new Error("Expected a published grant")
+    expect(values.delete(published)).toBe(true)
+    expect(values.size).toBe(1)
+
+    const restarted = create()
+    expect(await restarted.read()).toEqual({ state: { state: "failed", reason: "store_inconsistent" } })
+    faults.revoke = true
+    await rejects(restarted.logout(), { reason: "revocation_pending" })
+    expect(values.size).toBe(1)
+    expect(version()).toBe("revoking:" + published)
+
+    faults.revoke = false
+    expect(await create().logout()).toBe("signed_out")
+    expect(events).toEqual(["device", "revoke", "revoke"])
+    expect(values.size).toBe(0)
+    expect(version()).toBeNull()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

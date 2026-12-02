@@ -97,7 +97,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "boolean",
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["local_reset"]
+                    }
+                  ],
                   "description": "Successfully removed authentication credentials"
                 }
               }

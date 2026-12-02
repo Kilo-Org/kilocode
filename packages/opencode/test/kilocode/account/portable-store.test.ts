@@ -2,13 +2,15 @@ import { expect, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
 import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { loginFlow, openWindowsBrowser } from "../../../src/kilocode/account/browser"
+import { homedir, tmpdir } from "node:os"
+import { join, win32 } from "node:path"
+import { loginFlow } from "../../../src/kilocode/account/browser"
 import { CredentialFacilityAbsent, type NativeBackend } from "../../../src/kilocode/account/custody/types"
 import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
+import { windowsAccountFile } from "../../../src/kilocode/account/windows-path"
+import { openWindowsBrowser } from "../../../src/kilocode/account/windows-shell"
 import { AccountError } from "../../../src/kilocode/account/uts"
 
 const sid = randomUUID()
@@ -54,10 +56,6 @@ test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("darwin", {}, "/Users/u").dir)).toBe(
     "/Users/u/Library/Application Support/kilo-uts",
   )
-  const home = "C:\\Users\\u"
-  expect(accountLocation("win32", { LOCALAPPDATA: home + "\\local" }, home).dir).toBe(home + "\\local\\kilo-uts")
-  expect(accountLocation("win32", { LOCALAPPDATA: "relative" }, home).dir).toBe(home + "\\AppData\\Local\\kilo-uts")
-  expect(() => accountLocation("win32", { LOCALAPPDATA: "C:\\Users\\u\\..\\other" }, home)).toThrow("inside the Windows user profile")
   expect(normalize(accountLocation("darwin", { KILO_CLI_UTS_ENVIRONMENT: "staging" }, "/Users/u").env)).toBe("staging")
   expect(() => accountLocation("freebsd", {}, "/home/u")).toThrow("supported system credential store")
   let rejected: unknown
@@ -69,6 +67,19 @@ test("account data directory follows each supported platform store", () => {
   expect(rejected).toBeInstanceOf(AccountError)
   if (!(rejected instanceof AccountError)) throw new Error("expected an AccountError")
   expect(rejected.reason).toBe("store_prerequisite_absent")
+})
+
+test.if(process.platform === "win32")("an inherited LOCALAPPDATA cannot redirect the account store", () => {
+  const trusted = accountLocation().dir
+  const injected = win32.join(homedir(), "kilo-injected-appdata")
+  const module = new URL("../../../src/kilocode/account/local.ts", import.meta.url).href
+  const result = Bun.spawnSync([
+    process.execPath, "--no-env-file", "-e",
+    `import { accountLocation } from ${JSON.stringify(module)}; process.stdout.write(accountLocation().dir)`,
+  ], { env: { ...process.env, LOCALAPPDATA: injected } })
+  expect(result.exitCode).toBe(0)
+  expect(result.stdout.toString()).toBe(trusted)
+  expect(trusted).not.toBe(win32.join(injected, "kilo-uts"))
 })
 
 for (const platform of ["macOS", "Windows"] as const) {
@@ -201,18 +212,39 @@ for (const platform of ["macOS", "Windows"] as const) {
   })
 }
 
-test("detects native launch errors without splitting the Windows authorization URL", () => {
+test("Windows launches the full authorization URL within a balanced STA", () => {
   const url = "https://issuer.example.invalid/authorize?state=a&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback"
-  expect(() => openWindowsBrowser(url, (target) => {
-    expect(target.toString("utf16le")).toBe(url + "\0")
-    return 31n // No association for the protocol
-  })).toThrow("Could not open the browser")
-  let opened = ""
-  openWindowsBrowser(url, (target) => {
-    opened = target.toString("utf16le")
-    return 33n
-  })
-  expect(opened).toBe(url + "\0")
+  let initialized = false
+  let launches = 0
+  let releases = 0
+  let status = 0
+  let result = 33n
+  const shell = {
+    initialize(flags: number) {
+      expect(flags).toBe(6)
+      expect(initialized).toBe(false)
+      initialized = status >= 0
+      return status
+    },
+    execute(target: Buffer) {
+      expect(initialized).toBe(true)
+      expect(target.toString("utf16le")).toBe(url + "\0")
+      launches++
+      return result
+    },
+    uninitialize() {
+      expect(initialized).toBe(true)
+      initialized = false
+      releases++
+    },
+  }
+  openWindowsBrowser(url, shell)
+  status = 1 // S_FALSE still increments the COM initialization count.
+  result = 31n // No association for the protocol.
+  expect(() => openWindowsBrowser(url, shell)).toThrow("Could not open the browser")
+  status = 0x80010106 | 0 // RPC_E_CHANGED_MODE; no STA or extra cleanup is possible.
+  expect(() => openWindowsBrowser(url, shell)).toThrow("Could not open the browser")
+  expect({ launches, releases, initialized }).toEqual({ launches: 2, releases: 2, initialized: false })
 })
 
 test("only Linux needs a desktop display variable to open a login browser", () => {
@@ -287,4 +319,32 @@ test.if(process.platform === "win32")("only owner-private store directories and 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("a disappearing SQLite sidecar does not hide access errors or invalidate the database", () => {
+  const file = "C:\\fixture\\account.sqlite"
+  const info = { isFile: () => true, nlink: 1 }
+  let goneAt: "stat" | "acl" | "denied" = "stat"
+  const probe = {
+    attributes(path: string) {
+      return path === file || path === file + "-wal" ? 0 : undefined
+    },
+    stat(path: string, { throwIfNoEntry }: { throwIfNoEntry: boolean }) {
+      if (path !== file && goneAt === "stat") {
+        if (throwIfNoEntry) throw new Error("missing sidecar")
+        return undefined
+      }
+      return info
+    },
+    privateAcl(path: string, _directory: boolean, allowMissing?: boolean) {
+      if (path === file) return true
+      if (goneAt === "acl" && allowMissing) return false
+      throw new Error("cannot inspect sidecar permissions")
+    },
+  }
+  expect(windowsAccountFile(file, probe)).toBe(true)
+  goneAt = "acl"
+  expect(windowsAccountFile(file, probe)).toBe(true)
+  goneAt = "denied"
+  expect(() => windowsAccountFile(file, probe)).toThrow("cannot inspect sidecar permissions")
 })
