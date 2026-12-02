@@ -17,6 +17,7 @@ export type Run = (
   file: string,
   args: readonly string[],
   env?: Readonly<Record<string, string>>,
+  signal?: AbortSignal,
 ) => Promise<{ stdout: string }>
 
 let windowsDirectories: { system: string; windows: string } | undefined
@@ -46,9 +47,10 @@ function missing(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT"
 }
 
-async function removeFile(file: string) {
+async function removeFile(file: string, signal?: AbortSignal) {
   try {
     if (!(await lstat(file)).isFile()) throw new AccountError("Kilo account credential is not a regular file")
+    signal?.throwIfAborted()
     await unlink(file)
     return true
   } catch (error) {
@@ -57,7 +59,8 @@ async function removeFile(file: string) {
   }
 }
 
-const execute: Run = async (file, args, env) => {
+const execute: Run = async (file, args, env, signal) => {
+  signal?.throwIfAborted()
   let cwd = "/"
   let environment: Record<string, string> = { LC_ALL: "C" }
   if (process.platform === "win32") {
@@ -77,7 +80,7 @@ const execute: Run = async (file, args, env) => {
   execFile(
     file,
     [...args],
-    { windowsHide: true, cwd, env: environment, timeout: 5_000, maxBuffer: 64 * 1024 },
+    { windowsHide: true, cwd, env: environment, signal, killSignal: "SIGKILL", timeout: 5_000, maxBuffer: 64 * 1024 },
     (error, stdout) => {
       if (error) pending.reject(new AccountError("Kilo account store is not private"))
       else pending.resolve({ stdout })
@@ -96,8 +99,8 @@ const WINDOWS_ACL = [
   "Write-Output ($ids -join ',')",
 ].join("; ")
 
-async function windowsSid(run: Run) {
-  const { stdout } = await run("whoami", ["/user", "/fo", "csv", "/nh"])
+async function windowsSid(run: Run, signal?: AbortSignal) {
+  const { stdout } = await run("whoami", ["/user", "/fo", "csv", "/nh"], undefined, signal)
   const sid = stdout.trim().split(",").at(-1)?.replaceAll('"', "").trim()
   if (!sid?.startsWith("S-")) throw new AccountError("Kilo account store is not private")
   return sid
@@ -109,11 +112,11 @@ async function windowsEstablish(path: string, directory: boolean, run: Run) {
   await windowsVerify(path, run)
 }
 
-async function windowsVerify(path: string, run: Run) {
-  const sid = await windowsSid(run)
+async function windowsVerify(path: string, run: Run, signal?: AbortSignal) {
+  const sid = await windowsSid(run, signal)
   const { stdout } = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_ACL], {
     KILO_ACL_PATH: path,
-  })
+  }, signal)
   const [owner, ids = ""] = stdout.trim().split(/\r?\n/)
   const entries = ids.split(",").filter(Boolean)
   // The owner must be this user, and no other principal may hold an entry (inherited or explicit).
@@ -126,12 +129,12 @@ async function establish(path: string, directory: boolean, run: Run, platform: N
   else if (platform === "win32") await windowsEstablish(path, directory, run)
 }
 
-async function verify(path: string, run: Run, platform: NodeJS.Platform) {
+async function verify(path: string, run: Run, platform: NodeJS.Platform, signal?: AbortSignal) {
   if (platform === "darwin") {
-    const { stdout } = await run("/bin/ls", ["-ldbe", resolve(path)])
+    const { stdout } = await run("/bin/ls", ["-ldbe", resolve(path)], undefined, signal)
     if (!/^[d-][rwxstST-]{9}[ @]/.test(stdout) || /^\s+\d+:\s/m.test(stdout))
       throw new AccountError("Kilo account store is not private")
-  } else if (platform === "win32") await windowsVerify(path, run)
+  } else if (platform === "win32") await windowsVerify(path, run, signal)
 }
 
 /** `dir` exists, is a directory, is owned by the current user, and grants no one else access. */
@@ -139,8 +142,10 @@ export async function privateDirectory(
   dir: string,
   run: Run = execute,
   platform: NodeJS.Platform = process.platform,
+  signal?: AbortSignal,
 ) {
   const stat = await lstat(dir)
+  signal?.throwIfAborted()
   if (!stat.isDirectory()) throw new AccountError("Kilo account directory is not private")
   if (
     platform !== "win32" &&
@@ -149,7 +154,7 @@ export async function privateDirectory(
   ) {
     throw new AccountError("Kilo account directory is not private")
   }
-  await verify(dir, run, platform)
+  await verify(dir, run, platform, signal)
 }
 
 export async function ensurePrivateDirectory(
@@ -241,18 +246,20 @@ export function fileKeyring(
       signal?.throwIfAborted()
       let files: string[]
       try {
-        await privateDirectory(root, run, platform)
+        await privateDirectory(root, run, platform, signal)
+        signal?.throwIfAborted()
         files = await readdir(root)
       } catch (error) {
         if (missing(error)) return false
         throw error
       }
+      signal?.throwIfAborted()
       const prefix = handle + "."
       const suffix = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/i
       for (const name of files) {
-        if (name.startsWith(prefix) && suffix.test(name.slice(prefix.length))) await removeFile(join(root, name))
+        if (name.startsWith(prefix) && suffix.test(name.slice(prefix.length))) await removeFile(join(root, name), signal)
       }
-      const removed = await removeFile(file)
+      const removed = await removeFile(file, signal)
       signal?.throwIfAborted()
       return removed
     },

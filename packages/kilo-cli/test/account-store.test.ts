@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { fileKeyring, type Run } from "../src/account/file-store"
 import { accountMetadata, withAccountStore } from "../src/account/store"
 import { AccountError, type Environment, type Grant } from "../src/account/uts"
@@ -297,18 +298,39 @@ test("refuses a symlinked or malformed file-backed account record", async () => 
   }
 })
 
-test("removes the verifying file when the active grant is published to the keyring", async () => {
+test("a gated file retirement does not delay publishing or reading the active keyring grant", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-account-custody-"))
+  const entered = Promise.withResolvers<AbortSignal>()
+  const release = Promise.withResolvers<void>()
+  const removed = Promise.withResolvers<void>()
   try {
     const grant = grantFor()
-    await withAccountStore(dir, "development", (store) => store.write({ phase: "verifying", grant }), undefined, "file")
+    const verifying = await withAccountStore(dir, "development", (store) => store.write({ phase: "verifying", grant }), undefined, "file")
+    await nextTurn()
     const keys = memoryKeyring()
-    await withAccountStore(dir, "development", async (store) => {
-      await store.write({ phase: "active", grant })
-      expect(await store.read()).toEqual({ phase: "active", grant })
-      expect(await readdir(join(dir, "development.secrets"))).toEqual([])
-    }, keys.factory, "keyring")
+    const publishing = withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory, "keyring",
+      (root, env, handle) => {
+        const files = fileKeyring(root, env, handle)
+        return { ...files, async clear(signal) {
+          if (handle !== verifying || !signal) throw new Error("Expected a deadline for the retired file")
+          entered.resolve(signal)
+          await release.promise
+          const deleted = await files.clear(signal)
+          removed.resolve()
+          return deleted
+        } }
+      },
+    )
+    expect(await Promise.race([publishing.then(() => "published"), entered.promise.then(() => "cleanup")])).toBe("published")
+    const deadline = await entered.promise
+    expect(deadline.aborted).toBe(false)
+    expect(await withAccountStore(dir, "development", (store) => store.read(), keys.factory)).toEqual({ phase: "active", grant })
+    expect(await readdir(join(dir, "development.secrets"))).toEqual([verifying + ".json"])
+    release.resolve()
+    await removed.promise
+    expect(await readdir(join(dir, "development.secrets"))).toEqual([])
   } finally {
+    release.resolve()
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -318,6 +340,7 @@ test("the next account lock removes an interrupted file publication without touc
   try {
     const grant = grantFor()
     const live = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined, "file")
+    await nextTurn()
     const abandoned = randomUUID()
     const root = join(dir, "development.secrets")
     {
@@ -325,10 +348,19 @@ test("the next account lock removes an interrupted file publication without touc
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
     }
     await writeFile(join(root, `${abandoned}.${randomUUID()}.tmp`), JSON.stringify({ phase: "verifying", grant }), { mode: 0o600 })
+    const removed = Promise.withResolvers<void>()
 
     await withAccountStore(dir, "development", async (store) => {
       expect(await store.read()).toEqual({ phase: "active", grant })
-    }, undefined, "file")
+    }, undefined, "file", (dir, env, handle) => {
+      const store = fileKeyring(dir, env, handle)
+      return { ...store, async clear(signal) {
+        const deleted = await store.clear(signal)
+        removed.resolve()
+        return deleted
+      } }
+    })
+    await removed.promise
     expect(await readdir(root)).toEqual([`${live}.json`])
   } finally {
     await rm(dir, { recursive: true, force: true })

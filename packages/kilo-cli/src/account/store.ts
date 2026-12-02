@@ -49,6 +49,8 @@ type Keyring = {
 }
 type KeyringFactory = (env: Environment, handle: string) => Keyring
 type KeyringFor = (backend: Backend) => KeyringFactory
+type FileKeyring = (dir: string, env: Environment, handle: string) => Keyring
+const scheduledFileCleanup = new Set<string>()
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch((error: unknown) => {
@@ -86,6 +88,7 @@ export async function withAccountStore<T>(
   fn: (store: ReturnType<typeof credentialStore>) => Promise<T>,
   keys?: KeyringFactory,
   backendOverride?: Backend,
+  files: FileKeyring = fileKeyring,
 ) {
   await ensurePrivateDirectory(dir)
   // D311: the OS keyring is preferred; without one the grant rides the owner-only file store. The choice is
@@ -126,19 +129,58 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
     }
-    const store = credentialStore(metadata, env, dir, backend, keys)
-    const result = await fn(store)
-    await store.retryRetiredFiles().catch(() => undefined)
+    const result = await fn(credentialStore(metadata, env, dir, backend, keys, files))
+    scheduleFileCleanup(dir, env, lockPath, metadataPath, files)
     return result
   } finally {
     lock.run("ROLLBACK")
   }
 }
 
-function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend, keys?: KeyringFactory) {
+function scheduleFileCleanup(dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring) {
+  if (scheduledFileCleanup.has(accountPath)) return
+  scheduledFileCleanup.add(accountPath)
+  setImmediate(() => {
+    void retryRetiredFile(dir, env, accountPath, metadataPath, files, AbortSignal.timeout(750))
+      .catch(() => undefined)
+      .finally(() => scheduledFileCleanup.delete(accountPath))
+  })
+}
+
+async function retryRetiredFile(
+  dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring, signal: AbortSignal,
+) {
+  using metadata = new Database(metadataPath, { create: false })
+  if (!metadata.query("SELECT 1 FROM retired WHERE backend = 'file' LIMIT 1").get()) return
+  const retirementPath = join(dir, env + ".retire.sqlite")
+  await protect(retirementPath)
+  signal.throwIfAborted()
+  using retirement = new Database(retirementPath)
+  retirement.run("BEGIN IMMEDIATE")
+  let handle: string | undefined
+  {
+    using account = new Database(accountPath, { create: false })
+    account.run("BEGIN IMMEDIATE")
+    // An unpublished handle is abandoned only once no writer can still publish it. Handles are never reused.
+    const candidate = metadata.query<{ handle: string }, []>(
+      "SELECT handle FROM retired WHERE backend = 'file' AND handle IS NOT (SELECT handle FROM account WHERE id = 1) " +
+      "ORDER BY checked, handle LIMIT 1",
+    ).get()
+    if (candidate) handle = Handle.parse(candidate.handle)
+  }
+  if (handle === undefined) return
+  try {
+    await files(dir, env, handle).clear(signal)
+    metadata.run("DELETE FROM retired WHERE handle = ? AND backend = 'file'", [handle])
+  } catch {
+    metadata.run("UPDATE retired SET checked = ? WHERE handle = ? AND backend = 'file'", [Date.now(), handle])
+  }
+}
+
+function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend, keys: KeyringFactory | undefined, files: FileKeyring) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   const factory: KeyringFor = (backend) =>
-    backend === "file" ? (inner, handle) => fileKeyring(dir, inner, handle) : (keys ?? keyring)
+    backend === "file" ? (inner, handle) => files(dir, inner, handle) : (keys ?? keyring)
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
   const publish = metadata.transaction((next: string | null, verified: string | undefined, backend: Backend) => {
@@ -182,10 +224,6 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
   }
 
   return {
-    async retryRetiredFiles() {
-      const rows = metadata.query("SELECT handle, backend FROM retired WHERE backend = 'file' ORDER BY checked, handle LIMIT 8").all()
-      await cleanupRetired(Retired.parse(rows))
-    },
     async metadata(): Promise<AccountMetadata> {
       const parsed = Metadata.parse(pointer.get())
       return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
@@ -219,13 +257,8 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       await factory(selected)(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
       const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, selected)
-      if (record.phase === "active") {
-        if (previous?.backend === "file") await cleanup(previous.handle, previous.backend, true).catch(() => undefined)
-        return handle
-      }
-      if (record.phase === "revoking") return handle
-      // Keep failed retirement records for the next operation.
-      if (previous) await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
+      if (record.phase === "active" || record.phase === "revoking") return handle
+      if (previous?.backend === "keyring") await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
     },
