@@ -14,10 +14,12 @@ import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
 import okio.ForwardingSource
+import okio.Source
+import okio.Timeout
 import okio.buffer
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.io.IOException
 import java.util.Base64
 import java.util.Collections
 import java.util.WeakHashMap
@@ -42,9 +44,7 @@ object KiloBackendHttpClients {
     private const val HEALTH_TIMEOUT_MS = 3_000L
     private const val CONCURRENCY = 256
 
-    // Weak keys: a client that is dropped without [shutdown] must not stay pinned by
-    // this map with its pooled connections. An entry survives while its caller holds
-    // the client, which is exactly when [shutdown] can still reach it.
+    // An idle client that is dropped without shutdown need not remain in the registry.
     private val registries: MutableMap<OkHttpClient, CallRegistry> =
         Collections.synchronizedMap(WeakHashMap())
 
@@ -59,56 +59,42 @@ object KiloBackendHttpClients {
      */
     private class CallRegistry : Interceptor {
         private val lock = Any()
-        private var closed = false
-        private val calls = mutableListOf<Call>()
-        private val bodies = mutableListOf<ResponseBody>()
+        // A null registry closes admission and access to bodies without touching
+        // any buffer that a reader may still be using.
+        @Volatile private var calls: MutableSet<Call>? = mutableSetOf()
 
         override fun intercept(chain: Interceptor.Chain): Response {
             KiloBackendHttpClients.beforeRegister?.invoke()
             val call = chain.call()
             synchronized(lock) {
-                if (closed) throw IOException("shut down")
-                calls += call
+                val active = calls ?: throw IOException("shut down")
+                active += call
             }
             val response = try {
                 chain.proceed(chain.request())
             } catch (error: Throwable) {
-                untrack(call, null)
+                untrack(call)
                 throw error
             }
             val body = response.body ?: run {
-                untrack(call, null)
+                untrack(call)
                 return response
             }
-            val tracked = TrackedBody(call, body)
-            // Register under the registry lock, but close outside it: close() takes
-            // sourceLock and then the registry lock again, so the reverse order here
-            // would deadlock against a concurrent close().
-            val registered = synchronized(lock) {
-                if (closed) false else {
-                    bodies += tracked
-                    true
-                }
-            }
-            if (!registered) {
-                runCatching { tracked.close() }
+            if (calls == null) {
+                runCatching { body.close() }
                 throw IOException("shut down")
             }
-            return response.newBuilder().body(tracked).build()
+            return response.newBuilder().body(TrackedBody(call, body)).build()
         }
 
-        /**
-         * One tracked response body. [source] is built once and [closed] is the single
-         * state that close() and source() both check, so a source() racing close() can
-         * never install a readable buffer. [shutdown] closes this wrapper, not only the
-         * delegate, so buffered bytes are unreadable once the client is shut down.
-         */
+        /** EOF does not close the body: peekBody() can reach it without consuming the buffer. */
         private inner class TrackedBody(
             private val call: Call,
             private val delegate: ResponseBody,
         ) : ResponseBody() {
             private val sourceLock = Any()
-            private var source: BufferedSource? = null
+            private var stream: BufferedSource? = null
+            private var denied: BufferedSource? = null
             private var closed = false
 
             override fun contentType() = delegate.contentType()
@@ -117,65 +103,54 @@ object KiloBackendHttpClients {
             // One buffer per body, like a plain ResponseBody: peekBody() and a later
             // string() must read through the same buffer, or bytes held there are lost.
             override fun source(): BufferedSource = synchronized(sourceLock) {
-                source ?: trackingSource().also {
-                    if (closed) runCatching { it.close() }
-                    source = it
-                }
+                denied ?: if (calls == null && !closed) {
+                    ClosedSource.buffer().also {
+                        it.close()
+                        denied = it
+                    }
+                } else stream()
             }
 
             override fun close() {
                 synchronized(sourceLock) {
                     if (closed) return
-                    closed = true
-                    val current = source ?: trackingSource().also { source = it }
-                    runCatching { current.close() }
-                }
-                try {
-                    delegate.close()
-                } finally {
-                    untrack(call, this)
+                    // Use the real stream for caller-driven cleanup even after shutdown.
+                    runCatching { stream().close() }.onFailure { if (it !is IOException) throw it }
                 }
             }
 
-            /**
-             * Body readers close and exhaust the delegated source, not this wrapper, so a
-             * body read through [ResponseBody.string] would otherwise stay tracked together
-             * with the call that holds its client. Release on close or end of stream.
-             */
-            private fun trackingSource(): BufferedSource =
+            private fun stream(): BufferedSource = stream ?:
                 object : ForwardingSource(delegate.source()) {
-                    override fun read(sink: Buffer, byteCount: Long): Long {
-                        val read = super.read(sink, byteCount)
-                        if (read == -1L) untrack(call, this@TrackedBody)
-                        return read
-                    }
-
                     override fun close() {
+                        synchronized(sourceLock) {
+                            if (closed) return
+                            closed = true
+                        }
                         try {
                             super.close()
                         } finally {
-                            untrack(call, this@TrackedBody)
+                            untrack(call)
                         }
                     }
-                }.buffer()
+                }.buffer().also { stream = it }
         }
 
-        fun trackedCount(): Int = synchronized(lock) { calls.size + bodies.size }
+        fun trackedCount(): Int = synchronized(lock) { calls?.size ?: 0 }
 
-        private fun untrack(call: Call, body: ResponseBody?) = synchronized(lock) {
-            calls.remove(call)
-            if (body != null) bodies.remove(body)
-        }
+        private fun untrack(call: Call) = synchronized(lock) { calls?.remove(call) }
 
-        /** Atomically refuses new calls and hands their ownership to the caller. */
-        fun closeAdmission(): Pair<List<Call>, List<ResponseBody>> = synchronized(lock) {
-            closed = true
-            val ownedCalls = calls.toList()
-            val ownedBodies = bodies.toList()
-            calls.clear()
-            bodies.clear()
-            ownedCalls to ownedBodies
+        /** Atomically refuses new calls and transfers ownership of the set. */
+        fun closeAdmission(): Set<Call> = synchronized(lock) {
+            val active = calls ?: return emptySet()
+            calls = null
+            active
         }
+    }
+
+    private object ClosedSource : Source {
+        override fun read(sink: Buffer, byteCount: Long): Long = error("closed")
+        override fun timeout(): Timeout = Timeout.NONE
+        override fun close() = Unit
     }
 
     private fun tracked(builder: OkHttpClient.Builder): OkHttpClient {
@@ -185,7 +160,7 @@ object KiloBackendHttpClients {
         return client
     }
 
-    /** Test seam: calls and bodies the client is still holding for shutdown. */
+    /** Test seam: calls the client is still holding for shutdown. */
     internal fun trackedCalls(client: OkHttpClient): Int =
         registries[client]?.trackedCount() ?: 0
 
@@ -265,15 +240,9 @@ object KiloBackendHttpClients {
             .proxyAuthenticator(proxyAuth(proxy.authenticator))
     }
 
-    /** Refuse new calls, cancel tracked calls and bodies, then shut down dispatcher and pool. */
+    /** Close admission and body access, cancel tracked calls, and shut down dispatcher and pool. */
     fun shutdown(client: OkHttpClient) {
-        // Admission is closed atomically with taking ownership: a call registered
-        // after the drain, or execute() after disposal, is refused instead of
-        // escaping with a body that shutdown can no longer close.
-        registries.remove(client)?.closeAdmission()?.let { (calls, bodies) ->
-            calls.forEach { runCatching { it.cancel() } }
-            bodies.forEach { runCatching { it.close() } }
-        }
+        registries.remove(client)?.closeAdmission()?.forEach { runCatching { it.cancel() } }
         client.dispatcher.cancelAll()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()

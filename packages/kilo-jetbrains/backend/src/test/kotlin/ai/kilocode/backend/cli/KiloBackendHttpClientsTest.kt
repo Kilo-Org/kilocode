@@ -6,9 +6,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Base64
@@ -20,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -186,6 +192,54 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
+    fun `a source read to EOF stays tracked until it closes`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("payload"))
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val client = KiloBackendHttpClients.api("test")
+            try {
+                val request = Request.Builder().url(server.url("/data")).build()
+                client.newCall(request).execute().use { response ->
+                    val body = response.body!!
+                    val source = body.source()
+                    assertEquals("payload", source.readUtf8())
+                    assertTrue(source.exhausted())
+                    assertEquals(1, KiloBackendHttpClients.trackedCalls(client), "EOF is not close")
+                    source.close()
+                    assertFalse(body.source().isOpen)
+                    assertEquals(0, KiloBackendHttpClients.trackedCalls(client))
+                    source.close()
+                    body.close()
+                    assertEquals(0, KiloBackendHttpClients.trackedCalls(client))
+                }
+            } finally {
+                KiloBackendHttpClients.shutdown(client)
+            }
+        }
+    }
+
+    @Test
+    fun `shutdown denies new access to a body peeked past EOF`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("payload"))
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val client = KiloBackendHttpClients.api("test")
+            try {
+                val request = Request.Builder().url(server.url("/data")).build()
+                client.newCall(request).execute().use { response ->
+                    assertEquals("payload", response.peekBody(1024).string())
+                    KiloBackendHttpClients.shutdown(client)
+                    val source = response.body!!.source()
+                    assertFalse(source.isOpen, "an oversized peek must not make a body escape shutdown")
+                    assertFails { source.readUtf8() }
+                }
+            } finally {
+                KiloBackendHttpClients.shutdown(client)
+            }
+        }
+    }
+
+    @Test
     fun `a source requested after close is not open`() {
         val server = MockWebServer()
         server.enqueue(MockResponse().setBody("0123456789abcdef"))
@@ -249,20 +303,68 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
-    fun `shutdown closes a partially read body`() {
-        val server = MockWebServer()
-        server.enqueue(MockResponse().setBody("0123456789abcdef"))
-        server.start()
-        val client = KiloBackendHttpClients.api("secret")
-        try {
-            val body = client.newCall(Request.Builder().url(server.url("/data")).build()).execute().body!!
-            val source = body.source()
-            assertEquals("01", source.readUtf8(2))
-            KiloBackendHttpClients.shutdown(client)
-            assertFalse(source.isOpen, "shutdown must close the buffered source, not only its delegate")
-            assertFails { source.readUtf8() }
-        } finally {
-            server.shutdown()
+    fun `shutdown denies new access to a partially read body`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("0123456789abcdef"))
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val client = KiloBackendHttpClients.api("test")
+            try {
+                val request = Request.Builder().url(server.url("/data")).build()
+                client.newCall(request).execute().use { response ->
+                    val body = response.body!!
+                    val source = body.source()
+                    assertEquals("01", source.readUtf8(2))
+                    KiloBackendHttpClients.shutdown(client)
+                    assertFalse(body.source().isOpen)
+                    assertFails { body.source().readUtf8() }
+                    body.close()
+                    assertFalse(source.isOpen, "caller close still cleans up the original source")
+                }
+            } finally {
+                KiloBackendHttpClients.shutdown(client)
+            }
+        }
+    }
+
+    @Test
+    fun `shutdown does not clear a buffer while string is decoding it`() = runBlocking {
+        val payload = "{\"ok\":true}"
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(payload))
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val client = KiloBackendHttpClients.api("test")
+            val eof = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val finished = CompletableDeferred<Result<String>>()
+            val gated = client.newBuilder().addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                val body = response.body!!
+                val stream = object : ForwardingSource(body.source()) {
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        val count = super.read(sink, byteCount)
+                        if (count == -1L) {
+                            // The caller's buffer is full, but readString has not decoded it yet.
+                            eof.complete(Unit)
+                            check(release.await(5, TimeUnit.SECONDS)) { "reader was not released at EOF" }
+                        }
+                        return count
+                    }
+                }.buffer()
+                response.newBuilder().body(stream.asResponseBody(body.contentType(), body.contentLength())).build()
+            }.build()
+            val request = Request.Builder().url(server.url("/data")).build()
+            thread(isDaemon = true) {
+                finished.complete(runCatching { gated.newCall(request).execute().use { it.body!!.string() } })
+            }
+            try {
+                withTimeout(5_000) { eof.await() }
+                KiloBackendHttpClients.shutdown(client)
+                release.countDown()
+                assertEquals(payload, withTimeout(5_000) { finished.await() }.getOrThrow())
+            } finally {
+                release.countDown()
+                KiloBackendHttpClients.shutdown(client)
+            }
         }
     }
 
@@ -302,7 +404,7 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
-    fun `shutdown closes a response body stalled after its headers`() = runBlocking {
+    fun `shutdown cancels a response body stalled after its headers`() = runBlocking {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val headers = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
@@ -331,8 +433,9 @@ class KiloBackendHttpClientsTest {
         thread(isDaemon = true) {
             val error = runCatching {
                 client.newCall(request).execute().use { response ->
+                    val source = response.body!!.source()
                     reading.complete(Unit)
-                    response.body?.string()
+                    source.readUtf8()
                 }
             }.exceptionOrNull()
             finished.complete(error)
@@ -343,7 +446,7 @@ class KiloBackendHttpClientsTest {
             KiloBackendHttpClients.shutdown(client)
             // cancelAll no longer covers this call: headers arrived and execute returned.
             val error = withTimeout(5_000) { finished.await() }
-            assertNotNull(error, "a stalled response body must fail when the client shuts down")
+            assertIs<IOException>(error, "shutdown must interrupt the network read, not close its buffer")
         } finally {
             release.countDown()
             KiloBackendHttpClients.shutdown(client)
