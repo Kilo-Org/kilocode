@@ -62,6 +62,20 @@ test("lists Kilo first under Popular and OpenCode under Services, as v1", async 
   }
 })
 
+test("lists OpenCode Go when it has a saved credential", async () => {
+  const app = await renderDialog([
+    {
+      ...integration("opencode-go", "OpenCode Go"),
+      connections: [{ type: "credential", method: "key", id: "cred_go", label: "Go key" }],
+    },
+  ])
+  try {
+    await app.waitForFrame((frame) => frame.includes("OpenCode Go"))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 // Upstream v2.2.5 (anomalyco/opencode#60675) signs MCP servers in from the MCP dialog, so the connect menu leaves them out.
 test("leaves MCP integrations out of the connect menu and keeps Kilo first in Popular", async () => {
   const app = await renderDialog([...services, integration("linear", "Linear", { source: "mcp" })])

@@ -19,7 +19,7 @@ const context = {
   storage: { store: () => [{ dismissed: false }, async () => {}] },
   data: {
     session: { get: () => ({ location }) },
-    location: { integration: { list: () => [] } },
+    location: { integration: { list: () => [] }, provider: { list: () => [] }, model: { list: () => [] } },
   },
   keymap: { dispatch: () => {} },
 } as unknown as Context

@@ -49,6 +49,7 @@ export function translate(env: Record<string, string | undefined>) {
   }
   env.OPENCODE_TUI_USE_PINNED_MODE ??= "1"
   env.OPENCODE_TUI_OVERLAP_STARTUP ??= "1"
+  env.OPENCODE_TUI_KEYLESS_PROVIDER = "kilo"
 }
 
 /**
