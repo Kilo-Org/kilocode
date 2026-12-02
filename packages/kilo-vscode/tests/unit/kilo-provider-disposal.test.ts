@@ -64,9 +64,6 @@ async function until(condition: () => boolean) {
   throw new Error("the fixture did not reach the expected state")
 }
 
-/** The scripted CLI's approval answer, unless the test supplied its own. */
-const approving = (confirm?: () => Promise<unknown>) => confirm ?? (async () => true)
-
 function createFixture(options?: {
   root?: string
   worktrees?: string[]
@@ -82,7 +79,6 @@ function createFixture(options?: {
   profile?: () => Promise<{ data: unknown }>
   authorize?: () => Promise<{ data: unknown }>
   callback?: () => Promise<{ data: unknown }>
-  confirm?: () => Promise<unknown>
   authStatus?: () => Promise<{ data: unknown }>
 }) {
   // The account generation is process-wide, so a sign-out left by another test must not hide this fixture's account.
@@ -123,7 +119,7 @@ function createFixture(options?: {
           options?.authorize ??
           (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
         callback: options?.callback ?? (async () => ({ data: true })),
-        confirmKilo: approving(options?.confirm),
+        confirmKilo: async () => true,
         cancelKilo: options?.cancel ?? (async () => true),
       },
     },
@@ -824,7 +820,6 @@ describe("KiloProvider disposal reconciliation", () => {
         if (callbacks === 1) return { data: held }
         throw new Error("proof response lost")
       },
-      confirm: async () => true,
       profile: async () => ({ data: committed }),
     })
 
@@ -872,11 +867,11 @@ describe("KiloProvider disposal reconciliation", () => {
           confirmationRequired: true,
         },
       }),
-      confirm: async () => {
-        confirms++
-        return true
-      },
     })
+    owner.client.provider.oauth.confirmKilo = async () => {
+      confirms++
+      return true
+    }
 
     await owner.internal.startReconnect()
     expect(owner.messages).toContainEqual(expect.objectContaining({ type: "reconnectConfirmRequired" }))
