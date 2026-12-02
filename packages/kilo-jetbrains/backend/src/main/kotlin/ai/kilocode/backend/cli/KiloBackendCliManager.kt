@@ -612,10 +612,10 @@ internal fun buildKiloCliEnv(
     put("KILO_PARENT_PID", ProcessHandle.current().pid().toString())
     // Host capability: this build understands the managed account wire. Older CLIs ignore it.
     put(ManagedAccountWire.CAPABILITY_ENV, "1")
-    // Managed (UTS) sign-in is the default where the CLI has a native account store; macOS and Windows keep the
-    // legacy credential until that store ships. The host decides this, never the inherited environment, and a
-    // managed failure is projected to the host rather than silently falling back to legacy.
-    put("KILO_CLI_TOKEN_ISSUER", defaultKiloCliTokenIssuer())
+    // The CLI decides UTS or legacy from its own account store, so the host never forwards a selector — not even
+    // one inherited from the IDE environment. There is no host-side fallback after a managed failure: the CLI
+    // projects its typed state instead.
+    remove("KILO_CLI_TOKEN_ISSUER")
     put("KILO_CLIENT", "jetbrains")
     put("KILO_ENABLE_QUESTION_TOOL", "true")
     put("KILO_PLATFORM", "jetbrains")
@@ -626,14 +626,6 @@ internal fun buildKiloCliEnv(
     ideEnv(log).forEach { entry -> put(entry.key, entry.value) }
     devStorageEnv(log)?.forEach { entry -> put(entry.key, entry.value) }
 }
-
-/**
- * Managed (UTS) sign-in is the default where the CLI has a native account store. macOS and Windows have no store
- * yet, so they keep the legacy credential. The host decides this once per launch, never the inherited environment,
- * and there is no fallback after a managed failure: its typed state is projected to the host instead.
- */
-internal fun defaultKiloCliTokenIssuer(isLinux: Boolean = SystemInfo.isLinux): String =
-    if (isLinux) "uts" else "legacy"
 
 /**
  * Working directory for the spawned CLI. The CLI resolves a request with no `directory`
