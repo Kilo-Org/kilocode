@@ -16,9 +16,24 @@ export type Auth = "missing" | "unauthenticated" | "ok"
 
 const PR_JSON = "number,baseRefName,baseRefOid,state,url,headRefOid"
 
+const GITHUB_REMOTE_REPO = /(?:^|[@/])github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i
+const GITHUB_PR_REPO = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/\d+/i
+
 /** Recognizes a GitHub remote from any of a repository's remote URLs. Only `github.com` hosts are supported for now. */
 export function githubRemote(urls: ReadonlyArray<string>): { readonly kind: "github" } | undefined {
   return urls.some((url) => /(?:^|[@/])github\.com[:/]/i.test(url)) ? { kind: "github" } : undefined
+}
+
+/** Extracts normalized `owner/repo` from a github.com remote URL, or undefined if not a github.com repo URL. */
+export function githubRepo(url: string): string | undefined {
+  const match = GITHUB_REMOTE_REPO.exec(url.trim())
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined
+}
+
+/** Extracts normalized `owner/repo` from an explicit github.com pull request URL, or undefined for bare numbers. */
+export function githubPullRequestRepo(ref: string): string | undefined {
+  const match = GITHUB_PR_REPO.exec(ref.trim())
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined
 }
 
 /**

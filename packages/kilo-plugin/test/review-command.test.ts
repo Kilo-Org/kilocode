@@ -542,6 +542,21 @@ printf '%s\\n' '${JSON.stringify(response)}'
       rmSync(path.join(root, "REVIEW.md"))
       yield* run()
       expect(prompts.at(-1)).toBe(prompts[0])
+
+      // Oversized REVIEW.md falls back to the built-in policy and notifies the user via toast.
+      const bus = yield* Bus.Service
+      const toasts: string[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "tui.toast.show") toasts.push((event.data as { message: string }).message)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      writeFileSync(path.join(root, "REVIEW.md"), "x".repeat(32 * 1024 + 1))
+      yield* run()
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+      expect(prompts.at(-1)).not.toContain("<review-policy>")
+      expect(toasts.at(-1)).toContain("REVIEW.md exceeds the 32 KiB limit")
     }),
   )
 

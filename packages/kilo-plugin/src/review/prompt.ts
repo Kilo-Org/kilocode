@@ -18,6 +18,7 @@ const TRACKS: readonly Track[] = [
  * size, effort and report header) is stated as fact, so the model spends its turn reviewing, not rediscovering.
  */
 export function generatePrompt({ args, scope, policyText }: { args: Args; scope: Scope; policyText?: string }) {
+  const custom = policyText !== undefined
   return [
     role(),
     guidance({ guidance: args.guidance }),
@@ -25,8 +26,8 @@ export function generatePrompt({ args, scope, policyText }: { args: Args; scope:
     ...(scope.context ? [repositoryContext(scope.context)] : []),
     gather({ scope }),
     policyText === undefined ? defaultPolicy() : repositoryPolicy({ scope, policyText }),
-    workflow({ scope, effort: args.effort, custom: policyText !== undefined }),
-    howToReview(),
+    workflow({ scope, effort: args.effort, custom }),
+    howToReview({ custom }),
     output({ header: header(scope) }),
     postReview(),
   ]
@@ -347,7 +348,7 @@ function surface(scope: Scope) {
     case "branch":
     case "worktree":
     case "commit":
-      return "Surface: a local review of work in the developer's own checkout, before it is pushed or merged. CI has not run on these changes, so a rule that defers to CI does not apply: report what CI would catch. There is no pull request title or body to check, and nowhere to post inline comments."
+      return "Surface: a local review of work in the developer's own checkout. CI status for the reviewed revision is not assumed: only defer to CI when there is evidence CI ran on this exact revision; otherwise leave CI coverage unknown and do not skip findings on the assumption that CI will catch them. There is no pull request title or body to check, and nowhere to post inline comments."
     default: {
       const _: never = scope
       throw new Error(`Unhandled review target: ${JSON.stringify(_)}`)
@@ -358,12 +359,18 @@ function surface(scope: Scope) {
 /** `custom` is set when a repository policy replaces the default one, so the work is split by its areas, not tracks. */
 function workflow(input: { scope: Scope; effort: Args["effort"]; custom: boolean }) {
   const brief = input.custom ? "its review area, and the review policy section above" : "and its track"
+  const line = input.custom
+    ? "(a changed line in the target only, or omitted only for summary-only findings the review policy calls for)"
+    : "(a changed line in the target only)"
+  const filter = input.custom
+    ? "Drop any that is low confidence, duplicated, unsupported by the diff or fetched context, explicitly excluded by the review policy, or a mere preference where the policy is silent. Require an exact changed line for inline findings; allow summary-only findings without a changed line only when the review policy calls for them and they cite concrete evidence tied to the target."
+    : "Drop any that is low confidence, duplicated, missing an exact changed line, unsupported by the diff or fetched context, or outside the review policy."
   return `## Required Workflow
 
 1. Read the changes with the commands above.
 2. ${delegation(input)}
-3. If step 2 calls for sub-agents, spawn only those selected with the \`subagent\` tool, in parallel when there is more than one. Each is research only: it may not edit files or write the final review. Give it the review target block above, the commands above, ${brief}, so it does not rediscover them, and tell it to return only high-confidence findings, each with \`path\`, \`line\` (a changed line in the target only), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.
-4. Review every finding yourself. Drop any that is low confidence, duplicated, missing an exact changed line, unsupported by the diff or fetched context, or outside the review policy.
+3. If step 2 calls for sub-agents, spawn only those selected with the \`subagent\` tool, in parallel when there is more than one. Each is research only: it may not edit files or write the final review. Give it the review target block above, the commands above, ${brief}, so it does not rediscover them, and tell it to return only high-confidence findings, each with \`path\`, \`line\` ${line}, \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.
+4. Review every finding yourself. ${filter}
 5. Re-check each final line against the diff before reporting it. Prefer no findings over weak findings.`
 }
 
@@ -420,13 +427,16 @@ function sizeTier(scope: Scope) {
   }
 }
 
-function howToReview() {
+function howToReview(input: { custom: boolean }) {
+  const scope = input.custom
+    ? "No praise, nothing the review policy excludes, and no preferences where the policy is silent."
+    : "No praise, and nothing outside the review policy."
   return `## How to Review
 
 1. Start from the diff. Read full file context only for a real candidate issue: code that looks wrong in isolation may be correct given its surroundings.
 2. Only flag issues you are highly confident about. Below high confidence, gather more context or omit the finding.
 3. Give each finding a severity of CRITICAL, WARNING, or SUGGESTION, as the review policy defines them.
-4. Keep each finding short, concrete, and specific: one issue per finding, naming the condition or failure mode. No praise, and nothing the review policy does not ask for.`
+4. Keep each finding short, concrete, and specific: one issue per finding, naming the condition or failure mode. ${scope}`
 }
 
 function output(input: { header: string }) {

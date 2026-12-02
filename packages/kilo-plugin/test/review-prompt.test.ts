@@ -315,7 +315,7 @@ describe("generatePrompt review policy", () => {
     }
   })
 
-  test("local targets say CI has not run and there is no pull request", () => {
+  test("local targets do not assume CI ran and note there is no pull request", () => {
     const local: Scope[] = [
       { target: "uncommitted", ...resolved },
       { target: "branch", branch: "feature", base, ...resolved },
@@ -326,7 +326,9 @@ describe("generatePrompt review policy", () => {
     ]
     for (const scope of local) {
       const policy = section(custom(scope), "Review Policy")
-      expect(policy).toContain("CI has not run on these changes")
+      expect(policy).toContain("CI status for the reviewed revision is not assumed")
+      expect(policy).toContain("only defer to CI when there is evidence CI ran on this exact revision")
+      expect(policy).not.toContain("CI has not run")
       expect(policy).toContain("There is no pull request title or body to check")
       expect(policy).toContain("skip rules that depend on something this surface does not have")
     }
@@ -340,7 +342,7 @@ describe("generatePrompt review policy", () => {
     for (const scope of remote) {
       const policy = section(custom(scope), "Review Policy")
       expect(policy).toContain("do not post comments or reviews to the pull request")
-      expect(policy).not.toContain("CI has not run")
+      expect(policy).not.toContain("CI status for the reviewed revision is not assumed")
     }
   })
 
@@ -381,9 +383,17 @@ describe("generatePrompt review policy", () => {
     expect(prompt(staged, { effort: "deep" })).toContain("the commands above, and its track,")
   })
 
-  test("both policies drop findings outside the review policy", () => {
-    for (const text of [custom(staged), prompt(staged)]) {
-      expect(text).toContain("or outside the review policy.")
+  test("custom policy distinguishes explicit exclusions from unmentioned topics and allows policy-defined summary findings", () => {
+    const withPolicy = custom(staged)
+    const withDefault = prompt(staged)
+    expect(withDefault).toContain("or outside the review policy.")
+    expect(withDefault).toContain("No praise, and nothing outside the review policy.")
+    expect(withPolicy).toContain("explicitly excluded by the review policy, or a mere preference where the policy is silent.")
+    expect(withPolicy).toContain("No praise, nothing the review policy excludes, and no preferences where the policy is silent.")
+    expect(withPolicy).not.toContain("nothing the review policy does not ask for")
+    expect(withPolicy).toContain("Require an exact changed line for inline findings; allow summary-only findings without a changed line only when the review policy calls for them")
+    expect(withPolicy).toContain("or omitted only for summary-only findings the review policy calls for")
+    for (const text of [withPolicy, withDefault]) {
       expect(text).toContain("The review policy below decides what to look for.")
     }
   })
