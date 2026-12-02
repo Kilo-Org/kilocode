@@ -50,12 +50,6 @@ outputs:
   KILOCODE_V2_SYNC_SLACK_WEBHOOK:
     description: "v2 sync Slack webhook (ci-kilocode-notify)"
     value: ${{ steps.bundle.outputs.KILOCODE_V2_SYNC_SLACK_WEBHOOK }}
-  OSX_BUILD_CERTIFICATE_BASE64_FILE:
-    description: "Path of the base64-encoded macOS Developer ID PKCS#12 identity (ci-kilocode-release-macos)"
-    value: ${{ steps.bundle.outputs.OSX_BUILD_CERTIFICATE_BASE64_FILE }}
-  OSX_P12_PASSWORD:
-    description: "Password of the macOS Developer ID PKCS#12 identity (ci-kilocode-release-macos)"
-    value: ${{ steps.bundle.outputs.OSX_P12_PASSWORD }}
 runs:
   using: "composite"
   steps:

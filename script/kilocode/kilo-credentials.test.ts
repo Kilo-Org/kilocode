@@ -349,7 +349,9 @@ type Run = {
   waits: number[]
 }
 
-async function run(options: { env?: Record<string, string | undefined>; readonlyOutput?: boolean } = {}): Promise<Run> {
+async function run(
+  options: { env?: Record<string, string | undefined>; readonlyOutput?: boolean; filesOnly?: boolean } = {},
+): Promise<Run> {
   const work = mkdtempSync(path.join(root, "run-"))
   const runnerTemp = path.join(work, "runner-temp")
   mkdirSync(runnerTemp)
@@ -384,7 +386,10 @@ async function run(options: { env?: Record<string, string | undefined>; readonly
     if (value === undefined) delete env[name]
     else env[name] = value
   }
-  const proc = Bun.spawn([bashPath, SCRIPT], { env, stdout: stdoutFile, stderr: stderrFile })
+  const files = path.join(runnerTemp, "private-files")
+  if (options.filesOnly) mkdirSync(files, { mode: 0o700 })
+  const args = options.filesOnly ? ["--files-to", files] : []
+  const proc = Bun.spawn([bashPath, SCRIPT, ...args], { env, stdout: stdoutFile, stderr: stderrFile })
   const code = await proc.exited
   closeSync(stdoutFile)
   closeSync(stderrFile)
@@ -491,6 +496,23 @@ function expectRetriedSuccess(r: Run, waits: number[], firstNotice: string | Reg
 }
 
 describe.skipIf(!supported)("kilo-credentials action", () => {
+  test("delivers signing material only into protected files", async () => {
+    const certificate = "OSX_BUILD_CERTIFICATE_BASE64"
+    const password = "OSX_P12_PASSWORD"
+    const values = [[certificate, "synthetic-p12"], [password, "synthetic-password \r\n"]] as const
+    const secrets = Object.fromEntries(values.map(([key, value]) => [key, { value, version: 3 }]))
+    reset([() => json(200, bundle({ secrets }))])
+    const r = await run({ filesOnly: true, env: { INPUT_SECRETS: `${certificate}\n${password}` } })
+    expect(r.code).toBe(0)
+    expect(r.outputs).toBe("")
+    expect(r.envWrites).toBe("")
+    expect([...r.tree.keys()].sort()).toEqual(["private-files", `private-files/${certificate}`, `private-files/${password}`])
+    for (const [key, value] of values) {
+      expect(r.tree.get(`private-files/${key}`)).toEqual({ mode: 0o600, data: Buffer.from(value) })
+      expect(r.output).not.toContain(value.trim())
+    }
+  })
+
   test("action.yml declares the live kilocode policy keys, file-read keys as <KEY>_FILE", () => {
     const action = readFileSync(path.join(ACTION_DIR, "action.yml"), "utf8")
     const declared = [

@@ -597,6 +597,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/kilo-credentials/
             /packages/opencode/script/kilocode/cli-macos.entitlements.plist
+            /packages/opencode/script/kilocode/import-cli-signing-identity.swift
+            /packages/opencode/script/kilocode/sign-cli-macos.sh
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -617,47 +619,15 @@ jobs:
           mkdir -p dist
           zstd -dc "$archive" | tar -xf - -C dist
 
-      - name: Read macOS signing credentials
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-release-macos
-          secrets: |
-            OSX_BUILD_CERTIFICATE_BASE64
-            OSX_P12_PASSWORD
+      - name: Read credentials, sign and verify Darwin executables
+        run: bash packages/opencode/script/kilocode/sign-cli-macos.sh
 
-      - name: Sign and verify Darwin executables
-        env:
-          CERTIFICATE_BASE64_FILE: ${{ steps.creds.outputs.OSX_BUILD_CERTIFICATE_BASE64_FILE }}
-          CERTIFICATE_PASSWORD: ${{ steps.creds.outputs.OSX_P12_PASSWORD }}
+      - name: Clean up macOS signing credentials and keychain
+        if: always()
         run: |
-          umask 077
-          temp="$(mktemp -d "$RUNNER_TEMP/kilo-macos-sign.XXXXXX")"
-          keychain="$temp/signing.keychain-db"
-          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf -- "$temp"; rm -f -- "$CERTIFICATE_BASE64_FILE"' EXIT
-          password="$(openssl rand -hex 32)"
-          base64 --decode -i "$CERTIFICATE_BASE64_FILE" -o "$temp/certificate.p12"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 1200 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$temp/certificate.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          rm -f -- "$temp/certificate.p12" "$CERTIFICATE_BASE64_FILE"
-          unset CERTIFICATE_PASSWORD
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application: .* \(Z5788K4JT7\)"$/ { print $2 }')"
-          if ! [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
-            echo '::error::Expected exactly one Developer ID Application identity for team Z5788K4JT7.'
-            exit 1
+          if [[ -d "$RUNNER_TEMP/kilo-macos-signing" ]]; then
+            bash packages/opencode/script/kilocode/sign-cli-macos.sh cleanup
           fi
-          requirement='identifier "ai.kilo.cli" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "Z5788K4JT7"'
-          for dir in dist/@kilocode/cli-darwin-*; do
-            binary="$dir/bin/kilo"
-            codesign --force --sign "$identity" --keychain "$keychain" --identifier ai.kilo.cli \
-              --options runtime --timestamp --requirements "=designated => $requirement" \
-              --entitlements packages/opencode/script/kilocode/cli-macos.entitlements.plist "$binary"
-            codesign --verify --strict --test-requirement "=$requirement" "$binary"
-            codesign --display -r- "$binary"
-          done
 
       - name: Package signed Darwin dist and release zips
         id: pack
