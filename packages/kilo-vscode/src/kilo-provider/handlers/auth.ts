@@ -211,7 +211,7 @@ async function claimAfterCompletedSignOut(
   await ctx.awaitSignOuts?.()
   if (
     ctx.accountPhase?.().kind === "signed-in" &&
-    (await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest))
+    (await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest)) === "published"
   )
     return "settled"
   return undefined
@@ -273,10 +273,6 @@ async function commitLogin(
   await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
 }
 
-function postProfileFailure(ctx: AuthContext, error: unknown) {
-  ctx.postMessage({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
-}
-
 /**
  * Publish an account another flow just had the CLI commit (Reconnect Kilo's confirmed grant), through the
  * same reconcile an ordinary commit uses: wait out any sign-out in flight, claim only while the account phase
@@ -291,6 +287,7 @@ export async function publishConfirmedAccount(
   ctx: AuthContext,
   client: KiloClient,
   expectedVersion: string,
+  expectedEmail?: string,
 ): Promise<boolean> {
   await ctx.awaitSignOuts?.()
   const claimed =
@@ -301,16 +298,34 @@ export async function publishConfirmedAccount(
   const generation = claimed
   const signOutEpoch = ctx.signOutEpoch?.() ?? 0
   const current = () => ctx.accountCurrent?.(generation) !== false
+  // One guard for every publication this reconcile makes (fresh read and disposal broadcast): the claim
+  // still owns the account and the CLI still reports the record this flow proved.
+  const owns = () => current() && (ctx.cliAccountVersion?.() ?? expectedVersion) === expectedVersion
   try {
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
-    await ctx.disposeGlobal(current)
-    if (!current()) return false
+    await ctx.disposeGlobal(owns)
+    // Even when a sign-out began during disposal, read the CLI's record: the exact version check decides
+    // whether that grant is still the one proved, and finishCommit repairs a failed sign-out's supersession.
     const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
     if (profileAccountVersion(profile) !== expectedVersion) return false
-    await finishCommit(ctx, client, 0, () => -1, generation, ctx.signOutSerial?.() ?? 0, signOutEpoch, current, profile)
-  } catch (error) {
-    postProfileFailure(ctx, error)
+    // The same record version can only belong to one account; the approved identity must agree with it too.
+    if (expectedEmail !== undefined && profile.profile.email !== expectedEmail) return false
+    const posted = await finishCommit(
+      ctx,
+      client,
+      0,
+      () => -1,
+      generation,
+      ctx.signOutSerial?.() ?? 0,
+      signOutEpoch,
+      current,
+      profile,
+      expectedVersion,
+    )
+    if (!posted) return false
+  } catch {
+    // The flow owns the card's terminal message; a failure here must not post a second one.
     return false
   }
   const phase = ctx.accountPhase?.()
@@ -332,15 +347,22 @@ async function finishCommit(
   signOutEpoch: number,
   current: () => boolean,
   profile: unknown,
-): Promise<void> {
+  expectedVersion?: string,
+): Promise<boolean> {
   await ctx.awaitSignOuts?.()
   const profileVersion = profileAccountVersion(profile)
   let phase = ctx.accountPhase?.()
   if (((ctx.signOutEpoch?.() ?? 0) !== signOutEpoch || phase?.kind === "signing-out") && phase?.kind !== "signed-out") {
-    if (await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest)) return
+    const repaired = await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest, expectedVersion)
+    if (repaired === "published") return true
+    // A repair read that is not this flow's record drops the snapshot entirely; the card still settles.
+    if (repaired === "stale") {
+      if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+      return false
+    }
     phase = ctx.accountPhase?.()
   }
-  postFinalProfile(ctx, attempt, getAttempt, current, phase, profile, profileVersion)
+  return postFinalProfile(ctx, attempt, getAttempt, current, phase, profile, profileVersion)
 }
 
 /** Publish a claimed commit's final snapshot if it still owns the account, and settle its card. */
@@ -352,11 +374,12 @@ function postFinalProfile(
   phase: AccountPhase | undefined,
   profile: unknown,
   profileVersion: string | undefined,
-) {
+): boolean {
   // A superseded generation must not publish its account, but the card belongs to this local attempt: leaving it
   // pending would hide the account another surface already committed. A sign-out settles it without success; a
   // newer signed-in account settles it as the success it also shows.
-  if (current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out") {
+  const landed = current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out"
+  if (landed) {
     if (profileVersion !== undefined) ctx.recordCliAccountVersion?.(profileVersion)
     ctx.postMessage({ type: "profileData", data: profile })
   }
@@ -367,6 +390,7 @@ function postFinalProfile(
         : { type: "deviceAuthComplete" },
     )
   }
+  return landed
 }
 
 /**
@@ -428,7 +452,8 @@ async function publishCommitted(
   getAttempt: () => number,
   generation: number,
   signOutRequest: number,
-): Promise<boolean> {
+  expectedVersion?: string,
+): Promise<"published" | "none" | "stale"> {
   while (true) {
     // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
     // bookkeeping cannot drop the account it failed to remove, and a newer transition still supersedes it.
@@ -436,12 +461,14 @@ async function publishCommitted(
     const signOutEpoch = ctx.signOutEpoch?.() ?? 0
     const completedSignOut = ctx.completedSignOutSerial?.() ?? 0
     const committed = await client.kilo.profile(undefined).catch(() => undefined)
-    if (!committed?.data) return false
+    if (!committed?.data) return "none"
     await ctx.awaitSignOuts?.()
     const capturedCurrent = ctx.accountCurrent?.(captured) !== false
     if (shouldRereadCommitted(ctx, capturedCurrent, signOutEpoch, completedSignOut, signOutRequest)) continue
+    // A recovery read is only this flow's record when it carries the version the flow proved.
+    if (expectedVersion !== undefined && profileAccountVersion(committed.data) !== expectedVersion) return "stale"
     postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)
-    return true
+    return "published"
   }
 }
 
@@ -467,7 +494,7 @@ async function failLogin(
   await ctx.awaitSignOuts?.()
   if (
     (committedHere || alreadySignedIn(error)) &&
-    (await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest))
+    (await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest)) === "published"
   )
     return
   if (attempt !== getAttempt()) return

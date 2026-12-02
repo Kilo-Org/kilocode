@@ -5406,14 +5406,18 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private cancelLogin(attemptID?: string): void {
     if (attemptID !== undefined) {
       this.reconnectFlow?.cancel(attemptID)
+      // Ending the attempt can leave the account eligible again; the action must reflect the CLI now.
+      void this.sendReconnectAvailability()
       return
     }
     this.loginAttempt++
     const managed = this.managedAttempt
     this.managedAttempt = undefined
     void this.cancelManagedLogin(managed)
-    if (this.reconnectFlow) this.reconnectFlow.cancel()
-    else this.postMessage({ type: "deviceAuthCancelled" })
+    if (this.reconnectFlow) {
+      this.reconnectFlow.cancel()
+      void this.sendReconnectAvailability()
+    } else this.postMessage({ type: "deviceAuthCancelled" })
   }
 
   /**
@@ -5525,8 +5529,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.reconnectFlow?.cancel()
       const host: ReconnectHost = {
         post: (message) => this.postMessage(message),
-        commit: async (_attemptID, accountVersion) => {
-          const published = await publishConfirmedAccount(this.authCtx, client, accountVersion)
+        commit: async (_attemptID, accountVersion, accountEmail) => {
+          const published = await publishConfirmedAccount(this.authCtx, client, accountVersion, accountEmail)
           // A landed publication means this account is on the managed sign-in: stop offering Reconnect.
           if (published) this.postMessage({ type: "reconnectAvailability", available: false })
           return published

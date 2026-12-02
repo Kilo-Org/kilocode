@@ -22,6 +22,7 @@ function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: b
   const callbackSeen = Promise.withResolvers<void>()
   const cancelSeen = Promise.withResolvers<void>()
   const releaseCallback = Promise.withResolvers<void>()
+  let confirmedYet = false
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -43,9 +44,13 @@ function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: b
         if (options.mismatch) {
           return Response.json({ name: "BadRequest", data: { reason: "account_mismatch" } }, { status: 409 })
         }
-        return Response.json(options.held ? { ...PROJECTION, confirmationRequired: true } : PROJECTION)
+        // The CLI's replay answers for its state now: once confirm committed, the terminal projection.
+        return Response.json(!confirmedYet && options.held ? { ...PROJECTION, confirmationRequired: true } : PROJECTION)
       }
-      if (url.pathname === "/provider/kilo/oauth/confirm") return Response.json(PROJECTION)
+      if (url.pathname === "/provider/kilo/oauth/confirm") {
+        confirmedYet = true
+        return Response.json(PROJECTION)
+      }
       if (url.pathname === "/kilo/auth-status")
         return Response.json({
           authenticated: true,

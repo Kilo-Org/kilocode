@@ -92,7 +92,7 @@ export interface ReconnectHost {
    * Publish the freshly committed account through the shared account reconcile, tied to the exact CLI
    * account version proved for this attempt; true when the account is signed in when it settles.
    */
-  commit(attemptID: string, accountVersion: string): Promise<boolean>
+  commit(attemptID: string, accountVersion: string, accountEmail?: string): Promise<boolean>
 }
 
 /**
@@ -227,13 +227,21 @@ const MISMATCH =
 /** Every CLI call this flow makes answers within a bound; a hung answer settles the card instead of hanging it. */
 const BOUND_MS = 20_000
 
+/** A CLI call that did not answer in time: an unknown outcome, never a definitive refusal. */
+class CliTimeout extends Error {
+  constructor() {
+    super("The Kilo CLI did not answer in time")
+    this.name = "CliTimeout"
+  }
+}
+
 async function bound<T>(work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("The Kilo CLI did not answer in time")), BOUND_MS)
+        timer = setTimeout(() => reject(new CliTimeout()), BOUND_MS)
       }),
     ])
   } finally {
@@ -286,10 +294,10 @@ export function createReconnect(
   }
 
   /**
-   * Prove this exact attempt owns what the CLI would publish now: read the active account version, replay the
-   * exact callback, and hand the version to the publish gate, which requires the profile it reads to carry
-   * that same version. A same-email replacement between the replay and the profile read therefore fails the
-   * gate instead of publishing the wrong account.
+   * Prove this exact attempt owns what the CLI would publish now: read the active account version ONCE, replay
+   * the exact callback, and hand that same token to the publish gate, which requires the profile it reads to
+   * carry it (and the approved identity to match). The token is never refreshed between proof and publish, so
+   * a replacement after the read fails the gate instead of publishing the wrong account.
    */
   const owned = async (exact: string): Promise<string | undefined> => {
     const version = await bound(statusVersion())
@@ -315,7 +323,7 @@ export function createReconnect(
         })
         return
       }
-      published = await host.commit(exact, version)
+      published = await host.commit(exact, version, held?.account?.email)
     } catch (error) {
       // Only a newer flow silences this card. Its own claim spent the phase token, so the phase cannot answer.
       if (mine !== token) return
@@ -436,7 +444,18 @@ export function createReconnect(
       host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed", reason })
       return
     }
-    const replay = readCompletion(await bound(transport.complete(exact).catch(() => undefined)))
+    if (error instanceof CliTimeout) {
+      // A timeout is an unknown outcome, not a refusal: keep the exact attempt confirmable and cancellable.
+      host.post({
+        type: "reconnectConfirmRequired",
+        attemptID: exact,
+        account: held?.account,
+        displayName: held?.displayName,
+        error: getErrorMessage(error),
+      })
+      return
+    }
+    const replay = readCompletion(await bound(transport.complete(exact)).catch(() => undefined))
     if (!current()) return
     if (replay.kind === "projection" && !replay.completion.confirmationRequired) {
       await settle(mine, exact)

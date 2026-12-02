@@ -692,6 +692,55 @@ const rows: Row[] = [
     },
   ],
   [
+    "reconnect publish: a profile whose version is not the one the flow proved publishes nothing",
+    async () => {
+      const site = surface()
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a")
+      await tick() // claimed under an unchanged phase; disposal held
+      site.dispose.resolve(undefined)
+      await tick()
+      site.reads[0].resolve({ data: versioned("a", "grant-b") }) // the CLI's record is a different grant now
+      expect(await publish).toBe(false)
+      expect(profiles(site.posted)).toEqual([])
+      expect(cliAccountVersionIs("grant-b")).toBe(false)
+    },
+  ],
+  [
+    "reconnect interleave: a replacement during the repair read is never published",
+    async () => {
+      const site = surface()
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a", "a@example.test")
+      await tick() // claimed; disposal held
+      const out = surface()
+      const logout = handleLogout(out.ctx)
+      out.remove.reject(new Error("offline")) // a failed sign-out forces the guarded repair read
+      expect(await logout).toBe(false)
+      site.dispose.resolve(undefined)
+      await tick(6)
+      site.reads[0].resolve({ data: versioned("a", "grant-a") })
+      await tick(6)
+      expect(site.reads).toHaveLength(2)
+      site.reads[1].resolve({ data: versioned("b", "grant-b") }) // B replaced A before the repair read landed
+      expect(await publish).toBe(false)
+      expect(profiles(site.posted)).toEqual([])
+      expect(cliAccountVersionIs("grant-b")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "reconnect interleave: a mismatched approved identity is not published even under the proven version",
+    async () => {
+      const site = surface()
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a", "approved@example.test")
+      await tick()
+      site.dispose.resolve(undefined)
+      await tick()
+      site.reads[0].resolve({ data: { ...versioned("other", "grant-a") } })
+      expect(await publish).toBe(false)
+      expect(profiles(site.posted)).toEqual([])
+    },
+  ],
+  [
     "reconnect publish: a completed sign-out during disposal wins and nothing publishes",
     async () => {
       const site = surface()

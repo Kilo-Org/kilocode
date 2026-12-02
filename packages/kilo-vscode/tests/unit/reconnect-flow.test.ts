@@ -32,9 +32,11 @@ interface Standin {
   posted: unknown[]
   committed: number[]
   versions: string[]
+  emails: string[]
 }
 
 function standin(options: {
+  refuseCommit?: boolean
   completion?: unknown
   completeError?: unknown
   confirmError?: unknown
@@ -72,16 +74,19 @@ function standin(options: {
   const posted: unknown[] = []
   const committed: number[] = []
   const versions: string[] = []
+  const emails: string[] = []
   let confirmedYet = false
   const flow = createReconnect(transport, {
     post: (message) => posted.push(message),
-    commit: async (_attemptID, version) => {
+    commit: async (_attemptID, version, email) => {
       versions.push(version)
+      emails.push(email ?? "")
+      if (options.refuseCommit) return false
       committed.push(committed.length + 1)
       return true
     },
   })
-  return { flow, started, completed, confirmed, cancelled, posted, committed, versions }
+  return { flow, started, completed, confirmed, cancelled, posted, committed, versions, emails }
 }
 
 function types(posted: unknown[]) {
@@ -108,7 +113,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     await site.flow.start()
 
     expect(site.started).toHaveLength(1)
-    expect(site.completed).toEqual(["attempt-1"])
+    expect(site.completed[0]).toBe("attempt-1") // later entries are the proof replay
     expect(site.committed).toHaveLength(1)
     expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
     expect(site.posted[0]).toMatchObject({ kind: "reconnect", verificationUrl: "https://example.test" })
@@ -171,7 +176,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     const complete = deferred<unknown>()
     const site = standin({ hold: { complete } })
     const running = site.flow.start()
-    await Promise.resolve()
+    for (let i = 0; i < 5; i++) await Promise.resolve()
 
     site.flow.cancel()
     complete.resolve(PROJECTION)
@@ -249,6 +254,17 @@ describe("Reconnect Kilo keeps the same account", () => {
 
     site.flow.cancel("attempt-1")
     expect(site.cancelled).toEqual(["attempt-1"])
+  })
+
+  test("the proof token and approved identity are handed to the gate; its refusal settles cancelled", async () => {
+    const site = standin({ completion: HELD, refuseCommit: true })
+    await site.flow.start()
+    await site.flow.confirm("attempt-1")
+
+    expect(site.versions).toEqual(["v-1"])
+    expect(site.emails).toEqual(["igor@example.test"])
+    expect(site.committed).toHaveLength(0)
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthCancelled"])
   })
 
   test("a publication failure after the flow's own claim still ends its card", async () => {
