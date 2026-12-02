@@ -37,20 +37,20 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
   - macOS: x64, arm64, plus baseline variants
   - Windows: x64 (plus baseline variant), arm64
 - Patches ELF interpreters on Linux binaries for broad compatibility.
-- Creates platform archives (`.tar.gz` for Linux, `.zip` for macOS/Windows) with SBOM sidecars, an evidence manifest and a checksum file.
-- Uploads the `dist/` directory as a workflow artifact (`kilo-cli`) for subsequent jobs.
+- Creates Linux `.tar.gz` archives with SBOM sidecars, an evidence manifest and a checksum file. The Darwin packages go directly to the signer; no unsigned macOS or Windows release zips are created.
 
-### Sign, describe and upload the CLI (`sign-cli-windows`, `sbom-cli-windows`, `upload-cli`, `attest-cli`)
+### Sign, describe and upload the CLI (`sign-cli-macos`, `sign-cli-windows`, `sbom-cli-signed`, `upload-cli`, `attest-cli`)
 
+- `sign-cli-macos` signs Darwin arm64, x64 and x64-baseline with Developer ID Application and the stable `ai.kilo.cli` identifier, verifies the signatures, and packages the release zips. It reads the Developer ID identity from STS in the protected `release-macos` environment.
 - `sign-cli-windows` EV-signs the Windows executables and packages the Windows zips the release ships from them, recording their digests.
-- `sbom-cli-windows` describes the signed zips again: new SBOM sidecars, manifest entries and checksum lines. Every other evidence file stays as `build-cli` wrote it.
+- `sbom-cli-signed` generates evidence from those signed zips and combines it with the Linux evidence.
 - `upload-cli` checks every archive and evidence file against the digests recorded by the job that produced it, then uploads them to the draft GitHub Release.
-- `attest-cli` attests each archive's SBOM under the digest of the uploaded bytes (the signed digest for the Windows zips).
+- `attest-cli` attests each archive's SBOM under the digest of the uploaded bytes.
 - `smoke-cli` (job token `contents: write`, nothing checked out or installed) downloads `kilo-linux-x64.tar.gz` from the draft by its release id, checks it against the digest the CLI evidence manifest records and hands it to the smoke test (`smoke-test.yml`, read access only) as an artifact with that digest, which the smoke test checks again.
 
 ### 3. Build VS Code Extension (`build-vscode`)
 
-- Downloads the CLI artifacts from the previous job.
+- Downloads the CLI dist with signed macOS and Windows binaries.
 - Runs `packages/kilo-vscode/script/build.ts` to build VSIX packages for all target platforms:
   - `linux-x64`, `linux-arm64`, `alpine-x64`, `alpine-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`, `win32-arm64`
 - Each VSIX bundles the platform-specific CLI binary.
