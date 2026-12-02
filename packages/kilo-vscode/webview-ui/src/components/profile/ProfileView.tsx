@@ -424,6 +424,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   error={failedAuth()?.error}
                   retryAfterSeconds={failedAuth()?.retryAfterSeconds}
                   kind={props.deviceAuth.kind}
+                  confirming={props.deviceAuth.status === "initiating" && props.deviceAuth.attemptID !== undefined}
                   onCancel={handleCancelLogin}
                   onRetry={props.deviceAuth.kind === "reconnect" ? reconnect : handleLogin}
                 />

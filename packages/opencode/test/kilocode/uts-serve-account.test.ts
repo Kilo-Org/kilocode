@@ -63,7 +63,7 @@ function fixture(timeout?: number) {
     async acquire(flow, _key, display) {
       events.push(flow)
       display(flow === "device"
-        ? { kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK" }
+        ? { kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK", expiresAt: Date.now() + 60_000 }
         : { kind: "browser", url: "http://localhost:8800/authorize" })
       return issued.promise
     },
@@ -513,6 +513,8 @@ test("reconnects the previously verified account without asking again", async ()
   const { account, create, issued, events, storeState } = fixture()
   storeState.subject = "fixture-subject"
   const started = await account.reconnect("device")
+  expect(started.expiresAt).toBeGreaterThan(Date.now())
+  expect(started.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000)
   issued.resolve(grant)
   const done = await account.complete(started.attemptID)
   expect(done).toMatchObject({

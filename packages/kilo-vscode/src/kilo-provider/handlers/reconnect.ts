@@ -68,7 +68,7 @@ export interface ReconnectChallenge {
   attemptID: string
   verificationUrl: string
   code?: string
-  expiresIn: number
+  expiresAt: number
 }
 
 /**
@@ -90,9 +90,10 @@ export interface ReconnectTransport {
 export interface ReconnectHost {
   post(message: unknown): void
   refreshAvailability?(): void
+  reconcileAfterCancel?(settled: Promise<void>): void
   /**
    * Publish the freshly committed account through the shared account reconcile, tied to the exact CLI
-   * account version proved for this attempt; true when the account is signed in when it settles.
+   * account version proved for this attempt. Report whether it published, was superseded, or failed.
    */
   commit(
     attemptID: string,
@@ -236,6 +237,7 @@ const MISMATCH =
 
 /** Bound short RPCs separately from the interactive device-code window. */
 const BOUND_MS = 20_000
+const MAX_CHALLENGE_MS = 600_000
 
 /** A CLI call that did not answer in time: an unknown outcome, never a definitive refusal. */
 class CliTimeout extends Error {
@@ -310,9 +312,9 @@ export function createReconnect(
    * carry it (and the approved identity to match). The token is never refreshed between proof and publish, so
    * a replacement after the read fails the gate instead of publishing the wrong account.
    */
-  const owned = async (exact: string): Promise<string | undefined> => {
+  const owned = async (exact: string, current: () => boolean): Promise<string | undefined> => {
     const version = await bound(statusVersion())
-    if (version === undefined) return undefined
+    if (!current() || version === undefined) return undefined
     const read = readCompletion(await bound(transport.complete(exact).catch(() => undefined)))
     if (read.kind !== "projection" || read.completion.confirmationRequired) return undefined
     return version
@@ -326,11 +328,49 @@ export function createReconnect(
     phase.end(mine)
   }
 
-  const revoke = (exact: string) => bound(transport.cancel(exact)).catch(() => undefined)
+  const revoke = (exact: string) => transport.cancel(exact).catch(() => undefined)
 
-  const refreshAfterRevoke = async (exact: string) => {
-    await transport.cancel(exact).catch(() => undefined)
+  const refreshAfterRevoke = async (settled: Promise<void>) => {
+    await settled
     if (token === undefined) host.refreshAvailability?.()
+  }
+
+  const settleCancelled = (mine: number, exact: string | undefined, reconcile = false) => {
+    retire(mine)
+    if (exact !== undefined) {
+      const settled = revoke(exact)
+      if (reconcile) host.reconcileAfterCancel?.(settled)
+      void refreshAfterRevoke(settled)
+    }
+    host.post({ type: "deviceAuthCancelled" })
+  }
+
+  // Shared account ownership and local card ownership are distinct. A superseded
+  // phase cannot act on its grant, but the card it still owns must leave the spinner.
+  const ownsPhase = (mine: number) => {
+    if (mine !== token) return false
+    if (phase.current(mine)) return true
+    settleCancelled(mine, attemptID)
+    return false
+  }
+
+  const initialCallback = async (challenge: ReconnectChallenge, current: () => boolean) => {
+    const complete = async () => {
+      const remaining = challenge.expiresAt - Date.now()
+      if (remaining <= 0) throw new CliTimeout()
+      const value = await bound(transport.complete(challenge.attemptID), remaining)
+      if (challenge.expiresAt <= Date.now()) throw new CliTimeout()
+      return value
+    }
+    try {
+      return await complete()
+    } catch (error) {
+      // A lost answer can leave a verified account held for this ID. Recover the
+      // exact answer (including a chooser), never start another enrollment here.
+      const reason = failureReason(error)
+      if (error instanceof CliTimeout || (reason !== undefined && reason !== "unavailable") || !current()) throw error
+      return complete()
+    }
   }
 
   async function authorize() {
@@ -341,7 +381,7 @@ export function createReconnect(
       if (error instanceof CliTimeout) {
         // A late authorize response can still name an attempt the CLI started before the timeout.
         void request.then(
-          (challenge) => refreshAfterRevoke(challenge.attemptID),
+          (challenge) => refreshAfterRevoke(revoke(challenge.attemptID)),
           () => undefined,
         )
       }
@@ -352,10 +392,12 @@ export function createReconnect(
   const settle = async (mine: number, exact: string, basis: AccountPhaseSnapshot | undefined) => {
     const ownsFlow = () => mine === token
     let outcome: "published" | "cancelled" | "failed"
+    let committing = false
     try {
-      if (!ownsFlow() || !phase.current(mine)) return
-      const version = await owned(exact)
-      if (!ownsFlow()) return
+      const current = () => ownsPhase(mine)
+      if (!current()) return
+      const version = await owned(exact, current)
+      if (!current()) return
       if (version === undefined) {
         retire(mine)
         host.post({
@@ -365,9 +407,10 @@ export function createReconnect(
         })
         return
       }
+      committing = true
       outcome = await host.commit(exact, version, held?.account?.email, basis, ownsFlow)
     } catch (error) {
-      if (!ownsFlow()) return
+      if (!(committing ? ownsFlow() : ownsPhase(mine))) return
       retire(mine)
       host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
       return
@@ -389,15 +432,18 @@ export function createReconnect(
     token = mine
     attemptID = undefined
     held = undefined
-    const current = () => mine === token && phase.current(mine)
+    const current = () => ownsPhase(mine)
     pending = true
     try {
       const challenge = await authorize()
-      if (!current()) {
-        await refreshAfterRevoke(challenge.attemptID)
+      if (mine !== token) {
+        await refreshAfterRevoke(revoke(challenge.attemptID))
         return
       }
       attemptID = challenge.attemptID
+      if (!current()) return
+      const remaining = challenge.expiresAt - Date.now()
+      if (remaining <= 0) throw new CliTimeout()
       phase.named(mine, challenge.attemptID)
       host.post({
         type: "deviceAuthStarted",
@@ -405,10 +451,10 @@ export function createReconnect(
         attemptID: challenge.attemptID,
         code: challenge.code,
         verificationUrl: challenge.verificationUrl,
-        expiresIn: challenge.expiresIn,
+        expiresIn: Math.ceil(remaining / 1_000),
       })
       const basis = phase.basis?.()
-      const read = readCompletion(await bound(transport.complete(challenge.attemptID), challenge.expiresIn * 1_000))
+      const read = readCompletion(await initialCallback(challenge, current))
       if (!current()) return
       if (read.kind !== "projection") {
         // An explicit reconnect never falls back to ordinary sign-in: a legacy `true` or a malformed
@@ -441,12 +487,15 @@ export function createReconnect(
       await settle(mine, challenge.attemptID, basis)
     } catch (error) {
       if (!current()) return
-      if (error instanceof CliTimeout && attemptID !== undefined) {
-        await revoke(attemptID)
-        if (!current()) return
-      }
+      const reason = failureReason(error)
+      const cleanup =
+        attemptID !== undefined && (reason === undefined || reason === "unavailable") ? revoke(attemptID) : undefined
       retire(mine)
       postStartFailure(error)
+      if (cleanup !== undefined) {
+        host.reconcileAfterCancel?.(cleanup)
+        void refreshAfterRevoke(cleanup)
+      }
     } finally {
       if (mine === token) pending = false
     }
@@ -477,7 +526,7 @@ export function createReconnect(
     basis: AccountPhaseSnapshot | undefined,
     error: unknown,
   ): Promise<void> {
-    const current = () => mine === token
+    const current = () => ownsPhase(mine)
     const end = (reason?: ReconnectReason) => {
       retire(mine)
       host.post(
@@ -538,15 +587,15 @@ export function createReconnect(
 
   async function approve(exact: string): Promise<void> {
     const mine = token
-    if (mine === undefined || exact !== attemptID || held === undefined || pending || !phase.current(mine)) return
+    if (mine === undefined || exact !== attemptID || held === undefined || pending || !ownsPhase(mine)) return
     const basis = phase.basis?.()
     pending = true
     try {
       await bound(transport.confirm(exact))
-      if (mine !== token) return
+      if (!ownsPhase(mine)) return
       await settle(mine, exact, basis)
     } catch (error) {
-      if (mine !== token) return
+      if (!ownsPhase(mine)) return
       await reconcileConfirm(mine, exact, basis, error)
     } finally {
       if (mine === token) pending = false
@@ -557,9 +606,7 @@ export function createReconnect(
     const mine = token
     const exact = attemptID
     if (mine === undefined || (named !== undefined && named !== exact)) return false
-    retire(mine)
-    host.post({ type: "deviceAuthCancelled" })
-    if (exact !== undefined) void refreshAfterRevoke(exact)
+    settleCancelled(mine, exact, true)
     return true
   }
 
@@ -596,11 +643,18 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
       // before any callback can select the legacy path.
       if (!data || attemptID === undefined) throw noAttempt()
       const match = data.instructions?.match(/code:\s*(\S+)/i)
+      const now = Date.now()
+      const deadline = data.expiresAt
       return {
         attemptID,
         verificationUrl: data.url,
         code: match ? match[1] : undefined,
-        expiresIn: 600,
+        expiresAt:
+          deadline === undefined
+            ? now + MAX_CHALLENGE_MS
+            : typeof deadline === "number" && Number.isFinite(deadline)
+              ? Math.min(deadline, now + MAX_CHALLENGE_MS)
+              : now,
       }
     },
     complete: async (attemptID) => {
@@ -611,12 +665,10 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
       return data
     },
     confirm: async (attemptID) => {
-      await client.provider.oauth.confirmKilo({ directory: directory(), attemptID }, { throwOnError: true })
+      await client.provider.oauth.confirmKilo({ attemptID }, { throwOnError: true })
     },
     cancel: async (attemptID) => {
-      await client.provider.oauth
-        .cancelKilo({ directory: directory(), attemptID }, { throwOnError: true })
-        .catch((error: unknown) => console.warn("[Kilo New] managed reconnect cancel failed:", error))
+      await client.provider.oauth.cancelKilo({ directory: directory(), attemptID }, { throwOnError: true })
     },
     status: async () => {
       const { data } = await client.kilo.authStatus(undefined, { throwOnError: true })

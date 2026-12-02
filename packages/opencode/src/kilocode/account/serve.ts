@@ -10,7 +10,7 @@ import {
 } from "./wire"
 import { waitForAccount } from "./wait"
 
-type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
+type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -152,6 +152,9 @@ export function managedAccount(
                 instructions: value.kind === "device"
                   ? `Open URL and enter code: ${value.code}`
                   : "Open URL to sign in to your Kilo account.",
+                ...(reconnect && value.kind === "device"
+                  ? { expiresAt: Math.min(value.expiresAt, Date.now() + Math.max(0, Math.floor(until - performance.now()))) }
+                  : {}),
               })
             },
             async () => {},

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
@@ -73,13 +73,13 @@ function proof(request: Request) {
   return { jti: payload.jti, jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url") }
 }
 
-function device() {
+function device(expiresIn = 60, interval = 1) {
   return Response.json({
     device_code: "device_code",
     user_code: "BCDF-GHJK",
     verification_uri: issuer + "/device",
-    interval: 1,
-    expires_in: 60,
+    interval,
+    expires_in: expiresIn,
   })
 }
 
@@ -188,6 +188,27 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     ),
   ).toEqual(grant)
   expect(waits).toEqual([1000, 1000, 6000, 8000])
+})
+
+test("the displayed device deadline keeps the time already spent requesting a short code", async () => {
+  const start = 1_000
+  const now = spyOn(Date, "now").mockReturnValue(start)
+  try {
+    const oauth = client(
+      "development",
+      transport((request) => {
+        expect(new URL(request.url).pathname).toBe("/device_authorization")
+        now.mockReturnValue(start + 750)
+        return device(2, 2)
+      }),
+    )
+    const shown: unknown[] = []
+    await expect(oauth.acquire("device", key, (challenge) => shown.push(challenge), async () => {}, signal))
+      .rejects.toMatchObject({ reason: "expired" })
+    expect(shown).toEqual([{ kind: "device", url: issuer + "/device", code: "BCDF-GHJK", expiresAt: start + 2_000 }])
+  } finally {
+    now.mockRestore()
+  }
 })
 
 test.each([

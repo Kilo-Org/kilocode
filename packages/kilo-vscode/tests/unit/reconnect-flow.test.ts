@@ -8,6 +8,13 @@ import {
   type ReconnectFlow,
   type ReconnectTransport,
 } from "../../src/kilo-provider/handlers/reconnect"
+import {
+  beginReconnect,
+  accountCurrent,
+  nameReconnectAttempt,
+  endReconnect,
+  claimAccount,
+} from "../../src/kilo-provider/account-generation"
 
 function failure(name: string, data: Record<string, unknown>) {
   return new Error(name, { cause: { status: 409, body: { name: "BadRequest", data } } })
@@ -34,6 +41,7 @@ interface Standin {
   versions: string[]
   emails: string[]
   callbackEntered: Promise<void>
+  statusEntered: Promise<void>
   availabilityRefreshed: Promise<void>
 }
 
@@ -42,12 +50,15 @@ function standin(options: {
   completion?: unknown
   completeError?: unknown
   confirmError?: unknown
-  expiresIn?: number
+  loseInitialResponse?: boolean
+  lifetimeMs?: number
+  sharedPhase?: boolean
   hold?: {
     start?: Deferred<ReconnectChallenge>
     complete?: Deferred<unknown>
     confirm?: Deferred<void>
     cancel?: Deferred<void>
+    status?: Deferred<unknown>
   }
 }): Standin {
   const started: number[] = []
@@ -55,17 +66,23 @@ function standin(options: {
   const confirmed: string[] = []
   const cancelled: (string | undefined)[] = []
   const callbackEntered = deferred<void>()
+  const statusEntered = deferred<void>()
   const availabilityRefreshed = deferred<void>()
   const transport: ReconnectTransport = {
     start: async () => {
       started.push(started.length + 1)
       if (options.hold?.start) return options.hold.start.promise
-      return { attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: options.expiresIn ?? 600 }
+      return {
+        attemptID: "attempt-1",
+        verificationUrl: "https://example.test",
+        expiresAt: Date.now() + (options.lifetimeMs ?? 600_000),
+      }
     },
     complete: async (attemptID) => {
       completed.push(attemptID)
       callbackEntered.resolve()
       if (options.completeError) throw options.completeError
+      if (options.loseInitialResponse && completed.length === 1) throw new Error("initial response lost")
       if (options.hold?.complete) return options.hold.complete.promise
       // The CLI's replay answers for the state it is in now: once confirm committed, the terminal projection.
       if (confirmedYet) return PROJECTION
@@ -81,24 +98,38 @@ function standin(options: {
       cancelled.push(attemptID)
       if (options.hold?.cancel) await options.hold.cancel.promise
     },
-    status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
+    status: async () => {
+      statusEntered.resolve()
+      return options.hold?.status?.promise ?? { state: "signed_in", uts: { state: "signed_in", version: "v-1" } }
+    },
   }
   const posted: unknown[] = []
   const committed: number[] = []
   const versions: string[] = []
   const emails: string[] = []
   let confirmedYet = false
-  const flow = createReconnect(transport, {
-    post: (message) => posted.push(message),
-    refreshAvailability: () => availabilityRefreshed.resolve(),
-    commit: async (_attemptID, version, email) => {
-      versions.push(version)
-      emails.push(email ?? "")
-      if (options.refuseCommit) return "cancelled"
-      committed.push(committed.length + 1)
-      return "published"
+  const flow = createReconnect(
+    transport,
+    {
+      post: (message) => posted.push(message),
+      refreshAvailability: () => availabilityRefreshed.resolve(),
+      commit: async (_attemptID, version, email) => {
+        versions.push(version)
+        emails.push(email ?? "")
+        if (options.refuseCommit) return "cancelled"
+        committed.push(committed.length + 1)
+        return "published"
+      },
     },
-  })
+    options.sharedPhase
+      ? {
+          begin: beginReconnect,
+          current: accountCurrent,
+          named: nameReconnectAttempt,
+          end: endReconnect,
+        }
+      : undefined,
+  )
   return {
     flow,
     started,
@@ -110,6 +141,7 @@ function standin(options: {
     versions,
     emails,
     callbackEntered: callbackEntered.promise,
+    statusEntered: statusEntered.promise,
     availabilityRefreshed: availabilityRefreshed.promise,
   }
 }
@@ -218,7 +250,11 @@ describe("Reconnect Kilo keeps the same account", () => {
     const running = site.flow.start()
 
     site.flow.cancel()
-    hold.resolve({ attemptID: "attempt-late", verificationUrl: "https://example.test", expiresIn: 600 })
+    hold.resolve({
+      attemptID: "attempt-late",
+      verificationUrl: "https://example.test",
+      expiresAt: Date.now() + 600_000,
+    })
     await running
 
     expect(site.cancelled).toEqual(["attempt-late"])
@@ -239,7 +275,11 @@ describe("Reconnect Kilo keeps the same account", () => {
     }
     await running
     expect(types(site.posted)).toEqual(["deviceAuthFailed"])
-    start.resolve({ attemptID: "attempt-late", verificationUrl: "https://example.test", expiresIn: 600 })
+    start.resolve({
+      attemptID: "attempt-late",
+      verificationUrl: "https://example.test",
+      expiresAt: Date.now() + 600_000,
+    })
     await site.availabilityRefreshed
     expect(site.cancelled).toEqual(["attempt-late"])
     expect(site.completed).toEqual([])
@@ -278,14 +318,49 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(refreshed).toBe(true)
   })
 
-  test("a callback past the challenge deadline cancels the known attempt and ends the card", async () => {
-    const complete = deferred<unknown>()
-    const site = standin({ expiresIn: 0, hold: { complete } })
+  test("an expired authorization never exposes a code or starts a callback", async () => {
+    const site = standin({ lifetimeMs: 0 })
     await site.flow.start()
     expect(site.cancelled).toEqual(["attempt-1"])
-    complete.resolve(PROJECTION)
+    expect(site.completed).toEqual([])
     expect(site.committed).toEqual([])
-    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(types(site.posted)).toEqual(["deviceAuthFailed"])
+  })
+
+  test("recovers the held chooser after losing the first callback answer", async () => {
+    const site = standin({ completion: HELD, loseInitialResponse: true })
+    await site.flow.start()
+    expect(site.completed).toEqual(["attempt-1", "attempt-1"])
+    expect(site.cancelled).toEqual([])
+    expect(site.committed).toEqual([])
+    expect(site.posted[1]).toMatchObject({ type: "reconnectConfirmRequired", attemptID: "attempt-1" })
+    await site.flow.confirm("attempt-1")
+    expect(site.committed).toHaveLength(1)
+  })
+
+  test("a shared phase change retires the still-owned chooser without approving it", async () => {
+    const site = standin({ completion: HELD, sharedPhase: true })
+    await site.flow.start()
+    claimAccount()
+    await site.flow.confirm("attempt-1")
+    expect(site.confirmed).toEqual([])
+    expect(site.cancelled).toEqual(["attempt-1"])
+    expect(site.committed).toEqual([])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthCancelled"])
+  })
+
+  test.each(["cancel", "supersede"])("%s during the proof status read prevents exact replay", async (transition) => {
+    const status = deferred<unknown>()
+    const site = standin({ completion: PROJECTION, hold: { status }, sharedPhase: true })
+    const running = site.flow.start()
+    await site.statusEntered
+    if (transition === "cancel") expect(site.flow.cancel("attempt-1")).toBe(true)
+    else claimAccount()
+    status.resolve({ uts: { state: "signed_in", version: "v-1" } })
+    await running
+    expect(site.completed).toEqual(["attempt-1"])
+    expect(site.committed).toEqual([])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthCancelled"])
   })
 
   test("a publication superseded by sign-out settles the card as cancelled, not complete", async () => {
@@ -293,7 +368,11 @@ describe("Reconnect Kilo keeps the same account", () => {
     let commits = 0
     const flow = createReconnect(
       {
-        start: async () => ({ attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }),
+        start: async () => ({
+          attemptID: "attempt-1",
+          verificationUrl: "https://example.test",
+          expiresAt: Date.now() + 600_000,
+        }),
         complete: async () => PROJECTION,
         confirm: async () => undefined,
         cancel: async () => undefined,
@@ -357,7 +436,11 @@ describe("Reconnect Kilo keeps the same account", () => {
     const posted: unknown[] = []
     const flow = createReconnect(
       {
-        start: async () => ({ attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }),
+        start: async () => ({
+          attemptID: "attempt-1",
+          verificationUrl: "https://example.test",
+          expiresAt: Date.now() + 600_000,
+        }),
         complete: async () => PROJECTION,
         confirm: async () => undefined,
         cancel: async () => undefined,
@@ -400,7 +483,7 @@ describe("Reconnect Kilo keeps the same account", () => {
         start: async () => ({
           attemptID: `attempt-${++starts}`,
           verificationUrl: "https://example.test",
-          expiresIn: 600,
+          expiresAt: Date.now() + 600_000,
         }),
         complete: async (id) => (approved.has(id) ? PROJECTION : HELD),
         confirm: async (attemptID) => {

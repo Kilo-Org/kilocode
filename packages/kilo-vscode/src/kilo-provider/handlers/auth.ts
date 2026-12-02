@@ -341,6 +341,7 @@ export async function publishConfirmedAccount(
       () => accountCurrent(generation),
       profile,
       expectedVersion,
+      expectedEmail,
     )
     if (!posted) return "cancelled"
   } catch {
@@ -367,6 +368,7 @@ async function finishCommit(
   current: () => boolean,
   profile: unknown,
   expectedVersion?: string,
+  expectedEmail?: string,
 ): Promise<boolean> {
   await ctx.awaitSignOuts?.()
   const profileVersion = profileAccountVersion(profile)
@@ -380,6 +382,7 @@ async function finishCommit(
       generation,
       signOutRequest,
       expectedVersion,
+      expectedEmail,
     )
     if (repaired === "published") return true
     // A repair read that is not this flow's record drops the snapshot entirely; the card still settles.
@@ -480,6 +483,7 @@ async function publishCommitted(
   generation: number,
   signOutRequest: number,
   expectedVersion?: string,
+  expectedEmail?: string,
 ): Promise<"published" | "none" | "stale"> {
   while (true) {
     // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
@@ -492,10 +496,10 @@ async function publishCommitted(
     await ctx.awaitSignOuts?.()
     const capturedCurrent = ctx.accountCurrent?.(captured) !== false
     if (shouldRereadCommitted(ctx, capturedCurrent, signOutEpoch, completedSignOut, signOutRequest)) continue
-    // A recovery read is only this flow's record when it carries the version the flow proved.
+    // The repair must prove the same grant and approved identity as the first read.
     if (
       expectedVersion !== undefined &&
-      (!capturedCurrent || profileAccountVersion(committed.data) !== expectedVersion)
+      (!capturedCurrent || !provenRecord(committed.data, expectedVersion, expectedEmail))
     )
       return "stale"
     postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)

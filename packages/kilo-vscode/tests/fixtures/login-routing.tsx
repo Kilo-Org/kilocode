@@ -259,6 +259,25 @@ try {
   await push({ type: "reconnectAvailability", available: true })
   const eligible = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
   assert.equal(eligible.includes("Reconnect Kilo"), true, "Signed-out eligible users must see Reconnect Kilo")
+
+  await push({
+    type: "reconnectConfirmRequired",
+    attemptID: "exact-confirm",
+    account: { email: "verified@example.test" },
+  })
+  const profile = root.querySelector('[data-testid="profile"]')
+  const buttons = () => [...(profile?.querySelectorAll("button") ?? [])]
+  const confirm = buttons().find((candidate) => candidate.textContent?.trim().startsWith("Reconnect as"))
+  assert(confirm, "the exact chooser must offer confirmation")
+  confirm.click()
+  await settle()
+  assert.deepEqual(ctx.deviceAuth(), { status: "initiating", kind: "reconnect", attemptID: "exact-confirm" })
+  assert.deepEqual(posted.at(-1), { type: "confirmReconnect", attemptID: "exact-confirm" })
+  const cancelConfirm = buttons().find((candidate) => candidate.textContent?.trim() === "Cancel")
+  assert(cancelConfirm, "the in-flight confirmation must still offer Cancel")
+  cancelConfirm.click()
+  assert.deepEqual(posted.at(-1), { type: "cancelLogin", attemptID: "exact-confirm" })
+  await push({ type: "deviceAuthCancelled" })
   for (const [body, status, retry, text] of [
     [managed, 429, 37, "Too many sign-in attempts. Try again in 37 seconds."],
     [

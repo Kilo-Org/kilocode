@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { SessionStatus } from "@kilocode/sdk/v2/client"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
-import { claimAccount } from "../../src/kilo-provider/account-generation"
+import { claimAccount, cliAccountVersionIs } from "../../src/kilo-provider/account-generation"
 import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 // vscode mock is provided by the shared preload (tests/setup/vscode-mock.ts)
@@ -16,8 +16,10 @@ type Internals = {
   isWebviewReady: boolean
   webview: { postMessage: (message: unknown) => Promise<unknown> } | null
   trackedSessionIds: Set<string>
-  cancelLogin: () => void
-  loginCancel: Promise<void>
+  cancelLogin: (attemptID?: string) => void
+  cancelManagedLogin: (attemptID?: string) => Promise<void>
+  startReconnect: () => Promise<void>
+  sendReconnectAvailability: () => Promise<void>
   managedAttempt: string | undefined
   sessionStatusMap: Map<string, SessionStatus["type"]>
   wakeupSessions: Set<string>
@@ -70,11 +72,13 @@ function createFixture(options?: {
   statuses?: (dir: string) => Promise<{ data: Record<string, SessionStatus> | null }>
   wakeups?: (dir: string) => Promise<{ data: Array<{ sessionID: string; pending: number }> }>
   permissions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
-  cancel?: () => Promise<unknown>
+  cancel?: (params: { attemptID: string }) => Promise<unknown>
   questions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   suggestions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   profile?: () => Promise<{ data: unknown }>
   authorize?: () => Promise<{ data: unknown }>
+  callback?: () => Promise<{ data: unknown }>
+  authStatus?: () => Promise<{ data: unknown }>
 }) {
   // The account generation is process-wide, so a sign-out left by another test must not hide this fixture's account.
   claimAccount()
@@ -113,21 +117,23 @@ function createFixture(options?: {
         authorize:
           options?.authorize ??
           (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
-        callback: async () => ({ data: true }),
+        callback: options?.callback ?? (async () => ({ data: true })),
         cancelKilo: options?.cancel ?? (async () => true),
       },
     },
     kilo: {
       profile: options?.profile ?? (async () => ({ data: null })),
+      authStatus: options?.authStatus ?? (async () => ({ data: undefined })),
     },
     config: {
       warnings: async () => ({ data: [] }),
     },
   }
   const noop = () => () => undefined
+  let activeClient = client
   const service = {
     connect: async () => {},
-    getClient: () => client,
+    getClient: () => activeClient,
     getServerInfo: () => null,
     getServerConfig: () => ({ baseUrl: "http://127.0.0.1:9999", password: "test" }),
     getConnectionState: () => "connected" as const,
@@ -182,6 +188,10 @@ function createFixture(options?: {
   return {
     provider,
     internal,
+    client,
+    replaceClient: (replacement: typeof client) => {
+      activeClient = replacement
+    },
     messages,
     broadcasts,
     recordedPermissions,
@@ -231,7 +241,8 @@ describe("KiloProvider disposal reconciliation", () => {
     fixture.internal.cancelLogin() // no attempt remains, but the first CLI cancellation is still settling
 
     let settled = false
-    void fixture.internal.loginCancel.then(() => {
+    const cleanup = fixture.internal.cancelManagedLogin()
+    void cleanup.then(() => {
       settled = true
     })
     await until(() => calls === 1)
@@ -240,9 +251,146 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(fixture.messages.filter((message) => message.type === "deviceAuthCancelled")).toHaveLength(2)
 
     cancellation.resolve(true)
-    await fixture.internal.loginCancel
+    await cleanup
     expect(settled).toBe(true)
   })
+
+  it.each(["ordinary", "reconnect"])(
+    "fences other surfaces' availability during %s DELETE",
+    async (flow) => {
+      const eligible = { data: { legacyAccount: true, uts: { state: "signed_out" } } }
+      const stale = Promise.withResolvers<{ data: unknown }>()
+      const deletion = Promise.withResolvers<void>()
+      const deleteEntered = Promise.withResolvers<string>()
+      const refreshed = Promise.withResolvers<void>()
+      const callbackEntered = Promise.withResolvers<void>()
+      const callback = Promise.withResolvers<{ data: unknown }>()
+      let statusCalls = 0
+      const owner = createFixture({
+        authStatus: async () => {
+          statusCalls++
+          if (statusCalls === (flow === "ordinary" ? 1 : 2)) return stale.promise
+          if (statusCalls === (flow === "ordinary" ? 3 : 4)) refreshed.resolve()
+          return eligible
+        },
+        cancel: ({ attemptID }) => {
+          deleteEntered.resolve(attemptID)
+          return deletion.promise
+        },
+        callback: () => {
+          callbackEntered.resolve()
+          return callback.promise
+        },
+      })
+      const viewer = createFixture()
+      viewer.replaceClient(owner.client)
+      const running = flow === "reconnect" ? owner.internal.startReconnect() : undefined
+      if (running) await callbackEntered.promise
+      else owner.internal.managedAttempt = "managed-attempt"
+      const inFlight = viewer.internal.sendReconnectAvailability()
+      owner.internal.cancelLogin(flow === "reconnect" ? "managed-attempt" : undefined)
+      expect(await deleteEntered.promise).toBe("managed-attempt")
+
+      const reopening = viewer.internal.sendReconnectAvailability()
+      stale.resolve({ data: { legacyAccount: true, uts: { state: "failed", reason: "cancelled" } } })
+      await inFlight
+      expect(viewer.messages.filter((msg) => msg.type === "reconnectAvailability")).toEqual([
+        { type: "reconnectAvailability", available: false },
+      ])
+      expect(statusCalls).toBe(flow === "ordinary" ? 1 : 2)
+
+      deletion.resolve()
+      await reopening
+      await refreshed.promise
+      expect(viewer.messages.at(-1)).toEqual({ type: "reconnectAvailability", available: true })
+      expect(owner.messages.at(-1)).toEqual({ type: "reconnectAvailability", available: true })
+      callback.resolve({ data: true })
+      await running
+    },
+    3_000,
+  )
+
+  it.each(["eligible", "refused"])(
+    "ignores a replaced client's %s preflight response",
+    async (answer) => {
+      const oldStatus = Promise.withResolvers<{ data: unknown }>()
+      const eligible = { data: { legacyAccount: true, uts: { state: "signed_out" } } }
+      const callbackEntered = Promise.withResolvers<void>()
+      const callback = Promise.withResolvers<{ data: unknown }>()
+      let oldAuthorizes = 0
+      const owner = createFixture({
+        authStatus: () => oldStatus.promise,
+        authorize: async () => {
+          oldAuthorizes++
+          throw new Error("retired client must not authorize")
+        },
+      })
+      const replacement = createFixture({
+        authStatus: async () => eligible,
+        callback: () => {
+          callbackEntered.resolve()
+          return callback.promise
+        },
+      })
+      const previous = owner.internal.startReconnect()
+      owner.replaceClient(replacement.client)
+      const current = owner.internal.startReconnect()
+      await callbackEntered.promise
+      oldStatus.resolve(answer === "eligible" ? eligible : { data: {} })
+      await previous
+      expect(oldAuthorizes).toBe(0)
+      expect(owner.messages.map((msg) => msg.type)).toEqual(["reconnectAvailability", "deviceAuthStarted"])
+
+      owner.internal.cancelLogin("managed-attempt")
+      callback.resolve({ data: true })
+      await current
+    },
+    3_000,
+  )
+
+  it.each(["current", "superseded"])(
+    "reconciles a committed profile after Cancel only while %s",
+    async (ownership) => {
+      const callbackEntered = Promise.withResolvers<void>()
+      const callback = Promise.withResolvers<{ data: unknown }>()
+      const cancellation = Promise.withResolvers<void>()
+      const profileEntered = Promise.withResolvers<void>()
+      const profile = Promise.withResolvers<{ data: unknown }>()
+      const committed = { accountVersion: "cancel-race-version", profile: { email: "committed@example.test" } }
+      let statusReads = 0
+      const site = createFixture({
+        authStatus: async () => ({
+          data: { legacyAccount: true, uts: { state: statusReads++ === 0 ? "signed_out" : "signed_in" } },
+        }),
+        callback: () => {
+          callbackEntered.resolve()
+          return callback.promise
+        },
+        cancel: () => cancellation.promise,
+        profile: () => {
+          profileEntered.resolve()
+          return profile.promise
+        },
+      })
+      const running = site.internal.startReconnect()
+      await callbackEntered.promise
+      site.internal.cancelLogin("managed-attempt")
+      cancellation.resolve()
+      await profileEntered.promise
+      expect(site.broadcasts).toEqual([])
+      if (ownership === "superseded") claimAccount()
+      profile.resolve({ data: committed })
+      callback.resolve({ data: { displayName: "Late callback", confirmationRequired: false } })
+      await running
+      expect(site.broadcasts).toEqual(ownership === "current" ? [{ type: "profileData", data: committed }] : [])
+      if (ownership === "current") expect(cliAccountVersionIs(committed.accountVersion)).toBe(true)
+      expect(site.messages.filter((msg) => msg.type.startsWith("deviceAuth"))).toEqual([
+        expect.objectContaining({ type: "deviceAuthStarted" }),
+        { type: "deviceAuthCancelled" },
+      ])
+    },
+    3_000,
+  )
 
   it("drops a late profile from a sign-in a newer commit superseded", async () => {
     const reads: ProfileRead[] = []

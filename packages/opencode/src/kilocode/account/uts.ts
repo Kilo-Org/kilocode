@@ -318,12 +318,12 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo device verification URL")
     }
-    display({ kind: "device", url: verify, code: challenge.user_code })
+    const deadline = started + challenge.expires_in * 1000
+    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
     const params = tokenParams({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: challenge.device_code,
     })
-    const deadline = started + challenge.expires_in * 1000
     const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     let interval = challenge.interval * 1000
     let delay = interval
@@ -479,7 +479,7 @@ export function client(
 }
 
 export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
+  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
 ) => void
 
 type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }

@@ -735,6 +735,27 @@ const rows: Row[] = [
     },
   ],
   [
+    "reconnect repair: the same version cannot publish a different email than the user approved",
+    async () => {
+      const site = surface()
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a", "a@example.test")
+      await tick()
+      const out = surface()
+      const logout = handleLogout(out.ctx)
+      out.remove.reject(new Error("offline"))
+      expect(await logout).toBe(false)
+      site.dispose.resolve(undefined)
+      await tick(6)
+      site.reads[0].resolve({ data: versioned("a", "grant-a") })
+      await tick(6)
+      expect(site.reads).toHaveLength(2)
+      site.reads[1].resolve({ data: versioned("b", "grant-a") })
+      expect(await publish).toBe("cancelled")
+      expect(profiles(site.broadcasts)).toEqual([])
+      expect(cliAccountVersionIs("grant-a")).toBe(false)
+    },
+  ],
+  [
     "reconnect interleave: a mismatched approved identity is not published even under the proven version",
     async () => {
       const site = surface()

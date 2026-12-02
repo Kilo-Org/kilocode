@@ -17,7 +17,15 @@ const PROJECTION = {
  * carries the projection), and the explicit confirm for a held grant. Cancel is
  * the exact-attempt DELETE.
  */
-function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: boolean; noAttempt?: boolean } = {}) {
+function standin(
+  options: {
+    held?: boolean
+    mismatch?: boolean
+    holdCallback?: boolean
+    noAttempt?: boolean
+    lifetimeMs?: number
+  } = {},
+) {
   const requests: Recorded[] = []
   const callbackSeen = Promise.withResolvers<void>()
   const cancelSeen = Promise.withResolvers<void>()
@@ -33,6 +41,7 @@ function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: b
       if (url.pathname === "/provider/kilo/oauth/authorize") {
         return Response.json({
           ...(options.noAttempt ? {} : { attemptID: "attempt-1" }),
+          ...(options.lifetimeMs === undefined ? {} : { expiresAt: Date.now() + options.lifetimeMs }),
           url: "https://example.test/device",
           method: "auto",
           instructions: "Open URL and enter code: ABCD-1234",
@@ -120,6 +129,7 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
       expect(site.requests[1].body).toEqual({ method: 0, attemptID: "attempt-1" })
       expect(committed).toEqual([ACCOUNT])
       expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+      expect(posted[0]).toMatchObject({ type: "deviceAuthStarted", expiresIn: 600 })
     } finally {
       site.server.stop(true)
     }
@@ -185,6 +195,22 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
       site.server.stop(true)
     }
   })
+
+  test("the SDK wire deadline ends a held HTTP callback before the older CLI fallback", async () => {
+    const site = standin({ holdCallback: true, lifetimeMs: 1_000 })
+    try {
+      const { flow, posted, committed } = flowFor(site.server.url.origin)
+      await flow.start()
+      await site.cancelSeen.promise
+      expect(posted[0]).toMatchObject({ type: "deviceAuthStarted", expiresIn: 1 })
+      expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+      expect(site.requests.find((request) => request.method === "DELETE")?.query.get("attemptID")).toBe("attempt-1")
+      expect(committed).toEqual([])
+    } finally {
+      site.releaseCallback.resolve()
+      site.server.stop(true)
+    }
+  }, 3_000)
 
   test("an authorize answer without a managed attempt is refused before any callback", async () => {
     const site = standin({ noAttempt: true })
