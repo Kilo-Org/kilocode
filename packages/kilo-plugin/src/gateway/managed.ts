@@ -57,6 +57,11 @@ export interface ManagedBalance {
   readonly accountVersion?: string
 }
 
+/** The exact minted bearer one request was authorized with; calling it evicts only that mint. */
+export interface GatewayRefusal {
+  refuse(): Promise<void>
+}
+
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
 export interface ManagedAccountController {
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
@@ -70,9 +75,11 @@ export interface ManagedAccountController {
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
   gatewayBase(): string
-  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<void>
-  /** Evicts the exact minted bearer a 401/403 refused; never a replacement account's. */
-  invalidateGateway?(accountVersion: string): Promise<void>
+  /**
+   * Mints the bearer for exactly this request and returns the handle that evicts that exact mint. A late refusal
+   * must not discard a newer bearer for the same account.
+   */
+  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<GatewayRefusal>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -220,21 +227,21 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       const signal = AbortSignal.timeout(6_000)
       const request = new Request(`${baseURL}/models`, { headers, redirect: "error", signal })
       try {
-        await account.authorizeGateway(version, request, signal)
+        const refusal = await account.authorizeGateway(version, request, signal)
         const response = await fetch(request, { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } })
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) {
             // The bearer was refused: evict exactly that mint so the next read mints again.
-            await account.invalidateGateway?.(version)
+            await refusal.refuse()
             return { failure: { kind: "unauthorized", status: response.status } }
           }
           return { failure: { kind: "http", status: response.status } }
         }
         const parsed = catalogEnvelope(await response.json().catch(() => undefined))
         if (Option.isNone(parsed)) return { failure: { kind: "schema" } }
-        const models = KiloModels.catalogModels(parsed.value, false)
-        // A nonempty payload with no decodable row is a schema failure, not a successful empty catalog.
-        if (models.length === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
+        const { models, decoded } = KiloModels.catalogDecode(parsed.value, false)
+        // A nonempty payload with no decodable row is a schema failure, not an empty chat catalog.
+        if (decoded === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
         return { version, models, fetchedAt: Date.now() }
       } catch (error) {
         if (
@@ -316,49 +323,62 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         models: models.map((model) => toModelInfo(model, baseURL, headers, true, catalog && "version" in catalog ? catalog.version : undefined)),
       })
     })
-    const unregister = Transport.register(ctx.location.directory, (model, request, preparedVersion) =>
+    const unregister = Transport.register(ctx.location, (input, request) =>
       Effect.gen(function* () {
         const current = yield* refreshCatalog()
         const rules = yield* privacy
         if (!current || "failure" in current) throw new Error("The Kilo Gateway catalog is unavailable.")
         // The turn was prepared under one account version; a replacement account must never receive it.
-        if (preparedVersion === undefined || current.version !== preparedVersion)
+        const accountVersion = input.accountVersion
+        if (accountVersion === undefined || current.version !== accountVersion)
           throw new Error("The Kilo account changed before inference.")
+        // Validate the model that will actually receive the prompt: config can override the provider model id, and an
+        // alias resolves to its catalog model before this point.
         if (
           !current.models.some(
-            (entry) => entry.id === model.id && GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
+            (entry) =>
+              entry.id === input.outboundModelID && GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
           )
         ) {
           throw new Error("The Kilo model is not in the managed account catalog.")
         }
-        const outgoing = yield* GatewayPrivacy.rewrite(request, rules.hide_prompt_training_models)
-        // Finish and materialize every body change before the final account fence, then send those exact bytes.
-        const body = outgoing.body
-          ? new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer()))
-          : undefined
-        const authorization = new Request(outgoing.url, { method: outgoing.method, headers: outgoing.headers })
+        const { body, headers } = yield* GatewayPrivacy.rewriteBytes(request, rules.hide_prompt_training_models)
+        const authorization = new Request(request.url, {
+          method: request.method,
+          headers,
+        })
         authorization.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
-        yield* Effect.tryPromise((signal) => account.authorizeGateway(preparedVersion, authorization, signal)).pipe(
-          Effect.orDie,
-        )
+        const refusal = yield* Effect.tryPromise((signal) =>
+          account.authorizeGateway(accountVersion, authorization, signal),
+        ).pipe(Effect.orDie)
         if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
         return {
-          request: outgoing,
+          request,
           headers: authorization.headers,
           body,
           // A Gateway refusal invalidates the exact minted bearer for the next request; the refused request is
           // never replayed and no fallback credential is used.
           refused: (status: number) =>
             status === 401 || status === 403
-              ? Effect.tryPromise(() => account.invalidateGateway?.(preparedVersion) ?? Promise.resolve()).pipe(
-                  Effect.ignore,
-                )
+              ? Effect.tryPromise(() => refusal.refuse()).pipe(Effect.ignore)
               : Effect.void,
         }
       }),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
-    yield* Effect.forkScoped(refreshCatalog())
+    // Generic model discovery reads the published provider snapshot and cannot start a fetch itself, so a cold
+    // failure (or a sign-in that landed from another process during startup) retries a bounded number of times,
+    // coalesced with every other reader through `pending`.
+    const loadWithRetry = Effect.gen(function* () {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const current = yield* refreshCatalog()
+        if (current && !("failure" in current)) return
+        const status = yield* readStatus
+        if (status.state !== "signed_in") return
+        if (attempt < 5) yield* Effect.sleep(Math.min(8, 2 ** attempt) * 250)
+      }
+    })
+    yield* Effect.forkScoped(loadWithRetry)
 
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {

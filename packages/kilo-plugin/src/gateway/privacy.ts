@@ -12,8 +12,10 @@ export function visible(model: { mayTrainOnYourPrompts?: boolean }, hideTraining
 
 export const rewrite = (request: Request, hideTraining: boolean) => {
   const collection = dataCollection(hideTraining)
-  // When deny is required, a body the rewrite cannot decode is refused rather than sent unchanged.
-  return Effect.promise(() =>
-    KiloRequests.rewriteRequest(request, { dataCollection: collection, strict: collection === "deny" }),
-  )
+  return Effect.promise(() => KiloRequests.rewriteRequest(request, { dataCollection: collection, strict: collection === "deny" }))
+}
+
+export const rewriteBytes = (request: Request, hideTraining: boolean) => {
+  const collection = dataCollection(hideTraining)
+  return Effect.promise(() => KiloRequests.rewriteRequestBytes(request, { dataCollection: collection, strict: collection === "deny" }))
 }

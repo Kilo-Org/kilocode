@@ -98,6 +98,14 @@ describe("readProfile", () => {
     ).toEqual({ kind: "signedOut" })
   })
 
+  test("a legacy-only account offers Reconnect without requesting profile data", async () => {
+    const unexpected = async () => { throw new Error("unexpected account read") }
+    expect(await readProfile(mockRpc({
+      authStatus: async () => ({ authenticated: false, legacyAccount: true, organizationID: null, server: "uts" }),
+      profile: unexpected, balance: unexpected, kiloPass: unexpected,
+    }))).toEqual({ kind: "reconnect" })
+  })
+
   test("returns unavailable, not signedOut, for a nonterminal managed status", async () => {
     for (const uts of [{ state: "pending" as const }, { state: "failed" as const, reason: "revocation_pending" }]) {
       expect(

@@ -32,6 +32,7 @@ import {
   useDialog,
 } from "../ui/dialog"
 import { DialogPrompt } from "../ui/dialog-prompt"
+import { DialogConfirm } from "../ui/dialog-confirm"
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
@@ -100,7 +101,13 @@ export function connectionSummary(integration: IntegrationInfo) {
 }
 
 export function DialogIntegration(
-  props: { onConnected?: OnIntegrationConnected; integrationID?: string; autoConnect?: boolean } = {},
+  props: {
+    onConnected?: OnIntegrationConnected
+    integrationID?: string
+    autoConnect?: boolean
+    /** D312: the guided Reconnect of a legacy-only Kilo home; autoConnect starts its OAuth method directly. */
+    reconnect?: boolean
+  } = {},
 ) {
   const data = useData()
   const currentLocation = useLocation()
@@ -122,6 +129,11 @@ export function DialogIntegration(
     const integration = integrations()[0]
     if (!integration) return
     const methods = connectMethods(integration)
+    if (props.reconnect) {
+      const oauth = methods.find((method) => method.type === "oauth")
+      if (oauth) beginOAuth(integration, oauth, location, dialog, props.onConnected, true)
+      return
+    }
     if (credentialConnections(integration).length) {
       manageConnections(integration, methods, location, dialog, props.onConnected)
       return
@@ -601,6 +613,7 @@ async function beginOAuth(
   location: LocationRef,
   dialog: ReturnType<typeof useDialog>,
   onConnected?: OnIntegrationConnected,
+  reconnect = false,
 ) {
   const answer = method.form ? await formAnswer(dialog, method.label, method.form) : undefined
   if (answer === null) return
@@ -611,6 +624,7 @@ async function beginOAuth(
       location={location}
       answer={answer}
       onConnected={onConnected}
+      reconnect={reconnect}
     />
   ))
 }
@@ -620,6 +634,7 @@ function OAuthStarting(props: {
   method: IntegrationOAuthMethod
   location: LocationRef
   answer?: FormAnswer
+  reconnect?: boolean
   onConnected?: OnIntegrationConnected
 }) {
   const dialog = useDialog()
@@ -633,6 +648,7 @@ function OAuthStarting(props: {
         location: locationQuery(props.location),
         methodID: props.method.id,
         ...(props.answer ? { answer: props.answer } : {}),
+        ...(props.reconnect ? { reconnect: true as const } : {}),
       })
       .then((result) => {
         if (result.data.mode === "code") {
@@ -735,6 +751,42 @@ function OAuthAuto(props: {
         const status = result.data
         if (status.status === "pending") {
           timer = setTimeout(poll, 500)
+          return
+        }
+        // D312: a managed reconnect with no locally verified subject holds the issuer-verified account until the
+        // person recognizes and confirms it. Nothing is published before that confirmation.
+        if (status.status === "confirm") {
+          settled = true
+          const confirmation = status.confirmation
+          dialog.replace(() => (
+            <DialogConfirm
+              title="Reconnect to Kilo"
+              message={`Confirm ${confirmation.name ?? confirmation.email} (${confirmation.email}) to reconnect this account.`}
+              label={{ confirm: "Reconnect", cancel: "Cancel" }}
+              onConfirm={() => {
+                void client.api.integration.oauth
+                  .confirm({
+                    integrationID: props.integration.id,
+                    attemptID: props.attempt.attemptID,
+                    accept: true,
+                    location: locationQuery(props.location),
+                  })
+                  .then(() => connected(props.integration, props.location, data, dialog, toast, props.onConnected))
+                  .catch((cause) => {
+                    toast.show({ variant: "error", message: errorMessage(cause) })
+                    dialog.clear()
+                  })
+              }}
+              onCancel={() => {
+                void client.api.integration.oauth.cancel({
+                  integrationID: props.integration.id,
+                  attemptID: props.attempt.attemptID,
+                  location: locationQuery(props.location),
+                })
+                dialog.clear()
+              }}
+            />
+          ))
           return
         }
         settled = true

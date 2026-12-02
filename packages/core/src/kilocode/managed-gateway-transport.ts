@@ -12,24 +12,56 @@ export function accountVersion(settings: Readonly<Record<string, unknown>> | und
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
+/** A Location is the directory and the workspace, exactly as `Location.Ref` carries them. */
+export interface Ref {
+  readonly directory: string
+  readonly workspaceID?: string
+}
+
+export interface PrepareInput {
+  /** The catalog identity the picker selected. Alias resolution has already happened by the send boundary. */
+  readonly ref: Model.Ref
+  /** The provider API id that will receive the prompt (an alias may resolve to another catalog model). */
+  readonly outboundModelID: string
+  /** The exact account version the model was published under, when the selection carried it. */
+  readonly accountVersion?: string
+}
+
 export type Outbound = {
   request: Request
   headers: Headers
-  /** Body changes already materialized before the final account fence; send these bytes as-is. */
+  /** Exact body bytes materialized before the account fence. */
   body?: Uint8Array
-  /** A 401/403 from the Gateway; evicts the exact refused bearer for the next request. */
+  /** A 401/403 from the Gateway; evicts the exact minted bearer that authorized this request. */
   refused?: (status: number) => Effect.Effect<void>
 }
-export type Prepare = (model: Model.Ref, request: Request, accountVersion?: string) => Effect.Effect<Outbound>
-const senders = new Map<string, Prepare>()
+export type Prepare = (input: PrepareInput, request: Request) => Effect.Effect<Outbound>
 
-export function register(directory: string, prepare: Prepare): () => void {
-  senders.set(directory, prepare)
+// A Location can be registered more than once (a reload builds a new instance before the old one disposes). Keep the
+// registrations in order and remove exactly the one that closes, so closing the newer instance restores the older
+// sender instead of leaving the Location with none. The key carries the workspace, so two worktrees at one directory
+// never share a sender.
+const senders = new Map<string, Prepare[]>()
+
+function key(location: Ref) {
+  return JSON.stringify([location.directory, location.workspaceID ?? null])
+}
+
+export function register(location: Ref, prepare: Prepare): () => void {
+  const id = key(location)
+  const list = senders.get(id) ?? []
+  list.push(prepare)
+  senders.set(id, list)
   return () => {
-    if (senders.get(directory) === prepare) senders.delete(directory)
+    const current = senders.get(id)
+    if (!current) return
+    const index = current.indexOf(prepare)
+    if (index !== -1) current.splice(index, 1)
+    if (current.length === 0) senders.delete(id)
   }
 }
 
-export function lookup(directory: string, providerID: string): Prepare | undefined {
-  return providerID === "kilo" ? senders.get(directory) : undefined
+export function lookup(location: Ref, providerID: string): Prepare | undefined {
+  if (providerID !== "kilo") return undefined
+  return senders.get(key(location))?.at(-1)
 }

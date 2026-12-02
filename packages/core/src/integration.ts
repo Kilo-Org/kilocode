@@ -870,10 +870,13 @@ const layer = Layer.effect(
       list: Effect.fn("Integration.list")(function* () {
         // kilocode_change start - managed-account: managed entries never read the credential store
         const entries = sortedEntries()
-        // A catalog of only managed integrations never reads the credential store.
-        const saved = entries.every((entry) => managedIntegration(entry))
-          ? new Map<ID, Credential.Info[]>()
-          : Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
+        const managed = entries.filter((entry) => managedIntegration(entry)).map((entry) => entry.ref.id)
+        // A catalog of only managed integrations never reads the credential store; otherwise the managed IDs are
+        // excluded in the query, so a legacy value is never selected or decoded on the model-selection path.
+        const saved =
+          managed.length === entries.length
+            ? new Map<ID, Credential.Info[]>()
+            : Map.groupBy(yield* credentials.all(managed), (credential) => credential.integrationID)
         return yield* Effect.forEach(entries, (entry) =>
           Effect.map(resolveConnections(entry, saved.get(entry.ref.id) ?? []), (connections) =>
             project(entry, connections),

@@ -17,6 +17,9 @@ import { TestLLM } from "@opencode/ai/testing"
 import { AISDK } from "@opencode/core/aisdk"
 import { Credential } from "@opencode/core/credential"
 import { Generate } from "@opencode/core/generate"
+import { Location } from "@opencode/core/location"
+import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Integration } from "@opencode/core/integration"
 import { IntegrationConnection } from "@opencode/core/integration/connection"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -30,6 +33,7 @@ import { Effect, Exit, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
+import { tempLocationLayer } from "./fixture/location"
 
 const selected = Info.make({
   ...Info.default(Provider.ID.make("test-provider"), ID.make("gemini")),
@@ -82,7 +86,7 @@ const aisdk = Layer.mock(AISDK.Service, {
 const client = TestLLM.testLayer({ fallback: TestLLM.text("OK", "generate") })
 
 const resolver = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)))
-const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer)
+const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer, tempLocationLayer)
 const it = testEffect(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, client, generateDeps))))
 const resolverIt = testEffect(resolver)
 const retryIt = testEffect(
@@ -268,10 +272,49 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
           }),
         ).toBe("OK")
       }
-    }).pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, native, models, executor)))))
+    }).pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, native, models, executor, tempLocationLayer)))))
     expect(sessions).toHaveLength(2)
     expect(sessions[0]).toStartWith("ses_")
     expect(sessions[1]).not.toBe(sessions[0])
+  }),
+)
+
+testEffect(tempLocationLayer).effect("stateless Kilo text sends only the managed bearer to inference", () =>
+  Effect.gen(function* () {
+    const location = yield* Location.Service
+    const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
+    const url = "https://fixture.example.test/api/v1"
+    const seen: (string | undefined)[] = []
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: url } }).model({ id: ref.id, provider: "kilo" })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
+    })
+    yield* Effect.acquireRelease(
+      Effect.sync(() => ManagedGatewayTransport.register(location, (_input, request) => Effect.gen(function* () {
+        const body = new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()))
+        const headers = new Headers(request.headers)
+        headers.set("authorization", "Bearer managed-fixture")
+        return { request, headers, body }
+      }))),
+      (release) => Effect.sync(release),
+    )
+    const executor = RequestExecutor.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient,
+      HttpClient.make((request) => Effect.sync(() => {
+        seen.push(request.headers.authorization)
+        const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: ref.id,
+          choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }
+        return HttpClientResponse.fromWeb(request, new Response(
+          "data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        ))
+      })),
+    )))
+    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor)))))
+    expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
+    expect(seen).toEqual(["Bearer managed-fixture"])
   }),
 )
 
@@ -442,7 +485,7 @@ describe("image and decision generation", () => {
     Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, npm, aisdk)),
   )
   const mediaIt = testEffect(
-    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor))),
+    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor, tempLocationLayer))),
   )
   const ref = (providerID: string, id: string, variant?: string) =>
     Ref.make({

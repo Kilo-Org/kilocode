@@ -49,6 +49,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
+import { cleanupLegacyCredentials, LEGACY_INTEGRATION_ID } from "./account/legacy"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloPluginNpm } from "./plugin-npm"
@@ -129,13 +130,10 @@ const pluginLayer = Layer.unwrap(
         const credentials = yield* Credential.Service
         const account = {
           ...controller,
-          legacyAccountPresent: credentials.present?.(IntegrationID.make("kilo")) ?? Effect.succeed(false),
+          legacyAccountPresent: credentials.present?.(IntegrationID.make(LEGACY_INTEGRATION_ID)) ?? Effect.succeed(false),
           // D312: after a verified managed publish, remove only the exact persisted `kilo` rows. Injected
           // `KILO_AUTH_CONTENT` is not a stored row and is never touched; the operation is idempotent.
-          cleanupLegacyAccount: credentials.list(IntegrationID.make("kilo")).pipe(
-            Effect.flatMap((rows) => Effect.forEach(rows, (row) => credentials.remove(row.id))),
-            Effect.asVoid,
-          ),
+          cleanupLegacyAccount: cleanupLegacyCredentials(credentials),
         }
         yield* Effect.forEach(KiloPlugins, (plugin) => registerManaged(plugin, account))
         yield* Effect.forEach(KiloPostPlugins, (plugin) => registerManaged(plugin, account, "post"))

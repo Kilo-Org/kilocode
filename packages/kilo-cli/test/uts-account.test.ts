@@ -69,6 +69,24 @@ test("Gateway authorization refuses foreign destinations and profile-audience to
   expect(mintCalls).toEqual([`${issuer}/token`, `${issuer}/token`])
 })
 
+test("a late Gateway refusal cannot evict a newer bearer for the same grant", async () => {
+  let mints = 0
+  const oauth = client("development", transport(() => tokens(undefined, { jti: String(++mints) }, "kilo-gateway")))
+  const request = () => new Request("http://localhost:3010/api/v1/models")
+  const check = async () => {}
+  const first = request()
+  const old = await oauth.authorizeGateway(grant, first, signal, check)
+  oauth.invalidate(grant, old)
+  const replacement = request()
+  await oauth.authorizeGateway(grant, replacement, signal, check)
+  expect(replacement.headers.get("authorization")).not.toBe(first.headers.get("authorization"))
+  oauth.invalidate(grant, old)
+  const next = request()
+  await oauth.authorizeGateway(grant, next, signal, check)
+  expect(next.headers.get("authorization")).toBe(replacement.headers.get("authorization"))
+  expect(mints).toBe(2)
+})
+
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
   if (!header || !claims || !signature) throw new Error("Missing DPoP proof")

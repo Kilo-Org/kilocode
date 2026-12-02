@@ -209,8 +209,9 @@ function fakeClient(log: string[] = []) {
       return (await profileSession(grant, signal)).profile
     },
     balance,
-    async authorizeGateway(_grant, _request, _signal, beforeSend) {
+    async authorizeGateway(grant, _request, _signal, beforeSend) {
       await beforeSend()
+      return { ...grant, access: "fixture-gateway-access", expiresAt: Date.now() + 60_000 }
     },
     async revoke(refresh) {
       revoked.push(refresh)

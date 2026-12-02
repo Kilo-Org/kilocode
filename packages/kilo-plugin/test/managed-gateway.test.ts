@@ -84,6 +84,7 @@ function fixture() {
           if (version !== state.version || !request.url.startsWith(`${baseURL}/`))
             throw new Error("Unexpected destination")
           request.headers.set("authorization", bearer)
+          return { refuse: async () => {} }
         },
       }),
     )
@@ -100,12 +101,12 @@ function fixture() {
       time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
       location: Location.Ref.make({ directory: AbsolutePath.make(host.location.directory) }),
     })
-    const run = Effect.fnUntraced(function* () {
+    const run = Effect.fnUntraced(function* (picker = storeFixture.id, outbound = storeFixture.id) {
       const requests = yield* SessionModelRequest.Service.pipe(
         Effect.provide(SessionModelRequest.layer),
         Effect.provideService(SessionModelTransport.Service, transport),
       )
-      const model = SessionRunnerModel.resolved(OpenAIChat.route.model({ id: storeFixture.id, provider: "kilo" }), {
+      const model = SessionRunnerModel.resolved(OpenAIChat.route.model({ id: outbound, provider: "kilo" }), {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         cost: [],
         limit: { context: 10_000, output: 4096 },
@@ -118,7 +119,7 @@ function fixture() {
         messages: [],
         model: {
           ...model,
-          ref: Model.Ref.make({ providerID: Provider.ID.make("kilo"), id: Model.ID.make(storeFixture.id) }),
+          ref: Model.Ref.make({ providerID: Provider.ID.make("kilo"), id: Model.ID.make(picker) }),
         },
       })
       return prepared.options.http
@@ -274,6 +275,38 @@ it.live("a profile-only login exposes the catalog sign-in action without calling
         expect(Exit.isFailure(yield* rpc.models({}).pipe(Effect.exit))).toBe(true)
         expect(site.state.requests).toBe(0)
       }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("validates the actual Gateway target rather than the selected alias", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) => Effect.gen(function* () {
+      const { run, modelsReady } = yield* site.start
+      yield* modelsReady
+      const send = Effect.fnUntraced(function* (picker: string, outbound: string) {
+        const http = yield* run(picker, outbound)
+        if (!http) throw new Error("No model transport")
+        return yield* http(HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(HttpClientRequest.bodyText("{}", "application/json")),
+          (request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("ok"))))
+      })
+      expect(Exit.isSuccess(yield* send("fixture/alias", storeFixture.id).pipe(Effect.exit))).toBe(true)
+      expect(Exit.isFailure(yield* send(storeFixture.id, "fixture/unlisted").pipe(Effect.exit))).toBe(true)
+    }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("returns an empty chat catalog, not a schema failure, for a valid non-tool model", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) => Effect.gen(function* () {
+      site.state.payload = [{ ...storeFixture, supported_parameters: [] }]
+      const { rpc } = yield* site.start
+      expect(yield* rpc["catalog.status"]({})).toEqual({ failure: null })
+      expect(yield* rpc.models({})).toEqual([])
+    }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
 )

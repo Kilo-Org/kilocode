@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
 import { AccountError, client } from "./uts"
+import { cleanupLegacyDatabase } from "./legacy"
 import { accountLocation } from "./location"
 import { withAccountStore } from "./store"
 
@@ -50,10 +51,22 @@ export async function runAccount(args: string[], binary: string): Promise<number
       if (record?.phase === "revoking")
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
       if (action === "login") {
-        if (record?.phase === "active")
-          throw new AccountError(
-            "A Kilo grant already exists; run " + binary + " account logout before signing in again",
-          )
+        if (record?.phase === "active") {
+          // The grant is already published; the only work left is the post-publish legacy cleanup, so a retry of
+          // `account login` finishes a cleanup that failed the first time.
+          try {
+            await cleanupLegacyDatabase(process.env)
+          } catch {
+            console.error(
+              "Kilo is signed in, but the legacy Kilo credentials could not be removed; run " +
+                binary +
+                " account login again to finish the cleanup.",
+            )
+            return 1
+          }
+          console.log("Already signed in to the Kilo personal account")
+          return 0
+        }
         return signIn()
       }
       const grant = record?.phase === "active" ? record.grant : undefined
@@ -127,6 +140,16 @@ export async function runAccount(args: string[], binary: string): Promise<number
           throw error
         }
         console.log("Signed in to the Kilo personal account")
+        // D312: the same cleanup as the plugin's post-publish path. A failure is retryable with `account login`.
+        try {
+          await cleanupLegacyDatabase(process.env)
+        } catch {
+          console.error(
+            "Kilo is signed in, but the legacy Kilo credentials could not be removed; run " +
+              binary +
+              " account login again to finish the cleanup.",
+          )
+        }
         return 0
       }
     })

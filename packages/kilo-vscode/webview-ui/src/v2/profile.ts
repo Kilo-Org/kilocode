@@ -15,7 +15,7 @@ export type { ProfileData, ProfileStatus }
 const KILO = "kilo"
 const POLL = 1000
 
-export type DeviceAuthStatus = "idle" | "initiating" | "pending" | "success" | "error" | "cancelled"
+export type DeviceAuthStatus = "idle" | "initiating" | "pending" | "confirm" | "success" | "error" | "cancelled"
 
 export type DeviceAuthState = {
   status: DeviceAuthStatus
@@ -23,6 +23,8 @@ export type DeviceAuthState = {
   verificationUrl?: string
   expiresIn?: number
   error?: string
+  /** A managed reconnect held the verified account until the person confirms it. */
+  confirmation?: { displayName: string; email: string; name?: string }
   /** A managed issuer throttle: render the localized "try again in N seconds" copy instead of `error`. */
   rateLimitedSeconds?: number
 }
@@ -126,7 +128,7 @@ export function createProfile(v2: V2 = useV2()) {
       return false
     }
     setData(null)
-    setProfileStatus(next.kind === "expired" ? "expired" : undefined)
+    setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
     return false
   }
 
@@ -163,6 +165,11 @@ export function createProfile(v2: V2 = useV2()) {
         if (state.attempt !== attempt) return
         if (result.data.status === "pending") {
           state.timer = setTimeout(() => poll(attempt), POLL)
+          return
+        }
+        // A managed reconnect whose prior identity is unknown holds the verified account until it is confirmed.
+        if (result.data.status === "confirm") {
+          setAuth({ status: "confirm", confirmation: result.data.confirmation })
           return
         }
         if (result.data.status !== "complete") {
@@ -240,6 +247,9 @@ export function createProfile(v2: V2 = useV2()) {
     requestUsage: () => loadUsage(false),
     refreshUsage: () => loadUsage(true),
     login() {
+      // D312: with a stored legacy row and no managed account, this sign-in is the guided Reconnect: the same
+      // account is verified, and the server holds the grant for explicit confirmation when it knew no subject.
+      const reconnect = profileStatus() === "reconnect"
       cancel()
       // The retry owns a new generation: an idle cancel no longer advances the flow, and a reconciliation the
       // previous cancel scheduled must not land in the retry that follows it.
@@ -263,7 +273,12 @@ export function createProfile(v2: V2 = useV2()) {
           ?.find((item) => item.id === KILO)
           ?.methods.find((item) => item.type === "oauth")
         if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
-        const connect = v2.api.integration.oauth.connect({ integrationID: KILO, location, methodID: method.id })
+        const connect = v2.api.integration.oauth.connect({
+          integrationID: KILO,
+          location,
+          methodID: method.id,
+          ...(reconnect ? { reconnect: true as const } : {}),
+        })
         state.connecting = connect.then(
           () => undefined,
           () => undefined,
@@ -305,6 +320,27 @@ export function createProfile(v2: V2 = useV2()) {
         }
         setAuth({ status: "error", error: text(error) })
       })
+    },
+    confirmReconnect() {
+      const attempt = state.attempt
+      if (!attempt || auth().status !== "confirm") return
+      setAuth({ status: "initiating" })
+      void v2.api.integration.oauth
+        .confirm({ integrationID: KILO, attemptID: attempt, accept: true, location })
+        .then(() => {
+          if (state.attempt !== attempt) return
+          setAuth({ status: "success" })
+          loadUsage(true)
+          // The attempt stays set until the refresh settles, so a failed refresh reaches the error state below.
+          return refresh().then(() => {
+            if (state.attempt === attempt) state.attempt = undefined
+          })
+        })
+        .catch((error: unknown) => {
+          if (state.attempt !== attempt) return
+          state.attempt = undefined
+          setAuth({ status: "error", error: text(error) })
+        })
     },
     cancel,
     logout() {

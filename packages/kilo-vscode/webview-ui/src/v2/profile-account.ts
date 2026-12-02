@@ -8,11 +8,12 @@ export type ProfileData = {
   kiloPass: KiloGatewayRpc.KiloPass
 }
 
-export type ProfileStatus = "expired" | "unavailable"
+export type ProfileStatus = "expired" | "unavailable" | "reconnect"
 
 export type ProfileRead =
   | { kind: "ok"; data: ProfileData }
   | { kind: "signedOut" }
+  | { kind: "reconnect" }
   | { kind: "expired" }
   | { kind: "unavailable" }
 
@@ -60,7 +61,9 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
     // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
     // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
     if (nonterminal(auth.value)) return { kind: "unavailable" }
-    if (!auth.value.authenticated) return { kind: "signedOut" }
+    // D312: a stored legacy row is an existing account, not a signed-out one. The surface offers Reconnect instead.
+    if (!auth.value.authenticated)
+      return auth.value.legacyAccount === true ? { kind: "reconnect" } : { kind: "signedOut" }
     const profile = await rpc.profile().then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
@@ -75,7 +78,8 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
       )
       if (!latest.ok) return isUnauthorized(latest.error) ? { kind: "signedOut" } : { kind: "unavailable" }
       if (nonterminal(latest.value)) return { kind: "unavailable" }
-      if (!latest.value.authenticated) return { kind: "signedOut" }
+      if (!latest.value.authenticated)
+        return latest.value.legacyAccount === true ? { kind: "reconnect" } : { kind: "signedOut" }
       if (accountKey(latest.value) !== accountKey(auth.value)) continue
       const confirmed = await confirmSnapshot(rpc, profile.value)
       if (confirmed === undefined) continue
@@ -136,13 +140,15 @@ async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile
  */
 export function accountAction(
   shown: { profile: { organizationID: string | null } } | null | undefined,
-  current: { authenticated: boolean; organizationID: string | null; uts?: { state: string } } | undefined,
+  current: { authenticated: boolean; organizationID: string | null; legacyAccount?: boolean; uts?: { state: string } } | undefined,
   held: boolean,
   status?: ProfileStatus,
 ): AccountAction {
   if (shown === undefined) return "none"
   // A nonterminal managed reading is not a sign-out reading: keep the shown account without escalating the hold.
   if (current?.uts?.state === "pending" || current?.uts?.state === "failed") return "none"
+  // D312: a stored legacy row means an existing account to reconnect, even though nothing is signed in yet.
+  if (current?.legacyAccount === true && !current.authenticated) return "refresh"
   if (current?.authenticated)
     return shown && shown.profile.organizationID === current.organizationID && status === undefined ? "none" : "refresh"
   if (shown === null && status === undefined) return "none"

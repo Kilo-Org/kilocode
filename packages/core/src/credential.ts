@@ -1,6 +1,6 @@
 export * as Credential from "./credential.js"
 
-import { asc, desc, eq, type SQL } from "drizzle-orm"
+import { asc, desc, eq, notInArray, type SQL } from "drizzle-orm"
 import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
 import { Credential } from "@opencode/schema/credential"
 import { CredentialLegacy } from "@opencode/schema/credential-legacy"
@@ -41,8 +41,8 @@ export class Info extends Schema.Class<Info>("Credential.Info")({
 }) {}
 
 export interface Interface {
-  /** Returns every stored credential. */
-  readonly all: () => Effect.Effect<Info[]>
+  /** Returns stored credentials, excluding managed IDs before their values can be decoded. */
+  readonly all: (except?: readonly Integration.ID[]) => Effect.Effect<Info[]>
   /** Returns stored credentials belonging to one integration. */
   readonly list: (integrationID: Integration.ID) => Effect.Effect<Info[]>
   /** Existence only: whether one integration has a stored credential; never reads its value. */ // kilocode_change(managed-account)
@@ -81,6 +81,8 @@ export interface Interface {
   readonly update: (id: ID, updates: Partial<Pick<Info, "label" | "value">>) => Effect.Effect<void>
   /** Removes a stored credential. */
   readonly remove: (id: ID) => Effect.Effect<void>
+  /** Deletes every credential for one integration without reading stored values. */
+  readonly removeIntegration: (integrationID: Integration.ID) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Credential") {}
@@ -197,7 +199,7 @@ const layer = Layer.effect(
           input.timeoutMs, // kilocode_change(mcp) seam
         ),
       ),
-      all: () => rows(),
+      all: (except = []) => rows(except.length ? notInArray(CredentialTable.integration_id, [...except]) : undefined),
       list: Effect.fn("Credential.list")((integrationID) => rows(eq(CredentialTable.integration_id, integrationID))),
       // kilocode_change start - managed-account: existence-only projection on the same live database
       present: Effect.fn("Credential.present")(function* (integrationID) {
@@ -368,6 +370,19 @@ const layer = Layer.effect(
             { integrationID: removed.integrationID, credentialID: removed.credentialID },
             { global: true },
           )
+      }),
+      removeIntegration: Effect.fn("Credential.removeIntegration")(function* (integrationID) {
+        const removed = yield* db.delete(CredentialTable)
+          .where(eq(CredentialTable.integration_id, integrationID))
+          .returning({ id: CredentialTable.id, active: CredentialTable.active })
+          .all()
+          .pipe(logFailure("integration credentials removal failed", { integrationID }))
+        for (const credential of removed) {
+          yield* bus.publish(Event.Updated, { integrationID, credentialID: credential.id }, { global: true })
+        }
+        if (removed.some((credential) => credential.active)) {
+          yield* bus.publish(Event.Switched, { integrationID, credentialID: null }, { global: true })
+        }
       }),
     })
     return service

@@ -265,10 +265,16 @@ export function get(scope: Scope): Effect.Effect<Result, Failure> {
 
 // Validates each entry individually so a single malformed model record does not drop the entire catalog.
 export function catalogModels(response: { readonly data: readonly unknown[] }, anonymous: boolean): Model[] {
-  return catalogModelsFrom(
-    response.data.flatMap((entry) => Option.toArray(decodeRawModel(entry))),
-    anonymous,
-  )
+  return catalogDecode(response, anonymous).models
+}
+
+/** The decoded rows, before the tool-capable filter, so an empty chat catalog is not mistaken for a schema failure. */
+export function catalogDecode(
+  response: { readonly data: readonly unknown[] },
+  anonymous: boolean,
+): { models: Model[]; decoded: number } {
+  const entries = response.data.flatMap((entry) => Option.toArray(decodeRawModel(entry)))
+  return { models: catalogModelsFrom(entries, anonymous), decoded: entries.length }
 }
 
 // Models that output an image. A tool-capable model stays a chat model; the Gateway also serves image-only models,

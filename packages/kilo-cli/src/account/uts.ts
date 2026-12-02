@@ -47,6 +47,9 @@ export function gatewayBaseURL(env: Environment): string {
 
 export class AccountError extends Error {}
 
+/** One Gateway access token, opaque to its holder; identity lets an eviction target exactly this mint. */
+export type GatewayMint = { readonly refresh: string; readonly sub: string; readonly sid: string; readonly access: string; readonly expiresAt: number }
+
 export class GatewayReauthorizationRequired extends AccountError {
   readonly reason = "reauthorize_required"
   constructor() {
@@ -412,7 +415,7 @@ export function client(
   }
 
   type Destination = "" | "/balance" | "gateway"
-  type Mint = { refresh: string; sub: string; sid: string; access: string; expiresAt: number }
+  type Mint = GatewayMint
   type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object> }
   const minted = new Map<string, Mint>()
   const minting = new Map<string, Flight>()
@@ -567,17 +570,16 @@ export function client(
     request.headers.delete("proxy-authorization")
     request.headers.delete("cookie")
     request.headers.set("Authorization", `Bearer ${token.access}`)
+    return token
   }
 
-  // A Gateway refusal means the bearer this client minted is no longer accepted. Evict exactly that entry so the
-  // next request mints again; never replay the refused request.
-  function invalidate(grant: Grant) {
+  // A Gateway refusal means the bearer this client minted is no longer accepted. Evict exactly that mint so the next
+  // request mints again; a late refusal for an older mint never discards a newer one, and the refused request is
+  // never replayed.
+  function invalidate(grant: Grant, mint: GatewayMint) {
     const id = key(grant, "gateway")
+    if (minted.get(id) !== mint) return
     minted.delete(id)
-    const flight = minting.get(id)
-    if (!flight) return
-    minting.delete(id)
-    flight.controller.abort()
   }
 
   function forget() {

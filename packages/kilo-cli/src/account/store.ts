@@ -134,10 +134,8 @@ export async function withAccountStore<T>(
 
 function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend, keys?: KeyringFactory) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
-  // An injected keyring (tests) serves every record; otherwise each handle is read from the custody it was
-  // written to, so a later keyring does not make an existing file-backed grant look absent.
   const factory: KeyringFor = (backend) =>
-    keys ?? ((inner, handle) => (backend === "file" ? fileKeyring(dir, inner, handle) : keyring(inner, handle)))
+    backend === "file" ? (inner, handle) => fileKeyring(dir, inner, handle) : (keys ?? keyring)
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
   const publish = metadata.transaction((next: string | null, verified: string | undefined, backend: Backend) => {
@@ -150,7 +148,8 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
     metadata.run("UPDATE account SET handle = ?, revoking = 0, backend = ? WHERE id = 1", [next, backend])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
-    return previous.handle
+    // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
+    return previous.handle ? { handle: previous.handle, backend: previous.backend } : undefined
   })
 
   async function cleanup(handle: string, backend: Backend, confirmed: boolean, signal?: AbortSignal) {
@@ -206,7 +205,7 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
       if (record.phase === "active") return handle
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
-      if (previous) await cleanup(previous, selected, true, signal).catch(() => undefined)
+      if (previous) await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
     },

@@ -31,13 +31,14 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
-import { FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http" // kilocode_change
+import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
 import { ModelResolver } from "../model-resolver.js" // kilocode_change(gateway) seam - route hook target
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
+import * as ManagedGatewaySend from "../kilocode/managed-gateway-send.js" // kilocode_change
 import * as ManagedGatewayTransport from "../kilocode/managed-gateway-transport.js" // kilocode_change
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
@@ -63,7 +64,6 @@ const ESTIMATE_ERROR = 0.15
 // tokens more than we do (chat template, tool schemas), and strict ones reject input plus output past the window.
 // Compaction sizes its summary against its own reserve instead.
 const WINDOW_HEADROOM = 0.01
-const managedFetch = { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } } as const // kilocode_change
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
 const OUTPUT_TOKEN_MIN = 1_024
 
@@ -379,57 +379,26 @@ export const layer = Layer.effect(
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
         headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
       }
-      const managedGateway = ManagedGatewayTransport.lookup(session.location.directory, model.ref.providerID) // kilocode_change
+      // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
+      // account version and evicts the exact refused bearer. A Kilo request with no sender is refused by it.
+      const managedGateway = ManagedGatewaySend.middleware({
+        // kilocode_change start
+        location: session.location,
+        ref: model.ref,
+        // Config may override the provider model id after the picker selection; validate what will receive the prompt.
+        outboundModelID: model.model.id,
+        accountVersion: ManagedGatewayTransport.accountVersion(model.settings),
+        // kilocode_change end
+      })
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
-      const http: StreamOptions["http"] = hasHttpHooks || managedGateway // kilocode_change
+      const hooksHttp: StreamOptions["http"] = hasHttpHooks
         ? (req, handler) =>
             Effect.gen(function* () {
               const request = yield* HttpClientRequest.toWeb(req)
               const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
-              // kilocode_change start
-              const managed = managedGateway
-                ? yield* managedGateway(
-                    model.ref,
-                    before.request,
-                    ManagedGatewayTransport.accountVersion(model.settings),
-                  )
-                : undefined
-              const outgoing = managed?.request ?? before.request
-              const target = managed
-                ? HttpClientRequest.fromWeb(new Request(outgoing.url, { method: outgoing.method, headers: managed.headers }))
-                : HttpClientRequest.fromWeb(outgoing)
-              // kilocode_change end
-              // A managed turn already materialized its body before the account fence; send those exact bytes.
-              // kilocode_change start
-              const sent =
-                managed?.body !== undefined
-                  ? HttpClientRequest.bodyUint8Array(
-                      target,
-                      managed.body,
-                      outgoing.headers.get("content-type") ?? undefined,
-                    )
-                  : // kilocode_change end
-                    // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
-                    // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
-                    outgoing === request
-                    ? HttpClientRequest.setBody(target, req.body)
-                    : outgoing.body
-                      ? HttpClientRequest.bodyUint8Array(
-                          target,
-                          new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer())),
-                          outgoing.headers.get("content-type") ?? undefined,
-                        )
-                      : target
-              // kilocode_change start
-              const response = handler(sent)
-              const res = yield* managedGateway
-                ? response.pipe(Effect.provideService(FetchHttpClient.RequestInit, managedFetch))
-                : response
-              // An authentication refusal evicts the exact minted bearer; the request is never replayed.
-              if (managed?.refused) yield* managed.refused(res.status)
-              // kilocode_change end
+              const res = yield* handler(HttpClientRequest.fromWeb(before.request))
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,
                 request: before.request,
@@ -438,9 +407,13 @@ export const layer = Layer.effect(
                   { status: res.status, headers: res.headers },
                 ),
               })
-              return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response) // kilocode_change
+              return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response)
             })
         : undefined
+      const http: StreamOptions["http"] =
+        managedGateway && hooksHttp
+          ? (req, handler) => hooksHttp(req, (forwarded) => managedGateway(forwarded, handler))
+          : (managedGateway ?? hooksHttp)
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =

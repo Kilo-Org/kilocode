@@ -8,6 +8,8 @@ import { KiloGoal } from "./goal"
 import { KiloBranchNamePlugin } from "./branch-name"
 import { KiloCommitMessagePlugin } from "./commit-message"
 import { KiloManagedGatewayPlugin, ManagedAccount } from "./gateway/managed"
+import { OpencodeFreeTier } from "./gateway/opencode"
+import { GatewayOptions } from "./gateway/options"
 import { KiloHandshakePlugin } from "./handshake"
 // kilo_port(provider-usage:ce8e021f1ef6) v1 imported the ProviderUsage Location service into location-services.ts.
 import { KiloProviderUsagePlugin } from "./provider-usage"
@@ -44,6 +46,7 @@ import { KiloBackgroundJobs } from "./background-jobs"
 import { KiloSessionDrain } from "./session-drain"
 import { KiloSubagentDelegationPlugin } from "./subagent-delegation"
 import { KiloRecallPlugin } from "./recall"
+import { KiloIndexingPlugin } from "./indexing"
 import { KiloSandbox } from "./sandbox"
 import { KiloBoard } from "./board"
 import { KiloSoulPlugin } from "./soul"
@@ -109,6 +112,9 @@ export const KiloPlugins = [
   // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)
   KiloSessionDrain.Plugin,
   KiloRecallPlugin,
+  // Codebase indexing keeps its engine and `semantic_search` for every non-Kilo embedder; only the legacy Kilo
+  // embedder credential path is disabled in this client.
+  KiloIndexingPlugin,
   // The Kilo review command replaces the built-in `review`. kilo_port(review:efc710228c1f)
   KiloReview.Plugin,
   KiloQuestionPlugin.Plugin,
@@ -123,6 +129,10 @@ export const KiloPlugins = [
 /** Kilo plugins that run after the config plugins: the host registers them with phase `post`. */
 export const KiloPostPlugins = [
   KiloAgentPlugin.Ceiling,
+  // Config transforms run after the Gateway; normalize and strip the legacy account keys they can overlay back in.
+  GatewayOptions.Plugin,
+  // Upstream's own free-tier policy: independent of Kilo credentials and still needed for the `opencode` provider.
+  OpencodeFreeTier.Plugin,
   // The default Kilo referer and title of the other providers, where config did not set its own.
   KiloRequestIdentity.Referer,
   // The sandbox wraps every tool, so it registers after the config plugins and their tools.

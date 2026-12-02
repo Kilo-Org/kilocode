@@ -7,6 +7,7 @@ import {
   gatewayBaseURL,
   type Display,
   type Environment,
+  type GatewayMint,
   type Grant,
 } from "./uts"
 import { accountLocation } from "./location"
@@ -75,9 +76,11 @@ export type ManagedAccount = {
   profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
   gatewayBase(): string
-  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<void>
-  /** A 401/403 from the Gateway invalidates that exact minted bearer; the next request mints a fresh one. */
-  invalidateGateway(accountVersion: string): Promise<void>
+  /**
+   * Mints the bearer for exactly this request and returns the handle that evicts that exact mint; a late refusal
+   * never discards a newer bearer for the same account.
+   */
+  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<{ refuse(): Promise<void> }>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -123,8 +126,13 @@ export interface AccountClient {
     beforeSend?: () => void | Promise<void>,
   ): Promise<ProfileSession>
   balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
-  authorizeGateway(grant: Grant, request: Request, signal: AbortSignal, beforeSend: () => Promise<void>): Promise<void>
-  invalidate?(grant: Grant): void
+  authorizeGateway(
+    grant: Grant,
+    request: Request,
+    signal: AbortSignal,
+    beforeSend: () => Promise<void>,
+  ): Promise<GatewayMint>
+  invalidate?(grant: Grant, mint: GatewayMint): void
   revoke(refresh: string, signal: AbortSignal): Promise<void>
   forget(): void
 }
@@ -717,15 +725,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     const account = cachedFor(live) ?? (await active(signal, owner, version))
     if (account.accountVersion !== accountVersion) throw new ManagedAccountError("inactive")
     const { oauth, grant, handle } = account
-    await oauth.authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version))
+    const mint = await oauth.authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version))
     if (cached?.handle !== handle) cached = account
-  }
-
-  async function invalidateGateway(accountVersion: string) {
-    // Only the bearer of the account the request was authorized under can be evicted; never a replacement's.
-    const account = cached
-    if (!account || account.accountVersion !== accountVersion) return
-    account.oauth.invalidate?.(account.grant)
+    return {
+      refuse: async () => {
+        if (!cached || cached.handle !== handle || cached.accountVersion !== accountVersion) return
+        oauth.invalidate?.(grant, mint)
+      },
+    }
   }
 
   function logout(signal: AbortSignal): Promise<void> {
@@ -788,7 +795,6 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     balance,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     authorizeGateway,
-    invalidateGateway,
     logout,
   }
 }

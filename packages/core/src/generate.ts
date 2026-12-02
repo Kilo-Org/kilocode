@@ -17,13 +17,16 @@ import type { DecisionRequest, DecisionResult, ImageRequest, ImageResult } from 
 import { Money } from "@opencode/schema/money"
 import { SessionID } from "@opencode/schema/session-id"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
-import { RequestExecutor } from "@opencode/ai/route"
+import { RequestExecutor, withMiddleware } from "@opencode/ai/route"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient, requestExecutor } from "./effect/app-node-platform.js"
 import { Integration } from "./integration.js"
+import { Location } from "./location.js"
 import { ModelResolver } from "./model-resolver.js"
 import { Model } from "./model.js"
 import { ModelRetry } from "./model-retry.js"
+import * as ManagedGatewaySend from "./kilocode/managed-gateway-send.js"
+import * as ManagedGatewayTransport from "./kilocode/managed-gateway-transport.js"
 
 export interface TextInput {
   readonly prompt: string
@@ -134,6 +137,20 @@ export const layer = Layer.effect(
     const images = yield* ImageClient.Service
     const decisionClient = yield* DecisionClient.Service
     const videos = yield* VideoClient.Service
+    const location = yield* Location.Service
+
+    // Every Kilo generation path sends through the one managed boundary; another provider gets ordinary transport.
+    const boundary = (ref: Model.Ref, outboundModelID: string, settings: Readonly<Record<string, unknown>> | undefined) => {
+      const input = {
+        location: { directory: location.directory, workspaceID: location.workspaceID },
+        ref,
+        outboundModelID,
+        accountVersion: ManagedGatewayTransport.accountVersion(settings),
+      }
+      return ManagedGatewaySend.boundary(input)
+    }
+    const modelBoundary = (ref: Model.Ref, outboundModelID: string) =>
+      Effect.map(models.get(ref.providerID, ref.id), (info) => boundary(ref, outboundModelID, info?.settings))
 
     const runText = Effect.fn("Generate.text")(function* (input: TextInput) {
       const resolved = yield* resolver
@@ -171,6 +188,14 @@ export const layer = Layer.effect(
             // Gateways require session attribution even for a stateless call; no Session is stored.
             headers: { "x-opencode-session": SessionID.create() },
           }),
+          {
+            http: ManagedGatewaySend.middleware({
+              location: { directory: location.directory, workspaceID: location.workspaceID },
+              ref: resolved.ref,
+              outboundModelID: resolved.model.id,
+              accountVersion: ManagedGatewayTransport.accountVersion(resolved.settings),
+            }),
+          },
         )
         .pipe(
           ModelRetry.retryOneShot,
@@ -203,6 +228,13 @@ export const layer = Layer.effect(
         .resolveImage(input.model)
         .pipe(Effect.mapError((error) => resolutionError(input.model, "image", error)))
       if (!model) return yield* missing(input.model, "image")
+      const unsupported = input.images?.find((file) => !file.mime.startsWith("image/"))
+      if (unsupported)
+        return yield* new InvalidRequestError({
+          message: `Unsupported image media type: ${unsupported.mime}`,
+          field: "images",
+        })
+      const http = yield* modelBoundary(input.model, model.id)
       // `ai.image.generate` turns an invalid request into a typed error; building it with `ai.image.request` would throw.
       const response = yield* ai.image
         .generate({
@@ -214,6 +246,7 @@ export const layer = Layer.effect(
           resolution: input.resolution,
         })
         .pipe(
+          withMiddleware(http),
           Effect.provideService(ImageClient.Service, images),
           ModelRetry.retryOneShot,
           Effect.mapError((error) => providerError(input.model, error)),
@@ -244,6 +277,7 @@ export const layer = Layer.effect(
         .resolveDecision(input.model)
         .pipe(Effect.mapError((error) => resolutionError(input.model, "decision", error)))
       if (!model) return yield* missing(input.model, "decision")
+      const http = yield* modelBoundary(input.model, model.id)
       const response = yield* ai.decision
         .generate({
           model,
@@ -255,6 +289,7 @@ export const layer = Layer.effect(
           questions: input.questions,
         })
         .pipe(
+          withMiddleware(http),
           Effect.provideService(DecisionClient.Service, decisionClient),
           ModelRetry.retryOneShot,
           Effect.mapError((error) => providerError(input.model, error)),
@@ -278,7 +313,9 @@ export const layer = Layer.effect(
         .resolveVideo(ref)
         .pipe(Effect.mapError((error) => resolutionError(ref, "video", error)))
       if (!model) return yield* missing(ref, "video")
+      const http = yield* modelBoundary(ref, model.id)
       return yield* run(model).pipe(
+        withMiddleware(http),
         Effect.provideService(VideoClient.Service, videos),
         Effect.mapError((error) => providerError(ref, error)),
       )
@@ -383,5 +420,5 @@ function failureReason(tag: AIError["reason"]["_tag"], status: number | undefine
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [ModelResolver.node, Model.node, llmClient, requestExecutor],
+  deps: [ModelResolver.node, Model.node, Location.node, llmClient, requestExecutor],
 })

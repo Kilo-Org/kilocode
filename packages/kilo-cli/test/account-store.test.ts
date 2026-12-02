@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileKeyring, type Run } from "../src/account/file-store"
 import { accountMetadata, withAccountStore } from "../src/account/store"
 import { AccountError, type Environment, type Grant } from "../src/account/uts"
 
@@ -291,6 +292,62 @@ test("refuses a symlinked or malformed file-backed account record", async () => 
     await expect(
       withAccountStore(dir, "development", (store) => store.read(), undefined, "file"),
     ).rejects.toThrow(/Invalid Kilo account credential record/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("removes the file-backed grant when publication moves to the keyring", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-custody-"))
+  try {
+    const grant = grantFor()
+    const old = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined, "file")
+    const keys = memoryKeyring()
+    await withAccountStore(dir, "development", async (store) => {
+      const next = await store.write({ phase: "revoking", refresh: grant.refresh })
+      expect(next).not.toBe(old)
+      expect(await store.read()).toEqual({ phase: "revoking", refresh: grant.refresh })
+      expect(await readdir(join(dir, "development.secrets"))).toEqual([])
+    }, keys.factory, "keyring")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("refuses a macOS grant whose ACL grants a second user access despite mode 0600", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-acl-"))
+  const root = join(dir, "development.secrets")
+  const record = join(root, "fixture.json")
+  let widened: string | undefined
+  const run: Run = async (command, args) => ({
+    stdout: command === "ls" && args[1] === widened ? "-rw-------+\n 0: user:someone allow read\n" : "",
+  })
+  try {
+    const key = fileKeyring(dir, "development", "fixture", run, "darwin")
+    await key.write("fixture")
+    for (const path of [record, root]) {
+      widened = path
+      await expect(key.read()).rejects.toThrow(/not private/)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("does not leave an unpublished file when the credential write fails after opening it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-failed-write-"))
+  const root = join(dir, "development.secrets")
+  const run: Run = async (command, args) => {
+    const path = args[1]
+    if (command === "chmod" && path?.endsWith(".tmp")) {
+      expect(await readdir(root)).toContain(path.slice(root.length + 1))
+      throw new Error("fixture permission failure")
+    }
+    return { stdout: "" }
+  }
+  try {
+    await expect(fileKeyring(dir, "development", "fixture", run, "darwin").write("fixture")).rejects.toThrow("fixture permission failure")
+    expect(await readdir(root)).toEqual([])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

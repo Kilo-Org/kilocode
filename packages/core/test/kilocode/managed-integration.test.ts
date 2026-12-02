@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { Clock, Deferred, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { Credential } from "@opencode/core/credential"
+import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -10,7 +11,7 @@ import { Integration } from "@opencode/core/integration"
 import { withEnv } from "../fixture/env"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.node, Bus.node])))
+const it = testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.node, Database.node, Bus.node])))
 // Proves a managed integration reaches no credential-store method: every call dies with a distinct message.
 const noStoreCredentialNode = makeGlobalNode({
   service: Credential.Service,
@@ -25,6 +26,7 @@ const noStoreCredentialNode = makeGlobalNode({
       activate: () => Effect.die("managed path activated a credential"),
       update: () => Effect.die("managed path updated a credential"),
       remove: () => Effect.die("managed path removed a credential"),
+      removeIntegration: () => Effect.die("managed path removed an integration's credentials"),
     }),
   ),
   deps: [],
@@ -58,6 +60,7 @@ const activateGuardNode = makeGlobalNode({
       activate: () => Effect.die("managed integration activated a stored credential"),
       update: () => Effect.die("managed path updated a credential"),
       remove: () => Effect.die("managed path removed a credential"),
+      removeIntegration: () => Effect.die("managed path removed an integration's credentials"),
     }),
   ),
   deps: [],
@@ -67,6 +70,30 @@ const activateGuardIt = testEffect(
 )
 
 describe("managed integration", () => {
+  it.effect("lists ordinary connections without decoding a corrupt persisted managed row", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const { db } = yield* Database.Service
+      const managed = Integration.ID.make("kilo")
+      const ordinary = Integration.ID.make("ordinary")
+      yield* integrations.transform((editor) => {
+        editor.update(ordinary, (item) => (item.name = "Ordinary"))
+        editor.method.update({
+          integrationID: managed,
+          method: { id: Integration.MethodID.make("device"), type: "oauth", label: "Connect" },
+          managed: true,
+          authorize: () => Effect.die("unexpected sign-in"),
+        })
+      })
+      const stored = yield* credentials.create({ integrationID: ordinary, value: Credential.Key.make({ type: "key", key: "fixture" }) })
+      yield* db.run("INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated) VALUES ('cred_fixture_corrupt', 'kilo', 'legacy', '{}', 1, 0, 0)").pipe(Effect.orDie)
+      const listed = yield* integrations.list()
+      expect(listed.find((item) => item.id === managed)?.connections).toEqual([])
+      expect(listed.find((item) => item.id === ordinary)?.connections).toContainEqual(expect.objectContaining({ credentialID: stored.id }))
+    }),
+  )
+
   it.effect("completes a managed OAuth without storing a credential", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service

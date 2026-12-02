@@ -212,6 +212,17 @@ async function accountStatus(context: Plugin.Context) {
     })
   }
   if (!status.value.authenticated) {
+    // D312: a stored legacy row is an existing account. Offer the guided Reconnect, which signs in to UTS and
+    // removes the legacy row only after a verified publish.
+    if (status.value.legacyAccount) {
+      const reconnect = await context.ui.dialog.confirm({
+        title: "Reconnect to Kilo",
+        message: "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+        label: { confirm: "Reconnect", cancel: "Not now" },
+      })
+      if (reconnect !== true) return
+      return context.ui.dialog.show(() => <DialogIntegration integrationID="kilo" autoConnect reconnect />)
+    }
     return context.ui.dialog.alert({
       title: "Kilo Gateway (Signed Out)",
       message: `Server: ${status.value.server}\nUse /connect to sign in to Kilo Gateway.`,
