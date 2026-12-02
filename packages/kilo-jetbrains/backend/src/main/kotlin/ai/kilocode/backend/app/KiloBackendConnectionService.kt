@@ -106,7 +106,8 @@ class KiloConnectionService(
         private set
     var appLoadApi: DefaultApi? = null
         private set
-    private var appLoadClient: OkHttpClient? = null
+    var appLoadClient: OkHttpClient? = null
+        private set
     private var healthClient: OkHttpClient? = null
     /** Port the CLI server is listening on. Zero when disconnected. */
     var port = 0

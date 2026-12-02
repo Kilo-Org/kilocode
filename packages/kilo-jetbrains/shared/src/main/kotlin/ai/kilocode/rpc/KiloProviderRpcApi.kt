@@ -11,6 +11,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import com.intellij.platform.rpc.RemoteApiProviderService
@@ -30,6 +31,9 @@ interface KiloProviderRpcApi : RemoteApi<Unit> {
     suspend fun connect(input: ProviderConnectDto): ProviderActionResultDto
     suspend fun authorize(input: ProviderOAuthAuthorizeDto): ProviderOAuthReadyDto
     suspend fun callback(input: ProviderOAuthCallbackDto): ProviderActionResultDto
+
+    /** Cancel one pending managed OAuth attempt. Legacy attempts cancel nothing. */
+    suspend fun cancelOAuth(input: ProviderOAuthCancelDto): Boolean
     suspend fun disconnect(input: ProviderDisconnectDto): ProviderActionResultDto
     suspend fun enable(input: ProviderEnableDto): ProviderActionResultDto
     suspend fun saveCustom(input: CustomProviderSaveDto): ProviderActionResultDto

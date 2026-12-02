@@ -11,23 +11,25 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.Presentation
+import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.ListPopup
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
 import javax.swing.JComponent
-import javax.swing.SwingConstants
 
 class AgentManagerAddAction : ActionGroup(
     KiloBundle.message("action.Kilo.AgentManager.Add.text"),
     KiloBundle.message("action.Kilo.AgentManager.Add.description"),
     KiloActionIcons.add,
 ), DumbAware, CustomComponentAction {
-    private val items = arrayOf<AnAction>(Local(), Cloud())
+    private val items = arrayOf<AnAction>(Local(), Cloud(), Separator.getInstance(), Section())
 
     init {
         isPopup = true
@@ -50,16 +52,20 @@ class AgentManagerAddAction : ActionGroup(
     @RequiresEdt
     override fun actionPerformed(e: AnActionEvent) {
         val panel = e.getData(SidePanelKeys.WORKTREE_PANEL) ?: return
+        popup(e.dataContext).showUnderneathOf(e.inputEvent?.component ?: panel.component)
+    }
+
+    @RequiresEdt
+    internal fun popup(context: DataContext): ListPopup {
         val popup = JBPopupFactory.getInstance().createActionGroupPopup(
             null,
             this,
-            e.dataContext,
+            context,
             JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
             true,
         )
-        popup.setAdText(KiloBundle.message("agentManager.add.hint"), SwingConstants.LEFT)
         popup.setMinimumSize(JBUI.size(360, 1))
-        popup.showUnderneathOf(e.inputEvent?.component ?: panel.component)
+        return popup
     }
 
     @RequiresEdt
@@ -92,8 +98,7 @@ class AgentManagerAddAction : ActionGroup(
 
         override fun update(e: AnActionEvent) {
             val hosted = e.project?.service<KiloHostedService>()
-            e.presentation.isEnabled = hosted?.enabled() == true &&
-                !hosted.state.value.repositoryUrl.isNullOrBlank() &&
+            e.presentation.isEnabled = hosted?.canCreateWorkspace() == true &&
                 e.getData(SidePanelKeys.WORKTREE_PANEL) != null
         }
 
@@ -101,6 +106,19 @@ class AgentManagerAddAction : ActionGroup(
             val panel = e.getData(SidePanelKeys.WORKTREE_PANEL) ?: return
             Telemetry.send("Cloud Workspace Create Clicked", mapOf("surface" to "tool_window"))
             panel.createHosted(panel.component)
+        }
+    }
+
+    private class Section : AnAction(KiloBundle.message("agentManager.section.new")), DumbAware {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = e.getData(SidePanelKeys.WORKTREE_PANEL) != null
+        }
+
+        @RequiresEdt
+        override fun actionPerformed(e: AnActionEvent) {
+            e.getData(SidePanelKeys.WORKTREE_PANEL)?.createSection()
         }
     }
 }

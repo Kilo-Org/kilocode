@@ -5,14 +5,18 @@ import ai.kilocode.client.agentManager.SidePanelMode
 import ai.kilocode.client.agentManager.hosted.HostedWorkspaceIcons
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.Presentation
+import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.impl.ActionButtonWithText
 import com.intellij.openapi.util.JDOMUtil
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import java.awt.BorderLayout
 
 @Suppress("UnstableApiUsage")
 class AgentManagerAddActionTest : BasePlatformTestCase() {
@@ -72,12 +76,12 @@ class AgentManagerAddActionTest : BasePlatformTestCase() {
         assertFalse(event.presentation.isEnabled)
     }
 
-    fun `test add hint has no planned-feature copy`() {
-        val hint = ai.kilocode.client.plugin.KiloBundle.message("agentManager.add.hint")
+    fun `test add popup has no footer advertisement`() {
+        val popup = AgentManagerAddAction().popup(DataContext.EMPTY_CONTEXT)
+        Disposer.register(testRootDisposable, popup)
 
-        assertFalse(hint.contains("<hr"))
-        assertFalse(hint.contains("coming soon", ignoreCase = true))
-        assertEquals("Move tasks between local and Cloud anytime.", hint)
+        val footer = (popup.content.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH)
+        assertNull("The Add menu must not show advisory copy", footer)
     }
 
     fun `test add group items carry branch and cloud icons`() {
@@ -87,15 +91,27 @@ class AgentManagerAddActionTest : BasePlatformTestCase() {
         assertSame(HostedWorkspaceIcons.cloud, children[1].templatePresentation.icon)
     }
 
-    fun `test add group offers local and cloud only`() {
+    fun `test add group offers section after local and cloud with a separator`() {
         val action = AgentManagerAddAction()
+        val children = action.getChildren(null)
 
         assertTrue(action.isPopup)
         assertTrue(action.templatePresentation.isPerformGroup)
+        assertEquals(4, children.size)
+        assertInstanceOf(children[2], Separator::class.java)
         assertEquals(
-            listOf("Local Worktree Task", "Cloud Task"),
-            action.getChildren(null).map { it.templatePresentation.text },
+            listOf("Local Worktree Task", "Cloud Task", "New Section"),
+            children.filterNot { it is Separator }.map { it.templatePresentation.text },
         )
+    }
+
+    fun `test new section action disabled without worktree panel`() {
+        val action = AgentManagerAddAction().getChildren(null).last()
+        val event = event(action, mode = SidePanelMode.AGENT_MANAGER)
+
+        ActionUtil.updateAction(action, event)
+
+        assertFalse(event.presentation.isEnabled)
     }
 
     fun `test unified Add group replaces the standalone cloud actions`() {
@@ -111,7 +127,7 @@ class AgentManagerAddActionTest : BasePlatformTestCase() {
     }
 
     private fun event(
-        action: AgentManagerAddAction,
+        action: AnAction,
         mode: SidePanelMode? = null,
         ui: ActionUiKind = ActionUiKind.NONE,
     ): AnActionEvent {

@@ -12,6 +12,7 @@ export type InitInput = {
   config: IndexingConfigInput
   baselineDirectory?: string
   lancedbPath?: string
+  generation: string
 }
 
 export type Request =
@@ -42,4 +43,6 @@ export type Event =
   | { type: "event"; key?: string; event: "warning"; data: IndexingWarning }
   | { type: "event"; key?: string; event: "log"; data: Log }
 
-export type Message = Result | Event
+export type Authorize = { type: "authorize"; id: number; key: string; generation: string }
+export type Authorization = { type: "authorization"; id: number; error?: string }
+export type Message = Result | Event | Authorize

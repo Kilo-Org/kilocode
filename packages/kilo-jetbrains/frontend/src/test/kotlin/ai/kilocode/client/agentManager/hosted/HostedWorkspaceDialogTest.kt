@@ -1,5 +1,8 @@
 package ai.kilocode.client.agentManager.hosted
 
+import ai.kilocode.client.actions.SpeechInputAction
+import ai.kilocode.client.agentManager.AgentManagerLayout
+import ai.kilocode.client.app.HostedScope
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.plugin.KiloBundle
@@ -15,19 +18,27 @@ import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.AgentDto
 import ai.kilocode.rpc.dto.AgentsDto
 import ai.kilocode.rpc.dto.ConfigDto
+import ai.kilocode.rpc.dto.HostedAgentDto
+import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedFailureDto
+import ai.kilocode.rpc.dto.HostedRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.ModelStateDto
 import ai.kilocode.rpc.dto.ModelsWorkspaceDto
+import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.ProvidersDto
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
@@ -35,6 +46,8 @@ import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.HyperlinkLabel
+import com.intellij.ui.SearchTextField
+import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBTextField
@@ -43,12 +56,18 @@ import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JList
+import javax.swing.ListCellRenderer
 
 class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     private lateinit var coroutines: TestCoroutines
@@ -58,11 +77,19 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     private lateinit var workspaces: KiloWorkspaceService
     private lateinit var selection: FakeHostedProfileSelectionStore
     private var dialog: HostedWorkspaceDialog? = null
+    private val sections = listOf(
+        AgentManagerLayout.Section("planning", "Planning", "blue"),
+        AgentManagerLayout.Section("shipping", "Shipping", "green"),
+    )
     private val profileItems = listOf(
         HostedWorkspaceProfileDto("profile-dev", "Standard", ownerType = "user"),
         HostedWorkspaceProfileDto("profile-prod", "Standard", ownerType = "organization"),
     )
     private val profiles = HostedWorkspaceProfileListDto(items = profileItems)
+    private val remote = "https://github.com/kilo-org/kilocode.git"
+    private val scope = HostedWorkspaceRepositoryRequestDto("dev@example.com", "org-1", "kilo-org/kilocode")
+    private val organization = HostedScope(scope.account, scope.organizationID)
+    private val personal = organization.copy(organizationID = null)
 
     override fun setUp() {
         super.setUp()
@@ -106,6 +133,65 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         edt { assertPromptCentered() }
     }
 
+    fun `test cloud dialog prompt exposes the microphone without a submit button`() {
+        open()
+        ready()
+
+        edt {
+            val buttons = descendants(prompt()).filterIsInstance<JButton>()
+            val name = KeymapUtil.createTooltipText(KiloBundle.message("prompt.speech.start"), SpeechInputAction.ID)
+            val speech = buttons.single { it.accessibleContext.accessibleName == name }
+            assertTrue(speech.isVisible)
+            assertTrue(speech.isEnabled)
+            assertTrue(prompt().isSpeechEnabled)
+            assertFalse(prompt().isSpeechActive)
+            assertFalse(controls().contains(prompt().buttonForTest()))
+        }
+    }
+
+    fun `test the fixed project repository and additional picker have separate form labels`() {
+        val extra = repo(1, "extra")
+        signIn()
+        open(list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") })
+        ready()
+        waitFor("The additional repository did not load") { options() == listOf(extra) }
+
+        edt {
+            val controls = controls()
+            val labels = controls.filterIsInstance<JLabel>()
+            val keys = listOf(
+                "hosted.workspace.dialog.repository",
+                "hosted.workspace.repositories.title",
+                "hosted.workspace.dialog.branch",
+                "hosted.workspace.dialog.profile",
+                "agentManager.section.label",
+            )
+            for (key in keys) {
+                val text = KiloBundle.message(key).trimEnd(':') + ":"
+                assertTrue("Missing form label $text", labels.any { it.labelFor != null && it.text == text })
+            }
+            assertEmpty(controls.filterIsInstance<SearchTextField>())
+            assertEquals("kilocode", repository().text)
+            assertFalse(repository().isEditable)
+            assertTrue(labels.indexOf(label("hosted.workspace.repositories.title")) == labels.indexOf(label("hosted.workspace.dialog.branch")) + 1)
+            assertTrue(visible(badges()))
+            assertTrue(badges().isEnabled)
+            assertSame(badges(), labels.single { it.text == KiloBundle.message("hosted.workspace.repositories.title") }.labelFor)
+            assertTrue(visible(search()))
+            assertAligned(listOf(repository(), branch(), badges(), profile().parent, section()))
+            val form = repository().parent
+            val content = prompt().parent
+            content.size = content.preferredSize
+            content.doLayout()
+            form.parent.doLayout()
+            form.doLayout()
+            val top = javax.swing.SwingUtilities.convertPoint(repository(), 0, 0, content).y
+            val gap = branch().y - (repository().y + repository().height)
+            assertEquals(UiStyle.Gap.lg(), gap)
+            assertEquals(UiStyle.Gap.pad(), top - (prompt().y + prompt().height))
+        }
+    }
+
     fun `test default cloud selections create a plan with an optional blank branch`() {
         open()
         ready()
@@ -123,6 +209,67 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             HostedCreatePlan("Build cloud feature", null, null, "build", "kilo/gpt-5", "low"),
             created(),
         )
+    }
+
+    fun `test cloud section defaults to the supplied section and is forwarded`() {
+        open(sections = sections, section = "planning")
+        ready()
+
+        edt {
+            assertSame(sections[0], section().selectedItem)
+            submit()
+        }
+
+        assertEquals("planning", created().section)
+    }
+
+    fun `test cloud prompt send forwards the changed section`() {
+        open(sections = sections)
+        ready()
+
+        edt {
+            assertEquals(0, section().selectedIndex)
+            section().selectedItem = sections[1]
+            prompt().send()
+        }
+
+        assertEquals("shipping", created().section)
+    }
+
+    fun `test cloud root option replaces the supplied section`() {
+        open(sections = sections, section = "planning")
+        ready()
+
+        edt {
+            section().selectedIndex = 0
+            submit()
+        }
+
+        assertNull(created().section)
+    }
+
+    fun `test cloud missing initial section falls back to the localized root option`() {
+        open(sections = sections, section = "removed")
+        ready()
+
+        edt {
+            val picker = section()
+            assertEquals(0, picker.selectedIndex)
+            @Suppress("UNCHECKED_CAST")
+            val renderer = picker.renderer as ListCellRenderer<Any>
+            val sectionCell = renderer.getListCellRendererComponent(
+                JList<Any>(), picker.getItemAt(1), 1, false, false,
+            ) as SimpleColoredComponent
+            val width = requireNotNull(sectionCell.icon).iconWidth
+            val cell = renderer.getListCellRendererComponent(
+                JList<Any>(), picker.getItemAt(0), 0, false, false,
+            ) as SimpleColoredComponent
+            assertEquals(KiloBundle.message("agentManager.section.none"), cell.toString())
+            assertEquals("The root option reserves the section icon width", width, requireNotNull(cell.icon).iconWidth)
+            submit()
+        }
+
+        assertNull(created().section)
     }
 
     fun `test no profile default leaves no profile selected`() {
@@ -467,7 +614,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test profile actions use the standard button gap`() {
+    fun `test profile dropdown and actions use the standard gap`() {
         open(profiles = profiles.copy(items = profileItems.mapIndexed { index, item ->
             item.copy(isPersonalDefault = index == 0)
         }))
@@ -475,10 +622,33 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
         edt {
             profile().selectedIndex = 2
-            val links = controls().filterIsInstance<Stack>().single()
+            val links = useDefault().parent as Stack
             assertEquals(UiStyle.Gap.pad(), links.space)
-            assertEquals(listOf(useDefault()), links.components.toList())
+            assertEquals(listOf(useDefault(), manage()), links.components.toList())
+            val row = profile().parent
+            row.size = row.preferredSize
+            row.doLayout()
+            assertEquals(UiStyle.Gap.pad(), links.x - (profile().x + profile().width))
         }
+    }
+
+    fun `test manage profiles opens personal Cloud settings without submitting`() {
+        val urls = mutableListOf<String>()
+        open(browse = { urls.add(it) })
+        ready()
+
+        edt {
+            profile().selectedIndex = 2
+            assertTrue(visible(manage()))
+            manage().doClick()
+
+            assertEquals(listOf("https://app.kilo.ai/cloud?settings=profiles"), urls)
+            assertEquals(2, profile().selectedIndex)
+            assertEquals("Build cloud feature", prompt().text())
+            assertTrue(okButton().isEnabled)
+            rejected()
+        }
+        assertEmpty(selection.saves)
     }
 
     fun `test use default returns to the personal default`() {
@@ -624,10 +794,9 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
                 val controls = controls()
                 assertEmpty(controls.filterIsInstance<JBCheckBox>())
                 assertEmpty(controls.filterIsInstance<JBTabs>())
-                assertEquals(2, controls.filterIsInstance<ComboBox<*>>().size)
-                assertEquals("kilocode", repository().getItemAt(0))
-                assertEquals(1, repository().itemCount)
-                assertEmpty(controls.filterIsInstance<JBTextField>().filter { !it.isEditable })
+                assertEquals(2, controls.filterIsInstance<ComboBox<*>>().count(::visible))
+                assertEquals("kilocode", repository().text)
+                assertFalse(repository().isEditable)
                 submit()
             }
 
@@ -646,6 +815,110 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             submit()
         }
         assertEquals("", created().prompt)
+    }
+
+    fun `test personal draft restores prompt and ref against the fixed project repository`() {
+        signIn(org = null)
+        val draft = HostedCreatePlan(
+            "Personal draft", "feature/draft", "profile-dev", "build", "kilo/gpt-5", "high", scope = personal,
+        )
+        open(draft = draft)
+        waitFor("The personal draft did not become ready") { prompt().isSendEnabled }
+
+        edt {
+            assertEquals("kilocode", repository().text)
+            assertEquals(draft.prompt, prompt().text())
+            assertEquals(draft.branch, branch().text)
+            submit()
+        }
+        val plan = created()
+        assertEquals(draft, plan)
+        assertEquals(HostedRepositoryDto("github", repo = scope.primaryRepo, branch = draft.branch),
+            plan.request(remote, "operation", "message")?.repository)
+    }
+
+    fun `test changing Personal account keeps the fixed repository and refreshes the request scope`() {
+        signIn(org = null)
+        open(branch = "project-default")
+        ready()
+        edt { branch().text = "previous-account-ref" }
+
+        val next = personal.copy(account = "other@example.test")
+        signIn(org = next.organizationID, email = next.account)
+        coroutines.drain()
+        waitFor("Profiles did not reload for the new account") { prompt().isSendEnabled }
+        edt {
+            assertEquals("kilocode", repository().text)
+            assertEquals("project-default", branch().text)
+            submit()
+        }
+        val plan = created()
+        assertEquals(next, plan.scope)
+        assertEquals("project-default", plan.branch)
+        assertNull(plan.additional)
+    }
+
+    fun `test the project remote is required in Personal and organization scopes`() {
+        for (active in listOf(personal, organization)) {
+            signIn(org = active.organizationID)
+            open(remote = null)
+            waitFor("The cloud prompt model did not load") { prompt().model.text.contains("GPT-5") }
+            edt {
+                prompt().setText("Ship the Cloud changes")
+                val validation = requireNotNull(requireNotNull(dialog).validationForTest())
+                assertEquals(
+                    KiloBundle.message("hosted.workspace.repository.required"), validation.message,
+                )
+                assertSame(repository(), validation.component)
+                assertFalse(okButton().isEnabled)
+                assertFalse(prompt().isSendEnabled)
+                assertFalse(visible(badges()))
+                prompt().send()
+                rejected()
+                requireNotNull(dialog).doCancelAction()
+            }
+        }
+    }
+
+    fun `test the project repository creates an exact Personal or organization request`() {
+        for (active in listOf(personal, organization)) {
+            val pages = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+            signIn(org = active.organizationID)
+            open(list = {
+                pages.add(it)
+                HostedWorkspaceRepositoryPageDto(integrationID = "installation")
+            })
+            ready("  Ship the Cloud changes  ")
+            if (active.organizationID != null) {
+                waitFor("The project repository did not load an additional repository page") { status("empty") }
+            }
+            edt {
+                assertEquals("kilocode", repository().text)
+                assertEquals(active.organizationID != null, visible(badges()))
+                assertAligned(listOf(repository(), branch(), profile().parent, section()))
+                branch().text = "feature/ref"
+                profile().selectedIndex = 2
+                prompt().send()
+            }
+
+            val plan = created()
+            assertEquals(active, plan.scope)
+            assertEquals(
+                HostedCreateWorkspaceDto(
+                    repository = HostedRepositoryDto("github", repo = scope.primaryRepo, branch = "feature/ref"),
+                    profileID = "profile-prod",
+                    prompt = "Ship the Cloud changes",
+                    agent = HostedAgentDto("build", "kilo/gpt-5", "low"),
+                    operationKey = "operation",
+                    messageID = "message",
+                    organizationID = active.organizationID,
+                    account = active.account,
+                    personal = active.organizationID == null,
+                ),
+                plan.request(remote, "operation", "message"),
+            )
+            assertEquals(if (active.organizationID == null) emptyList() else listOf(scope), pages.toList())
+        }
     }
 
     fun `test an empty profile list allows workspace creation without a profile`() {
@@ -784,16 +1057,413 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test toggling repositories updates additional badges in selection order without reopening the popup`() {
+        val one = repo(1, "zebra")
+        val two = repo(2, "alpha")
+        signIn()
+        open(list = { HostedWorkspaceRepositoryPageDto(listOf(one, two), "installation") })
+        ready()
+        waitFor("The additional repositories did not load") { options() == listOf(one, two) }
+
+        edt {
+            val pending = popup()
+            assertEquals(badge(), summary())
+            toggle(one)
+            assertEquals(badge(one.fullName), summary())
+            toggle(two)
+            assertEquals(badge(one.fullName, two.fullName), summary())
+            assertEquals(listOf(one, two), checked())
+
+            toggle(one)
+            assertEquals(badge(two.fullName), summary())
+            assertEquals(listOf(two), checked())
+            assertSame(pending, popup())
+
+            badges().close()
+            assertNotSame(pending, popup())
+            assertEquals(listOf(two), checked())
+            toggle(two)
+            assertEquals(badge(), summary())
+            assertEquals("kilocode", repository().text)
+        }
+    }
+
+    fun `test additional repositories use a pinned second page and search only loaded choices`() {
+        val one = repo(1, "one")
+        val two = repo(2, "two")
+        val three = repo(3, "three")
+        val four = repo(4, "four")
+        val five = repo(5, "five")
+        val six = repo(6, "six")
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        val gate = CompletableDeferred<HostedWorkspaceRepositoryPageDto>()
+        val second = scope.copy(integrationID = "installation", page = 2)
+        signIn()
+        open(list = { request ->
+            requests.add(request)
+            when (request) {
+                scope -> HostedWorkspaceRepositoryPageDto(
+                    listOf(HostedWorkspaceRepositoryDto(10, "KILO-ORG/KILOCODE", false), one, two, three),
+                    "installation", nextPage = 2,
+                )
+                second -> gate.await()
+                else -> error("Unexpected repository request: $request")
+            }
+        })
+        ready()
+        waitFor("The first catalog page did not load") { options() == listOf(one, two, three) }
+
+        edt {
+            toggle(one)
+            search().text = "  FOUR "
+            assertEmpty(options())
+            assertEquals(KiloBundle.message("hosted.workspace.repositories.noMatch"), picker().emptyText())
+            assertEquals(listOf(scope), requests.toList())
+            val more = button("hosted.workspace.repositories.more")
+            assertTrue(visible(more))
+            more.doClick(0)
+            assertTrue(status("loading"))
+        }
+        gate.complete(HostedWorkspaceRepositoryPageDto(
+            listOf(three.copy(fullName = "kilo-org/renamed"), two.copy(id = 20, fullName = "kilo-org/TWO"), four, five, six),
+            "installation",
+        ))
+        waitFor("Loaded-page search did not find the second-page repository") { options() == listOf(four) }
+
+        edt {
+            assertEquals("  FOUR ", search().text)
+            toggle(four)
+            search().text = ""
+            assertEquals(listOf(one, two, three, four, five, six), options())
+            toggle(two)
+            toggle(three)
+            toggle(five)
+            toggle(six)
+            assertEquals(listOf(one, two, three, four, five), checked())
+            assertEquals(badge(one.fullName, four.fullName, two.fullName, three.fullName, five.fullName), summary())
+            assertTrue(status("limit"))
+
+            toggle(five)
+            toggle(six)
+            prompt().setText(" \n ")
+            submit()
+        }
+
+        assertEquals(listOf(scope, second), requests.toList())
+        val plan = created()
+        assertEquals(HostedRepositorySelection(scope, "installation", listOf(one, four, two, three, six)), plan.additional)
+        val request = requireNotNull(plan.request(remote, "operation", "message"))
+        assertEquals(HostedRepositoryDto("github", repo = scope.primaryRepo), request.repository)
+        assertEquals(listOf(one.id, four.id, two.id, three.id, six.id), request.additionalRepositoryIDs)
+        assertEquals("installation", request.integrationID)
+        assertEquals("", request.prompt)
+    }
+
+    fun `test changing to Personal clears additional selections before returning to the same organization`() {
+        val extra = repo(1, "extra")
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        signIn()
+        open(list = {
+            requests.add(it)
+            HostedWorkspaceRepositoryPageDto(listOf(extra), "installation")
+        })
+        ready()
+        waitFor("The organization repository page did not load") { options() == listOf(extra) }
+        val pending = edt {
+            search().text = "extra"
+            toggle(extra)
+            assertEquals(badge(extra.fullName), summary())
+            popup()
+        }
+
+        signIn(org = null)
+        waitFor("The additional repository picker did not hide for Personal") {
+            !visible(badges()) && prompt().isSendEnabled
+        }
+        edt {
+            assertEquals("kilocode", repository().text)
+            assertFalse(visible(label("hosted.workspace.repositories.title")))
+        }
+        assertEquals(listOf(scope), requests.toList())
+
+        signIn()
+        waitFor("Returning to the organization did not load a fresh catalog") {
+            visible(badges()) &&
+                options() == listOf(extra) && prompt().isSendEnabled
+        }
+        edt {
+            assertEquals("kilocode", repository().text)
+            assertTrue(visible(label("hosted.workspace.repositories.title")))
+            assertNotSame(pending, popup())
+            assertEquals("", search().text)
+            assertEquals(badge(), summary())
+            assertEmpty(checked())
+            submit()
+        }
+
+        assertEquals(listOf(scope, scope), requests.toList())
+        val plan = created()
+        assertEquals(organization, plan.scope)
+        assertNull(plan.additional)
+    }
+
+    fun `test switching organization drops selected repositories and ignores a stale page`() {
+        assertScopeSwitch(scope.copy(organizationID = "org-2"))
+    }
+
+    fun `test switching account in the same organization drops selected repositories and ignores a stale page`() {
+        assertScopeSwitch(scope.copy(account = "other@example.com"))
+    }
+
+    fun `test denied or unsupported additional repositories do not prevent single repository creation`() {
+        for ((code, key) in listOf(
+            "hosted_workspace_repository_unsupported" to "unsupported",
+            "hosted_workspace_repository_access_denied" to "noAccess",
+        )) {
+            val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+            signIn()
+            open(list = {
+                requests.add(it)
+                HostedWorkspaceRepositoryPageDto(failure = HostedFailureDto(code, "Unavailable"))
+            })
+            ready()
+            waitFor("The $key repository status did not appear") { status(key) }
+
+            edt {
+                assertEquals("kilocode", repository().text)
+                assertEmpty(options())
+                assertFalse(hasButton("common.retry"))
+                assertTrue(okButton().isEnabled)
+                submit()
+            }
+            assertNull(created().additional)
+            assertEquals(listOf(scope), requests.toList())
+        }
+    }
+
+    fun `test retryable repository failure retries the same request and can return an empty catalog`() {
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        val pages = ConcurrentLinkedQueue(listOf(
+            HostedWorkspaceRepositoryPageDto(failure = HostedFailureDto("unavailable", "Offline", retryable = true)),
+            HostedWorkspaceRepositoryPageDto(integrationID = "installation"),
+        ))
+        signIn()
+        open(list = {
+            requests.add(it)
+            pages.remove()
+        })
+        ready()
+        waitFor("The repository error did not appear") { status("failed") }
+
+        edt {
+            assertEmpty(options())
+            assertTrue(okButton().isEnabled)
+            val retry = button("common.retry")
+            assertTrue(visible(retry))
+            retry.doClick(0)
+        }
+        waitFor("The empty repository status did not appear after retry") { status("empty") }
+
+        edt {
+            assertTrue(search().isEnabled)
+            assertEmpty(options())
+            assertFalse(hasButton("hosted.workspace.repositories.more"))
+            submit()
+        }
+        assertEquals(listOf(scope, scope), requests.toList())
+        assertNull(created().additional)
+    }
+
+    fun `test personal account hides the additional repository picker and never loads additional pages`() {
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        signIn(org = null)
+        open(list = {
+            requests.add(it)
+            HostedWorkspaceRepositoryPageDto(integrationID = "unexpected")
+        })
+        ready()
+
+        edt {
+            assertFalse(visible(badges()))
+            assertFalse(visible(label("hosted.workspace.repositories.title")))
+            submit()
+        }
+        assertNull(created().additional)
+        assertEmpty(requests.toList())
+    }
+
+    fun `test matching draft keeps its repositories blocked until their integration pin is verified`() {
+        val draft = draft()
+        val saved = requireNotNull(draft.additional)
+        val pinned = scope.copy(integrationID = saved.integrationID)
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        val first = CompletableDeferred<HostedWorkspaceRepositoryPageDto>()
+        val retry = CompletableDeferred<HostedWorkspaceRepositoryPageDto>()
+        val gates = ConcurrentLinkedQueue(listOf(first, retry))
+        signIn()
+        open(draft = draft, list = {
+            requests.add(it)
+            gates.remove().await()
+        })
+        waitFor("The restored prompt model did not load") { prompt().model.text.contains("Opus") }
+
+        edt {
+            assertEquals(draft.prompt, prompt().text())
+            assertEquals(draft.branch, branch().text)
+            assertEquals(draft.profileID, (profile().selectedItem as HostedWorkspaceProfileDto).id)
+            assertEquals(badge(*saved.repositories.map { it.fullName }.toTypedArray()), summary())
+            assertTrue(status("loading"))
+            assertFalse(okButton().isEnabled)
+            assertFalse(prompt().isSendEnabled)
+        }
+        first.complete(HostedWorkspaceRepositoryPageDto(saved.repositories, "wrong-installation"))
+        waitFor("The mismatched pin was not rejected") { status("failed") }
+
+        edt {
+            assertEquals(badge(*saved.repositories.map { it.fullName }.toTypedArray()), summary())
+            assertEquals(
+                KiloBundle.message("hosted.workspace.repositories.unverified"),
+                requireNotNull(dialog).validationForTest()?.message,
+            )
+            assertFalse(okButton().isEnabled)
+            prompt().send()
+            rejected()
+            button("common.retry").doClick(0)
+        }
+        retry.complete(HostedWorkspaceRepositoryPageDto(saved.repositories, saved.integrationID))
+        waitFor("The restored selection did not become ready after pin verification") { prompt().isSendEnabled }
+
+        edt {
+            assertEquals(saved.repositories, checked())
+            submit()
+        }
+        assertEquals(listOf(pinned, pinned), requests.toList())
+        assertEquals(draft, created())
+    }
+
+    fun `test draft from another organization does not restore its repositories or pin`() {
+        val draft = draft()
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        val other = scope.copy(organizationID = "org-2")
+        signIn(org = other.organizationID)
+        open(draft = draft, list = {
+            requests.add(it)
+            HostedWorkspaceRepositoryPageDto(integrationID = "new-installation")
+        })
+        waitFor("The new organization catalog and prompt did not load") { status("empty") && prompt().isSendEnabled }
+
+        edt {
+            assertEmpty(checked())
+            assertEquals(badge(), summary())
+            assertEquals(draft.prompt, prompt().text())
+            submit()
+        }
+        assertEquals(listOf(other), requests.toList())
+        val plan = created()
+        assertNull(plan.additional)
+        assertNull(plan.profileID)
+    }
+
+    private fun assertScopeSwitch(next: HostedWorkspaceRepositoryRequestDto) {
+        val previous = repo(1, "previous")
+        val current = repo(2, "current")
+        val pending = scope.copy(integrationID = "old-installation", page = 2)
+        val late = HostedWorkspaceRepositoryPageDto(listOf(repo(3, "stale")), "old-installation", nextPage = 3)
+        val gate = CompletableDeferred<HostedWorkspaceRepositoryPageDto>()
+        val returned = CompletableDeferred<Unit>()
+        val job = AtomicReference<Job>()
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        signIn()
+        try {
+            open(list = { request ->
+                requests.add(request)
+                when (request) {
+                    scope -> HostedWorkspaceRepositoryPageDto(listOf(previous), "old-installation", nextPage = 2)
+                    pending -> {
+                        val caller = requireNotNull(currentCoroutineContext()[Job])
+                        // Deliver a response even after the picker cancels the old request.
+                        withContext(NonCancellable) {
+                            job.set(caller)
+                            gate.await()
+                        }.also { returned.complete(Unit) }
+                    }
+                    next -> HostedWorkspaceRepositoryPageDto(listOf(current), "new-installation")
+                    else -> error("Unexpected repository request: $request")
+                }
+            })
+            ready()
+            waitFor("The original catalog did not load") { options() == listOf(previous) }
+            edt {
+                search().text = "previous"
+                toggle(previous)
+                assertEquals(listOf(previous), checked())
+                assertEquals(badge(previous.fullName), summary())
+                button("hosted.workspace.repositories.more").doClick(0)
+            }
+            assertTrue("The old page request did not start", coroutines.pumpUntil { job.get() != null })
+
+            signIn(org = next.organizationID, email = next.account)
+            waitFor("The new catalog and profiles did not load") {
+                options() == listOf(current) && prompt().isSendEnabled
+            }
+            gate.complete(late)
+            assertTrue("The stale request did not finish", coroutines.pumpUntil { job.get().isCompleted })
+            assertTrue("The cancelled load did not return its stale response", returned.isCompleted)
+            coroutines.drain()
+
+            edt {
+                assertEquals("", search().text)
+                assertEquals(listOf(current), options())
+                assertEmpty(checked())
+                assertEquals(badge(), summary())
+                assertFalse(hasButton("hosted.workspace.repositories.more"))
+                assertEquals("kilocode", repository().text)
+                assertEquals("Build cloud feature", prompt().text())
+                toggle(current)
+                submit()
+            }
+            assertEquals(listOf(scope, pending, next), requests.toList())
+            assertEquals(HostedRepositorySelection(next, "new-installation", listOf(current)), created().additional)
+        } finally {
+            gate.complete(late)
+        }
+    }
+
+    private fun draft() = HostedCreatePlan(
+        "Retry cloud work", "retry/branch", "profile-prod", "plan", "kilo/opus", "max",
+        additional = HostedRepositorySelection(scope, "saved-installation", listOf(repo(1, "saved"))),
+        scope = organization,
+    )
+
+    private fun repo(id: Long, name: String) = HostedWorkspaceRepositoryDto(id, "kilo-org/$name", isPrivate = true)
+
+    private fun signIn(org: String? = scope.organizationID, email: String = scope.account) {
+        app._state.value = app.state.value.copy(profile = ProfileDto(email = email, currentOrgId = org))
+    }
+
+    private fun waitFor(message: String, condition: () -> Boolean) {
+        assertTrue(message, coroutines.pumpUntil { edt(condition) })
+    }
+
     private fun open(
         profiles: HostedWorkspaceProfileListDto = this.profiles,
         branch: String = "",
         load: (suspend () -> HostedWorkspaceProfileListDto)? = null,
         selection: HostedProfileSelectionStore = this.selection,
+        sections: List<AgentManagerLayout.Section> = emptyList(),
+        section: String? = null,
+        draft: HostedCreatePlan? = null,
+        list: suspend (HostedWorkspaceRepositoryRequestDto) -> HostedWorkspaceRepositoryPageDto = {
+            error("Unexpected repository request: $it")
+        },
+        browse: (String) -> Unit = { error("Unexpected browser navigation: $it") },
+        remote: String? = this.remote,
     ) {
         dialog = edt {
             HostedWorkspaceDialog(
-                JBPanel<Nothing>(), project, "/test", "https://github.com/kilo-org/kilocode.git",
+                JBPanel<Nothing>(), project, "/test", remote,
                 branch, app, workspaces, load ?: { profiles }, selection,
+                sections, section, draft, list, browse,
             )
         }
         if (load == null) {
@@ -831,16 +1501,83 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     private fun prompt(): PromptPanel = controls().filterIsInstance<PromptPanel>().single()
 
-    private fun branch(): JBTextField = controls().filterIsInstance<JBTextField>().single { it.isEditable }
+    private fun branch(): JBTextField = controls().filterIsInstance<JBTextField>()
+        .single { it.emptyText.text == KiloBundle.message("hosted.workspace.dialog.branch.placeholder") }
 
-    private fun repository(): ComboBox<*> =
-        controls().filterIsInstance<ComboBox<*>>().single { it.getItemAt(0) is String }
+    @RequiresEdt
+    private fun repository() = label("hosted.workspace.dialog.repository").labelFor as JBTextField
+
+    @RequiresEdt
+    private fun label(key: String) = controls().filterIsInstance<JLabel>().single { it.text == KiloBundle.message(key) }
+
+    @RequiresEdt
+    private fun badges() = controls().filterIsInstance<HostedRepositoryBadges>().single()
+
+    @RequiresEdt
+    private fun summary() = badges().accessibleContext.accessibleName
+
+    private fun badge(vararg names: String): String {
+        val label = KiloBundle.message("hosted.workspace.repositories.title")
+        return if (names.isEmpty()) label else "$label ${names.joinToString()}"
+    }
+
+    @RequiresEdt
+    private fun popup() = badges().createPopup()
+
+    @RequiresEdt
+    private fun picker() = AdditionalRepositoryPopup(popup())
 
     private fun profile(): ComboBox<*> =
-        controls().filterIsInstance<ComboBox<*>>().single { it.getItemAt(0) !is String }
+        controls().filterIsInstance<ComboBox<*>>().single { it !== section() && it.getItemAt(0) !is String }
+
+    private fun section(): ComboBox<*> = controls().filterIsInstance<JLabel>()
+        .single { it.text == KiloBundle.message("agentManager.section.label") }.labelFor as ComboBox<*>
 
     private fun useDefault(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
         .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.useDefault") }
+
+    @RequiresEdt
+    private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
+        .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.manage") }
+
+    @RequiresEdt
+    private fun search() = picker().search
+
+    @RequiresEdt
+    private fun options() = picker().options()
+
+    @RequiresEdt
+    private fun checked() = picker().checked()
+
+    @RequiresEdt
+    private fun visible(component: Component) = generateSequence(component) { it.parent }.all { it.isVisible }
+
+    @RequiresEdt
+    private fun assertAligned(fields: List<Component>) {
+        val form = fields.first().parent
+        form.size = form.preferredSize
+        form.doLayout()
+        assertTrue(fields.all { it.parent === form && it.x == fields.first().x })
+    }
+
+    @RequiresEdt
+    private fun status(key: String) = descendants(popup().content).filterIsInstance<JLabel>()
+        .any { it.text == KiloBundle.message("hosted.workspace.repositories.$key") && visible(it) }
+
+    @RequiresEdt
+    private fun hasButton(key: String) = descendants(popup().content).filterIsInstance<JButton>()
+        .any { it.text == KiloBundle.message(key) && visible(it) }
+
+    @RequiresEdt
+    private fun button(key: String): JButton = descendants(popup().content).filterIsInstance<JButton>()
+        .single { it.text == KiloBundle.message(key) && visible(it) }
+
+    @RequiresEdt
+    private fun toggle(repo: HostedWorkspaceRepositoryDto) {
+        val picker = picker()
+        picker.select(repo)
+        picker.enter()
+    }
 
     @Suppress("UNCHECKED_CAST")
     private fun cell(item: Any, index: Int): String {
