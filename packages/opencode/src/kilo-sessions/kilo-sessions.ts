@@ -112,7 +112,6 @@ export namespace KiloSessions {
 
   const ttlMs = 10_000
 
-
   /**
    * A status the relay answered with is a definitive refusal: a permanent
    * client error (4xx) other than 408 (Request Timeout) and 429 (Too Many
@@ -1521,11 +1520,17 @@ export namespace KiloSessions {
   }
 
   export async function share(_sessionId: string): Promise<{ url: string }> {
-    throw new AccountError("Public session sharing is not available with this Kilo sign-in.", "not_available_in_this_mode")
+    throw new AccountError(
+      "Public session sharing is not available with this Kilo sign-in.",
+      "not_available_in_this_mode",
+    )
   }
 
   export async function unshare(_sessionId: string): Promise<void> {
-    throw new AccountError("Public session unsharing is not available with this Kilo sign-in.", "not_available_in_this_mode")
+    throw new AccountError(
+      "Public session unsharing is not available with this Kilo sign-in.",
+      "not_available_in_this_mode",
+    )
   }
 
   type Share = {

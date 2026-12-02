@@ -48,16 +48,21 @@ function install() {
   restore.push(() => mint.mockRestore())
   const Envelope = z.object({ sessionId: z.string().optional(), data: z.array(z.unknown()).optional() })
   const requests: Array<{ path: string; authorization: string | null; body?: z.infer<typeof Envelope> }> = []
-  const http = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const request = new Request(input, init)
-    const path = new URL(request.url).pathname
-    const body = request.method === "POST" ? Envelope.parse(await request.json()) : undefined
-    requests.push({ path, authorization: request.headers.get("authorization"), body })
-    if (path === "/api/session") {
-      return Response.json({ id: body?.sessionId, ingestPath: `/api/session/${body?.sessionId}/ingest` })
-    }
-    return new Response(null, { status: 200 })
-  })
+  const http = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        const path = new URL(request.url).pathname
+        const body = request.method === "POST" ? Envelope.parse(await request.json()) : undefined
+        requests.push({ path, authorization: request.headers.get("authorization"), body })
+        if (path === "/api/session") {
+          return Response.json({ id: body?.sessionId, ingestPath: `/api/session/${body?.sessionId}/ingest` })
+        }
+        return new Response(null, { status: 200 })
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  )
   restore.push(() => http.mockRestore())
   return { requests, mint }
 }
@@ -81,7 +86,9 @@ it.instance("syncs shared worktree diff bytes with the scoped token and no clien
     const request = yield* pollWithTimeout(
       Effect.sync(() =>
         requests.find((entry) =>
-          entry.body?.data?.some((item) => Diff.safeParse(item).data?.data.some((file) => file.file === "shared-worktree.ts")),
+          entry.body?.data?.some((item) =>
+            Diff.safeParse(item).data?.data.some((file) => file.file === "shared-worktree.ts"),
+          ),
         ),
       ),
       "diff was not sent",
