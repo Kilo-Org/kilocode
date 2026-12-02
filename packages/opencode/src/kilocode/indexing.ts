@@ -15,6 +15,7 @@ import { Config } from "@/config/config"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Auth } from "@/auth"
 import { makeRuntime } from "@/effect/run-service"
+import { InstanceRef } from "@/effect/instance-ref"
 import { registerDisposer } from "@/effect/instance-registry"
 import { Global } from "@opencode-ai/core/global"
 import * as Log from "@opencode-ai/core/util/log"
@@ -288,7 +289,8 @@ export namespace KiloIndexing {
   }
 
   const boot = async (hit: Cache): Promise<Entry> => {
-    const dir = Instance.directory
+    const instance = Instance.current
+    const dir = instance.directory
     if (process.env["KILO_DISABLE_CODEBASE_INDEXING"] === "vscode-no-workspace") {
       return track(hit, await inert(() => noWorkspace()))
     }
@@ -330,19 +332,23 @@ export namespace KiloIndexing {
       return track(hit, await inert(() => disabledIndexingStatus("not_available_in_this_mode")))
     }
     let cfgInput: Awaited<ReturnType<typeof model>>
+    let authorize: IndexingWorker.Hooks["authorize"]
     const resolved = enrichKilo(indexingConfig, auth)
-    const credential = embedding(resolved)
-    const authorize = Instance.bind(async () => {
-      await AppRuntime.runPromise(
-        Effect.gen(function* () {
-          const auth = yield* Auth.Service
-          const config = yield* Config.Service
-          yield* ManagedInference.check(auth, config)({ credential })
-        }),
-      )
-    })
     try {
-      if (resolved.enabled && resolved.embedderProvider === "kilo") await authorize()
+      if (resolved.enabled) {
+        const credential = embedding(resolved)
+        // Startup and later worker callbacks may run outside the originating Effect fiber.
+        authorize = async () => {
+          await AppRuntime.runPromise(
+            Effect.gen(function* () {
+              const auth = yield* Auth.Service
+              const config = yield* Config.Service
+              yield* ManagedInference.check(auth, config)({ credential })
+            }).pipe(Effect.provideService(InstanceRef, instance)),
+          )
+        }
+        if (resolved.embedderProvider === "kilo") await authorize()
+      }
       cfgInput = await model(resolved)
     } catch (err) {
       log.warn("indexing model resolution failed", { err })

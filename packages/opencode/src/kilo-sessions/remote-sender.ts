@@ -204,7 +204,7 @@ export namespace RemoteSender {
     provide?: Provide
     permission?: {
       readonly list: () => Promise<ReadonlyArray<Permission.Request>>
-      readonly reply: (input: Permission.ReplyInput) => Promise<void>
+      readonly reply: (input: Permission.ReplyInput) => Promise<boolean>
     }
     question?: {
       readonly list: () => Promise<ReadonlyArray<Question.Request>>
