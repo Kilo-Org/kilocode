@@ -6,14 +6,15 @@ import { join } from "node:path"
 
 const linux = test.skipIf(process.platform !== "linux")
 const entry = join(import.meta.dir, "../../src/index.ts")
-const issuer = "http://localhost:8800"
-const profile = "http://localhost:3000/api/profile"
+let issuer = ""
+let profile = ""
 const PROFILE_SCOPE = "kilo-api:profile.read"
 
 const grants = new Map<string, { sub: string; sid: string }>()
 const subjects = new Map<string, string>()
 const emails = new Map<string, string>()
 let revokes = 0
+let inactive = false
 
 function token(sub: string, sid: string) {
   const jwt =
@@ -41,77 +42,87 @@ function access(sub: string, sid: string) {
   return { ...data, issued_tokens: [{ ...data, audience: "kilo-api" }] }
 }
 
-const origin = { hostname: "127.0.0.1" } as const
-let servers: Array<{ stop(closeActiveConnections?: boolean): void }> = []
+const servers: Array<{ stop(closeActiveConnections?: boolean): void }> = []
+
+/** Bind the issuer on a private port and register it for cleanup before any later setup can fail. */
+function startIssuer() {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname
+      const form = new URLSearchParams(await req.text())
+      if (path === "/device_authorization")
+        return Response.json({
+          device_code: "code_" + randomUUID(),
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          interval: 1,
+          expires_in: 60,
+        })
+      if (path === "/introspect") {
+        const grant = grants.get(form.get("token") ?? "")
+        if (!grant || inactive) return Response.json({ active: false })
+        return Response.json({
+          active: true,
+          iss: issuer,
+          client_id: "kilo-cli",
+          token_type: "refresh_token",
+          scope: PROFILE_SCOPE,
+          sub: grant.sub,
+          sid: grant.sid,
+          exp: Math.floor(Date.now() / 1000) + 600,
+        })
+      }
+      if (path === "/revoke") {
+        revokes++
+        return new Response(null, { status: 200 })
+      }
+      expect(path).toBe("/token")
+      expect(req.headers.get("DPoP")).toBeTruthy()
+      expect(form.get("scope")).toBe(PROFILE_SCOPE)
+      if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+        const sid = randomUUID()
+        const sub = "synthetic-" + randomUUID()
+        emails.set(sub, sub + "@example.invalid")
+        const refresh =
+          "kilo_rt_" +
+          Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+          randomBytes(32).toString("base64url")
+        grants.set(refresh, { sub, sid })
+        return Response.json({
+          ...access(sub, sid),
+          refresh_token: refresh,
+          refresh_token_expires_in: 2_592_000,
+        })
+      }
+      const grant = grants.get(form.get("refresh_token") ?? "")
+      expect(grant).toBeDefined()
+      return Response.json(access(grant!.sub, grant!.sid))
+    },
+  })
+  servers.push(server)
+  issuer = "http://127.0.0.1:" + server.port
+}
+
+function startProfile() {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      expect(new URL(req.url).pathname).toBe("/api/profile")
+      const sub = subjects.get((req.headers.get("Authorization") ?? "").replace(/^Bearer /, ""))
+      expect(sub).toBeDefined()
+      return Response.json({ user: { id: sub, email: emails.get(sub!), name: "Synthetic" } })
+    },
+  })
+  servers.push(server)
+  profile = "http://127.0.0.1:" + server.port + "/api/profile"
+}
 
 beforeAll(() => {
-  servers = [
-    Bun.serve({
-      ...origin,
-      port: 8800,
-      async fetch(req) {
-        const path = new URL(req.url).pathname
-        const form = new URLSearchParams(await req.text())
-        if (path === "/device_authorization")
-          return Response.json({
-            device_code: "code_" + randomUUID(),
-            user_code: "BCDF-GHJK",
-            verification_uri: issuer + "/device",
-            interval: 1,
-            expires_in: 60,
-          })
-        if (path === "/introspect") {
-          const grant = grants.get(form.get("token") ?? "")
-          if (!grant) return Response.json({ active: false })
-          return Response.json({
-            active: true,
-            iss: issuer,
-            client_id: "kilo-cli",
-            token_type: "refresh_token",
-            scope: PROFILE_SCOPE,
-            sub: grant.sub,
-            sid: grant.sid,
-            exp: Math.floor(Date.now() / 1000) + 600,
-          })
-        }
-        if (path === "/revoke") {
-          revokes++
-          return new Response(null, { status: 200 })
-        }
-        expect(path).toBe("/token")
-        expect(req.headers.get("DPoP")).toBeTruthy()
-        expect(form.get("scope")).toBe(PROFILE_SCOPE)
-        if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
-          const sid = randomUUID()
-          const sub = "synthetic-" + randomUUID()
-          emails.set(sub, sub + "@example.invalid")
-          const refresh =
-            "kilo_rt_" +
-            Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
-            randomBytes(32).toString("base64url")
-          grants.set(refresh, { sub, sid })
-          return Response.json({
-            ...access(sub, sid),
-            refresh_token: refresh,
-            refresh_token_expires_in: 2_592_000,
-          })
-        }
-        const grant = grants.get(form.get("refresh_token") ?? "")
-        expect(grant).toBeDefined()
-        return Response.json(access(grant!.sub, grant!.sid))
-      },
-    }),
-    Bun.serve({
-      ...origin,
-      port: 3000,
-      async fetch(req) {
-        expect(new URL(req.url).pathname).toBe("/api/profile")
-        const sub = subjects.get((req.headers.get("Authorization") ?? "").replace(/^Bearer /, ""))
-        expect(sub).toBeDefined()
-        return Response.json({ user: { id: sub, email: emails.get(sub!), name: "Synthetic" } })
-      },
-    }),
-  ]
+  startIssuer()
+  startProfile()
 })
 
 afterAll(() => {
@@ -127,6 +138,9 @@ function environment(home: string) {
     XDG_STATE_HOME: join(home, "state"),
     XDG_DATA_HOME: join(home, "data"),
     KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_ISSUER: issuer,
+    KILO_CLI_UTS_DEV_PROFILE: profile,
+    KILO_CLI_UTS_DEV_GATEWAY: "http://127.0.0.1:1/api/v1",
     KILO_API_URL: "http://127.0.0.1:1",
     KILO_AI_GATEWAY_URL: "http://127.0.0.1:1/ignored",
     KILO_DISABLE_MODELS_FETCH: "1",
@@ -280,6 +294,31 @@ linux(
   60_000,
 )
 
+function deadline(ms: number) {
+  const { promise, resolve } = Promise.withResolvers<"timeout">()
+  const timer = setTimeout(() => resolve("timeout"), ms)
+  return { promise, clear: () => clearTimeout(timer) }
+}
+
+linux(
+  "an inactive managed grant never retires the legacy credential",
+  async () => {
+    const dir = home("kilo-cli-inactive-")
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+    const config = seedOldConfig(dir)
+    inactive = true
+    try {
+      const retry = await run(dir, ["account", "login", "--device"])
+      expect(retry.exit).toBe(1)
+      expect(retry.stderr).toContain("inactive")
+      expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(true)
+    } finally {
+      inactive = false
+    }
+  },
+  60_000,
+)
+
 linux(
   "interrupting the approval prompt revokes the held grant and releases the account lock",
   async () => {
@@ -298,17 +337,31 @@ linux(
       return seen + decoder.decode()
     })()
     try {
-      // Wait for the prompt or for the process to end, so a missing prompt fails on its own evidence.
-      const first = await Promise.race([prompt.promise.then(() => "prompt" as const), child.exited.then(() => "exit" as const)])
-      expect(first).toBe("prompt")
+      // Wait for the prompt, the process ending, or a bound: a missing prompt must not hang the test.
+      const beforePrompt = deadline(45_000)
+      const first = await Promise.race([
+        prompt.promise.then(() => "prompt" as const),
+        child.exited.then(() => "exit" as const),
+        beforePrompt.promise,
+      ])
+      beforePrompt.clear()
+      if (first !== "prompt") {
+        // A real subprocess deadline is required here: the regression this covers is an indefinite hang.
+        child.kill()
+        await child.exited.catch(() => undefined)
+        await reader.catch(() => undefined)
+        throw new Error("the approval prompt never appeared (" + first + ")")
+      }
       child.stdin.write("\u0003")
       child.stdin.flush()
-      // A real subprocess deadline is required here: the regression this covers is an indefinite hang, so an
-      // unbounded wait would leak the child instead of failing the test.
-      const timedOut = Promise.withResolvers<"timeout">()
-      const timer = setTimeout(() => timedOut.resolve("timeout"), 30_000)
-      const exit = await Promise.race([child.exited, timedOut.promise])
-      clearTimeout(timer)
+      const beforeExit = deadline(30_000)
+      const exit = await Promise.race([child.exited, beforeExit.promise])
+      beforeExit.clear()
+      if (exit === "timeout") {
+        // Kill and reap before touching the streams, whose read only finishes after the process ends.
+        child.kill()
+        await child.exited.catch(() => undefined)
+      }
       const output = await reader
       expect(output).toContain("cancelled")
       expect(exit).toBe(1)
