@@ -1,4 +1,5 @@
 import { loginFlow, openAccountBrowser } from "./browser"
+import { createInterface } from "node:readline/promises"
 import { AccountError } from "./uts"
 import { enroll, localAccount, revokeAccount } from "./local"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
