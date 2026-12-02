@@ -10,6 +10,8 @@ export const AccountFailureReason = Schema.Literals([
   "inactive",
   "invalid_request",
   "revocation_pending",
+  "store_inconsistent",
+  "store_prerequisite_absent",
   "store_unavailable",
   "unavailable",
   "sign_in_in_progress",

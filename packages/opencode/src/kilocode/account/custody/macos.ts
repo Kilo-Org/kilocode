@@ -2,7 +2,7 @@ import { dlopen, FFIType, read, toArrayBuffer, type Pointer } from "bun:ffi"
 import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs"
 import { userInfo } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
-import { publicJwk, type NativeBackend } from "./types"
+import { CredentialFacilityAbsent, publicJwk, type NativeBackend } from "./types"
 
 type Ref = Pointer | bigint
 export type MacKeychain<Key> = {
@@ -133,6 +133,9 @@ function load() {
     CFEqual: { args: ["ptr", "ptr"], returns: "u8" },
   }).symbols
   const os = dlopen(security, {
+    SecCodeCopySelf: { args: ["u32", "ptr"], returns: "i32" },
+    SecRequirementCreateWithString: { args: ["ptr", "u32", "ptr"], returns: "i32" },
+    SecCodeCheckValidity: { args: ["u64", "u32", "u64"], returns: "i32" },
     SecKeychainOpen: { args: ["cstring", "ptr"], returns: "i32" },
     SecKeychainGetStatus: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainGetUserInteractionAllowed: { args: ["ptr"], returns: "i32" },
@@ -168,6 +171,35 @@ function load() {
 }
 
 let library: ReturnType<typeof load> | undefined
+
+const CLI_SIGNATURE_REQUIREMENT =
+  'identifier "ai.kilo.cli" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "Z5788K4JT7"'
+
+export function hasStableCliSignature(): boolean {
+  const { cf, os } = (library ??= load())
+  using stack = new DisposableStack()
+  const keep = (ref: Ref | null, description: string) => {
+    if (!ref) throw new Error("Kilo macOS could not inspect " + description)
+    stack.defer(() => cf.CFRelease(ref))
+    return ref
+  }
+  const check = (code: number) => {
+    if (code === -67062 || code === -67050) return false // errSecCSUnsigned or errSecCSReqFailed
+    if (code !== 0) throw new Error("Kilo macOS code signature verification failed (OSStatus " + code + ")")
+    return true
+  }
+  const code = new BigUint64Array(1)
+  if (!check(os.SecCodeCopySelf(0, code))) return false
+  const self = BigInt(keep(code[0] ?? 0n, "the running CLI"))
+  const source = keep(
+    cf.CFStringCreateWithCString(null, Buffer.from(CLI_SIGNATURE_REQUIREMENT + "\0"), utf8),
+    "the signature requirement",
+  )
+  const requirement = new BigUint64Array(1)
+  status("compile the code signature requirement", os.SecRequirementCreateWithString(source, 0, requirement))
+  const compiled = BigInt(keep(requirement[0] ?? 0n, "the compiled signature requirement"))
+  return check(os.SecCodeCheckValidity(self, 1 << 29, compiled)) // kSecCSNoNetworkAccess
+}
 
 export function openMacKeychain(path: string): MacKeychain<Ref> {
   if (!isAbsolute(path)) throw new Error("Kilo macOS Keychain path must be absolute")
@@ -208,7 +240,8 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
   }
   function keychain(stack: DisposableStack) {
     const info = lstatSync(path, { throwIfNoEntry: false })
-    if (!info?.isFile() || info.uid !== uid || (info.mode & 0o022) !== 0) {
+    if (!info) throw new CredentialFacilityAbsent("Kilo macOS login Keychain is missing or unsafe")
+    if (!info.isFile() || info.uid !== uid || (info.mode & 0o022) !== 0) {
       throw new Error("Kilo macOS login Keychain is missing or unsafe")
     }
     const out = new BigUint64Array(1)
@@ -355,7 +388,7 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
         const query = dict(stack, [...credential(stack, name), search(stack), [attr.data, yes]])
         const token = lookup(stack, query, "read the refresh token")
         // Custody validates a refresh token; the account store keeps its small JSON record in the same primitive.
-        return token ? new TextDecoder("utf-8", { fatal: true }).decode(view(token, 1, 8_192)) : undefined
+        return token ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(view(token, 1, 8_192)) : undefined
       })
     },
     writeRefresh(name, token) {

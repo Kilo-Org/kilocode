@@ -1,4 +1,5 @@
-import type { NativeBackend } from "./custody/types"
+import { CredentialFacilityAbsent, type NativeBackend } from "./custody/types"
+import { windowsBackend } from "./custody/windows"
 import { AccountError, type Environment } from "./uts"
 
 const PREFIX = "ai.kilo.cli.uts"
@@ -27,8 +28,11 @@ export function nativeCredentials(load: Load) {
     try {
       backend = await load()
       return backend
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted()
+      if (error instanceof CredentialFacilityAbsent) {
+        throw new AccountError(error.message, "store_prerequisite_absent")
+      }
       throw unavailable()
     }
   }
@@ -43,7 +47,7 @@ export function nativeCredentials(load: Load) {
       signal?.throwIfAborted()
     }
   }
-  return (env: Environment, handle: string): NativeCredentials => {
+  function credentials(env: Environment, handle: string): NativeCredentials {
     const name = PREFIX + "." + env + ".account." + handle
     return {
       async read(signal) {
@@ -73,16 +77,34 @@ export function nativeCredentials(load: Load) {
       },
     }
   }
+  return Object.assign(credentials, { probe: open })
 }
 
-function loadSystem(): NativeBackend | Promise<NativeBackend> {
+export function loadMacAccountBackend(signed: () => boolean, backend: () => NativeBackend) {
+  if (!signed()) {
+    throw new CredentialFacilityAbsent("Kilo managed sign-in requires a CLI signed with Kilo's Developer ID")
+  }
+  return backend()
+}
+
+async function loadSystem(): Promise<NativeBackend> {
+  let backend: NativeBackend
   if (process.platform === "darwin") {
-    return import("./custody/macos").then((module) => module.macBackend())
+    // Only macOS loads the Security framework and its FFI bindings.
+    const mac = await import("./custody/macos")
+    backend = loadMacAccountBackend(mac.hasStableCliSignature, mac.macBackend)
+  } else if (process.platform === "win32") {
+    backend = windowsBackend()
+  } else {
+    throw new CredentialFacilityAbsent("Kilo managed sign-in requires a supported system credential store")
   }
-  if (process.platform === "win32") {
-    return import("./custody/windows").then((module) => module.windowsBackend())
-  }
-  throw unavailable()
+  // This name is outside the account-handle namespace. The read proves facility presence without modifying it.
+  backend.readRefresh(PREFIX + ".prerequisite")
+  return backend
 }
 
 export const systemNative = nativeCredentials(loadSystem)
+
+export async function probeNativeAccountStore(): Promise<void> {
+  await systemNative.probe()
+}

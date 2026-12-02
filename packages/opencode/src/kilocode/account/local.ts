@@ -1,8 +1,9 @@
 import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, win32 } from "node:path"
 import { AccountError, client, environment, type AccountClient, type Display, type Grant } from "./uts"
 import { accountStoreVersion, withAccountStore, type AccountStore } from "./store"
+import { probeNativeAccountStore } from "./native"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
 
@@ -21,13 +22,19 @@ export function accountLocation(
   }
   if (platform === "win32") {
     const local = source.LOCALAPPDATA
-    return { dir: join(local && isAbsolute(local) ? local : join(home, "AppData", "Local"), "kilo-uts"), env }
+    const parent = local && win32.isAbsolute(local) ? local : win32.join(home, "AppData", "Local")
+    const relative = win32.relative(home, parent)
+    if (relative === ".." || relative.startsWith("..\\") || win32.isAbsolute(relative)) {
+      throw new AccountError("Kilo account data must be inside the Windows user profile", "store_unavailable")
+    }
+    return { dir: win32.join(parent, "kilo-uts"), env }
   }
-  throw new AccountError("Kilo UTS requires a supported system credential store", "store_unavailable")
+  throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }
 
-export const localAccount: LocalAccount = (run) => {
+export const localAccount: LocalAccount = async (run) => {
   const { dir, env } = accountLocation()
+  if (process.platform !== "linux") await probeNativeAccountStore()
   return withAccountStore(dir, env, (store) => run(store, client(env)))
 }
 
@@ -108,7 +115,13 @@ async function revokeGrant(
 }
 
 export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
-  const record = await store.read(signal)
+  const record = await store.read(signal).catch(async (error: unknown) => {
+    if (!(error instanceof AccountError) || error.reason !== "store_inconsistent") throw error
+    // There is no refresh credential to revoke on the issuer. Explicit logout can still clear the local pointer.
+    await store.clear(signal)
+    return "credential_missing" as const
+  })
+  if (record === "credential_missing") return record
   if (record && record.phase !== "enrolling") {
     await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, true)
   } else {

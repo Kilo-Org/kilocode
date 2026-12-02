@@ -546,7 +546,7 @@ async function loopback(
     })
     const url = issuer + "/authorize?" + params.toString()
     display({ kind: "browser", url })
-    const ready = Promise.withResolvers<Callback | undefined>()
+    const ready = Promise.withResolvers<Callback>()
     const abort = () => ready.reject(
       signal.aborted ? signal.reason : new AccountError("Kilo browser sign-in expired", "expired"),
     )
@@ -554,10 +554,11 @@ async function loopback(
     else {
       deadline.addEventListener("abort", abort, { once: true })
       void callback.promise.then(ready.resolve)
-      void open(url).catch(() => ready.resolve(undefined))
+      void open(url).catch(() => ready.reject(
+        new AccountError("Could not open the browser; run account login --device instead"),
+      ))
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
-    if (!result) return undefined
     if (result.kind === "error") {
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")

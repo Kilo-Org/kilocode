@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
 import { keyring } from "./keyring"
+import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -44,8 +45,11 @@ export type AccountStore = {
 }
 
 async function protect(file: string) {
-  // Windows has no symbolic-link open flag; its directory ACLs, not POSIX modes, guard the store.
-  const flags = constants.O_CREAT | constants.O_RDWR | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW)
+  if (process.platform === "win32") {
+    windowsAccountFile(file)
+    return
+  }
+  const flags = constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW
   const fd = await open(file, flags, 0o600)
   try {
     const stat = await fd.stat()
@@ -59,10 +63,14 @@ async function protect(file: string) {
 
 export function accountStoreVersion(dir: string, env: Environment): string | null {
   const file = join(dir, env + ".keyring.sqlite")
-  const stat = lstatSync(file, { throwIfNoEntry: false })
-  if (!stat) return null
-  if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account metadata is not private", "store_unavailable")
+  if (process.platform === "win32") {
+    if (!windowsAccountDirectory(dir, false) || !windowsAccountFile(file)) return null
+  } else {
+    const stat = lstatSync(file, { throwIfNoEntry: false })
+    if (!stat) return null
+    if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+      throw new AccountError("Kilo account metadata is not private", "store_unavailable")
+    }
   }
   using metadata = new Database(file, { readonly: true })
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
@@ -74,10 +82,13 @@ export async function withAccountStore<T>(
   fn: (store: AccountStore) => Promise<T>,
   native = keyring,
 ) {
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  const stat = await lstat(dir)
-  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account directory is not private", "store_unavailable")
+  if (process.platform === "win32") windowsAccountDirectory(dir, true)
+  else {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const stat = await lstat(dir)
+    if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+      throw new AccountError("Kilo account directory is not private", "store_unavailable")
+    }
   }
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
@@ -158,7 +169,12 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
       const { handle, revoking } = Metadata.parse(pointer.get())
       if (!handle) return undefined
       const raw = await native(env, handle).read(signal)
-      if (raw === undefined) return undefined
+      if (raw === undefined) {
+        throw new AccountError(
+          "The saved Kilo credential is missing; run account logout to reset the local account, then sign in again",
+          "store_inconsistent",
+        )
+      }
       const parsed = Record.safeParse(JSON.parse(raw))
       if (!parsed.success) throw new AccountError("Invalid Kilo account credential record")
       const record = parsed.data

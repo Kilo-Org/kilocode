@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { NativeBackend } from "../../../src/kilocode/account/custody/types"
+import { loginFlow, openWindowsBrowser } from "../../../src/kilocode/account/browser"
+import { CredentialFacilityAbsent, type NativeBackend } from "../../../src/kilocode/account/custody/types"
 import { accountLocation } from "../../../src/kilocode/account/local"
-import { nativeCredentials } from "../../../src/kilocode/account/native"
+import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
 import { AccountError } from "../../../src/kilocode/account/uts"
 
@@ -52,10 +53,10 @@ test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("darwin", {}, "/Users/u").dir)).toBe(
     "/Users/u/Library/Application Support/kilo-uts",
   )
-  expect(normalize(accountLocation("win32", { LOCALAPPDATA: "/tmp/local" }, "/home/u").dir)).toBe("/tmp/local/kilo-uts")
-  expect(normalize(accountLocation("win32", { LOCALAPPDATA: "relative" }, "/home/u").dir)).toBe(
-    "/home/u/AppData/Local/kilo-uts",
-  )
+  const home = "C:\\Users\\u"
+  expect(accountLocation("win32", { LOCALAPPDATA: home + "\\local" }, home).dir).toBe(home + "\\local\\kilo-uts")
+  expect(accountLocation("win32", { LOCALAPPDATA: "relative" }, home).dir).toBe(home + "\\AppData\\Local\\kilo-uts")
+  expect(() => accountLocation("win32", { LOCALAPPDATA: "C:\\Users\\u\\..\\other" }, home)).toThrow("inside the Windows user profile")
   expect(normalize(accountLocation("darwin", { KILO_CLI_UTS_ENVIRONMENT: "staging" }, "/Users/u").env)).toBe("staging")
   expect(() => accountLocation("freebsd", {}, "/home/u")).toThrow("supported system credential store")
   let rejected: unknown
@@ -66,12 +67,13 @@ test("account data directory follows each supported platform store", () => {
   }
   expect(rejected).toBeInstanceOf(AccountError)
   if (!(rejected instanceof AccountError)) throw new Error("expected an AccountError")
-  expect(rejected.reason).toBe("store_unavailable")
+  expect(rejected.reason).toBe("store_prerequisite_absent")
 })
 
 for (const platform of ["macOS", "Windows"] as const) {
   test(platform + " account store writes, reads and deletes through the native credential primitive", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kilo-uts-account-"))
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-account-"))
+    const dir = join(root, "store")
     const vault = new Map<string, string>()
     const native = nativeCredentials(() => backend(vault))
     try {
@@ -96,12 +98,13 @@ for (const platform of ["macOS", "Windows"] as const) {
       )
       expect(vault.size).toBe(0)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 
   test(platform + " missing native store is reported as the legacy sign-in signal", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kilo-uts-missing-"))
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-missing-"))
+    const dir = join(root, "store")
     const vault = new Map<string, string>()
     try {
       await withAccountStore(
@@ -111,21 +114,22 @@ for (const platform of ["macOS", "Windows"] as const) {
         nativeCredentials(() => backend(vault)),
       )
       const missing = nativeCredentials(() => {
-        throw new Error("no system credential store")
+        throw new CredentialFacilityAbsent("no system credential store")
       })
       await expect(
         withAccountStore(dir, "development", (store) => store.read(), missing),
-      ).rejects.toMatchObject({ reason: "store_unavailable" })
+      ).rejects.toMatchObject({ reason: "store_prerequisite_absent" })
       await expect(
         withAccountStore(dir, "development", (store) => store.write({ phase: "verifying", grant }), missing),
-      ).rejects.toMatchObject({ reason: "store_unavailable" })
+      ).rejects.toMatchObject({ reason: "store_prerequisite_absent" })
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 
   test(platform + " native failure is never reported as a signed-out account", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kilo-uts-locked-"))
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-locked-"))
+    const dir = join(root, "store")
     const vault = new Map<string, string>()
     let locked = false
     const native = nativeCredentials(() =>
@@ -148,12 +152,13 @@ for (const platform of ["macOS", "Windows"] as const) {
         native,
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 
   test(platform + " clear verifies deletion instead of assuming it succeeded", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kilo-uts-delete-"))
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-delete-"))
+    const dir = join(root, "store")
     const vault = new Map<string, string>()
     const native = nativeCredentials(() => backend(vault, { deleteRefresh() {} }))
     try {
@@ -170,12 +175,13 @@ for (const platform of ["macOS", "Windows"] as const) {
       ).rejects.toMatchObject({ reason: "store_unavailable" })
       expect(vault.size).toBe(1)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 
   test(platform + " refuses a record larger than the native credential limit", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "kilo-uts-large-"))
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-large-"))
+    const dir = join(root, "store")
     const vault = new Map<string, string>()
     const native = nativeCredentials(() => backend(vault))
     try {
@@ -189,7 +195,95 @@ for (const platform of ["macOS", "Windows"] as const) {
       ).rejects.toMatchObject({ reason: "store_unavailable" })
       expect(vault.size).toBe(0)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
     }
   })
 }
+
+test("detects native launch errors without splitting the Windows authorization URL", () => {
+  const url = "https://issuer.example.invalid/authorize?state=a&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback"
+  expect(() => openWindowsBrowser(url, (target) => {
+    expect(target.toString("utf16le")).toBe(url + "\0")
+    return 31n // No association for the protocol
+  })).toThrow("Could not open the browser")
+  let opened = ""
+  openWindowsBrowser(url, (target) => {
+    opened = target.toString("utf16le")
+    return 33n
+  })
+  expect(opened).toBe(url + "\0")
+})
+
+test("only Linux needs a desktop display variable to open a login browser", () => {
+  for (const platform of ["darwin", "win32"] as const) {
+    expect(loginFlow(false, true, platform, {})).toBe("browser")
+    expect(loginFlow(false, true, platform, { SSH_CONNECTION: "remote" })).toBe("device")
+    expect(loginFlow(false, true, platform, { SSH_TTY: "remote" })).toBe("device")
+    expect(loginFlow(true, true, platform, {})).toBe("device")
+    expect(loginFlow(false, false, platform, {})).toBe("device")
+  }
+  expect(loginFlow(false, true, "linux", {})).toBe("device")
+  expect(loginFlow(false, true, "linux", { WAYLAND_DISPLAY: "wayland-0" })).toBe("browser")
+})
+
+test("only a qualifying macOS signature opens the login Keychain; verification errors are not absence", async () => {
+  const vault = new Map<string, string>()
+  const load = () => backend(vault)
+  const unsigned = nativeCredentials(() => loadMacAccountBackend(() => false, () => {
+    throw new Error("must not open the Keychain without the signature")
+  }))
+  await expect(unsigned.probe()).rejects.toMatchObject({ reason: "store_prerequisite_absent" })
+  const verificationFailed = nativeCredentials(() => loadMacAccountBackend(() => {
+    throw new Error("could not inspect signing information")
+  }, load))
+  await expect(verificationFailed.probe()).rejects.toMatchObject({ reason: "store_unavailable" })
+  const signed = nativeCredentials(() => loadMacAccountBackend(() => true, load))
+  const credential = signed("development", randomUUID())
+  await credential.write("test account credential")
+  expect(await credential.read()).toBe("test account credential")
+})
+
+test.if(process.platform === "win32")("SQLite cannot open through a store or ancestor junction", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-junction-"))
+  const real = join(root, "real")
+  const dir = join(real, "store")
+  const alias = join(root, "alias")
+  const leaf = join(root, "leaf")
+  try {
+    await mkdir(real)
+    await withAccountStore(dir, "development", async () => {})
+    await symlink(real, alias, "junction")
+    await symlink(dir, leaf, "junction")
+    for (const unsafe of [leaf, join(alias, "store")]) {
+      await expect(withAccountStore(unsafe, "development", async () => {})).rejects.toThrow("reparse points")
+      expect(() => accountStoreVersion(unsafe, "development")).toThrow("reparse points")
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test.if(process.platform === "win32")("only owner-private store directories and SQLite files can be opened", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-acl-"))
+  const dir = join(root, "store")
+  const file = join(dir, "development.keyring.sqlite")
+  const alias = join(root, "hardlink.sqlite")
+  try {
+    await withAccountStore(dir, "development", async () => {})
+    expect(accountStoreVersion(dir, "development")).toBeNull()
+    await link(file, alias)
+    await expect(withAccountStore(dir, "development", async () => {})).rejects.toThrow("private, regular SQLite files")
+    expect(() => accountStoreVersion(dir, "development")).toThrow("private, regular SQLite files")
+    await rm(alias)
+    await symlink(root, file + "-wal", "junction")
+    await expect(withAccountStore(dir, "development", async () => {})).rejects.toThrow("reparse points")
+    expect(() => accountStoreVersion(dir, "development")).toThrow("reparse points")
+    await rm(file + "-wal")
+    const grant = Bun.spawnSync(["icacls.exe", dir, "/grant", "*S-1-1-0:(RX)"])
+    expect(grant.exitCode).toBe(0)
+    await expect(withAccountStore(dir, "development", async () => {})).rejects.toThrow("owner-only permissions")
+    expect(() => accountStoreVersion(dir, "development")).toThrow("owner-only permissions")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
