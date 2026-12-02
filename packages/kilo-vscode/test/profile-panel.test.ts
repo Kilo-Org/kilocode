@@ -17,8 +17,18 @@ function fakePanel() {
   const disposers: Array<() => void> = []
   const receivers: Array<(message: ToHost) => void> = []
   const posted: ToWebview[] = []
+  const visibilityListeners = new Set<(event: { webviewPanel: { visible: boolean } }) => void>()
   const panel = {
     reveals: 0,
+    visible: true,
+    setVisible(visible: boolean) {
+      panel.visible = visible
+      for (const listener of visibilityListeners) listener({ webviewPanel: panel })
+    },
+    onDidChangeViewState(listener: (event: { webviewPanel: { visible: boolean } }) => void) {
+      visibilityListeners.add(listener)
+      return { dispose: () => visibilityListeners.delete(listener) }
+    },
     posted,
     receive: (message: ToHost) => receivers.forEach((callback) => callback(message)),
     iconPath: undefined as unknown,
@@ -107,6 +117,27 @@ describe("profile panel auto-login", () => {
     state.created[0]!.receive({ type: "profileReady" })
     expect(state.created[0]!.posted.filter((msg) => msg.type === "profileLogin")).toEqual([])
     panel.dispose()
+  })
+
+  it("delivers current visibility on ready and later changes only while attached", () => {
+    const controller = create()
+    controller.open()
+    const panel = state.created[0]
+    if (!panel) throw new Error("Profile panel did not open")
+    const visibility = () => panel.posted.filter((message) => message.type === "profileVisibility")
+    panel.setVisible(false)
+    expect(visibility()).toEqual([])
+    panel.receive({ type: "profileReady" })
+    panel.setVisible(true)
+    panel.setVisible(false)
+    panel.dispose()
+    panel.setVisible(true)
+    expect(visibility()).toEqual([
+      { type: "profileVisibility", visible: false },
+      { type: "profileVisibility", visible: true },
+      { type: "profileVisibility", visible: false },
+    ])
+    controller.dispose()
   })
 
   it("reveals an already-open ready panel with login: true and starts login immediately", () => {

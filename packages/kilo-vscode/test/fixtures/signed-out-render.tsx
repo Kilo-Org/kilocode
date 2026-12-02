@@ -170,6 +170,7 @@ const REJECTED_BODY = JSON.stringify({
     status: "idle",
   })
   let logins = 0
+  const visibility: boolean[] = []
   const fakeProfile = {
     data,
     status: () => undefined,
@@ -181,6 +182,7 @@ const REJECTED_BODY = JSON.stringify({
     requestUsage: () => undefined,
     refreshUsage: () => undefined,
     offer: () => undefined,
+    setVisible: (visible: boolean) => visibility.push(visible),
     login: () => {
       logins++
       setData(null)
@@ -215,10 +217,13 @@ const REJECTED_BODY = JSON.stringify({
   assert.equal(logins, 0)
   assert.ok(root.textContent?.includes("stale@example.com"))
 
+  post({ type: "profileVisibility", visible: true })
+  post({ type: "profileVisibility", visible: false })
   post({ type: "profileLogin" })
   await window.happyDOM.waitUntilComplete()
 
   assert.equal(logins, 1)
+  assert.deepEqual(visibility, [true, false])
   assert.equal(auth().status, "initiating")
   assert.equal(root.textContent?.includes("stale@example.com"), false)
 
@@ -577,6 +582,10 @@ const REJECTED_BODY = JSON.stringify({
     assert.ok(root.textContent?.includes("guided@example.test"))
     assert.ok(button("Cancel"))
     assert.ok(button("Confirm reconnect"))
+    post({ type: "profileLogin" })
+    await window.happyDOM.waitUntilComplete()
+    assert.equal(connects.length, 1)
+    assert.ok(button("Confirm reconnect"), "sidebar Sign In must not replace the chooser")
     button("Confirm reconnect")?.click()
     await window.happyDOM.waitUntilComplete()
     assert.deepEqual(confirms, [

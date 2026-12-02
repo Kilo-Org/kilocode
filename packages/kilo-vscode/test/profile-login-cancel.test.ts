@@ -15,14 +15,22 @@ const { createProfile } = await import("../webview-ui/src/v2/profile")
 
 type Scope = {
   v2: V2
-  account: { signedIn: boolean; legacy?: boolean; version?: string; unavailable?: boolean }
+  account: {
+    signedIn: boolean
+    legacy?: boolean
+    version?: string
+    unavailable?: boolean
+    managed?: KiloGatewayRpc.ManagedAuthStatus
+  }
   connects: string[]
-  cancels: Array<{ attemptID: string; resolve: () => void }>
+  cancels: Array<{ attemptID: string; resolve: () => void; reject: (error: Error) => void }>
   selectors: Array<boolean | undefined>
   confirms: string[]
   statuses: Map<string, Integration.AttemptStatus | Error>
   event(): void
-  setConfirm(fn: () => Promise<void>): void
+  authReads(): number
+  deferAuthRead(index: number): () => void
+  setConfirm(fn: () => Promise<{ confirmationRequired: false } | void>): void
   connectCalls(): number
   deferConnect(): () => void
   failConnect(error: unknown): void
@@ -34,24 +42,32 @@ function scope(): Scope {
   const confirms: string[] = []
   const statuses: Scope["statuses"] = new Map()
   let event: () => void = () => undefined
-  let confirm = async () => {}
+  let confirm: () => Promise<{ confirmationRequired: false } | void> = async () => {}
   const connects: string[] = []
-  const cancels: Array<{ attemptID: string; resolve: () => void }> = []
+  const cancels: Scope["cancels"] = []
   const gates: Array<Promise<void>> = []
   let connectCalls = 0
   let connectError: unknown
+  let authReads = 0
+  const authGates = new Map<number, Promise<void>>()
   const gateway = {
-    authStatus: async () => ({
-      authenticated: account.signedIn,
-      method: account.signedIn ? "oauth" : "none",
-      organizationID: null,
-      ...(account.legacy && {
-        legacyAccount: true,
-        uts: account.signedIn
-          ? { state: "signed_in", displayName: "Dev", version: account.version }
-          : { state: "signed_out", version: null },
-      }),
-    }),
+    authStatus: async () => {
+      const snapshot = {
+        authenticated: account.signedIn,
+        method: account.signedIn ? "oauth" : "none",
+        organizationID: null,
+        ...(account.legacy && {
+          legacyAccount: true,
+          uts:
+            account.managed ??
+            (account.signedIn
+              ? { state: "signed_in", displayName: "Dev", version: account.version }
+              : { state: "signed_out", version: null }),
+        }),
+      }
+      await authGates.get(++authReads)
+      return snapshot
+    },
     profile: async () => {
       if (account.unavailable) throw new Error("profile unavailable")
       return {
@@ -100,11 +116,21 @@ function scope(): Scope {
           },
           confirm: async ({ attemptID }: { attemptID: string }) => {
             confirms.push(attemptID)
-            await confirm()
+            return confirm()
           },
           cancel: ({ attemptID }: { attemptID: string }) => {
-            const { promise, resolve } = Promise.withResolvers<void>()
-            cancels.push({ attemptID, resolve })
+            const { promise, resolve, reject } = Promise.withResolvers<void>()
+            cancels.push({
+              attemptID,
+              resolve() {
+                const status = statuses.get(attemptID)
+                if (!(status instanceof Error) && status?.status !== "complete" && status?.status !== "failed") {
+                  statuses.set(attemptID, missingAttempt(attemptID))
+                }
+                resolve()
+              },
+              reject,
+            })
             return promise
           },
         },
@@ -135,6 +161,12 @@ function scope(): Scope {
     confirms,
     statuses,
     event: () => event(),
+    authReads: () => authReads,
+    deferAuthRead(index) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      authGates.set(index, promise)
+      return resolve
+    },
     setConfirm: (fn) => {
       confirm = fn
     },
@@ -307,6 +339,14 @@ describe("profile sign-in cancellation", () => {
   })
 })
 
+function missingAttempt(attemptID: string) {
+  return Object.assign(new Error(), {
+    _tag: "IntegrationAttemptNotFoundError",
+    integrationID: "kilo",
+    attemptID,
+  })
+}
+
 const time = { created: 0, expires: 600_000 }
 const held = { status: "confirm", time, confirmation: { email: "dev@example.test", displayName: "Dev" } } as const
 
@@ -325,6 +365,180 @@ async function enroll(profile: Profile, site: Scope) {
 }
 
 describe("guided v2 reconnect", () => {
+  for (const signedIn of [true, false]) {
+    it(`orders the first ${signedIn ? "signed-in snapshot" : "signed-out offer"} behind a newer account observation`, () =>
+      run(async (profile, site) => {
+        Object.assign(site.account, { legacy: true, signedIn, version: "old" })
+        const delayedRead = signedIn ? 2 : 1
+        const release = site.deferAuthRead(delayedRead)
+        profile.refresh()
+        await flush()
+        expect(site.authReads()).toBe(delayedRead)
+        Object.assign(site.account, { signedIn: true, version: "replacement" })
+        site.event()
+        await flush()
+        expect(site.authReads()).toBeGreaterThan(delayedRead)
+        release()
+        await flush()
+        expect(profile.data()?.profile.accountVersion).toBe("replacement")
+        expect(profile.data()?.balance?.accountVersion).toBe("replacement")
+        expect(profile.offer()).toBeUndefined()
+      }))
+  }
+
+  it("observes a retained offer only while visible, without a provider event", () =>
+    run(async (profile, site) => {
+      const scheduled: Array<() => void> = []
+      const originalTimeout = globalThis.setTimeout
+      globalThis.setTimeout = ((fn: () => void, delay?: number) => {
+        if (!delay) return originalTimeout(fn, delay)
+        scheduled.push(fn)
+        return originalTimeout(() => undefined, 0)
+      }) as typeof setTimeout
+      try {
+        site.account.legacy = true
+        profile.refresh()
+        await flush()
+        const offer = profile.offer()
+        expect(offer).toBeDefined()
+        const reads = site.authReads()
+        expect(scheduled).toHaveLength(0)
+        profile.setVisible(true)
+        await flush()
+        expect(site.authReads()).toBe(reads + 1)
+        expect(scheduled).toHaveLength(1)
+        expect(profile.offer()).toBe(offer)
+        profile.setVisible(false)
+        await flush()
+        expect(site.authReads()).toBe(reads + 1)
+        profile.setVisible(true)
+        await flush()
+        expect(site.authReads()).toBe(reads + 2)
+        expect(scheduled).toHaveLength(2)
+        Object.assign(site.account, { signedIn: true, version: "external" })
+        scheduled[1]?.()
+        await flush()
+        expect(profile.offer()).toBeUndefined()
+        expect(profile.data()?.profile.accountVersion).toBe("external")
+        expect(site.connectCalls()).toBe(0)
+        expect(scheduled).toHaveLength(2)
+      } finally {
+        globalThis.setTimeout = originalTimeout
+      }
+    }))
+
+  for (const managed of [{ state: "signed_out" }, { state: "failed", reason: "revocation_pending" }] as const) {
+    it(`does not offer or start reconnect for ${managed.state === "failed" ? managed.reason : "uncertified absence"}`, () =>
+      run(async (profile, site) => {
+        site.account.legacy = true
+        profile.refresh()
+        await flush()
+        const prior = profile.offer()
+        if (prior === undefined) throw new Error("Missing initial offer")
+        site.account.managed = managed
+        profile.reconnect(prior)
+        await flush()
+        expect(site.selectors).toEqual([])
+        const phase = profile.auth()
+        if (phase.status === "error") profile.dismissReconnect(phase.flow)
+        await flush()
+        expect(profile.offer()).toBeUndefined()
+        profile.login()
+        await flush()
+        expect(site.selectors).toEqual([])
+      }))
+  }
+
+  it("leaves a held guided attempt intact on a sidebar Sign In", () =>
+    run(async (profile, site) => {
+      const phase = await enroll(profile, site)
+      profile.login()
+      await flush()
+      expect(profile.auth()).toBe(phase)
+      expect(site.cancels).toEqual([])
+      expect(site.selectors).toEqual([true])
+    }))
+
+  it("reconciles successful exact Confirm when Cancel races its response", () =>
+    run(async (profile, site) => {
+      const phase = await enroll(profile, site)
+      const approval = Promise.withResolvers<{ confirmationRequired: false }>()
+      site.setConfirm(() => approval.promise)
+      profile.confirm(phase)
+      profile.cancel(phase.flow, phase.attemptID)
+      expect(profile.auth().status).not.toBe("cancelled")
+      site.statuses.set(phase.attemptID, { status: "pending", time })
+      const deletion = site.cancels[0]
+      if (!deletion) throw new Error("Expected exact Cancel")
+      deletion.reject(new TypeError("lost cancel response"))
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "settling", attemptID: phase.attemptID })
+      site.account.signedIn = true
+      site.account.version = "committed"
+      approval.resolve({ confirmationRequired: false })
+      await flush()
+      expect(profile.auth().status).toBe("idle")
+      expect(profile.data()?.profile.accountVersion).toBe("committed")
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID])
+    }))
+
+  it("uses only exact GET to check an unresolved Cancel, then learns that Confirm committed", () =>
+    run(async (profile, site) => {
+      const phase = await enroll(profile, site)
+      const approval = Promise.withResolvers<void>()
+      site.setConfirm(() => approval.promise)
+      profile.confirm(phase)
+      profile.cancel(phase.flow, phase.attemptID)
+      site.statuses.set(phase.attemptID, { status: "pending", time })
+      const deletion = site.cancels[0]
+      if (!deletion) throw new Error("Expected exact Cancel")
+      deletion.reject(new TypeError("drop DELETE"))
+      await flush()
+      const check = profile.auth()
+      if (check.status !== "settling" || check.busy) throw new Error("Expected exact status recovery")
+      Object.assign(site.account, { signedIn: true, version: "independent-account" })
+      profile.checkSettlement(check)
+      await flush()
+      expect(profile.data()).toBeNull()
+      const again = profile.auth()
+      if (again.status !== "settling" || again.busy) throw new Error("Expected unresolved exact status")
+      expect(again.attemptID).toBe(phase.attemptID)
+      site.statuses.set(phase.attemptID, { status: "complete", time })
+      profile.checkSettlement(again)
+      await flush()
+      expect(profile.auth().status).toBe("idle")
+      expect(profile.data()?.profile.accountVersion).toBe("independent-account")
+      expect(site.confirms).toEqual([phase.attemptID])
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID])
+      approval.reject(new TypeError("drop Confirm"))
+    }))
+
+  it("waits for exact expired hold release before enabling Try Again", () =>
+    run(async (profile, site) => {
+      const phase = await enroll(profile, site)
+      site.setConfirm(async () => {
+        site.statuses.set(phase.attemptID, new Error("transport unavailable"))
+        throw new TypeError("lost confirm response")
+      })
+      profile.confirm(phase)
+      await flush()
+      const check = profile.auth()
+      if (check.status !== "held" || check.retry !== "status") throw new Error("Expected Check status")
+      site.statuses.set(phase.attemptID, { status: "expired", time })
+      profile.confirm(check)
+      await flush()
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID])
+      expect(profile.auth()).toMatchObject({ status: "settling", attemptID: phase.attemptID })
+      profile.retry(phase.flow)
+      expect(site.selectors).toEqual([true])
+      site.cancels[0]?.resolve()
+      await flush()
+      expect(profile.auth().status).toBe("error")
+      profile.retry(phase.flow)
+      await flush()
+      expect(site.selectors).toEqual([true, true])
+    }))
+
   it("invalidates the stale offer when a managed account becomes active", () =>
     run(async (profile, site) => {
       site.account.legacy = true
@@ -365,14 +579,22 @@ describe("guided v2 reconnect", () => {
         site.statuses.set(original.attemptID, new Error("transport unavailable"))
         throw new TypeError("lost confirm response")
       })
-      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(original)
       await flush()
-      expect(profile.auth()).toMatchObject({ status: "held", retry: "status" })
+      const check = profile.auth()
+      if (check.status !== "held" || check.retry !== "status") throw new Error("Expected Check status")
       site.statuses.set(original.attemptID, held)
-      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(check)
       await flush()
       expect(profile.auth()).toMatchObject({ status: "held", attemptID: original.attemptID, retry: "confirm" })
       expect(site.confirms).toEqual([original.attemptID])
+      profile.confirm(check)
+      await flush()
+      expect(site.confirms).toEqual([original.attemptID])
+      const retry = profile.auth()
+      if (retry.status !== "held") throw new Error("Expected exact hold")
+      profile.confirm(retry)
+      expect(site.confirms).toEqual([original.attemptID, original.attemptID])
     }))
 
   it("keeps the original held ID for Retry and Cancel when the confirm response is lost", () =>
@@ -381,7 +603,7 @@ describe("guided v2 reconnect", () => {
       site.setConfirm(async () => {
         throw new TypeError("lost confirm response")
       })
-      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(original)
       await flush()
       expect(profile.auth()).toMatchObject({ status: "held", attemptID: original.attemptID, retry: "confirm" })
       expect(profile.data()).toBeNull()
@@ -397,17 +619,10 @@ describe("guided v2 reconnect", () => {
       site.setConfirm(async () => {
         site.account.signedIn = true
         site.account.version = "replacement"
-        site.statuses.set(
-          original.attemptID,
-          Object.assign(new Error(), {
-            _tag: "IntegrationAttemptNotFoundError",
-            integrationID: "kilo",
-            attemptID: original.attemptID,
-          }),
-        )
+        site.statuses.set(original.attemptID, missingAttempt(original.attemptID))
         throw new TypeError("lost confirm response")
       })
-      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(original)
       await flush()
       expect(profile.auth()).toMatchObject({ status: "error", mode: "reconnect" })
       expect(profile.data()).toBeNull()
@@ -421,17 +636,22 @@ describe("guided v2 reconnect", () => {
       const original = await enroll(profile, site)
       const late = Promise.withResolvers<void>()
       site.setConfirm(() => late.promise)
-      profile.confirm(original.flow, original.attemptID)
-      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(original)
+      profile.confirm(original)
       profile.cancel(original.flow, original.attemptID)
-      expect(profile.auth().status).toBe("cancelled")
+      expect(profile.auth().status).toBe("settling")
       site.statuses.set("attempt-2", held)
       profile.retry(original.flow)
+      await flush()
+      expect(site.selectors).toEqual([true])
       site.cancels[0].resolve()
+      await flush()
+      expect(profile.auth().status).toBe("cancelled")
+      profile.retry(original.flow)
       await flush()
       const next = profile.auth()
       if (next.status !== "held") throw new Error("Replacement did not reach its own hold")
-      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(original)
       profile.cancel(original.flow, original.attemptID)
       late.reject(new Error("late transport refusal"))
       await flush()
@@ -453,7 +673,7 @@ describe("guided v2 reconnect", () => {
           site.account.unavailable = unavailable
           throw new Error("response lost after the CLI committed")
         })
-        profile.confirm(original.flow, original.attemptID)
+        profile.confirm(original)
         await flush()
         expect(profile.auth()).toEqual({ status: "idle" })
         expect(profile.offer()).toBeUndefined()

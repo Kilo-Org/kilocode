@@ -7,7 +7,7 @@ import { Select } from "@kilocode/kilo-ui/select"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
-import type { Profile } from "../../v2/profile"
+import type { Profile, ReconnectSettlement } from "../../v2/profile"
 import DeviceAuthCard from "./DeviceAuthCard"
 import { ProviderUsageCards } from "./ProviderUsageCards"
 
@@ -25,6 +25,34 @@ interface OrgOption {
   value: string
   label: string
   description?: string
+}
+
+function ReconnectSettlementCard(props: { profile: Profile; phase: ReconnectSettlement }) {
+  const language = useLanguage()
+  const expired = () => props.phase.reason === "expired"
+  return (
+    <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+      <p role="status">
+        {language.t(
+          expired()
+            ? "profile.reconnect.releasingExpired"
+            : props.phase.busy
+              ? "profile.reconnect.stopping"
+              : "profile.reconnect.stopUnknown",
+        )}
+      </p>
+      <Show when={!props.phase.busy}>
+        <Show when={!expired()}>
+          <Button variant="secondary" onClick={() => props.profile.checkSettlement(props.phase)}>
+            {language.t("profile.reconnect.checkStatus")}
+          </Button>
+        </Show>
+        <Button variant="ghost" onClick={() => props.profile.releaseSettlement(props.phase)}>
+          {language.t(expired() ? "profile.reconnect.releaseExpired" : "common.cancel")}
+        </Button>
+      </Show>
+    </Card>
+  )
 }
 
 const ProfileView: Component<ProfileViewProps> = (props) => {
@@ -209,6 +237,9 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 }
               >
                 {(phase) => {
+                  if (phase.status === "settling") {
+                    return <ReconnectSettlementCard profile={props.profile} phase={phase} />
+                  }
                   if (phase.status === "held" || phase.status === "confirming") {
                     return (
                       <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
@@ -221,7 +252,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                         <Button
                           variant="primary"
                           disabled={phase.status === "confirming"}
-                          onClick={() => props.profile.confirm(phase.flow, phase.attemptID)}
+                          onClick={() => phase.status === "held" && props.profile.confirm(phase)}
                         >
                           {language.t(
                             phase.status === "confirming"
