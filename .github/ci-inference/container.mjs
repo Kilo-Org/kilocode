@@ -8,7 +8,7 @@ const image = "docker.io/library/node:24-bookworm@sha256:cc20f01f0ea153efb1ec658
 const args = process.argv.slice(2)
 const verifyDocs = args.length === 1 && args[0] === "--verify-docs"
 const profile = verifyDocs ? "verify" : process.env.CI_INFERENCE_MOUNTS || "inspect"
-const config = JSON.parse(process.env.KILO_CONFIG_CONTENT || "{}")
+const config = verifyDocs ? null : JSON.parse(process.env.KILO_CONFIG_CONTENT || "{}")
 const legacy = process.env.CI_INFERENCE_SOURCE === "legacy"
 const routeEnv = []
 const dockerEnv = { PATH: process.env.PATH }

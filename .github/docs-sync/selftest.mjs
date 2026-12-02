@@ -639,10 +639,8 @@ function case2c_stderrLogAlways() {
       },
     })
     assert.equal(result.status, 0, result.output)
-    assert.ok(
-      fs.existsSync(path.join(cwd, "docs-sync-out", "edit-summary-0.json")),
-      "stub must write summary (success path)",
-    )
+    const summary = JSON.parse(fs.readFileSync(path.join(cwd, ".docs-sync-summary.json"), "utf8"))
+    assert.deepEqual(summary.map((entry) => entry.action), worthy.map(() => "skipped"))
     const logName = kiloStderrLogName("edit batch 0 attempt 1")
     const logPath = path.join(cwd, "docs-sync-out", logName)
     assert.ok(fs.existsSync(logPath), `expected ${logPath} on success path`)

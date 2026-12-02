@@ -225,9 +225,11 @@ jobs:
       - name: Prepare docs outputs and write learnings
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
         run: |
-          test -d docs-sync-out && test ! -L docs-sync-out
+          test -d docs-sync-out
+          test ! -L docs-sync-out
           mkdir docs-sync-out/agent
-          test ! -e docs-sync-out/verify.log && test ! -L docs-sync-out/verify.log
+          test ! -e docs-sync-out/verify.log
+          test ! -L docs-sync-out/verify.log
           touch docs-sync-out/verify.log
           env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/learn.mjs" --apply
 
