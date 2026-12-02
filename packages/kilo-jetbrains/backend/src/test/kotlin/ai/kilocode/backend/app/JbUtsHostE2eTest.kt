@@ -33,9 +33,10 @@ private data class AccountStatus(val state: String, val displayName: String?, va
 /**
  * Host-side proof for the dormant UTS opt-in in the JetBrains plugin.
  *
- * The plugin is unmodified in its launcher and wire: the launcher spawns its own staged compiled CLI,
- * the spawned process inherits `KILO_CLI_TOKEN_ISSUER=uts` through the normal environment pass-through,
- * and sign-in, projection, cancel and sign-out go through the public host wire
+ * The plugin is unmodified in its wire: the launcher spawns its own staged compiled CLI. On Linux the
+ * launcher sets `KILO_CLI_TOKEN_ISSUER=uts` for the spawned process itself (see `buildKiloCliEnv`); the
+ * proof also sets it in the test environment so this file pins that the run is not silently legacy. Sign-in,
+ * projection, cancel and sign-out go through the public host wire
  * (`/provider/kilo/oauth/authorize|callback`, `DELETE /provider/kilo/oauth`, `/kilo/auth-status`,
  * `/kilo/profile`, `/auth/kilo`).
  *

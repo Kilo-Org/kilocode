@@ -147,13 +147,17 @@ class KiloBackendCliManager(
         pwd: String,
         base: Map<String, String> = EnvironmentUtil.getEnvironmentMap(),
         pinned: Boolean = KiloProps.pinned(),
-    ): Map<String, String> = buildKiloCliEnv(pwd, base, log, pinned)
+        accountIssuer: String = defaultKiloCliTokenIssuer(),
+    ): Map<String, String> = buildKiloCliEnv(pwd, base, log, pinned, accountIssuer)
 
     private suspend fun spawn(cli: File, start: Long): CliServer.State =
         withContext(Dispatchers.IO) {
             val pwd = generatePassword()
 
-            val env = buildEnv(pwd)
+            // Probe the platform credential store once, at launch. The selector is never flipped back to legacy
+            // after a managed failure: a failed managed operation projects its typed state to the host instead.
+            val base = EnvironmentUtil.getEnvironmentMap()
+            val env = buildEnv(pwd, base, accountIssuer = resolveKiloCliTokenIssuer(base))
             val diag = startupDiagnostics(cli, env, log)
 
             val cmd = listOf(cli.absolutePath, "serve", "--port", "0")
@@ -598,6 +602,7 @@ internal fun buildKiloCliEnv(
     base: Map<String, String> = EnvironmentUtil.getEnvironmentMap(),
     log: KiloLog = KiloLog.create(KiloBackendCliManager::class.java),
     pinned: Boolean = KiloProps.pinned(),
+    accountIssuer: String = defaultKiloCliTokenIssuer(),
 ): Map<String, String> = buildMap {
     putAll(base)
     // A pinned release CLI can be a pre-release built with channel "rc", which would otherwise
@@ -612,6 +617,10 @@ internal fun buildKiloCliEnv(
     put("KILO_PARENT_PID", ProcessHandle.current().pid().toString())
     // Host capability: this build understands the managed account wire. Older CLIs ignore it.
     put(ManagedAccountWire.CAPABILITY_ENV, "1")
+    // Managed (UTS) sign-in is the default where the CLI has a native account store; macOS and Windows keep the
+    // legacy credential until that store ships. The host decides this, never the inherited environment, and a
+    // managed failure is projected to the host rather than silently falling back to legacy.
+    put("KILO_CLI_TOKEN_ISSUER", accountIssuer)
     put("KILO_CLIENT", "jetbrains")
     put("KILO_ENABLE_QUESTION_TOOL", "true")
     put("KILO_PLATFORM", "jetbrains")
@@ -622,6 +631,68 @@ internal fun buildKiloCliEnv(
     ideEnv(log).forEach { entry -> put(entry.key, entry.value) }
     devStorageEnv(log)?.forEach { entry -> put(entry.key, entry.value) }
 }
+
+/**
+ * The issuer used when no CLI process is launched (for example config-path resolution): managed (UTS) only where
+ * the CLI's native account store exists. The launch path uses [resolveKiloCliTokenIssuer], which also probes the
+ * Linux store.
+ */
+internal fun defaultKiloCliTokenIssuer(isLinux: Boolean = SystemInfo.isLinux): String =
+    if (isLinux) "uts" else "legacy"
+
+/**
+ * Decides the sign-in issuer once per launch. macOS and Windows have no CLI account store yet, so they keep the
+ * legacy credential. On Linux the store can still be missing (headless, or no Secret Service), and sending the CLI
+ * to managed mode then would hide the legacy credential behind an unusable sign-in, so it stays legacy too.
+ *
+ * There is no fallback after the launch: a managed failure is projected to the host as a typed state, never retried
+ * as legacy.
+ */
+internal fun resolveKiloCliTokenIssuer(
+    env: Map<String, String> = EnvironmentUtil.getEnvironmentMap(),
+    isLinux: Boolean = SystemInfo.isLinux,
+    secretTool: () -> Boolean = { hasSecretTool(env) },
+    busReachable: () -> Boolean = { sessionBusReachable(env) },
+): String = if (isLinux && secretTool() && busReachable()) "uts" else "legacy"
+
+private fun hasSecretTool(env: Map<String, String>): Boolean =
+    (env["PATH"] ?: "/usr/bin:/bin").split(File.pathSeparator).asSequence().filter { it.isNotBlank() }.any { dir ->
+        val file = File(dir, "secret-tool")
+        runCatching { file.isFile && file.canExecute() }.getOrDefault(false)
+    }
+
+/** Bounded probe against the launch environment, which is the one gdbus resolves the session bus from. */
+private fun sessionBusReachable(env: Map<String, String>): Boolean {
+    val process = runCatching {
+        ProcessBuilder(
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.DBus",
+            "--object-path",
+            "/org/freedesktop/DBus",
+            "--method",
+            "org.freedesktop.DBus.GetId",
+            "--timeout",
+            "1",
+        )
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .apply { environment().putAll(env) }
+            .start()
+    }.getOrNull() ?: return false
+    return try {
+        process.waitFor(DBUS_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS) && process.exitValue() == 0
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    } finally {
+        if (process.isAlive) process.destroyForcibly()
+    }
+}
+
+private const val DBUS_PROBE_TIMEOUT_MS = 1_500L
 
 /**
  * Working directory for the spawned CLI. The CLI resolves a request with no `directory`

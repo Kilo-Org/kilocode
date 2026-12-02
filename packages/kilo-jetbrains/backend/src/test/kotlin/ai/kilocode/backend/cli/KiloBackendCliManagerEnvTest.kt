@@ -44,6 +44,31 @@ class KiloBackendCliManagerEnvTest {
         assertEquals("jetbrains-plugin", env["KILOCODE_FEATURE"])
         assertEquals("pwd123", env["KILO_SERVER_PASSWORD"])
         assertEquals("1", env["KILO_CLI_MANAGED_ACCOUNT_WIRE"])
+        assertEquals(defaultKiloCliTokenIssuer(), env["KILO_CLI_TOKEN_ISSUER"])
+    }
+
+    @Test
+    fun `the host decides the sign-in issuer, not the inherited environment`() {
+        val env = manager.buildEnv("pwd123", mapOf("KILO_CLI_TOKEN_ISSUER" to "legacy"), accountIssuer = "uts")
+
+        assertEquals("uts", env["KILO_CLI_TOKEN_ISSUER"])
+    }
+
+    @Test
+    fun `managed sign-in is the default where the CLI has an account store`() {
+        assertEquals("uts", defaultKiloCliTokenIssuer(isLinux = true))
+        assertEquals("legacy", defaultKiloCliTokenIssuer(isLinux = false))
+    }
+
+    @Test
+    fun `a missing platform store keeps the legacy credential`() {
+        fun issuer(linux: Boolean, tool: Boolean, bus: Boolean) =
+            resolveKiloCliTokenIssuer(emptyMap(), linux, { tool }, { bus })
+
+        assertEquals("uts", issuer(linux = true, tool = true, bus = true))
+        assertEquals("legacy", issuer(linux = false, tool = true, bus = true))
+        assertEquals("legacy", issuer(linux = true, tool = false, bus = true))
+        assertEquals("legacy", issuer(linux = true, tool = true, bus = false))
     }
 
     @Test
