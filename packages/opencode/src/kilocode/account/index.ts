@@ -1,6 +1,7 @@
 import { loginFlow, openAccountBrowser } from "./browser"
 import { AccountError } from "./uts"
 import { enroll, localAccount, revokeAccount } from "./local"
+import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -38,6 +39,8 @@ export async function runAccount(args: string[], binary: string): Promise<number
         return 0
       }
       if (action === "login") {
+        const reconnect = legacyKiloPresent()
+        if (reconnect) console.log("Legacy Kilo account found; reconnecting through the managed sign-in")
         await enroll(
           store,
           oauth,
@@ -54,7 +57,8 @@ export async function runAccount(args: string[], binary: string): Promise<number
           },
           true,
         )
-        console.log("Signed in to the Kilo personal account")
+        if (reconnect) removeLegacyKiloAuth()
+        console.log(reconnect ? "Reconnected the Kilo personal account" : "Signed in to the Kilo personal account")
         return 0
       }
       const record = await store.read(signal)

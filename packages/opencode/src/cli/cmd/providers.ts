@@ -442,6 +442,8 @@ export const ProvidersLoginCommand = effectCmd({
       )
     }
 
+    // Kilo sign-in is the managed account protocol only; never run a legacy provider OAuth flow for it.
+    if (provider === "kilo") return yield* fail("Kilo sign-in uses the managed account. Run `kilo account login`.")
     const plugin = hooks.findLast((x) => x.auth?.provider === provider)
     if (plugin && plugin.auth) {
       const handled = yield* handlePluginAuth({ auth: plugin.auth! }, provider, args.method)

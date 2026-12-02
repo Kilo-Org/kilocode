@@ -175,48 +175,56 @@ function keyringLinux(env: Environment, handle: string): Keyring {
 }
 
 export type KeyringFactory = (env: Environment, handle: string) => Keyring
+export type AccountBackend = "native" | "file"
 
 // Linux keeps Secret Service; macOS and Windows keep the same record in their native key custody primitive.
 export function keyring(env: Environment, handle: string): Keyring {
   return process.platform === "linux" ? keyringLinux(env, handle) : systemNative(env, handle)
 }
 
+function nativeFactory(): KeyringFactory {
+  return process.platform === "linux" ? keyringLinux : systemNative
+}
+
 /**
- * Picks the account backend once per process. A missing or unusable OS keyring takes the owner-only file backend
- * instead of silently dropping to a legacy credential. When the native store is usable it stays primary, but reads
- * also resolve a grant written earlier to the file backend, so a keyring that becomes available later neither
- * orphans that account nor permits a second grant.
+ * Resolves the custody backend with the saved handle. A persisted backend is always resolved exactly, so a
+ * temporarily unavailable keyring cannot look like a missing record or a reason to clear a live native pointer.
  */
-export async function keyringFor(dir: string): Promise<KeyringFactory> {
-  const fallback = fileCredentials(dir)
-  if (process.platform === "linux") {
-    if (!(await probeSecretService())) return fallback
-    return combined(keyringLinux, fallback)
-  }
+export async function keyringFor(
+  dir: string,
+  saved?: AccountBackend | null,
+): Promise<{ name: AccountBackend; factory: KeyringFactory }> {
+  const fallback = { name: "file" as const, factory: fileCredentials(dir) }
+  if (saved === "file") return fallback
+  const native = { name: "native" as const, factory: combined(nativeFactory(), fileCredentials(dir)) }
+  if (saved === "native") return native
+  if (process.platform === "linux") return (await probeSecretService()) ? native : fallback
   try {
     await systemNative.probe()
   } catch {
     return fallback
   }
-  return combined(systemNative, fallback)
+  return native
 }
 
 function combined(primary: KeyringFactory, secondary: KeyringFactory): KeyringFactory {
   return (env, handle) => {
-    const first = primary(env, handle)
-    const second = secondary(env, handle)
+    let first: Keyring | undefined
+    let second: Keyring | undefined
+    const native = () => (first ??= primary(env, handle))
+    const file = () => (second ??= secondary(env, handle))
     return {
       async read(signal) {
-        const value = await first.read(signal)
-        return value === undefined ? second.read(signal) : value
+        const value = await native().read(signal)
+        return value === undefined ? file().read(signal) : value
       },
-      write: (value, signal) => first.write(value, signal),
+      write: (value, signal) => native().write(value, signal),
       async clear(signal) {
-        const fileRemoved = await second.clear(signal)
+        const removed = await file().clear(signal)
         try {
-          return (await first.clear(signal)) || fileRemoved
+          return (await native().clear(signal)) || removed
         } catch (error) {
-          if (fileRemoved) return true
+          if (removed) return true
           throw error
         }
       },

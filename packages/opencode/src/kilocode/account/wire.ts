@@ -17,6 +17,7 @@ export const AccountFailureReason = Schema.Literals([
   "sign_in_in_progress",
   "not_available_in_this_mode",
   "rate_limited",
+  "reconnect_required",
 ])
 export type AccountFailureReason = typeof AccountFailureReason.Type
 

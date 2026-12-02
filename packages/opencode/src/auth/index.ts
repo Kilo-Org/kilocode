@@ -95,7 +95,7 @@ const layer = Layer.effect(
       const norm = providerID.replace(/\/+$/, "")
       const data = yield* readFile
       if (!data || typeof data !== "object" || Array.isArray(data)) return false
-      return Object.hasOwn(data, norm)
+      return Object.hasOwn(data, norm) || Object.hasOwn(data, norm + "/")
     })
     // kilocode_change end
     const get = Effect.fn("Auth.get")(function* (providerID: string) {

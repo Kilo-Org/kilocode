@@ -21,6 +21,7 @@ import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocod
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
+import { legacyKiloPresent } from "@/kilocode/account/legacy" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
@@ -182,6 +183,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         }
         if (payload.reconnect === true && !(yield* access.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
+        }
+        // A legacy-only account must move through Reconnect; ordinary enrollment would skip its identity check.
+        if (payload.reconnect !== true && legacyKiloPresent()) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "reconnect_required" } })
         }
         const start =
           payload.reconnect === true

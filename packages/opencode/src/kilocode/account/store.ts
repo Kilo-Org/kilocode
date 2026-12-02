@@ -22,6 +22,7 @@ const Metadata = z.object({
   handle: Handle.nullable(),
   revoking: z.literal([0, 1]).default(0),
   verified_sub: z.string().min(1).nullable().default(null),
+  backend: z.enum(["native", "file"]).nullable().default(null),
 })
 
 function accountVersion(row: unknown): string | null {
@@ -31,6 +32,8 @@ function accountVersion(row: unknown): string | null {
 const Retired = z.array(z.object({ handle: Handle }))
 export type AccountStore = {
   version: () => string | null
+  /** The custody backend recorded with this account, so a restart resolves the same store after a keyring outage. */
+  backend: () => "native" | "file" | null
   /**
    * Subject of the last grant this store published as active. The publisher is the verified profile exchange in
    * serve.ts, so a reconnect can only compare against an identity the issuer already confirmed.
@@ -76,11 +79,23 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
 
+export function accountBackend(dir: string, env: Environment): "native" | "file" | null {
+  const file = join(dir, env + ".keyring.sqlite")
+  if (!lstatSync(file, { throwIfNoEntry: false })) return null
+  using metadata = new Database(file, { readonly: true })
+  try {
+    return Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get()).backend
+  } catch {
+    return null
+  }
+}
+
 export async function withAccountStore<T>(
   dir: string,
   env: Environment,
   fn: (store: AccountStore) => Promise<T>,
   native = keyring,
+  backend: "native" | "file" = "native",
 ) {
   if (process.platform === "win32") windowsAccountDirectory(dir, true)
   else {
@@ -108,7 +123,7 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
@@ -118,6 +133,10 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
     }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
+    }
+    metadata.run("UPDATE account SET backend = ? WHERE id = 1 AND backend IS NULL", [backend])
     return await fn(credentialStore(metadata, env, native))
   } finally {
     lock.run("ROLLBACK")
@@ -164,6 +183,7 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
 
   return {
     version: () => accountVersion(pointer.get()),
+    backend: () => Metadata.parse(pointer.get()).backend,
     verifiedSubject: () => Metadata.parse(pointer.get()).verified_sub,
     verify(subject: string) {
       verified = subject
