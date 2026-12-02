@@ -44,6 +44,7 @@ import { isCursorHost } from "./utils"
 import { sameDirectory } from "./kilo-provider-utils"
 import { mcpAuth } from "./services/mcp-auth"
 import { showAuthUrl } from "./kilo-provider/mcp-oauth"
+import { isIdeEnrollmentHandoff } from "./ide-enrollment"
 
 let agentManager: AgentManagerProvider | undefined
 let caffeination: CaffeinationService | undefined
@@ -866,6 +867,14 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.window.registerUriHandler({
       async handleUri(uri: vscode.Uri) {
+        const params = new URLSearchParams(uri.query)
+        if (isIdeEnrollmentHandoff(uri.path, uri.query)) {
+          console.log("[Kilo New] URI handler: IDE enrollment handoff")
+          await vscode.commands.executeCommand(`${KiloProvider.viewType}.focus`)
+          await provider.startSignIn()
+          return
+        }
+
         const sessionMatch = uri.path.match(/^\/kilocode\/s\/([a-zA-Z0-9_-]+)$/)
         const sessionId = sessionMatch?.[1]
         if (sessionId) {
@@ -876,7 +885,6 @@ export async function activate(context: vscode.ExtensionContext) {
         }
 
         if (uri.path !== "/kilocode/switch" && uri.path !== "/kilocode/model") return
-        const params = new URLSearchParams(uri.query)
         const modelID = params.get("model") || undefined
         const agent = params.get("agent") || undefined
         if (!modelID && !agent) return

@@ -1247,6 +1247,28 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.postMessage({ type: "openCloudSession", sessionId })
   }
 
+  /**
+   * Deep link entry: show the profile view and start the device sign-in flow
+   * unless this editor already has a credential.
+   */
+  public async startSignIn(): Promise<void> {
+    this.postMessage({ type: "navigate", view: "profile" })
+    if (!this.client) return
+
+    try {
+      const { data } = await this.client.kilo.profile(undefined, { throwOnError: true })
+      if (data) {
+        this.postMessage({ type: "profileData", data })
+        return
+      }
+    } catch {
+      // Signed out or the profile lookup failed; the device flow is the fallback.
+    }
+
+    const attempt = ++this.loginAttempt
+    await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
+  }
+
   public rememberSession(sessionID: string, directory?: string): void {
     if (directory) this.sessionDirectories.set(sessionID, directory)
   }
