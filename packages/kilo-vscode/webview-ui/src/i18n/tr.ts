@@ -659,6 +659,7 @@ export const dict = {
   "profile.expired": "Kilo oturumunuzun süresi doldu veya iptal edildi. Devam etmek için yeniden giriş yapın.",
   "profile.unavailable": "Kilo profiliniz yüklenemedi. Kilo şu anda erişilemez durumda olabilir.",
   "profile.stale": "Profiliniz yenilenemedi. En son yüklenen bilgiler gösteriliyor.",
+  "profile.rateLimited": "Çok fazla giriş denemesi yapıldı. Yeniden denemek için {{seconds}} saniye bekleyin.",
   "profile.action.login": "Kilo Code ile giriş yap",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",

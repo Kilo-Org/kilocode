@@ -535,6 +535,7 @@ export const dict = {
   "profile.expired": "Il tuo accesso a Kilo è scaduto o è stato revocato. Accedi di nuovo per continuare.",
   "profile.unavailable": "Impossibile caricare il tuo profilo Kilo. Kilo potrebbe non essere raggiungibile al momento.",
   "profile.stale": "Impossibile aggiornare il tuo profilo. Vengono mostrati gli ultimi dati caricati.",
+  "profile.rateLimited": "Troppi tentativi di accesso. Riprova tra {{seconds}} secondi.",
   "profile.action.login": "Accedi con Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Aggiorna saldo",

@@ -2,7 +2,7 @@
 // (Linux Secret Service), owned by the CLI account layer, so this plugin neither reads nor writes Gateway credentials.
 // The CLI host injects that owner as `ManagedAccount`; the plugin never imports the CLI. `serve` in opt-in mode
 // registers this plugin instead of the legacy Gateway plugin, which keeps the legacy credential/network startup out.
-import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+import type { IntegrationManagedCompletion, IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
@@ -21,29 +21,40 @@ export interface ManagedAuthorization {
   readonly url: string
   readonly instructions: string
   readonly expiresAt?: number
-  readonly complete: () => Promise<{ displayName: string }>
+  readonly complete: () => Promise<{
+    readonly displayName: string
+    readonly confirmationRequired?: true
+    readonly account?: { readonly email: string; readonly name: string | null }
+  }>
+  readonly confirm?: () => Promise<{ displayName: string }>
   readonly cancel: () => void
 }
 
 export type ManagedAccountStatus =
-  | { readonly state: "signed_out" }
+  | { readonly state: "signed_out"; readonly version?: null }
   | { readonly state: "pending" }
-  | { readonly state: "signed_in"; readonly displayName: string }
+  | { readonly state: "signed_in"; readonly displayName: string; readonly version?: string }
   | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
 export interface ManagedProfile {
   readonly email: string
   readonly name: string | null
+  readonly accountVersion?: string
 }
 
 export interface ManagedBalance {
   readonly balance: number | null
   readonly isDepleted: boolean
+  readonly accountVersion?: string
 }
 
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
 export interface ManagedAccountController {
+  /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
+  readonly legacyAccountPresent?: Effect.Effect<boolean>
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
+  /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
+  reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
   status(signal: AbortSignal): Promise<ManagedAccountStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
@@ -59,6 +70,7 @@ export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccou
 type FailureCode =
   | "already_signed_in"
   | "account_busy"
+  | "account_mismatch"
   | "sign_in_in_progress"
   | "cancelled"
   | "rate_limited"
@@ -74,6 +86,7 @@ type FailureCode =
 const FAILURE_CODES: Record<FailureCode, true> = {
   already_signed_in: true,
   account_busy: true,
+  account_mismatch: true,
   sign_in_in_progress: true,
   cancelled: true,
   rate_limited: true,
@@ -90,6 +103,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
 const FAILURE_MESSAGE: Record<FailureCode, string> = {
   already_signed_in: "A Kilo personal account is already signed in.",
   account_busy: "Another Kilo account operation is in progress.",
+  account_mismatch: "That Kilo account is not the account this profile expects.",
   sign_in_in_progress: "A Kilo sign-in is already in progress.",
   rate_limited: "Kilo rate limited this account request; retry later.",
   cancelled: "The Kilo account operation was cancelled.",
@@ -145,8 +159,9 @@ function failedStatus(reason: string, retryAfterSeconds?: number) {
   return { state: "failed" as const, reason, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
 }
 
-function authStatus(status: ManagedAccountStatus): KiloGatewayRpc.AuthStatus {
+function authStatus(status: ManagedAccountStatus, legacyAccount: boolean): KiloGatewayRpc.AuthStatus {
   return {
+    legacyAccount,
     // Legacy readers that ignore `uts` see a usable account while signed in and none otherwise.
     authenticated: status.state === "signed_in",
     organizationID: null,
@@ -159,6 +174,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
   id: "kilocode.gateway.managed",
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
+    const legacyPresent = account.legacyAccountPresent ?? Effect.succeed(false)
 
     const readStatus = Effect.tryPromise({
       try: (signal) => account.status(signal),
@@ -169,12 +185,17 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
 
-    const begin = (flow: "device" | "loopback") =>
+    const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
         const abort = new AbortController()
         yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+        // An explicit reconnect is refused before any challenge unless the legacy entry exists.
+        if (reconnect) {
+          const legacy = yield* legacyPresent
+          if (!legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
+        }
         const attempt = yield* Effect.tryPromise({
-          try: () => account.authorize(flow, abort.signal),
+          try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
           catch: (error) => authorizationFailure(error),
         })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
@@ -195,7 +216,25 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           callback: Effect.tryPromise({
             try: () => attempt.complete(),
             catch: (error) => authorizationFailure(error),
-          }).pipe(Effect.map(({ displayName }) => ({ type: "active" as const, displayName }))),
+          }).pipe(
+            Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
+              if (result.confirmationRequired !== true)
+                return Effect.succeed({ type: "active" as const, displayName: result.displayName })
+              const { confirm } = attempt
+              if (!reconnect || !result.account || !confirm)
+                return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
+              return Effect.succeed({
+                type: "confirm" as const,
+                displayName: result.displayName,
+                email: result.account.email,
+                ...(result.account.name === null ? {} : { name: result.account.name }),
+                confirm: () =>
+                  Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
+                    Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
+                  ),
+              })
+            }),
+          ),
         }
       })
 
@@ -205,7 +244,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         method: { id: methodID, type: "oauth", label },
         // A credentialless method: core persists nothing and the gateway RPCs are the only account surface.
         managed: true,
-        authorize: () => begin(flow),
+        authorize: (_answer, selection) => begin(flow, selection?.reconnect === true),
       }) satisfies IntegrationOAuthMethodRegistration
 
     yield* ctx.integration.transform((editor) => {
@@ -226,7 +265,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
 
     yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
-        authStatus: () => readStatus.pipe(Effect.map(authStatus)),
+        authStatus: () =>
+          Effect.gen(function* () {
+            const legacyAccount = yield* legacyPresent
+            return authStatus(yield* readStatus, legacyAccount)
+          }),
         "auth.logout": (_input, context) =>
           Effect.tryPromise({
             try: (signal) => account.logout(signal),
@@ -246,6 +289,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               organizations: [],
               hasPersonalAccount: true,
               organizationID: null,
+              ...(profile.accountVersion === undefined ? {} : { accountVersion: profile.accountVersion }),
             }
           }),
         balance: (_input, context) =>
@@ -256,7 +300,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             }).pipe(
               Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
             )
-            return { balance: balance.balance, isDepleted: balance.isDepleted }
+            return {
+              balance: balance.balance,
+              isDepleted: balance.isDepleted,
+              ...(balance.accountVersion === undefined ? {} : { accountVersion: balance.accountVersion }),
+            }
           }),
         kiloPass: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),

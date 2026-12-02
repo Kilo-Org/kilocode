@@ -27,6 +27,8 @@ export const Profile = Schema.Struct({
   hasPersonalAccount: Schema.Boolean,
   /** The team that requests use now. `null` is the personal account. */
   organizationID: OrganizationID,
+  /** Equality token for the managed grant used for this response; omitted if unavailable. */
+  accountVersion: optional(Schema.String),
 })
 
 export type Profile = typeof Profile.Type
@@ -38,9 +40,9 @@ export type Profile = typeof Profile.Type
 const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 }))
 
 export const ManagedAuthStatus = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("signed_out") }),
+  Schema.Struct({ state: Schema.Literal("signed_out"), version: optional(Schema.Null) }),
   Schema.Struct({ state: Schema.Literal("pending") }),
-  Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String, version: optional(Schema.String) }),
   Schema.Struct({
     state: Schema.Literal("failed"),
     reason: Schema.String,
@@ -59,6 +61,8 @@ export const AuthStatus = Schema.Struct({
   method: optional(Schema.Literals(["oauth", "key", "external"])),
   /** The managed sign-in of the opt-in token issuer; absent in the legacy Gateway account mode. */
   uts: optional(ManagedAuthStatus),
+  // kilocode_change(managed-account) - presence-only: an existing Kilo legacy credential row, never its value
+  legacyAccount: optional(Schema.Boolean),
 })
 
 export type AuthStatus = typeof AuthStatus.Type
@@ -66,6 +70,8 @@ export type AuthStatus = typeof AuthStatus.Type
 export const Balance = Schema.Struct({
   balance: Schema.NullOr(Schema.Number),
   isDepleted: Schema.optional(Schema.Boolean),
+  /** Equality token for the managed grant used for this response; omitted if unavailable. */
+  accountVersion: optional(Schema.String),
 })
 
 export type Balance = typeof Balance.Type

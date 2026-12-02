@@ -44,6 +44,15 @@ test("server process mirror differs from the branded upstream file only at host 
       "options.overrides,",
       'options.overrides,\n        options.mode === "stdio" && process.env.OPENCODE_PRIVATE_TUI_LEASE === "1"\n          ? (address) => console.log(JSON.stringify({ bound: HttpServer.formatAddress(address) }))\n          : undefined,',
     ],
+    // The host selects the runtime docs contract; the mirror keeps the upstream options type and forwards it.
+    [
+      "  readonly overrides?: LayerNode.Replacements // kilocode_change(host) seam - service replacements an embedding entry passes to the server\n}",
+      "  readonly overrides?: LayerNode.Replacements // kilocode_change(host) seam - service replacements an embedding entry passes to the server\n  readonly managedReconnect?: boolean\n}",
+    ],
+    [
+      "          cors: options.cors ?? config.cors,\n          password,",
+      "          cors: options.cors ?? config.cors,\n          managedReconnect: options.managedReconnect,\n          password,",
+    ],
     // The hint the branding loader produces for the upstream file is the text the mirror renders.
     [
       `"Configure another port with \`${KiloBinary} service set port <port>\` and start the service again.",`,

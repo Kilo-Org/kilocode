@@ -358,6 +358,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
               methodID: Integration.MethodID.make(input.methodID),
               answer: input.answer,
               label: input.label,
+              reconnect: input.reconnect, // kilocode_change(managed-account) - preserve the explicit selector
             }),
           ),
         status: (input) =>
@@ -373,6 +374,15 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             attemptID: Integration.AttemptID.make(input.attemptID),
             code: input.code,
           }),
+        // kilocode_change start - managed-account: forward the confirm call to core
+        confirm: (input) => {
+          const attempt = {
+            integrationID: Integration.ID.make(input.integrationID),
+            attemptID: Integration.AttemptID.make(input.attemptID),
+          }
+          return integration.oauth.confirm?.(attempt) ?? Effect.fail(new Integration.AttemptNotFoundError(attempt))
+        },
+        // kilocode_change end
         cancel: (input) =>
           integration.oauth.cancel({
             integrationID: Integration.ID.make(input.integrationID),
@@ -706,8 +716,8 @@ function methodImplementation(input: IntegrationMethodRegistration): Integration
     return {
       integrationID: Integration.ID.make(input.integrationID),
       method: { ...input.method, id: Integration.MethodID.make(input.method.id) },
-      authorize: (answer) =>
-        input.authorize(answer).pipe(
+      authorize: (answer, selection) => // kilocode_change(managed-account) - preserve the explicit selector
+        input.authorize(answer, selection).pipe( // kilocode_change(managed-account)
           Effect.map((authorization) => {
             if (authorization.mode === "auto") {
               return {
@@ -765,6 +775,14 @@ function credential(value: Credential.OAuth) {
 
 // kilocode_change start - managed-account: map a plugin completion to the core type
 function managedCompletion(value: IntegrationManagedCompletion): Integration.ManagedCompletion {
+  if (value.type === "confirm")
+    return {
+      type: "confirm",
+      displayName: value.displayName,
+      email: value.email,
+      ...(value.name === undefined ? {} : { name: value.name }),
+      confirm: () => value.confirm().pipe(Effect.map(managedCompletion)),
+    }
   return value.type === "active"
     ? value
     : { type: "failed", failure: new Integration.ManagedFailure({ cause: new Error(value.failure.message) }) }

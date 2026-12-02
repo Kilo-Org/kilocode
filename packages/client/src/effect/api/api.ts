@@ -1662,6 +1662,7 @@ export type IntegrationOauthConnectInput = {
   readonly methodID: Integration.MethodID
   readonly answer?: Form.Answer | undefined
   readonly label?: string | undefined
+  readonly reconnect?: true
 }
 export type IntegrationOauthConnectOutput = {
   readonly location: Location.PublicRef
@@ -1694,6 +1695,17 @@ export type IntegrationOauthCompleteOutput = void
 export type IntegrationOauthCompleteOperation<E = never> = (
   input: IntegrationOauthCompleteInput,
 ) => Effect.Effect<IntegrationOauthCompleteOutput, E>
+
+export type IntegrationOauthConfirmInput = {
+  readonly integrationID: Integration.ID
+  readonly attemptID: Integration.AttemptID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly accept: true
+}
+export type IntegrationOauthConfirmOutput = Integration.Confirmation
+export type IntegrationOauthConfirmOperation<E = never> = (
+  input: IntegrationOauthConfirmInput,
+) => Effect.Effect<IntegrationOauthConfirmOutput, E>
 
 export type IntegrationOauthCancelInput = {
   readonly integrationID: Integration.ID
@@ -1753,6 +1765,7 @@ export interface IntegrationApi<E = never> {
     readonly connect: IntegrationOauthConnectOperation<E>
     readonly status: IntegrationOauthStatusOperation<E>
     readonly complete: IntegrationOauthCompleteOperation<E>
+    readonly confirm: IntegrationOauthConfirmOperation<E>
     readonly cancel: IntegrationOauthCancelOperation<E>
   }
   readonly command: {

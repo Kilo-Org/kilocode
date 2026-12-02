@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { AccountError, RateLimitError, client, environment, type Display, type Environment, type Grant } from "./uts"
@@ -7,6 +7,7 @@ import { accountMetadata, withAccountStore, type AccountMetadata } from "./store
 export type ManagedFailure =
   | "already_signed_in"
   | "account_busy"
+  | "account_mismatch"
   | "cancelled"
   | "denied"
   | "expired"
@@ -20,27 +21,51 @@ export type ManagedFailure =
   | "unavailable"
 
 export type ManagedStatus =
-  | { state: "signed_out" }
+  | { state: "signed_out"; version?: null }
   | { state: "pending" }
-  | { state: "signed_in"; displayName: string }
+  | { state: "signed_in"; displayName: string; version: string }
   | { state: "failed"; reason: ManagedFailure; retryAfterSeconds?: number }
+
+export type ManagedAccountIdentity = { email: string; name: string | null }
+
+export type ManagedCompletion = {
+  displayName: string
+  /** The issuer-verified account the user recognizes; its subject is compared privately, never exposed. */
+  account?: ManagedAccountIdentity
+  confirmationRequired?: true
+}
 
 export type ManagedAuthorization = {
   url: string
   instructions: string
   expiresAt?: number
-  complete: () => Promise<{ displayName: string }>
+  complete: () => Promise<ManagedCompletion>
+  /**
+   * Present for a reconnect whose prior identity is unknown: publishes the held, profile-verified grant of this
+   * exact attempt. A stale attempt, cancel or mismatch rejects and publishes nothing.
+   */
+  confirm?: () => Promise<{ displayName: string }>
   cancel: () => void
 }
 
 export type ManagedProfile = { email: string; name: string | null }
 export type ManagedBalance = { balance: number; isDepleted: boolean }
 
+/**
+ * A reconnect is the guided first UTS sign-in of an account that already exists in an older CLI state. The caller
+ * starts one only after it has detected that existing account; this module never touches those old files. A known
+ * prior subject must match the fresh issuer profile or the grant is revoked. When no subject was verified locally,
+ * the fresh grant stays non-active after `complete()` shows the account, until the host calls `confirm()` for that
+ * exact attempt.
+ */
+export type ManagedReconnect = { flow: "device" | "loopback" }
+
 export type ManagedAccount = {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
+  reconnect(request: ManagedReconnect, signal: AbortSignal): Promise<ManagedAuthorization>
   status(signal: AbortSignal): Promise<ManagedStatus>
-  profile(signal: AbortSignal): Promise<ManagedProfile>
-  balance(signal: AbortSignal): Promise<ManagedBalance>
+  profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
+  balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -145,9 +170,18 @@ type Failure = { reason: ManagedFailure; retryAfterSeconds?: number }
 type Attempt =
   | { kind: "idle"; failure?: Failure }
   | { kind: "sign_in"; revision: number; controller: AbortController }
+  | {
+      kind: "confirm"
+      revision: number
+      controller: AbortController
+      grant: Grant
+      session: ProfileSession
+      displayName: string
+      publishing: boolean
+    }
   | { kind: "sign_out"; promise: Promise<void> }
 
-type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string }
+type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string; accountVersion: string }
 type CachedAccount = ActiveAccount & { session?: ProfileSession }
 
 export function createManagedAccount(local: LocalAccount = localAccount()): ManagedAccount {
@@ -204,10 +238,6 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     cached = undefined
   }
 
-  async function revoking(store: AccountStore, record: StoredAccountRecord | undefined) {
-    return (await store.metadata()).revoking || record?.phase === "verifying" || record?.phase === "revoking"
-  }
-
   async function snapshot(signal: AbortSignal) {
     return queued(() =>
       local.run(async (store, oauth) => ({
@@ -223,93 +253,153 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return new ManagedAccountError("rate_limited", seconds)
   }
 
+  function announce(
+    flow: "device" | "loopback",
+    signal: AbortSignal,
+    challenge: PromiseWithResolvers<{ url: string; instructions: string }>,
+  ): Display {
+    return (value) => {
+      signal.throwIfAborted()
+      if (flow === "device" && value.kind !== "device") throw new ManagedAccountError("unavailable")
+      if (flow === "loopback" && value.kind !== "browser") throw new ManagedAccountError("unavailable")
+      challenge.resolve({
+        url: value.url,
+        instructions:
+          value.kind === "device"
+            ? "Open " + value.url + " and enter code: " + value.code
+            : "Open " + value.url + " to sign in to your Kilo account.",
+      })
+    }
+  }
+
+  // Revokes the grant of a failed enrollment, or clears the bare enrolling marker when no grant exists.
+  async function discard(
+    store: AccountStore,
+    oauth: AccountClient,
+    held: { grant: Grant | undefined; durable: boolean; enrolling: boolean },
+  ) {
+    if (held.grant) {
+      const grant = held.grant
+      await store.fenceRevocation().catch(() => undefined)
+      let durable = held.durable
+      if (!durable) {
+        try {
+          await store.write({ phase: "revoking", refresh: grant.refresh })
+          durable = true
+        } catch {
+          // No durable slot exists; the issuer call below is the only cleanup left.
+        }
+      }
+      try {
+        await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
+      } catch {
+        // The issuer failed first. Attempt the native replacement record second; if the
+        // native store is also unavailable, the canonical metadata fence plus the still
+        // readable verifying/active record remain recoverable on restart.
+        if (durable) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
+        throw new ManagedAccountError("revocation_pending")
+      }
+      try {
+        await store.clear()
+      } catch {
+        throw new ManagedAccountError("revocation_pending")
+      }
+      if (!durable) throw new ManagedAccountError("store_unavailable")
+      return
+    }
+    if (held.enrolling) await store.clear().catch(() => undefined)
+  }
+
+  // Enrolls the device or browser flow and publishes the grant, or holds it for an explicit confirmation.
+  async function enroll(
+    store: AccountStore,
+    oauth: AccountClient,
+    input: {
+      flow: "device" | "loopback"
+      signal: AbortSignal
+      challenge: PromiseWithResolvers<{ url: string; instructions: string }>
+      expected: string | undefined
+      reconnect: boolean
+    },
+  ): Promise<
+    | { kind: "confirm"; grant: Grant; session: ProfileSession; displayName: string; account: ManagedAccountIdentity }
+    | { kind: "published"; displayName: string }
+  > {
+    const key = deviceKey()
+    let enrolling = false
+    let grant: Grant | undefined
+    let durable = false
+    try {
+      await store.write({ phase: "enrolling", key }, input.signal)
+      enrolling = true
+      const acquired = await oauth.acquire(
+        input.flow === "loopback" ? "browser" : "device",
+        key,
+        announce(input.flow, input.signal, input.challenge),
+        async () => {},
+        input.signal,
+      )
+      grant = acquired
+      // Persist before the profile wait so a restart or a later logout can always resume
+      // revocation from a durable grant, even when the attempt is cancelled here.
+      await store.write({ phase: "verifying", grant: acquired })
+      durable = true
+      input.signal.throwIfAborted()
+      const session = await oauth.profileSession(acquired, input.signal, () => input.signal.throwIfAborted())
+      input.signal.throwIfAborted()
+      const displayName = session.profile.name ?? session.profile.email
+      if (input.expected === undefined && input.reconnect)
+        return {
+          kind: "confirm" as const,
+          grant: acquired,
+          session,
+          displayName,
+          account: { email: session.profile.email, name: session.profile.name },
+        }
+      if (input.expected !== undefined && acquired.sub !== input.expected)
+        throw new ManagedAccountError("account_mismatch")
+      const handle = await store.write({ phase: "active", grant: acquired }, input.signal)
+      // The publish is durable before its old-item cleanup finishes, so re-check cancellation
+      // after the write: a cancel that won during cleanup must still transition to revoking.
+      input.signal.throwIfAborted()
+      cached = { ...activeAccount(oauth, acquired, handle), session }
+      return { kind: "published" as const, displayName }
+    } catch (error) {
+      await discard(store, oauth, { grant, durable, enrolling })
+      cached = undefined
+      throw error
+    }
+  }
+
   async function start(
     rev: number,
     flow: "device" | "loopback",
     signal: AbortSignal,
     challenge: PromiseWithResolvers<{ url: string; instructions: string }>,
+    reconnect?: ManagedReconnect,
   ) {
     try {
       const result = await queued(() =>
         local.run(async (store, oauth) => {
           if (rev !== revision) throw new ManagedAccountError("cancelled")
           const record: StoredAccountRecord | undefined = await store.read(signal)
-          if (await revoking(store, record)) throw new ManagedAccountError("revocation_pending")
+          const meta = await store.metadata()
+          if (meta.revoking || record?.phase === "verifying" || record?.phase === "revoking")
+            throw new ManagedAccountError("revocation_pending")
           if (record?.phase === "active") throw new ManagedAccountError("already_signed_in")
-          const key = deviceKey()
-          let enrolling = false
-          let grant: Grant | undefined
-          let durable = false
-          try {
-            await store.write({ phase: "enrolling", key }, signal)
-            enrolling = true
-            const acquired = await oauth.acquire(
-              flow === "loopback" ? "browser" : "device",
-              key,
-              (value) => {
-                signal.throwIfAborted()
-                if (flow === "device" && value.kind !== "device") throw new ManagedAccountError("unavailable")
-                if (flow === "loopback" && value.kind !== "browser") throw new ManagedAccountError("unavailable")
-                challenge.resolve({
-                  url: value.url,
-                  instructions:
-                    value.kind === "device"
-                      ? "Open " + value.url + " and enter code: " + value.code
-                      : "Open " + value.url + " to sign in to your Kilo account.",
-                })
-              },
-              async () => {},
-              signal,
-            )
-            grant = acquired
-            // Persist before the profile wait so a restart or a later logout can always resume
-            // revocation from a durable grant, even when the attempt is cancelled here.
-            await store.write({ phase: "verifying", grant: acquired })
-            durable = true
-            signal.throwIfAborted()
-            const session = await oauth.profileSession(acquired, signal, () => signal.throwIfAborted())
-            signal.throwIfAborted()
-            const handle = await store.write({ phase: "active", grant: acquired }, signal)
-            // The publish is durable before its old-item cleanup finishes, so re-check cancellation
-            // after the write: a cancel that won during cleanup must still transition to revoking.
-            signal.throwIfAborted()
-            cached = { oauth, grant: acquired, handle, session }
-            return { displayName: session.profile.name ?? session.profile.email }
-          } catch (error) {
-            if (grant) {
-              await store.fenceRevocation().catch(() => undefined)
-              if (!durable) {
-                try {
-                  await store.write({ phase: "revoking", refresh: grant.refresh })
-                  durable = true
-                } catch {
-                  // No durable slot exists; the issuer call below is the only cleanup left.
-                }
-              }
-              try {
-                await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
-              } catch {
-                // The issuer failed first. Attempt the native replacement record second; if the
-                // native store is also unavailable, the canonical metadata fence plus the still
-                // readable verifying/active record remain recoverable on restart.
-                if (durable) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
-                throw new ManagedAccountError("revocation_pending")
-              }
-              try {
-                await store.clear()
-              } catch {
-                throw new ManagedAccountError("revocation_pending")
-              }
-              if (!durable) throw new ManagedAccountError("store_unavailable")
-            }
-            if (enrolling && !grant) await store.clear().catch(() => undefined)
-            cached = undefined
-            throw error
-          }
+          // Only a subject this store published after an issuer profile exchange may pin the account. With none, the
+          // fresh grant is held non-active until the host confirms the exact attempt it saw.
+          const expected = reconnect ? (meta.accountId ?? undefined) : undefined
+          return enroll(store, oauth, {
+            flow,
+            signal,
+            challenge,
+            expected,
+            reconnect: reconnect !== undefined,
+          })
         }),
       )
       retryAt = 0
-      if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle" }
       return result
     } catch (error) {
       const failed = normalize(error, signal)
@@ -321,18 +411,110 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     }
   }
 
-  async function authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization> {
+  // Revoke this attempt's exact grant; under the store lock, never mutate a newer account or attempt.
+  async function revokeHeld(grant: Grant) {
+    await queued(() =>
+      local.run(async (store, oauth) => {
+        const record = await store.read()
+        const meta = await store.metadata()
+        if (meta.handle !== null && !meta.revoking && record?.phase === "verifying" && record.grant.refresh === grant.refresh) {
+          await store.fenceRevocation().catch(() => undefined)
+          try {
+            await store.write({ phase: "revoking", refresh: grant.refresh })
+          } catch {
+            // The metadata fence is durable; the issuer call below is still the cleanup.
+          }
+          try {
+            await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
+          } catch {
+            throw new ManagedAccountError("revocation_pending")
+          }
+          await store.clear()
+          return
+        }
+        // The held grant is no longer the live record. Revoke that exact refresh at the issuer only.
+        await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000)).catch(() => undefined)
+      }),
+    ).catch(() => undefined)
+  }
+
+  async function confirmHeld(revisionToConfirm: number, signal: AbortSignal): Promise<{ displayName: string }> {
+    const awarded = attempt
+    if (awarded.kind !== "confirm" || awarded.revision !== revisionToConfirm || awarded.publishing)
+      throw new ManagedAccountError("account_busy")
+    awarded.publishing = true
+    try {
+      await queued(() =>
+        local.run(async (store, oauth) => {
+          signal.throwIfAborted()
+          const record = await store.read(signal)
+          const meta = await store.metadata()
+          if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
+            throw new ManagedAccountError("account_busy")
+          // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
+          const handle = await store.write({ phase: "active", grant: awarded.grant }, signal)
+          if (attempt === awarded) {
+            cached = { ...activeAccount(oauth, awarded.grant, handle), session: awarded.session }
+            attempt = { kind: "idle" }
+          }
+        }),
+      )
+      return { displayName: awarded.displayName }
+    } catch (error) {
+      const failed = normalize(error, signal)
+      await revokeHeld(awarded.grant)
+      if (attempt === awarded) attempt = { kind: "idle", failure: detail(failed) }
+      throw failed
+    }
+  }
+
+  async function begin(
+    flow: "device" | "loopback",
+    signal: AbortSignal,
+    reconnect?: ManagedReconnect,
+  ): Promise<ManagedAuthorization> {
     if (signal.aborted) throw new ManagedAccountError("cancelled")
-    if (attempt.kind === "sign_in") throw new ManagedAccountError("sign_in_in_progress")
+    if (attempt.kind === "sign_in" || attempt.kind === "confirm")
+      throw new ManagedAccountError("sign_in_in_progress")
     if (attempt.kind === "sign_out") throw new ManagedAccountError("account_busy")
     if (flow === "device" && Date.now() < retryAt) throw cooldown()
     const rev = ++revision
     const controller = new AbortController()
     attempt = { kind: "sign_in", revision: rev, controller }
     const pending = Promise.withResolvers<{ url: string; instructions: string }>()
-    const completion = start(rev, flow, AbortSignal.any([signal, controller.signal]), pending).finally(() => {
-      if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle" }
-    })
+    const attemptSignal = AbortSignal.any([signal, controller.signal])
+    // A publishing confirm observes this signal in the store. An unclaimed hold has no publisher to clean it up.
+    attemptSignal.addEventListener(
+      "abort",
+      () => {
+        const value = attempt
+        if (value.kind !== "confirm" || value.revision !== rev || value.publishing) return
+        attempt = { kind: "idle", failure: { reason: "cancelled" } }
+        void revokeHeld(value.grant)
+      },
+      { once: true },
+    )
+    const completion = start(rev, flow, attemptSignal, pending, reconnect)
+      .then((outcome): ManagedCompletion => {
+        if (outcome.kind !== "confirm") return { displayName: outcome.displayName }
+        if (attempt.kind !== "sign_in" || attempt.revision !== rev || attemptSignal.aborted) {
+          void revokeHeld(outcome.grant)
+          throw new ManagedAccountError("cancelled")
+        }
+        attempt = {
+          kind: "confirm",
+          revision: rev,
+          controller,
+          grant: outcome.grant,
+          session: outcome.session,
+          displayName: outcome.displayName,
+          publishing: false,
+        }
+        return { displayName: outcome.displayName, account: outcome.account, confirmationRequired: true }
+      })
+      .finally(() => {
+        if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle" }
+      })
     // The host may only read the challenge and never await completion; keep that rejection handled.
     void completion.catch(() => undefined)
     let value: { url: string; instructions: string }
@@ -348,6 +530,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return {
       ...value,
       complete: () => completion,
+      confirm: reconnect ? () => confirmHeld(rev, attemptSignal) : undefined,
       cancel: () => {
         if (attempt.kind === "sign_in" && attempt.revision === rev)
           attempt = { kind: "idle", failure: { reason: "cancelled" } }
@@ -357,7 +540,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
   }
 
   function attemptStatus(): ManagedStatus | undefined {
-    if (current().kind === "sign_in") return { state: "pending" }
+    if (current().kind === "sign_in" || current().kind === "confirm") return { state: "pending" }
     if (current().kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
     return undefined
   }
@@ -372,11 +555,22 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       : { state: "failed", reason: failure.reason, retryAfterSeconds: failure.retryAfterSeconds }
   }
 
-  function idleStatus(): ManagedStatus {
+  function activeAccount(oauth: AccountClient, grant: Grant, handle: string): ActiveAccount {
+    // Hash only the random record pointer, never the grant. The result is for equality, not lookup or ordering.
+    const accountVersion = createHash("sha256").update("kilo:v2:managed-account:").update(handle).digest("base64url")
+    return { oauth, grant, handle, accountVersion }
+  }
+
+  function signedIn(session: ProfileSession, version: string): ManagedStatus {
+    return { state: "signed_in", displayName: session.profile.name ?? session.profile.email, version }
+  }
+
+  function idleStatus(empty = false): ManagedStatus {
     const idle = current()
-    if (idle.kind === "sign_in") return { state: "pending" }
+    if (idle.kind === "sign_in" || idle.kind === "confirm") return { state: "pending" }
     if (idle.kind === "sign_out") return { state: "failed", reason: "revocation_pending" }
-    return idle.failure ? failureStatus(idle.failure) : { state: "signed_out" }
+    if (idle.failure) return failureStatus(idle.failure)
+    return empty ? { state: "signed_out", version: null } : { state: "signed_out" }
   }
 
   async function coldStatus(signal: AbortSignal, owner: Attempt, version: number): Promise<ManagedStatus | undefined> {
@@ -384,17 +578,26 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       const { oauth, record, meta } = await snapshot(signal)
       if (!ownsRead(owner, version)) return undefined
       if (meta.revoking) return { state: "failed", reason: "revocation_pending" }
-      if (!record || record.phase === "enrolling" || meta.handle === null) return idleStatus()
+      // Only the fresh metadata read in status() can certify absence; a missing keyring record cannot.
+      if (meta.handle === null) return undefined
+      if (!record || record.phase === "enrolling") return idleStatus()
       if (record.phase === "verifying" || record.phase === "revoking")
         return { state: "failed", reason: "revocation_pending" }
       const { grant } = record
       const { handle } = meta
       const check = () => durableFence(handle, owner, version)
-      const session = await oauth.profileSession(grant, signal, check)
+      const session = await oauth.profileSession(grant, signal, check).catch(async (error: unknown) => {
+        if (!ownsRead(owner, version)) return undefined
+        // The issuer can reject the old grant after another process has already published its replacement.
+        const live = await local.handle()
+        if (live.revoking || live.handle !== handle) return undefined
+        throw error
+      })
+      if (!session) return undefined
       await check()
       if (!ownsRead(owner, version)) return undefined
-      cached = { oauth, grant, handle, session }
-      return { state: "signed_in", displayName: session.profile.name ?? session.profile.email }
+      cached = { ...activeAccount(oauth, grant, handle), session }
+      return signedIn(session, cached.accountVersion)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
       return { state: "failed", ...detail(normalize(error, signal)) }
@@ -417,11 +620,11 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
         return { state: "failed", ...detail(normalize(error, signal)) }
       }
       if (!ownsRead(owner, version) || observed !== cached) continue
-      const warm = cachedFor(live)?.session
+      const warm = cachedFor(live)
       if (live.revoking) return { state: "failed", reason: "revocation_pending" }
-      if (live.handle === null) return idleStatus()
-      if (warm && Date.now() < warm.expiresAt - 1_000)
-        return { state: "signed_in", displayName: warm.profile.name ?? warm.profile.email }
+      if (live.handle === null) return idleStatus(true)
+      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
+        return signedIn(warm.session, warm.accountVersion)
       const cold = await coldStatus(signal, owner, version)
       if (cold && ownsRead(owner, version)) return cold
     }
@@ -431,7 +634,8 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
   function activeOwner(signal: AbortSignal) {
     signal.throwIfAborted()
     const owner = current()
-    if (owner.kind === "sign_in") throw new ManagedAccountError("sign_in_in_progress")
+    if (owner.kind === "sign_in" || owner.kind === "confirm")
+      throw new ManagedAccountError("sign_in_in_progress")
     if (owner.kind === "sign_out") throw new ManagedAccountError("account_busy")
     return owner
   }
@@ -444,33 +648,35 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
-    return { oauth: read.oauth, grant: read.record.grant, handle: read.meta.handle }
+    return activeAccount(read.oauth, read.record.grant, read.meta.handle)
   }
 
-  async function profile(signal: AbortSignal): Promise<ManagedProfile> {
+  async function profile(signal: AbortSignal) {
     try {
       const owner = activeOwner(signal)
       const version = generation
       const live = await local.handle()
       assertOwner(owner, version)
-      const warm = cachedFor(live)?.session
+      const warm = cachedFor(live)
       if (live.revoking) throw new ManagedAccountError("revocation_pending")
       if (live.handle === null) throw new ManagedAccountError("inactive")
-      if (warm && Date.now() < warm.expiresAt - 1_000) return warm.profile
-      const { oauth, grant, handle } = await active(signal, owner, version)
+      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
+        return { ...warm.session.profile, accountVersion: warm.accountVersion }
+      const account = await active(signal, owner, version)
+      const { oauth, grant, handle } = account
       assertOwner(owner, version)
       const check = () => durableFence(handle, owner, version)
       const session = await oauth.profileSession(grant, signal, check)
       await check()
       assertOwner(owner, version)
-      cached = { oauth, grant, handle, session }
-      return session.profile
+      cached = { ...account, session }
+      return { ...session.profile, accountVersion: account.accountVersion }
     } catch (error) {
       throw normalize(error, signal)
     }
   }
 
-  async function balance(signal: AbortSignal): Promise<ManagedBalance> {
+  async function balance(signal: AbortSignal) {
     try {
       const owner = activeOwner(signal)
       const version = generation
@@ -487,7 +693,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
       await check()
       assertOwner(owner, version)
       if (cached?.handle !== handle) cached = account
-      return value
+      return { ...value, accountVersion: account.accountVersion }
     } catch (error) {
       throw normalize(error, signal)
     }
@@ -498,7 +704,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     revision++
     generation++
     cached = undefined
-    if (attempt.kind === "sign_in") attempt.controller.abort()
+    if (attempt.kind === "sign_in" || attempt.kind === "confirm") attempt.controller.abort()
     let failure: Failure | undefined
     let promise!: Promise<void>
     const work = queued(async () => {
@@ -545,5 +751,12 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     return promise
   }
 
-  return { authorize, status, profile, balance, logout }
+  return {
+    authorize: (flow, signal) => begin(flow, signal),
+    reconnect: (request, signal) => begin(request.flow, signal, request),
+    status,
+    profile,
+    balance,
+    logout,
+  }
 }
