@@ -246,15 +246,6 @@ async function fetchRawKiloModels(options?: {
     return { error: { kind: "network" } }
   }
 
-  if (
-    !response.ok &&
-    response.status === 401 &&
-    token &&
-    !organizationId &&
-    !finalBaseURL.includes("/organizations/")
-  ) {
-    return fetchRawKiloModels({})
-  }
   return readModels(response)
 }
 

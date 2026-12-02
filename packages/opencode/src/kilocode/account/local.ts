@@ -1,28 +1,39 @@
 import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, win32 } from "node:path"
 import { AccountError, client, environment, type AccountClient, type Display, type Environment, type Grant } from "./uts"
-import { accountStoreVersion, withAccountStore, type AccountStore } from "./store"
+import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "./store"
+import { keyringFor, type KeyringFactory } from "./keyring"
+import { windowsLocalAppData } from "./windows-shell"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
+export type LogoutOutcome = "signed_out" | "local_reset"
 
-function accountLocation() {
-  if (process.platform !== "linux") {
-    throw new AccountError("Kilo UTS requires Linux with Secret Service, gdbus, and secret-tool", "store_unavailable")
+export function accountLocation(
+  platform: NodeJS.Platform = process.platform,
+  source: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = homedir(),
+) {
+  const env = environment(source.KILO_CLI_UTS_ENVIRONMENT)
+  if (platform === "linux") {
+    const xdg = source.XDG_DATA_HOME
+    return { dir: join(xdg && isAbsolute(xdg) ? xdg : join(home, ".local", "share"), "kilo-uts"), env }
   }
-  const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
-  const xdg = process.env.XDG_DATA_HOME
-  const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
-  return { dir, env }
+  if (platform === "darwin") {
+    return { dir: join(home, "Library", "Application Support", "kilo-uts"), env }
+  }
+  if (platform === "win32") return { dir: win32.join(windowsLocalAppData(), "kilo-uts"), env }
+  throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }
 
-let active: { dir: string; env: Environment; oauth: AccountClient } | undefined
+let active: { dir: string; env: Environment; oauth: AccountClient; native: KeyringFactory } | undefined
 
-export const localAccount: LocalAccount = (run) => {
+export const localAccount: LocalAccount = async (run) => {
   const { dir, env } = accountLocation()
-  if (active?.dir !== dir || active.env !== env) active = { dir, env, oauth: client(env) }
-  const { oauth } = active
-  return withAccountStore(dir, env, (store) => run(store, oauth))
+  if (active?.dir !== dir || active.env !== env) {
+    active = { dir, env, oauth: client(env), native: await keyringFor(dir) }
+  }
+  return withAccountStore(dir, env, (store) => run(store, active!.oauth), active.native)
 }
 
 export function localAccountVersion() {
@@ -66,8 +77,14 @@ export async function enroll<T>(
     signal.throwIfAborted()
     return result
   } catch (error) {
-    if (grant) await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), durable)
-    else await store.clear()
+    if (grant) {
+      // A rejected or cancelled enrollment must not leave the minted grant and its signing key cached for later use.
+      try {
+        await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), durable)
+      } finally {
+        oauth.forget(grant.sid)
+      }
+    } else await store.clear()
     throw error
   }
 }
@@ -101,11 +118,23 @@ async function revokeGrant(
   if (persistence) throw persistence.cause
 }
 
-export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
-  const record = await store.read(signal)
+export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal): Promise<LogoutOutcome> {
+  let record: AccountRecord | undefined
+  try {
+    record = await store.read(signal, "logout")
+  } catch (error) {
+    if (!(error instanceof AccountError) || error.reason !== "store_inconsistent") throw error
+    await store.clear(signal)
+    return "local_reset"
+  }
   if (record && record.phase !== "enrolling") {
-    await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, true)
+    try {
+      await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, true)
+    } finally {
+      oauth.forget(record.phase === "revoking" ? undefined : record.grant.sid)
+    }
   } else {
     await store.clear(signal)
   }
+  return "signed_out"
 }

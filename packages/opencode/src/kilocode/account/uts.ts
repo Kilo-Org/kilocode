@@ -227,7 +227,7 @@ export type AccountClient = {
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
-  forget: () => void
+  forget: (sid?: string) => void
 }
 
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
@@ -244,7 +244,16 @@ export function client(
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
   const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
 
-  function forget() {
+  function forget(sid?: string) {
+    if (sid !== undefined) {
+      const binding = scoped.get(sid)
+      if (binding) {
+        for (const entry of binding.entries.values()) if (entry.state === "minting") entry.cancel.abort()
+        binding.entries.clear()
+      }
+      scoped.delete(sid)
+      return
+    }
     for (const { entries } of scoped.values()) {
       for (const entry of entries.values()) if (entry.state === "minting") entry.cancel.abort()
       entries.clear()
@@ -614,7 +623,7 @@ async function loopback(
     })
     const url = issuer + "/authorize?" + params.toString()
     display({ kind: "browser", url })
-    const ready = Promise.withResolvers<Callback | undefined>()
+    const ready = Promise.withResolvers<Callback>()
     const abort = () => ready.reject(
       signal.aborted ? signal.reason : new AccountError("Kilo browser sign-in expired", "expired"),
     )
@@ -622,10 +631,11 @@ async function loopback(
     else {
       deadline.addEventListener("abort", abort, { once: true })
       void callback.promise.then(ready.resolve)
-      void open(url).catch(() => ready.resolve(undefined))
+      void open(url).catch(() => ready.reject(
+        new AccountError("Could not open the browser; run account login --device instead"),
+      ))
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
-    if (!result) return undefined
     if (result.kind === "error") {
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")

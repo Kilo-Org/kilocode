@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmodSync } from "node:fs"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -366,7 +366,8 @@ test("logout waits for its own cold store read, then revokes the grant", async (
 })
 
 test("logout refuses a store lock held by a separate process", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-logout-lock-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-logout-lock-"))
+  const dir = join(root, "store")
   const { issuer, events } = fixture()
   try {
     await withAccountStore(dir, "development", async () => {})
@@ -386,7 +387,7 @@ test("logout refuses a store lock held by a separate process", async () => {
       await holder.exited
     }
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -416,7 +417,8 @@ test("lock, store and revoke failure stay typed and do not lose the durable gran
 })
 
 test("SQLite retains the revoking pointer until native deletion is confirmed", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-deletion-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-deletion-"))
+  const dir = join(root, "store")
   const values = new Map<string, string>()
   let refuseDelete = true
   const native = (_env: string, handle: string) => ({
@@ -440,12 +442,88 @@ test("SQLite retains the revoking pointer until native deletion is confirmed", a
     expect(accountStoreVersion(dir, "development")).toBeNull()
     expect(values.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("when no credential survives, explicit logout reports a local reset", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-missing-credential-"))
+  const dir = join(root, "store")
+  const values = new Map<string, string>()
+  const { issuer, events } = fixture()
+  const native = (_env: string, handle: string) => ({
+    async read() { return values.get(handle) },
+    async write(value: string) { values.set(handle, value) },
+    async clear() { return values.delete(handle) },
+  })
+  const version = () => accountStoreVersion(dir, "development")
+  const account = managedAccount((run) => withAccountStore(dir, "development", (store) => run(store, issuer), native), version)
+  try {
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant })
+    }, native)
+    const published = version()
+    values.clear()
+    expect(await account.read()).toEqual({ state: { state: "failed", reason: "store_inconsistent" } })
+    await rejects(account.start("device"), { reason: "store_inconsistent" })
+    expect(version()).toBe(published)
+    expect(events).toEqual([])
+    expect(await account.logout()).toBe("local_reset")
+    expect(version()).toBeNull()
+    expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+    expect(events).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("logout uses the retained enrollment credential and keeps it until issuer revocation succeeds", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-recovery-"))
+  const dir = join(root, "store")
+  const values = new Map<string, string>()
+  const { issuer, issued, faults, events } = fixture()
+  const native = (_env: string, handle: string) => ({
+    async read() { return values.get(handle) },
+    async write(value: string) { values.set(handle, value) },
+    async clear() { return values.delete(handle) },
+  })
+  const version = () => accountStoreVersion(dir, "development")
+  const create = () => managedAccount(
+    (run) => withAccountStore(dir, "development", (store) => run(store, issuer), native),
+    version,
+    () => 0,
+  )
+  try {
+    const enrollment = create()
+    const started = await enrollment.start("device")
+    issued.resolve(grant)
+    await enrollment.complete(started.attemptID)
+    const published = version()
+    if (!published) throw new Error("Expected a published grant")
+    expect(values.delete(published)).toBe(true)
+    expect(values.size).toBe(1)
+
+    const restarted = create()
+    expect(await restarted.read()).toEqual({ state: { state: "failed", reason: "store_inconsistent" } })
+    faults.revoke = true
+    await rejects(restarted.logout(), { reason: "revocation_pending" })
+    expect(values.size).toBe(1)
+    expect(version()).toBe("revoking:" + published)
+
+    faults.revoke = false
+    expect(await create().logout()).toBe("signed_out")
+    expect(events).toEqual(["device", "revoke", "revoke"])
+    expect(values.size).toBe(0)
+    expect(version()).toBeNull()
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 
 test.each(["native-first", "issuer-first"] as const)("late cancel fences double failure (%s)", async (order) => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-fence-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-fence-"))
+  const dir = join(root, "store")
   const { issuer, issued, faults, events } = fixture()
   const values = new Map<string, string>()
   const published = Promise.withResolvers<void>()
@@ -507,7 +585,7 @@ test.each(["native-first", "issuer-first"] as const)("late cancel fences double 
     expect(values.size).toBe(0)
   } finally {
     held.resolve()
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -689,7 +767,8 @@ test("cancelling a held reconnect revokes the fresh grant and leaves the current
 })
 
 test("publishes the verified subject with the active grant and keeps it across sign-out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-subject-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-subject-"))
+  const dir = join(root, "store")
   const values = new Map<string, string>()
   const native = (_env: string, handle: string) => ({
     async read() {
@@ -731,20 +810,20 @@ test("publishes the verified subject with the active grant and keeps it across s
     expect(accountStoreVersion(dir, "development")).toBeNull()
     expect(values.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
 test("adds the verified subject to an older account metadata file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-subject-migration-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-subject-migration-"))
+  const dir = join(root, "store")
   const file = join(dir, "development.keyring.sqlite")
   try {
-    using legacy = new Database(file)
-    legacy.exec(
-      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0) STRICT;" +
-        "INSERT INTO account (id) VALUES (1);",
-    )
-    chmodSync(file, 0o600)
+    await withAccountStore(dir, "development", async () => {})
+    {
+      using legacy = new Database(file)
+      legacy.run("ALTER TABLE account DROP COLUMN verified_sub")
+    }
     const native = () => ({
       async read() {
         return undefined
@@ -767,6 +846,6 @@ test("adds the verified subject to an older account metadata file", async () => 
       native,
     )
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })

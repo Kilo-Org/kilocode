@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withAccountStore } from "../../src/kilocode/account/store"
 
 import { secretServiceTools } from "../fixture/uts-process"
 const entry = join(import.meta.dir, "../../src/index.ts")
@@ -424,3 +425,37 @@ async function fenced() {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+linux("managed logout reports local reset to the host when no credential is available", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-reset-"))
+  const dir = join(root, "data", "kilo-uts")
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+  try {
+    await writeFile(join(root, "gdbus"), "#!/bin/sh\nprintf '(@ao [], @ao [])\\n'\n", { mode: 0o700 })
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "enrolling", key: "fixture-key" }), () => ({
+      async read() { return undefined },
+      async write() {},
+      async clear() { return false },
+    }))
+    child = serve(root, {
+      PATH: root + ":" + process.env.PATH,
+      KILO_CLI_TOKEN_ISSUER: "uts",
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+      KILO_SERVER_PASSWORD: password,
+    })
+    const base = await listening(child.stdout)
+    const host = (path: string, method?: string) => request(base, root, path, method, undefined, basic(password))
+    const before = await (await host("/kilo/auth-status")).json()
+    expect(before.uts).toEqual({ state: "failed", reason: "store_inconsistent" })
+    const reset = await host("/auth/kilo", "DELETE")
+    expect(reset.status).toBe(200)
+    expect(await reset.json()).toBe("local_reset")
+    expect(await (await host("/auth/kilo", "DELETE")).json()).toBe(true)
+    const after = await (await host("/kilo/auth-status")).json()
+    expect(after.uts).toEqual({ state: "signed_out", version: null })
+  } finally {
+    child?.kill()
+    await child?.exited
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)

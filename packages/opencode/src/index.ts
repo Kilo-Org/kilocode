@@ -37,11 +37,7 @@ import {
   waitForLazyCommands,
 } from "@/kilocode/cli/lazy-commands"
 // kilocode_change end
-import { probeSecretService } from "@/kilocode/account/keyring" // kilocode_change
-
-const args = hideBin(process.argv)
-
-// kilocode_change start - standalone account commands do not require the serve wire capability
+// kilocode_change start - standing account commands resolve by verb, never by an issuer or wire selector
 const command = () =>
   Parser.detailed(args, {
     boolean: ["help", "h", "version", "v", "print-logs", "pure"],
@@ -49,21 +45,10 @@ const command = () =>
     alias: { help: ["h"], version: ["v"] },
     configuration: { "populate--": true },
   }).argv._[0]
-if (command() === "serve") {
-  const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
-  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
-}
-const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-if (issuer !== undefined && issuer !== "legacy") {
-  // Resolve the subcommand with the same parser contract as yargs so global options before `serve`
-  // (for example `--print-logs`, `--log-level INFO`, or `--pure=false`) still select the server.
-  const serverOrInfo =
-    issuer === "uts" &&
-    (command() === "serve" || (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
-  if (!serverOrInfo) {
-    const { runAccount } = await import("@/kilocode/account")
-    process.exit(await runAccount(args, "kilo"))
-  }
+if (command() === "account") {
+  const { runAccount } = await import("@/kilocode/account")
+  const start = args.indexOf("account")
+  process.exit(await runAccount(start === -1 ? args : args.slice(start), "kilo"))
 }
 // kilocode_change end
 

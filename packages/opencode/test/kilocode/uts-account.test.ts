@@ -160,6 +160,19 @@ test("validates callback origin and state, then retries an explicit issuer outag
   expect(waits).toEqual([3000])
 })
 
+test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("temporarily_unavailable", 503)
+  }))
+  await rejects(
+    oauth.acquire("browser", key, () => {}, async () => { throw new Error("no browser handler") }, signal),
+    /Could not open the browser; run account login --device instead/,
+  )
+  expect(requests).toEqual([])
+})
+
 test("backs off pending, slowdown and explicit temporary device responses; uses a fresh signing proof each time", async () => {
   const waits: number[] = []
   const proofs = new Set<string>()

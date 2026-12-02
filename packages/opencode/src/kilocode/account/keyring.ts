@@ -1,6 +1,10 @@
 import { realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
+import { systemNative, type NativeCredentials } from "./native"
+import { fileCredentials } from "./file"
 import { AccountError, type Environment } from "./uts"
+
+export type Keyring = NativeCredentials
 
 const SERVICE = "ai.kilo.cli.uts"
 const TIMEOUT_MS = 5_000
@@ -109,7 +113,7 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
   }
 }
 
-export function keyring(env: Environment, handle: string) {
+function keyringLinux(env: Environment, handle: string): Keyring {
   const name = env + ":" + handle
   const attributes = ["service", SERVICE, "account", name]
   async function search(signal?: AbortSignal) {
@@ -167,5 +171,55 @@ export function keyring(env: Environment, handle: string) {
         )
       return true
     },
+  }
+}
+
+export type KeyringFactory = (env: Environment, handle: string) => Keyring
+
+// Linux keeps Secret Service; macOS and Windows keep the same record in their native key custody primitive.
+export function keyring(env: Environment, handle: string): Keyring {
+  return process.platform === "linux" ? keyringLinux(env, handle) : systemNative(env, handle)
+}
+
+/**
+ * Picks the account backend once per process. A missing or unusable OS keyring takes the owner-only file backend
+ * instead of silently dropping to a legacy credential. When the native store is usable it stays primary, but reads
+ * also resolve a grant written earlier to the file backend, so a keyring that becomes available later neither
+ * orphans that account nor permits a second grant.
+ */
+export async function keyringFor(dir: string): Promise<KeyringFactory> {
+  const fallback = fileCredentials(dir)
+  if (process.platform === "linux") {
+    if (!(await probeSecretService())) return fallback
+    return combined(keyringLinux, fallback)
+  }
+  try {
+    await systemNative.probe()
+  } catch {
+    return fallback
+  }
+  return combined(systemNative, fallback)
+}
+
+function combined(primary: KeyringFactory, secondary: KeyringFactory): KeyringFactory {
+  return (env, handle) => {
+    const first = primary(env, handle)
+    const second = secondary(env, handle)
+    return {
+      async read(signal) {
+        const value = await first.read(signal)
+        return value === undefined ? second.read(signal) : value
+      },
+      write: (value, signal) => first.write(value, signal),
+      async clear(signal) {
+        const fileRemoved = await second.clear(signal)
+        try {
+          return (await first.clear(signal)) || fileRemoved
+        } catch (error) {
+          if (fileRemoved) return true
+          throw error
+        }
+      },
+    }
   }
 }

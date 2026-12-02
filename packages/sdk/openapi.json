@@ -97,7 +97,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "boolean",
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["local_reset"]
+                    }
+                  ],
                   "description": "Successfully removed authentication credentials"
                 }
               }
@@ -14154,6 +14162,8 @@
                                 "inactive",
                                 "invalid_request",
                                 "revocation_pending",
+                                "store_inconsistent",
+                                "store_prerequisite_absent",
                                 "store_unavailable",
                                 "unavailable",
                                 "sign_in_in_progress",
@@ -32816,6 +32826,8 @@
               "inactive",
               "invalid_request",
               "revocation_pending",
+              "store_inconsistent",
+              "store_prerequisite_absent",
               "store_unavailable",
               "unavailable",
               "sign_in_in_progress",
@@ -42469,6 +42481,8 @@
                   "inactive",
                   "invalid_request",
                   "revocation_pending",
+                  "store_inconsistent",
+                  "store_prerequisite_absent",
                   "store_unavailable",
                   "unavailable",
                   "sign_in_in_progress",
