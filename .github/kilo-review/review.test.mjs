@@ -38,13 +38,15 @@ const diff = [
   "-deleted",
 ].join("\n")
 
+function jsonl(...events) {
+  return events.map((event) => JSON.stringify(event)).join("\n")
+}
+
 function log(findings, reason = "stop") {
-  return [
+  return jsonl(
     { type: "text", part: { text: JSON.stringify({ findings, event: "REQUEST_CHANGES" }) } },
     { type: "step_finish", part: { reason } },
-  ]
-    .map((event) => JSON.stringify(event))
-    .join("\n")
+  )
 }
 
 async function fixture(t) {
@@ -201,14 +203,32 @@ test("anchors only to valid right-side hunks and keeps model text inert", async 
   ])
 })
 
-test("does not publish stale, invalid, or incomplete reviews", async (t) => {
+test("does not publish stale reviews", async (t) => {
   const { api, state } = await fixture(t)
   state.head = "b".repeat(40)
   assert.match(await publish(api, 42, sha, diff, log([])), /newer head/)
   assert.deepEqual(state.calls, ["GET pulls/42"])
-  state.calls.length = 0
-  await assert.rejects(publish(api, 42, sha, diff, log([], "length")), /did not return a valid review/)
-  await assert.rejects(publish(api, 42, sha, diff, log(["not a finding"])), /did not return a valid review/)
-  await assert.rejects(publish(api, 42, sha, diff, "not JSON"), /did not return a valid review/)
+})
+
+test("rejects invalid reviews with fixed diagnostics and no GitHub calls", async (t) => {
+  const { api, state } = await fixture(t)
+  const raw = "untrusted output that must not be logged"
+  const finish = { type: "step_finish", part: { reason: "stop" } }
+  const cases = [
+    ["empty CLI output", "\n"],
+    ["invalid CLI JSONL", raw],
+    ["invalid CLI event", jsonl({ type: "text", part: { text: [raw] } }, finish)],
+    ["CLI error event", jsonl({ type: "error", error: { message: raw } })],
+    ["missing CLI finish event", jsonl({ type: "text", part: { text: raw } })],
+    ["unexpected CLI finish reason", log([], raw)],
+    ["empty review text", jsonl(finish)],
+    ["invalid review JSON", jsonl({ type: "text", part: { text: raw } }, finish)],
+    ["invalid findings schema", log([raw])],
+  ]
+  for (const [reason, output] of cases) {
+    await assert.rejects(publish(api, 42, sha, diff, output), {
+      message: `Kilo CLI did not return a valid review: ${reason}`,
+    })
+  }
   assert.deepEqual(state.calls, [])
 })
