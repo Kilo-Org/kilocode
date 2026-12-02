@@ -1157,7 +1157,7 @@ export namespace KiloSessions {
       // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
       const { serveAccount } = await import("@/kilocode/account/serve")
       const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
-      const base = managedSessionIngestBase(environment())
+      const base = managedSessionIngestBase(environment(process.env["KILO_CLI_UTS_ENVIRONMENT"]))
       if (!base) throw new Error("Unable to enable remote: remote access is unavailable in staging.")
       const credential = await serveAccount.liveConnectCredential().catch((error) => {
         throw remoteCredentialError(error)

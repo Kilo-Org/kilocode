@@ -77,23 +77,24 @@ describe("KiloSessions.enableRemote managed credential", () => {
 
   async function enable() {
     await using tmp = await tmpdir({ git: true })
-    await provide({
+    return provide({
       directory: tmp.path,
       fn: async () => {
         await KiloSessions.enableRemote()
+        return KiloSessions.remoteStatus()
       },
     })
   }
 
   test("connects with a minted token for the pinned relay host", async () => {
-    await enable()
+    const status = await enable()
 
     expect(options?.url).toBe("wss://ingest.kilosessions.ai")
     // A reconnect mints again: the token lives ten minutes.
     expect(await options?.getToken()).toBe(account.token)
     expect(await options?.getToken()).toBe(account.token)
     expect(account.mints).toBe(3)
-    expect(KiloSessions.remoteStatus()).toEqual({ enabled: true, connected: true })
+    expect(status).toEqual({ enabled: true, connected: true })
   })
 
   test("targets the loopback relay in the development environment", async () => {
