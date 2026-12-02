@@ -1,0 +1,790 @@
+import { FileDiff } from "@opencode/schema/file-diff"
+import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
+import { parsePatch } from "diff"
+import { Effect, Schema } from "effect"
+import path from "node:path"
+import { findExternalCallers } from "./graph-callers"
+
+/** Minimum identical-shape hunks required before collapsing into an echo class (precision over recall). */
+const ECHO_THRESHOLD = 3
+
+const isExportNodeType = Schema.is(Schema.Literals(["export_statement", "export_declaration"]))
+
+const isJsLikeExtension = Schema.is(Schema.Literals(["js", "jsx", "ts", "tsx", "vue"]))
+
+const isFunctionScopeNodeType = Schema.is(
+  Schema.Literals([
+    "function_declaration",
+    "function_expression",
+    "arrow_function",
+    "method_definition",
+    "function_definition",
+    "function_item",
+    "func_literal",
+    "closure_expression",
+    "call_expression",
+  ]),
+)
+
+const isIdentifierNodeType = Schema.is(
+  Schema.Literals([
+    "identifier",
+    "type_identifier",
+    "property_identifier",
+    "shorthand_property_identifier",
+    "shorthand_property_identifier_pattern",
+    "field_identifier",
+  ]),
+)
+
+const isStringNodeType = Schema.is(
+  Schema.Literals(["string", "template_string", "interpreted_string_literal", "raw_string_literal", "string_literal"]),
+)
+
+const isNumberNodeType = Schema.is(
+  Schema.Literals(["number", "integer", "float", "integer_literal", "float_literal", "int_literal"]),
+)
+
+export const IndexedHunk = Schema.Struct({
+  id: Schema.String,
+  file: FileDiff.Info.fields.file,
+  oldFile: Schema.optionalKey(Schema.String),
+  status: FileDiff.Info.fields.status,
+  moved: FileDiff.Info.fields.moved,
+  oldStart: Schema.Int,
+  oldLines: Schema.Int,
+  newStart: Schema.Int,
+  newLines: Schema.Int,
+  removed: Schema.Array(Schema.String),
+  added: Schema.Array(Schema.String),
+  enclosingSymbol: Schema.optionalKey(Schema.String),
+  symbolsDefined: Schema.Array(Schema.String),
+  exportedSymbols: Schema.Array(Schema.String),
+  symbolsReferenced: Schema.Array(Schema.String),
+  shapeClassId: Schema.String,
+}).annotate({ identifier: "ChangeGraph.IndexedHunk" })
+export type IndexedHunk = typeof IndexedHunk.Type
+
+export const ShapeClass = Schema.Struct({
+  id: Schema.String,
+  hunkIds: Schema.Array(Schema.String),
+  representativeHunkId: Schema.String,
+  isEcho: Schema.Boolean,
+}).annotate({ identifier: "ChangeGraph.ShapeClass" })
+export type ShapeClass = typeof ShapeClass.Type
+
+export const ExternalCaller = Schema.Struct({
+  id: Schema.String,
+  file: Schema.String,
+  line: Schema.Int,
+  symbol: Schema.String,
+  snippet: Schema.String,
+}).annotate({ identifier: "ChangeGraph.ExternalCaller" })
+export type ExternalCaller = typeof ExternalCaller.Type
+
+export const CausalEdge = Schema.Struct({
+  fromId: Schema.String,
+  toId: Schema.String,
+  kind: Schema.Literals(["rename", "same-function", "same-file", "def-use", "use-use", "external-caller"]),
+  symbol: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ChangeGraph.CausalEdge" })
+export type CausalEdge = typeof CausalEdge.Type
+
+export const GraphComponent = Schema.Struct({
+  id: Schema.String,
+  hunkIds: Schema.Array(Schema.String),
+  shapeClassIds: Schema.Array(Schema.String),
+  externalCallerIds: Schema.Array(Schema.String),
+  symbols: Schema.Array(Schema.String),
+  isPureEcho: Schema.Boolean,
+}).annotate({ identifier: "ChangeGraph.GraphComponent" })
+export type GraphComponent = typeof GraphComponent.Type
+
+export const ChangeGraph = Schema.Struct({
+  version: Schema.Literal(1),
+  contentHash: Schema.String,
+  hunks: Schema.Record(Schema.String, IndexedHunk),
+  shapeClasses: Schema.Record(Schema.String, ShapeClass),
+  externalCallers: Schema.Record(Schema.String, ExternalCaller),
+  edges: Schema.Array(CausalEdge),
+  components: Schema.Array(GraphComponent),
+  stats: Schema.Struct({
+    totalFiles: Schema.Int,
+    totalHunks: Schema.Int,
+    collapsedEchoHunks: Schema.Int,
+    componentCount: Schema.Int,
+    externalCallerCount: Schema.Int,
+  }),
+}).annotate({ identifier: "ChangeGraph" })
+export type ChangeGraph = typeof ChangeGraph.Type
+
+export const FileSymbols = Schema.Struct({
+  definitions: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      startLine: Schema.Int,
+      endLine: Schema.Int,
+      nameLine: Schema.Int,
+      exported: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  references: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      line: Schema.Int,
+    }),
+  ),
+}).annotate({ identifier: "ChangeGraph.FileSymbols" })
+export type FileSymbols = typeof FileSymbols.Type
+
+/**
+ * Layer 1 entrypoint: builds a deterministic `ChangeGraph` from `Scope.patches` (`FileDiff.Info[]`).
+ * Decoupled from `/review`'s slash-command handler so end-of-turn hooks, RPCs, and CI can invoke it identically.
+ */
+export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(function* (input: {
+  readonly patches: readonly FileDiff.Info[]
+  readonly directory: string
+  readonly path?: string
+}) {
+  const rawHunks = indexHunks(input.patches)
+  const files = unique(input.patches.map((patch) => patch.file))
+  const { fileSymbols, parsers } = yield* Effect.promise(() => parseFileSymbols(files, input.directory))
+  const enriched = attachSymbols(rawHunks, fileSymbols, parsers)
+  const changedSymbols = collectChangedSymbols(enriched)
+  const exportedSymbols = new Set(enriched.flatMap((hunk) => hunk.exportedSymbols))
+  const externalCallers = yield* Effect.promise(() =>
+    findExternalCallers({
+      symbols: exportedSymbols,
+      hunks: enriched,
+      directory: input.directory,
+      path: input.path ?? process.env.PATH,
+      parsers,
+      collectReferences: collectIdentifierReferences,
+    }),
+  )
+  return assembleGraph({
+    patches: input.patches,
+    hunks: enriched,
+    changedSymbols,
+    externalCallers,
+    parsers,
+  })
+})
+
+/** Pure synchronous builder for deterministic tests and headless callers that already have symbols & callers. */
+export function buildDeterministicGraph(input: {
+  readonly patches: readonly FileDiff.Info[]
+  readonly fileSymbols?: Readonly<Record<string, FileSymbols>>
+  readonly externalCallers?: readonly ExternalCaller[]
+}): ChangeGraph {
+  const rawHunks = indexHunks(input.patches)
+  const enriched = attachSymbols(rawHunks, input.fileSymbols ?? {})
+  const changedSymbols = collectChangedSymbols(enriched)
+  return assembleGraph({
+    patches: input.patches,
+    hunks: enriched,
+    changedSymbols,
+    externalCallers: input.externalCallers ?? [],
+  })
+}
+
+/** Parses `FileDiff.Info.patch` strings via `diff` (`parsePatch`) into stably addressed hunks. */
+export function indexHunks(patches: readonly FileDiff.Info[]) {
+  let seq = 0
+  return patches.flatMap((fileDiff) => {
+    const oldFile = fileDiff.patch.match(/^rename from (.+)$/m)?.[1]?.trim()
+    const parsed = fileDiff.patch.trim() ? parsePatch(fileDiff.patch) : []
+    return parsed
+      .flatMap((entry) => entry.hunks)
+      .map((hunk) => {
+        seq += 1
+        return {
+          id: `H${seq}`,
+          file: fileDiff.file,
+          ...(oldFile ? { oldFile } : {}),
+          status: fileDiff.status,
+          ...(fileDiff.moved ? { moved: true } : {}),
+          oldStart: hunk.oldStart,
+          oldLines: hunk.oldLines,
+          newStart: hunk.newStart,
+          newLines: hunk.newLines,
+          removed: hunk.lines.filter((line) => line.startsWith("-")).map((line) => line.slice(1)),
+          added: hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1)),
+        }
+      })
+  })
+}
+
+function attachSymbols(
+  rawHunks: ReturnType<typeof indexHunks>,
+  fileSymbols: Readonly<Record<string, FileSymbols>>,
+  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+): Omit<IndexedHunk, "shapeClassId">[] {
+  return rawHunks.map((hunk) => {
+    const removedSymbols = extractRemovedSymbols(hunk, parsers)
+    const removedDefs = removedSymbols.definitions.map((def) => def.name)
+    const removedExported = removedSymbols.definitions.filter((def) => def.exported !== false).map((def) => def.name)
+    const symbols = fileSymbols[hunk.file]
+    if (!symbols) {
+      const definedSet = new Set(removedDefs)
+      const refs =
+        removedSymbols.references.length > 0
+          ? removedSymbols.references.map((ref) => ref.name)
+          : extractLexicalIdentifiers([...hunk.removed, ...hunk.added])
+      return {
+        ...hunk,
+        symbolsDefined: unique(removedDefs),
+        exportedSymbols: unique(removedExported),
+        symbolsReferenced: unique(refs.filter((name) => !definedSet.has(name))),
+      }
+    }
+    const start = hunk.newLines > 0 ? hunk.newStart : hunk.oldStart
+    const end = hunk.newLines > 0 ? hunk.newStart + hunk.newLines - 1 : hunk.oldStart + Math.max(hunk.oldLines - 1, 0)
+    const enclosing = [...symbols.definitions]
+      .filter((def) => def.startLine <= end && def.endLine >= start)
+      .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0]
+    const matchedDefs = symbols.definitions.filter((def) => def.nameLine >= start && def.nameLine <= end)
+    const defined = unique([...matchedDefs.map((def) => def.name), ...removedDefs])
+    const definedOrEnclosing = defined.length > 0 ? defined : enclosing ? [enclosing.name] : []
+    const exported = unique([
+      ...matchedDefs.filter((def) => def.exported !== false).map((def) => def.name),
+      ...(matchedDefs.length === 0 && enclosing?.exported !== false && enclosing ? [enclosing.name] : []),
+      ...removedExported,
+    ])
+    const definedSet = new Set(definedOrEnclosing)
+    const astRefs = symbols.references
+      .filter((ref) => ref.line >= start && ref.line <= end && !definedSet.has(ref.name))
+      .map((ref) => ref.name)
+    const removedRefs =
+      removedSymbols.references.length > 0
+        ? removedSymbols.references.map((ref) => ref.name).filter((name) => !definedSet.has(name))
+        : extractLexicalIdentifiers(hunk.removed).filter((name) => !definedSet.has(name))
+    return {
+      ...hunk,
+      ...(enclosing ? { enclosingSymbol: enclosing.name } : {}),
+      symbolsDefined: definedOrEnclosing,
+      exportedSymbols: exported,
+      symbolsReferenced: unique([...astRefs, ...removedRefs]),
+    }
+  })
+}
+
+function extractRemovedSymbols(
+  hunk: { readonly file: string; readonly removed: readonly string[] },
+  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+): FileSymbols {
+  if (hunk.removed.length === 0 || !parsers) return { definitions: [], references: [] }
+  const ext = path.extname(hunk.file).toLowerCase().slice(1)
+  const entry = parsers[ext]
+  if (!entry) return { definitions: [], references: [] }
+  return extractSymbolsWithParser(hunk.removed.join("\n"), entry, ext)
+}
+
+function extractLexicalIdentifiers(lines: readonly string[]) {
+  const found: string[] = []
+  for (const line of lines) {
+    const stripped = line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, " ")
+    for (const match of stripped.matchAll(/\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g)) {
+      found.push(match[0])
+    }
+  }
+  return unique(found)
+}
+
+function collectChangedSymbols(hunks: readonly Omit<IndexedHunk, "shapeClassId">[]) {
+  return new Set(hunks.flatMap((hunk) => hunk.symbolsDefined))
+}
+
+/**
+ * Symbol-preserving echo filter (`thepartly/differential` baseline).
+ * When a Tree-sitter parser is available for the file's language, normalizes by AST leaf type (preserving keywords,
+ * operators, and changed symbols verbatim while collapsing all local identifiers). Falls back to lexical regex
+ * normalization (`>= 4` char identifiers) for non-grammar files.
+ */
+export function normalizeLineForShape(
+  line: string,
+  preserveSymbols: ReadonlySet<string>,
+  parser?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
+): string {
+  const trimmed = line.trim()
+  if (!trimmed) return ""
+  if (parser) return normalizeLineWithAst(trimmed, preserveSymbols, parser)
+  return trimmed
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '"S"')
+    .replace(/\b\d+(?:\.\d+)?\b/g, "N")
+    .replace(/\b[A-Za-z_][A-Za-z0-9_]{3,}\b/g, (ident) => (preserveSymbols.has(ident) ? ident : "I"))
+    .replace(/\s+/g, " ")
+}
+
+function normalizeLineWithAst(
+  line: string,
+  preserveSymbols: ReadonlySet<string>,
+  parser: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
+): string {
+  const tree = parser.parse(line)
+  if (!tree) return line
+  const tokens: string[] = []
+  const stack = [tree.rootNode]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (isStringNodeType(node.type)) {
+      tokens.push('"S"')
+      continue
+    }
+    if (isNumberNodeType(node.type)) {
+      tokens.push("N")
+      continue
+    }
+    if (isIdentifierNodeType(node.type)) {
+      tokens.push(preserveSymbols.has(node.text) ? node.text : "I")
+      continue
+    }
+    if (node.childCount === 0) {
+      if (node.text.trim()) tokens.push(node.text)
+      continue
+    }
+    for (let i = node.childCount - 1; i >= 0; i--) {
+      const child = node.child(i)
+      if (child) stack.push(child)
+    }
+  }
+  tree.delete()
+  return tokens.join(" ")
+}
+
+function computeShapeKey(
+  hunk: { readonly file: string; readonly removed: readonly string[]; readonly added: readonly string[] },
+  preserveSymbols: ReadonlySet<string>,
+  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+) {
+  const ext = path.extname(hunk.file).toLowerCase().slice(1)
+  const parser = parsers?.[ext]?.parser
+  const del = hunk.removed
+    .map((line) => normalizeLineForShape(line, preserveSymbols, parser))
+    .filter(Boolean)
+    .sort()
+    .join("\n")
+  const add = hunk.added
+    .map((line) => normalizeLineForShape(line, preserveSymbols, parser))
+    .filter(Boolean)
+    .sort()
+    .join("\n")
+  return Bun.hash(`${del}\0${add}`).toString(16)
+}
+
+function classifyShapes(
+  raw: readonly Omit<IndexedHunk, "shapeClassId">[],
+  changedSymbols: ReadonlySet<string>,
+  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+) {
+  const buckets = new Map<string, string[]>()
+  const keyToClassId = new Map<string, string>()
+  const hunks: IndexedHunk[] = []
+
+  for (const item of raw) {
+    const key = computeShapeKey(item, changedSymbols, parsers)
+    const existingId = keyToClassId.get(key)
+    const shapeClassId = existingId ?? `C${keyToClassId.size + 1}`
+    if (!existingId) keyToClassId.set(key, shapeClassId)
+    const list = buckets.get(shapeClassId) ?? []
+    list.push(item.id)
+    buckets.set(shapeClassId, list)
+    hunks.push({ ...item, shapeClassId })
+  }
+
+  const shapeClasses: Record<string, ShapeClass> = {}
+  for (const [id, hunkIds] of buckets) {
+    shapeClasses[id] = {
+      id,
+      hunkIds,
+      representativeHunkId: hunkIds[0]!,
+      isEcho: hunkIds.length >= ECHO_THRESHOLD,
+    }
+  }
+
+  return { hunks, shapeClasses }
+}
+
+/**
+ * `ClusterChanges` 3-rule deterministic edge extractor:
+ * 1. Same enclosing function -> atomic edge
+ * 2. Def -> Use for symbols defined in the diff
+ * 3. Use <-> Use strictly restricted to symbols defined inside the diff (never external/stdlib calls)
+ * Plus file rename links and unchanged external caller edges.
+ */
+function extractEdges(
+  hunks: readonly IndexedHunk[],
+  changedSymbols: ReadonlySet<string>,
+  externalCallers: readonly ExternalCaller[],
+) {
+  const edges: CausalEdge[] = []
+  const seen = new Set<string>()
+  const add = (edge: CausalEdge) => {
+    if (edge.fromId === edge.toId) return
+    const key = `${edge.fromId}->${edge.toId}:${edge.kind}:${edge.symbol ?? ""}`
+    if (seen.has(key)) return
+    seen.add(key)
+    edges.push(edge)
+  }
+
+  addSameFunctionEdges(hunks, add)
+  addDefUseEdges(hunks, changedSymbols, add)
+  addRenameEdges(hunks, add)
+  addSameFileOrphanEdges(hunks, edges, add)
+  addExternalCallerEdges(hunks, externalCallers, add)
+
+  return edges
+}
+
+/**
+ * Coalesces unconnected (degree-0) hunks within the same file so non-grammar files (e.g. Markdown, JSON) and
+ * standalone top-of-file import hunks do not shatter into singleton components, without ever merging two
+ * already-distinct connected components that happen to share a file.
+ */
+function addSameFileOrphanEdges(
+  hunks: readonly IndexedHunk[],
+  currentEdges: readonly CausalEdge[],
+  add: (edge: CausalEdge) => void,
+) {
+  const parent = new Map<string, string>(hunks.map((hunk) => [hunk.id, hunk.id]))
+  const find = (id: string): string => {
+    const p = parent.get(id)!
+    if (p === id) return id
+    const root = find(p)
+    parent.set(id, root)
+    return root
+  }
+  const degree = new Map<string, number>()
+  for (const edge of currentEdges) {
+    if (edge.kind === "external-caller") continue
+    if (!parent.has(edge.fromId) || !parent.has(edge.toId)) continue
+    degree.set(edge.fromId, (degree.get(edge.fromId) ?? 0) + 1)
+    degree.set(edge.toId, (degree.get(edge.toId) ?? 0) + 1)
+    const ra = find(edge.fromId)
+    const rb = find(edge.toId)
+    if (ra !== rb) parent.set(rb, ra)
+  }
+
+  const byFile = new Map<string, IndexedHunk[]>()
+  for (const hunk of hunks) {
+    const list = byFile.get(hunk.file) ?? []
+    list.push(hunk)
+    byFile.set(hunk.file, list)
+  }
+
+  for (const fileHunks of byFile.values()) {
+    const orphans = fileHunks.filter((h) => (degree.get(h.id) ?? 0) === 0)
+    if (orphans.length === 0) continue
+    const connected = fileHunks.filter((h) => (degree.get(h.id) ?? 0) > 0)
+    const connectedRoots = new Set(connected.map((h) => find(h.id)))
+    const anchor = connectedRoots.size === 1 ? connected[0]! : orphans[0]!
+    for (const orphan of orphans) {
+      if (orphan.id !== anchor.id) add({ fromId: anchor.id, toId: orphan.id, kind: "same-file" })
+    }
+  }
+}
+
+function addSameFunctionEdges(hunks: readonly IndexedHunk[], add: (edge: CausalEdge) => void) {
+  const byFunction = new Map<string, IndexedHunk[]>()
+  for (const hunk of hunks) {
+    if (!hunk.enclosingSymbol) continue
+    const key = `${hunk.file}::${hunk.enclosingSymbol}`
+    const group = byFunction.get(key) ?? []
+    group.push(hunk)
+    byFunction.set(key, group)
+  }
+  for (const group of byFunction.values()) {
+    const anchor = group[0]!
+    for (const member of group.slice(1)) {
+      add({ fromId: anchor.id, toId: member.id, kind: "same-function", symbol: anchor.enclosingSymbol })
+    }
+  }
+}
+
+function addDefUseEdges(
+  hunks: readonly IndexedHunk[],
+  changedSymbols: ReadonlySet<string>,
+  add: (edge: CausalEdge) => void,
+) {
+  const defsBySymbol = new Map<string, IndexedHunk[]>()
+  const refsBySymbol = new Map<string, IndexedHunk[]>()
+
+  for (const hunk of hunks) {
+    for (const sym of hunk.symbolsDefined) {
+      const list = defsBySymbol.get(sym) ?? []
+      list.push(hunk)
+      defsBySymbol.set(sym, list)
+    }
+    for (const sym of hunk.symbolsReferenced) {
+      if (!changedSymbols.has(sym)) continue
+      const list = refsBySymbol.get(sym) ?? []
+      list.push(hunk)
+      refsBySymbol.set(sym, list)
+    }
+  }
+
+  for (const [symbol, defs] of defsBySymbol) {
+    const refs = refsBySymbol.get(symbol) ?? []
+    for (const def of defs) {
+      for (const ref of refs) {
+        add({ fromId: def.id, toId: ref.id, kind: "def-use", symbol })
+      }
+    }
+    if (refs.length > 1) {
+      const anchor = refs[0]!
+      for (const other of refs.slice(1)) {
+        add({ fromId: anchor.id, toId: other.id, kind: "use-use", symbol })
+      }
+    }
+  }
+}
+
+function addRenameEdges(hunks: readonly IndexedHunk[], add: (edge: CausalEdge) => void) {
+  for (const src of hunks.filter((hunk) => hunk.oldFile)) {
+    const oldStem = path.basename(src.oldFile!, path.extname(src.oldFile!))
+    if (oldStem.length < 3) continue
+    for (const other of hunks) {
+      if (other.id === src.id) continue
+      if (other.removed.some((line) => line.includes(oldStem))) {
+        add({ fromId: src.id, toId: other.id, kind: "rename", symbol: oldStem })
+      }
+    }
+  }
+}
+
+function addExternalCallerEdges(
+  hunks: readonly IndexedHunk[],
+  externalCallers: readonly ExternalCaller[],
+  add: (edge: CausalEdge) => void,
+) {
+  const defsBySymbol = new Map<string, IndexedHunk[]>()
+  for (const hunk of hunks) {
+    for (const sym of hunk.symbolsDefined) {
+      const list = defsBySymbol.get(sym) ?? []
+      list.push(hunk)
+      defsBySymbol.set(sym, list)
+    }
+  }
+  for (const caller of externalCallers) {
+    for (const def of defsBySymbol.get(caller.symbol) ?? []) {
+      add({ fromId: def.id, toId: caller.id, kind: "external-caller", symbol: caller.symbol })
+    }
+  }
+}
+
+/** Partitions 100% of hunks into disjoint connected components over hunk-to-hunk causal edges. */
+function partitionComponents(
+  hunks: readonly IndexedHunk[],
+  shapeClasses: Readonly<Record<string, ShapeClass>>,
+  edges: readonly CausalEdge[],
+): GraphComponent[] {
+  const parent = new Map<string, string>(hunks.map((hunk) => [hunk.id, hunk.id]))
+  const find = (id: string): string => {
+    const p = parent.get(id)!
+    if (p === id) return id
+    const root = find(p)
+    parent.set(id, root)
+    return root
+  }
+  const union = (a: string, b: string) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent.set(rb, ra)
+  }
+
+  for (const edge of edges) {
+    if (edge.kind === "external-caller") continue
+    if (parent.has(edge.fromId) && parent.has(edge.toId)) union(edge.fromId, edge.toId)
+  }
+
+  const callersByHunk = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (edge.kind !== "external-caller") continue
+    const list = callersByHunk.get(edge.fromId) ?? []
+    list.push(edge.toId)
+    callersByHunk.set(edge.fromId, list)
+  }
+
+  const groups = new Map<string, IndexedHunk[]>()
+  for (const hunk of hunks) {
+    const root = find(hunk.id)
+    const list = groups.get(root) ?? []
+    list.push(hunk)
+    groups.set(root, list)
+  }
+
+  let seq = 0
+  return [...groups.values()].map((members) => {
+    seq += 1
+    const shapeClassIds = unique(members.map((m) => m.shapeClassId))
+    return {
+      id: `G${seq}`,
+      hunkIds: members.map((m) => m.id),
+      shapeClassIds,
+      externalCallerIds: unique(members.flatMap((m) => callersByHunk.get(m.id) ?? [])),
+      symbols: unique(members.flatMap((m) => m.symbolsDefined)),
+      isPureEcho: shapeClassIds.every((id) => shapeClasses[id]?.isEcho === true),
+    }
+  })
+}
+
+function assembleGraph(input: {
+  readonly patches: readonly FileDiff.Info[]
+  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly changedSymbols: ReadonlySet<string>
+  readonly externalCallers: readonly ExternalCaller[]
+  readonly parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
+}): ChangeGraph {
+  const { hunks, shapeClasses } = classifyShapes(input.hunks, input.changedSymbols, input.parsers)
+  const edges = extractEdges(hunks, input.changedSymbols, input.externalCallers)
+  const components = partitionComponents(hunks, shapeClasses, edges)
+
+  const hunkRecord: Record<string, IndexedHunk> = {}
+  for (const hunk of hunks) hunkRecord[hunk.id] = hunk
+
+  const callerRecord: Record<string, ExternalCaller> = {}
+  for (const caller of input.externalCallers) callerRecord[caller.id] = caller
+
+  const collapsedEchoHunks = Object.values(shapeClasses)
+    .filter((cls) => cls.isEcho)
+    .reduce((sum, cls) => sum + (cls.hunkIds.length - 1), 0)
+
+  const contentHash = Bun.hash(input.patches.map((p) => `${p.file}:${p.status}:${p.patch}`).join("\0")).toString(16)
+
+  return {
+    version: 1,
+    contentHash,
+    hunks: hunkRecord,
+    shapeClasses,
+    externalCallers: callerRecord,
+    edges,
+    components,
+    stats: {
+      totalFiles: input.patches.length,
+      totalHunks: hunks.length,
+      collapsedEchoHunks,
+      componentCount: components.length,
+      externalCallerCount: input.externalCallers.length,
+    },
+  }
+}
+
+async function parseFileSymbols(files: readonly string[], directory: string) {
+  const supported = files.filter((file) => isSupportedGrammarExtension(path.extname(file).toLowerCase().slice(1)))
+  if (supported.length === 0) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
+
+  const parsers = await loadRequiredLanguageParsers(supported).catch(() => undefined)
+  if (!parsers) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
+
+  const fileSymbols: Record<string, FileSymbols> = {}
+  await Promise.all(
+    supported.map(async (file) => {
+      const ext = path.extname(file).toLowerCase().slice(1)
+      const entry = parsers[ext]
+      if (!entry) return
+      const content = await Bun.file(path.join(directory, file))
+        .text()
+        .catch(() => undefined)
+      if (!content) return
+      fileSymbols[file] = extractSymbolsWithParser(content, entry, ext)
+    }),
+  )
+  return { fileSymbols, parsers }
+}
+
+function extractSymbolsWithParser(
+  content: string,
+  entry: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string],
+  ext: string,
+): FileSymbols {
+  const tree = entry.parser.parse(content)
+  if (!tree) return { definitions: [], references: [] }
+  const captures = entry.query.captures(tree.rootNode)
+  const definitions = buildSymbolSpans(captures, ext)
+  const references = collectIdentifierReferences(tree.rootNode)
+  tree.delete()
+  return { definitions, references }
+}
+
+function buildSymbolSpans(
+  captures: ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["query"]["captures"]>,
+  ext: string,
+) {
+  const defNodes: { startLine: number; endLine: number }[] = []
+  const nameNodes: { name: string; line: number; exported: boolean }[] = []
+  const checkExport = isJsLikeExtension(ext)
+
+  for (const capture of captures) {
+    if (isNestedInsideFunctionBody(capture.node)) continue
+    if (capture.name.startsWith("name.definition.")) {
+      const exported = checkExport ? hasExportAncestor(capture.node) : !capture.node.text.startsWith("_")
+      nameNodes.push({ name: capture.node.text, line: capture.node.startPosition.row + 1, exported })
+      continue
+    }
+    if (capture.name.startsWith("definition.")) {
+      defNodes.push({
+        startLine: capture.node.startPosition.row + 1,
+        endLine: capture.node.endPosition.row + 1,
+      })
+    }
+  }
+
+  return nameNodes.map((named) => {
+    const enclosing = defNodes
+      .filter((span) => span.startLine <= named.line && span.endLine >= named.line)
+      .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0]
+    return {
+      name: named.name,
+      startLine: enclosing?.startLine ?? named.line,
+      endLine: enclosing?.endLine ?? named.line,
+      nameLine: named.line,
+      exported: named.exported,
+    }
+  })
+}
+
+function hasExportAncestor(
+  node: NonNullable<ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"]["parse"]>>["rootNode"],
+): boolean {
+  let cursor = node.parent
+  while (cursor) {
+    if (isExportNodeType(cursor.type)) return true
+    cursor = cursor.parent
+  }
+  return false
+}
+
+/** Excludes local declarations/arrows nested inside a function or test callback body (e.g. `const fetch = () => ...`). */
+function isNestedInsideFunctionBody(
+  node: NonNullable<ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"]["parse"]>>["rootNode"],
+): boolean {
+  let cursor = node.parent?.parent
+  while (cursor) {
+    if (isFunctionScopeNodeType(cursor.type)) return true
+    cursor = cursor.parent
+  }
+  return false
+}
+
+function collectIdentifierReferences(
+  root: NonNullable<ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"]["parse"]>>["rootNode"],
+) {
+  const refs: { name: string; line: number }[] = []
+  const stack = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (isIdentifierNodeType(node.type)) {
+      refs.push({ name: node.text, line: node.startPosition.row + 1 })
+      continue
+    }
+    for (let i = node.childCount - 1; i >= 0; i--) {
+      const child = node.child(i)
+      if (child) stack.push(child)
+    }
+  }
+  return refs
+}
+
+function unique<T>(items: readonly T[]) {
+  return [...new Set(items)]
+}

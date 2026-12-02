@@ -87,7 +87,7 @@ The system works on **any** git diff (human edits, teammate PRs, CI) with zero s
   - Hard validation: Reject or auto-assign any output violating **100% hunk coverage**.
 - **Consumer A — Primary (Now): `/review` Plugin & Vertical Subgraph Fan-Out:**
   - Plugs directly into `packages/kilo-plugin/src/review/` between `initScope` (`scope.ts`) and `generatePrompt` (`prompt.ts`), replacing `/review`'s current horizontal fan-out (6 fixed tracks × entire flat diff) with **vertical subgraph fan-out**.
-  - **Tracks as lenses & tags, not fan-out silos:** Spawn one subagent per coherent high-signal subgraph (root decisions + orphans). Each subagent evaluates its slice across *whichever review tracks actually apply* (`security`, `performance`, `business logic`, `deploy safety`, `duplication`, `dead code`) plus `REVIEW.md` guidance, and **tags the subgraph** with the concerns it touches (`ClusterChanges`-style tagging). This cuts redundant diff reading from `O(6 × diff)` to `O(1 × diff)` and catches bugs at track intersections.
+  - **Tracks as lenses & tags, not fan-out silos:** Spawn one subagent per coherent high-signal subgraph (root decisions + orphans). Each subagent evaluates its slice across _whichever review tracks actually apply_ (`security`, `performance`, `business logic`, `deploy safety`, `duplication`, `dead code`) plus `REVIEW.md` guidance, and **tags the subgraph** with the concerns it touches (`ClusterChanges`-style tagging). This cuts redundant diff reading from `O(6 × diff)` to `O(1 × diff)` and catches bugs at track intersections.
   - **Echo cascades & scaffolding:** Verified mechanical echo classes are not fanned out to frontier review subagents—one representative hunk + outlier check verifies the pattern; scaffolding/generated files are excluded from bug-finding and kept in the manifest for 100% coverage transparency.
   - **Anti-Narrative-Bias Rule:** Adversarial review subagents receive the _raw hunks + deterministic causal edges + unchanged external callers_, **not** the LLM-generated intent summary.
   - **Body-aware token budgeting:** Enforces a `diff + target file-body` token budget per dispatched subgraph, splitting oversized subgraphs or degrading cleanly to per-file if exceeded.
@@ -102,11 +102,13 @@ The system works on **any** git diff (human edits, teammate PRs, CI) with zero s
 Rather than locking in speculative types up front, any implementation of the `ChangeGraph` IR must satisfy the following invariants:
 
 ### Type Composition & Reuse (Non-Duplication)
+
 - **Compose with existing VCS & review contracts:** Build directly on `FileDiff.Info` (`packages/schema/src/file-diff.ts`), `Vcs.FileStatus` (`packages/schema/src/vcs.ts`), and `Scope` (`packages/kilo-plugin/src/review/scope.ts`). Do not duplicate file status, base-ref metadata, or size tiers that `Scope` already owns.
 - **Reuse existing diff & AST infrastructure:** Parse unified patches in `packages/kilo-plugin` via the workspace's existing `diff` (`parsePatch`) package rather than hand-rolling a diff parser or pulling UI/Shiki dependencies into the plugin runtime. Reuse Kilo's existing `web-tree-sitter` + `tree-sitter-wasms` loader and 27+ language queries (`packages/kilo-indexing/src/tree-sitter/`) for multi-language AST symbol extraction, falling back gracefully on non-grammar files. Keep hunk line-range addressing compatible with `@pierre/diffs` (`FileDiffMetadata` / `Hunk`) so future UI consumers (VS Code / webview) render the graph without a translation layer.
 - **Graceful fallback when patches are absent:** When `Scope` intentionally omits inline `patches` (`staged`, `unpushed`, `commit`, `pull-request`, `split`, or subdirectory `visible` views), the pipeline must degrade cleanly to `/review`'s existing behavior rather than failing or re-running conflicting git commands.
 
 ### Graph Correctness Invariants
+
 - **100% hunk coverage (strict partition):** Every parsed diff hunk must be assigned to **exactly one** primary review node (`root`, `cascade`, `scaffolding`, or `orphan`). No hunk may be silently dropped, and no hunk may be duplicated across primary nodes (shared dependencies are expressed as edges, not duplicate nodes).
 - **Deterministic edges are immutable facts (no hairballing):** Causal edges derived by deterministic analysis (file renames, same-function atomicity, `def → use`, in-diff `use ↔ use`, imports, external callers) cannot be invented, deleted, or overwritten by the LLM classification pass. Never connect `use ↔ use` on external/stdlib symbols (prevents transitive-closure collapse). The LLM may only cluster, label, rank, and summarize on top of grounded IDs—bridging the indirect links static analysis cannot see (e.g., regex + test string, config wiring).
 - **Precision over recall (never over-collapse):** When in doubt, prefer leaving a hunk uncollapsed over mislabeling it as mechanical noise (`sem-jiff` rule: a missed fold falls back to normal review, whereas a false collapse hides a bug).
@@ -114,6 +116,7 @@ Rather than locking in speculative types up front, any implementation of the `Ch
 - **First-class, complete unchanged blast radius:** Unchanged code that calls or depends on modified/deleted symbols must be represented as first-class graph entities (with exact `file`, `line`, referenced `symbol`, and surrounding context snippet) linked from the changed hunk—never buried only in prose. Store the **complete** set of external callers in the IR (high caller count = higher blast radius, and storing hundreds of references is cheap); any sampling or truncation happens strictly at prompt-rendering time, never by dropping graph facts.
 
 ### Provenance, Safety & Portability Invariants
+
 - **Zero-storage, drift-resilient provenance:** Local session provenance is derived lazily from `context.session` (no write-side storage ledger) and matched to final diff hunks via `(file, added-line hashes)` so matches survive line-number shifts across multiple edits. Missing or external/human provenance is a normal first-class state, never an error.
 - **Anti-narrative-bias isolation:** Human-oriented intent summaries attached to review nodes must be strictly separable from raw hunks, deterministic edges, and external caller references—and **withheld** from adversarial bug-finding subagents.
 - **Body-aware token budgeting:** Subgraph dispatch budgets must account for both diff size and target file-body size, degrading cleanly to per-file/per-hunk dispatch when a group would exceed the context threshold.
@@ -173,12 +176,14 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 ## 7. Design Decisions & Remaining Open Calls
 
 ### Resolved Decisions
+
 1. **Echo filter & symbol extraction baseline:** Do not spend innovation budget reinventing these—adopt `thepartly/differential`'s echo filter (shape hashing) and AST/symbol-extraction approach as our baseline, backed by Kilo's existing `packages/kilo-indexing/src/tree-sitter/`.
 2. **`REVIEW.md` stays graph-agnostic:** `REVIEW.md` has zero awareness of `ChangeGraph`. Graph structuring and routing policies live strictly inside the review engine implementation; `REVIEW.md` remains plain human/org review guidance shared identically across local, CI, and cloud.
-3. **Store all external callers in the IR:** Do not cap external callers in the graph—a symbol with 200 unchanged callers is *more* important, not less, and storing 200 reference records is negligible. Apply any display/token windowing only when rendering prompts for subagents.
+3. **Store all external callers in the IR:** Do not cap external callers in the graph—a symbol with 200 unchanged callers is _more_ important, not less, and storing 200 reference records is negligible. Apply any display/token windowing only when rendering prompts for subagents.
 4. **Vertical subgraph fan-out (tracks as lenses & tags):** Replace `/review`'s horizontal 6-track × whole-diff fan-out with vertical fan-out per semantic subgraph. Each subgraph subagent evaluates all applicable review tracks for its slice and tags the subgraph with the concerns it touches (`ClusterChanges`-style), cutting redundant diff reads from `O(6 × diff)` to `O(1 × diff)` and catching cross-track bugs.
 
 ### Open (To Settle at Implementation Time)
+
 1. **Small-diff & oversized-subgraph thresholds:** Exact cutoffs for when a tiny `small`-tier diff bypasses subagent fan-out, and how an oversized single subgraph splits under the body-aware token budget (or triggers an extra dedicated deep security pass).
 
 ---
@@ -186,6 +191,7 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 ## 8. Prior Art & Reading List
 
 ### Commercial Products
+
 - **CodeRabbit Change Stack / Semantic Diff:**
   - https://www.coderabbit.ai/blog/introducing-semantic-diff
   - https://www.coderabbit.ai/blog/coderabbit-review-reads-a-pr-how-author-would-explain-it
@@ -195,6 +201,7 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 - **SemanticDiff (Sysmagine):** https://semanticdiff.com/
 
 ### Open-Source Tools
+
 - **`thepartly/differential`** (echo filter / shape hashing + AST dependency graph): https://github.com/thepartly/differential
 - **`jamesaphoenix/diff-core`** (deterministic graph + narrow LLM patch layer): https://github.com/jamesaphoenix/diff-core & https://understandingdata.com/posts/optimising-diffcore-semantic-grouping
 - **`wyeworks/accountable-review`** (comprehension debt + unchanged code whose meaning changed): https://github.com/wyeworks/accountable-review
@@ -205,8 +212,16 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 - **Trail of Bits `review-walkthrough` skill:** https://trailofbits.com/skills/review-walkthrough
 
 ### Production Post-Mortems & Research Papers
+
 - **Sentry Warden `#313`** (Narrative Bias Trap — semantic chunking hurting bug recall): https://github.com/getsentry/warden/issues/313
 - **Alibaba `open-code-review#1171`** (File-body token explosion in grouped reviews): https://github.com/alibaba/open-code-review/issues/1171
-- **UCSD *CG-Diff*** (Organizing code changes around call graphs, Sept 2026): https://arxiv.org/html/2609.32057v1
-- ***Beyond Summaries*** (Structure-aware labeling of diff hunks with LLMs, 2026): https://arxiv.org/html/2605.26100
-- **Microsoft Research *ClusterChanges*** (Classic foundational paper, 2015): https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/barnett2015hdh.pdf
+- **UCSD _CG-Diff_** (Organizing code changes around call graphs, Sept 2026): https://arxiv.org/html/2609.32057v1
+- **_Beyond Summaries_** (Structure-aware labeling of diff hunks with LLMs, 2026): https://arxiv.org/html/2605.26100
+- **Microsoft Research _ClusterChanges_** (Classic foundational paper, 2015): https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/barnett2015hdh.pdf
+
+--
+
+1. The Problem
+2. Why Now
+   2a. What is Not Now
+3. Skeleton

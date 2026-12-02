@@ -37,6 +37,7 @@
     "@opencode/schema": "workspace:*",
     "@opencode/util": "workspace:*",
     "@playwright/mcp": "0.0.81",
+    "diff": "catalog:",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
     "mammoth": "1.12.0",
