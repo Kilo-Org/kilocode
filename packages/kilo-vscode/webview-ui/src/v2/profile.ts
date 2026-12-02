@@ -16,6 +16,7 @@ export type { ProfileData, ProfileStatus }
 const KILO = "kilo"
 const POLL = 1000
 const OFFER_POLL = 2_000
+const CLEANUP_POLLS = 5
 
 type DeviceMode = "login" | "reconnect"
 type DeviceFlow = { flow: number; mode: DeviceMode }
@@ -26,7 +27,7 @@ export type ReconnectSettlement = DeviceFlow & {
   status: "settling"
   attemptID: string
   reason: "stop" | "expired"
-  busy: boolean
+  step: "ready" | "deleting" | "checking" | "cleanup" | "checking-cleanup"
 }
 type DeviceAuthState =
   | { status: "idle" }
@@ -61,12 +62,16 @@ function eligible(status: KiloGatewayRpc.AuthStatus | undefined) {
     case "cancelled":
     case "denied":
     case "expired":
-    case "inactive":
     case "rate_limited":
       return true
     default:
       return false
   }
+}
+
+function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
+  const managed = status?.uts
+  return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
 function isMissingAttempt(error: unknown, attemptID: string) {
@@ -102,9 +107,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [offer, setOffer] = createSignal<number>()
   let generation = 0
   let readGeneration = 0
+  let statusGeneration = 0
   let refreshing: number | undefined
   let visibility = 0
   let visible = false
+  let watchingOffer = false
   let observingOffer = false
   let offerTimer: ReturnType<typeof setTimeout> | undefined
   let usageGeneration = 0
@@ -117,14 +124,21 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   const authStatus = () => rpc.authStatus({}, { location })
   const clearOffer = () => {
+    watchingOffer = false
     setOffer(undefined)
     clearTimeout(offerTimer)
     offerTimer = undefined
   }
 
   const updateOffer = (current: KiloGatewayRpc.AuthStatus | undefined) => {
-    if (!eligible(current) || signingOut || auth().status !== "idle" || data() !== null) return clearOffer()
-    setOffer((previous) => previous ?? ++generation)
+    if (signingOut || auth().status !== "idle" || data() !== null) return clearOffer()
+    if (eligible(current)) {
+      watchingOffer = true
+      setOffer((previous) => previous ?? ++generation)
+    } else {
+      if (!watchingOffer || !managedBusy(current)) return clearOffer()
+      setOffer(undefined)
+    }
     scheduleOfferObservation()
   }
 
@@ -182,24 +196,26 @@ export function createProfile(v2: V2 = useV2()): Profile {
   onCleanup(
     v2.data.on("provider.updated", (event) => {
       if (event.location?.directory !== v2.directory) return
-      clearOffer()
+      setOffer(undefined)
       const phase = auth()
       if (disposed || signingOut || live(phase)) return
       // A newer observation owns the first publication too, even when there is no painted account to compare.
       if (data() === undefined) return void refresh().catch(v2.report)
-      const read = ++readGeneration
+      // Catalog activity only supersedes a snapshot if it observes a change, not just because a probe started.
+      const read = readGeneration
+      const status = ++statusGeneration
       void authStatus()
         .then((current) => {
-          if (disposed || read !== readGeneration || auth() !== phase || signingOut) return
+          if (disposed || read !== readGeneration || status !== statusGeneration || auth() !== phase || signingOut) return
           return applyAccountStatus(current)
         })
         .catch(v2.report)
     }),
   )
 
-  // Managed settlement in another client need not emit provider.updated. Observe status only while this offer is visible.
+  // An external flow can displace an offer before settling without provider.updated. Follow it while visible.
   function scheduleOfferObservation() {
-    if (disposed || !visible || offer() === undefined || observingOffer || offerTimer !== undefined) return
+    if (disposed || !visible || !watchingOffer || observingOffer || offerTimer !== undefined) return
     offerTimer = setTimeout(() => {
       offerTimer = undefined
       void observeOffer()
@@ -207,17 +223,18 @@ export function createProfile(v2: V2 = useV2()): Profile {
   }
 
   async function observeOffer() {
-    if (disposed || !visible || offer() === undefined || observingOffer) return
+    if (disposed || !visible || !watchingOffer || observingOffer) return
     if (refreshing === readGeneration) return scheduleOfferObservation()
-    const read = ++readGeneration
+    const read = readGeneration
+    const status = ++statusGeneration
     const showing = visibility
     observingOffer = true
     try {
       const current = await authStatus()
-      if (disposed || showing !== visibility || read !== readGeneration) return
+      if (disposed || showing !== visibility || read !== readGeneration || status !== statusGeneration) return
       await applyAccountStatus(current)
     } catch (error) {
-      if (!disposed && showing === visibility && read === readGeneration) v2.report(error)
+      if (!disposed && showing === visibility && read === readGeneration && status === statusGeneration) v2.report(error)
     } finally {
       observingOffer = false
       scheduleOfferObservation()
@@ -346,35 +363,61 @@ export function createProfile(v2: V2 = useV2()): Profile {
     return cancelling
   }
 
+  const checkRelease = async (phase: ReconnectSettlement, polls: number) => {
+    clearTimeout(timer)
+    const checking = { ...phase, step: "checking-cleanup" } as const
+    setAuth(checking)
+    const current = await authStatus().catch(() => undefined)
+    if (auth() !== checking) return
+
+    // The integration DELETE and the managed store's asynchronous revocation have separate lifetimes.
+    if (eligible(current)) {
+      if (phase.reason === "expired") fail(phase)
+      else setAuth({ status: "cancelled", mode: phase.mode, flow: phase.flow, attemptID: phase.attemptID })
+      return
+    }
+    const waiting = { ...phase, step: "cleanup" } as const
+    setAuth(waiting)
+    if (polls > 0 && managedBusy(current)) {
+      timer = setTimeout(() => {
+        if (auth() === waiting) void checkRelease(waiting, polls - 1)
+      }, POLL)
+    }
+  }
+
   const recoverSettlement = async (phase: ReconnectSettlement, release: boolean) => {
-    const busy = { ...phase, busy: true }
-    setAuth(busy)
-    const released = release && (await settle(busy.attemptID))
-    if (auth() !== busy) return
-    if (busy.reason === "expired") {
-      if (released) fail(busy)
-      else setAuth({ ...busy, busy: false })
+    let checking = { ...phase, step: release ? "deleting" : "checking" } as const
+    setAuth(checking)
+    const released = release && (await settle(phase.attemptID))
+    if (auth() !== checking) return
+    if (phase.reason === "expired") {
+      if (released) await checkRelease(phase, CLEANUP_POLLS)
+      else setAuth({ ...phase, step: "ready" })
       return
     }
 
     // A successful DELETE can be a no-op if the exact attempt committed. Only exact Confirm or status proves completion.
-    const stopped = { status: "cancelled", mode: busy.mode, flow: busy.flow, attemptID: busy.attemptID } as const
-    try {
-      const { data: result } = await oauth.status(attempt(busy.attemptID))
-      if (auth() !== busy) return
-      if (result.status === "complete") return complete(busy)
-      if (result.status === "failed" || (result.status === "expired" && released)) return void setAuth(stopped)
-      if (result.status === "expired") return void setAuth({ ...busy, reason: "expired", busy: false })
-    } catch (error) {
-      if (auth() !== busy) return
-      if (isMissingAttempt(error, busy.attemptID)) return void setAuth(stopped)
+    if (release) {
+      checking = { ...checking, step: "checking" }
+      setAuth(checking)
     }
-    setAuth({ ...busy, busy: false })
+    try {
+      const { data: result } = await oauth.status(attempt(phase.attemptID))
+      if (auth() !== checking) return
+      if (result.status === "complete") return complete(phase)
+      if (result.status === "failed" || (result.status === "expired" && released))
+        return checkRelease(phase, CLEANUP_POLLS)
+      if (result.status === "expired") return void setAuth({ ...phase, reason: "expired", step: "ready" })
+    } catch (error) {
+      if (auth() !== checking) return
+      if (isMissingAttempt(error, phase.attemptID)) return checkRelease(phase, CLEANUP_POLLS)
+    }
+    setAuth({ ...phase, step: "ready" })
   }
 
   const releaseExpired = (phase: DeviceFlow & { attemptID: string }) => {
     void recoverSettlement(
-      { status: "settling", mode: phase.mode, flow: phase.flow, attemptID: phase.attemptID, reason: "expired", busy: false },
+      { status: "settling", mode: phase.mode, flow: phase.flow, attemptID: phase.attemptID, reason: "expired", step: "ready" },
       true,
     )
   }
@@ -387,7 +430,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     clearTimeout(timer)
     if (phase.mode === "reconnect" && exact !== undefined) {
       void recoverSettlement(
-        { status: "settling", flow, mode: phase.mode, attemptID: exact, reason: "stop", busy: false },
+        { status: "settling", flow, mode: phase.mode, attemptID: exact, reason: "stop", step: "ready" },
         true,
       )
       return
@@ -481,7 +524,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
     clearOffer()
     clearTimeout(timer)
     const phase = auth()
-    if (live(phase) && "attemptID" in phase && (phase.status !== "settling" || !phase.busy))
+    if (
+      live(phase) &&
+      "attemptID" in phase &&
+      (phase.status !== "settling" || phase.step === "ready" || phase.step === "checking")
+    )
       void settle(phase.attemptID)
     setAuth({ status: "idle" })
   })
@@ -521,12 +568,10 @@ export function createProfile(v2: V2 = useV2()): Profile {
     },
     dismissReconnect(flow: number) {
       const phase = auth()
-      if (
-        (phase.status !== "cancelled" && phase.status !== "error") ||
-        phase.mode !== "reconnect" ||
-        phase.flow !== flow
-      )
+      if (phase.status === "idle" || phase.mode !== "reconnect" || phase.flow !== flow) return
+      if (phase.status !== "cancelled" && phase.status !== "error" && !(phase.status === "settling" && phase.step === "cleanup"))
         return
+      clearTimeout(timer)
       setAuth({ status: "idle" })
       void refresh().catch(v2.report)
     },
@@ -534,10 +579,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (phase.status === "held" && auth() === phase) void confirm(phase)
     },
     checkSettlement(phase) {
-      if (auth() === phase && !phase.busy && phase.reason === "stop") void recoverSettlement(phase, false)
+      if (auth() !== phase) return
+      if (phase.step === "cleanup") void checkRelease(phase, CLEANUP_POLLS)
+      else if (phase.step === "ready" && phase.reason === "stop") void recoverSettlement(phase, false)
     },
     releaseSettlement(phase) {
-      if (auth() === phase && !phase.busy) void recoverSettlement(phase, true)
+      if (auth() === phase && phase.step === "ready") void recoverSettlement(phase, true)
     },
     cancel,
     logout() {

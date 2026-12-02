@@ -30,26 +30,38 @@ interface OrgOption {
 function ReconnectSettlementCard(props: { profile: Profile; phase: ReconnectSettlement }) {
   const language = useLanguage()
   const expired = () => props.phase.reason === "expired"
+  const cleanup = () => props.phase.step === "cleanup" || props.phase.step === "checking-cleanup"
   return (
     <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
       <p role="status">
         {language.t(
-          expired()
-            ? "profile.reconnect.releasingExpired"
-            : props.phase.busy
-              ? "profile.reconnect.stopping"
-              : "profile.reconnect.stopUnknown",
+          cleanup()
+            ? "profile.reconnect.cleanupPending"
+            : expired()
+              ? "profile.reconnect.releasingExpired"
+              : props.phase.step !== "ready"
+                ? "profile.reconnect.stopping"
+                : "profile.reconnect.stopUnknown",
         )}
       </p>
-      <Show when={!props.phase.busy}>
-        <Show when={!expired()}>
+      <Show when={props.phase.step === "ready" || props.phase.step === "cleanup"}>
+        <Show when={!expired() || cleanup()}>
           <Button variant="secondary" onClick={() => props.profile.checkSettlement(props.phase)}>
             {language.t("profile.reconnect.checkStatus")}
           </Button>
         </Show>
-        <Button variant="ghost" onClick={() => props.profile.releaseSettlement(props.phase)}>
-          {language.t(expired() ? "profile.reconnect.releaseExpired" : "common.cancel")}
-        </Button>
+        <Show
+          when={cleanup()}
+          fallback={
+            <Button variant="ghost" onClick={() => props.profile.releaseSettlement(props.phase)}>
+              {language.t(expired() ? "profile.reconnect.releaseExpired" : "common.cancel")}
+            </Button>
+          }
+        >
+          <Button variant="ghost" onClick={() => props.profile.dismissReconnect(props.phase.flow)}>
+            {language.t("profile.reconnect.back")}
+          </Button>
+        </Show>
       </Show>
     </Card>
   )

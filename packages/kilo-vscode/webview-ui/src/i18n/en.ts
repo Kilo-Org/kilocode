@@ -638,6 +638,7 @@ export const dict = {
   "profile.reconnect.cancelled": "Reconnect stopped in VS Code.",
   "profile.reconnect.stopping": "Checking this reconnect attempt…",
   "profile.reconnect.stopUnknown": "Couldn't verify the outcome yet. Check status or try cancelling this attempt again.",
+  "profile.reconnect.cleanupPending": "Kilo hasn't confirmed that you can retry yet. Check status or go back to Profile.",
   "profile.reconnect.releasingExpired": "The reconnect attempt expired. It must be released before trying again.",
   "profile.reconnect.releaseExpired": "Release expired attempt",
   "profile.reconnect.back": "Back to Profile",

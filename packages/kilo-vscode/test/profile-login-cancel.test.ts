@@ -21,6 +21,7 @@ type Scope = {
     version?: string
     unavailable?: boolean
     managed?: KiloGatewayRpc.ManagedAuthStatus
+    balance?: number
   }
   connects: string[]
   cancels: Array<{ attemptID: string; resolve: () => void; reject: (error: Error) => void }>
@@ -30,6 +31,7 @@ type Scope = {
   event(): void
   authReads(): number
   deferAuthRead(index: number): () => void
+  deferExactStatus(): () => void
   setConfirm(fn: () => Promise<{ confirmationRequired: false } | void>): void
   connectCalls(): number
   deferConnect(): () => void
@@ -50,6 +52,7 @@ function scope(): Scope {
   let connectError: unknown
   let authReads = 0
   const authGates = new Map<number, Promise<void>>()
+  const exactGates: Promise<void>[] = []
   const gateway = {
     authStatus: async () => {
       const snapshot = {
@@ -78,7 +81,8 @@ function scope(): Scope {
         ...(account.version !== undefined && { accountVersion: account.version }),
       }
     },
-    balance: async () => (account.version === undefined ? null : { balance: 17, accountVersion: account.version }),
+    balance: async () =>
+      account.version === undefined ? null : { balance: account.balance ?? 17, accountVersion: account.version },
     kiloPass: async () => undefined,
     "auth.logout": async () => ({}),
     "organization.set": async () => ({}),
@@ -111,6 +115,7 @@ function scope(): Scope {
           },
           status: async ({ attemptID }: { attemptID: string }) => {
             const data = statuses.get(attemptID) ?? { status: "pending" as const }
+            await exactGates.shift()
             if (data instanceof Error) throw data
             return { data }
           },
@@ -167,6 +172,11 @@ function scope(): Scope {
       authGates.set(index, promise)
       return resolve
     },
+    deferExactStatus() {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      exactGates.push(promise)
+      return resolve
+    },
     setConfirm: (fn) => {
       confirm = fn
     },
@@ -192,11 +202,11 @@ const flush = async () => {
   }
 }
 
-async function run<T>(fn: (profile: Profile, site: Scope) => Promise<T>) {
+async function run<T>(fn: (profile: Profile, site: Scope, close: () => void) => Promise<T>) {
   const site = scope()
   const session = createRoot((dispose) => ({ profile: createProfile(site.v2), dispose }))
   try {
-    return await fn(session.profile, site)
+    return await fn(session.profile, site, session.dispose)
   } finally {
     session.dispose()
   }
@@ -386,6 +396,27 @@ describe("guided v2 reconnect", () => {
       }))
   }
 
+  it("keeps a manual balance refresh valid across same-version catalog activity", () =>
+    run(async (profile, site) => {
+      Object.assign(site.account, { legacy: true, signedIn: true, version: "same", balance: 17 })
+      profile.refresh()
+      await flush()
+      expect(profile.data()?.balance?.balance).toBe(17)
+      const delayed = site.authReads() + 2
+      const release = site.deferAuthRead(delayed)
+      site.account.balance = 23
+      profile.refresh()
+      await flush()
+      expect(site.authReads()).toBe(delayed)
+      site.event()
+      await flush()
+      expect(site.authReads()).toBeGreaterThan(delayed)
+      release()
+      await flush()
+      expect(profile.data()?.profile.accountVersion).toBe("same")
+      expect(profile.data()?.balance?.balance).toBe(23)
+    }))
+
   it("observes a retained offer only while visible, without a provider event", () =>
     run(async (profile, site) => {
       const scheduled: Array<() => void> = []
@@ -415,19 +446,31 @@ describe("guided v2 reconnect", () => {
         await flush()
         expect(site.authReads()).toBe(reads + 2)
         expect(scheduled).toHaveLength(2)
-        Object.assign(site.account, { signedIn: true, version: "external" })
+        site.account.managed = { state: "pending" }
         scheduled[1]?.()
+        await flush()
+        expect(profile.offer()).toBeUndefined()
+        expect(profile.data()).toBeNull()
+        expect(scheduled).toHaveLength(3)
+        profile.setVisible(false)
+        site.account.managed = undefined
+        Object.assign(site.account, { signedIn: true, version: "external" })
+        profile.setVisible(true)
         await flush()
         expect(profile.offer()).toBeUndefined()
         expect(profile.data()?.profile.accountVersion).toBe("external")
         expect(site.connectCalls()).toBe(0)
-        expect(scheduled).toHaveLength(2)
+        expect(scheduled).toHaveLength(3)
       } finally {
         globalThis.setTimeout = originalTimeout
       }
     }))
 
-  for (const managed of [{ state: "signed_out" }, { state: "failed", reason: "revocation_pending" }] as const) {
+  for (const managed of [
+    { state: "signed_out" },
+    { state: "failed", reason: "revocation_pending" },
+    { state: "failed", reason: "inactive" },
+  ] as const) {
     it(`does not offer or start reconnect for ${managed.state === "failed" ? managed.reason : "uncertified absence"}`, () =>
       run(async (profile, site) => {
         site.account.legacy = true
@@ -495,13 +538,13 @@ describe("guided v2 reconnect", () => {
       deletion.reject(new TypeError("drop DELETE"))
       await flush()
       const check = profile.auth()
-      if (check.status !== "settling" || check.busy) throw new Error("Expected exact status recovery")
+      if (check.status !== "settling" || check.step !== "ready") throw new Error("Expected exact status recovery")
       Object.assign(site.account, { signedIn: true, version: "independent-account" })
       profile.checkSettlement(check)
       await flush()
       expect(profile.data()).toBeNull()
       const again = profile.auth()
-      if (again.status !== "settling" || again.busy) throw new Error("Expected unresolved exact status")
+      if (again.status !== "settling" || again.step !== "ready") throw new Error("Expected unresolved exact status")
       expect(again.attemptID).toBe(phase.attemptID)
       site.statuses.set(phase.attemptID, { status: "complete", time })
       profile.checkSettlement(again)
@@ -511,6 +554,43 @@ describe("guided v2 reconnect", () => {
       expect(site.confirms).toEqual([phase.attemptID])
       expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID])
       approval.reject(new TypeError("drop Confirm"))
+    }))
+
+  it("releases an exact hold on close while its recovery GET is still in flight", () =>
+    run(async (profile, site, close) => {
+      const phase = await enroll(profile, site)
+      profile.cancel(phase.flow, phase.attemptID)
+      site.cancels[0]?.reject(new TypeError("drop DELETE before dispatch"))
+      await flush()
+      const check = profile.auth()
+      if (check.status !== "settling") throw new Error("Expected exact recovery")
+      const releaseGet = site.deferExactStatus()
+      profile.checkSettlement(check)
+      await flush()
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID])
+      close()
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID, phase.attemptID])
+      site.cancels[1]?.resolve()
+      releaseGet()
+    }))
+
+  it("keeps Cancel fenced after the exact DELETE and missing GET until managed cleanup settles", () =>
+    run(async (profile, site) => {
+      const phase = await enroll(profile, site)
+      profile.cancel(phase.flow, phase.attemptID)
+      site.account.managed = { state: "failed", reason: "revocation_pending" }
+      site.cancels[0]?.resolve()
+      await flush()
+      const cleaning = profile.auth()
+      if (cleaning.status !== "settling") throw new Error("Exact cancellation did not finish managed cleanup")
+      profile.retry(phase.flow)
+      await flush()
+      expect(site.selectors).toEqual([true])
+      site.account.managed = { state: "signed_out", version: null }
+      profile.checkSettlement(cleaning)
+      await flush()
+      expect(profile.auth().status).toBe("cancelled")
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID])
     }))
 
   it("waits for exact expired hold release before enabling Try Again", () =>
@@ -531,7 +611,16 @@ describe("guided v2 reconnect", () => {
       expect(profile.auth()).toMatchObject({ status: "settling", attemptID: phase.attemptID })
       profile.retry(phase.flow)
       expect(site.selectors).toEqual([true])
+      site.account.managed = { state: "failed", reason: "revocation_pending" }
       site.cancels[0]?.resolve()
+      await flush()
+      const cleaning = profile.auth()
+      if (cleaning.status !== "settling") throw new Error("Exact expiry did not finish managed cleanup")
+      profile.retry(phase.flow)
+      await flush()
+      expect(site.selectors).toEqual([true])
+      site.account.managed = { state: "signed_out", version: null }
+      profile.checkSettlement(cleaning)
       await flush()
       expect(profile.auth().status).toBe("error")
       profile.retry(phase.flow)
