@@ -22,17 +22,18 @@ const localPool = Layer.effect(
   Effect.gen(function* () {
     const pool = yield* McpPool.Service
     return McpPool.Service.of({
+      endpointLoads: pool.endpointLoads,
       connection(input) {
-        const config = input.config
+        const config = input.spec.target.config
         if (config.type !== "local") return pool.connection(input)
         return pool.connection({
           ...input,
           select: Effect.gen(function* () {
             const selected = yield* input.select
             const { McpStdio } = yield* Effect.promise(() => import("../../mcp/stdio.js"))
-            const cwd = McpStdio.resolveCwd(input.directory, config.cwd)
+            const cwd = McpStdio.resolveCwd(input.spec.directory, config.cwd)
             const physical = yield* Effect.promise(() => realpath(cwd).catch(() => cwd))
-            return physical === cwd ? selected : { ...selected, key: McpPool.key({ ...input, cwd: physical }) }
+            return physical === cwd ? selected : { ...selected, key: McpPool.key({ ...input.spec, config, cwd: physical }) }
           }),
         })
       },

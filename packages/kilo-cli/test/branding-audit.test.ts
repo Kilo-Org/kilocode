@@ -108,9 +108,9 @@ test("audits the server, core and plugin packages, and Kilo's own plugins", asyn
     expect(surface).toContain(`packages/${file}`)
   // Kilo-owned core modules are written as Kilo text, and tests are not shipped.
   expect(surface.filter((file) => file.includes("/kilocode/") || file.endsWith(".test.ts"))).toEqual([])
-  // Every allowlist entry names a file the audit reads, except the bundled skill the tool-namespace scope covers.
-  for (const file of allow.keys())
-    if (file !== "core/src/plugin/skill/opencode.md") expect(surface).toContain(`packages/${file}`)
+  // Bundled Markdown skills are checked on the tool-namespace surface.
+  const audited = new Set([...surface, ...(await KiloBrandingAudit.namespaceSurface())])
+  for (const file of allow.keys()) expect(audited.has(`packages/${file}`), file).toBe(true)
 })
 
 test("flags each branded server, core and plugin module when it is not intercepted", async () => {

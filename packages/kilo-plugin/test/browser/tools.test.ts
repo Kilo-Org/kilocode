@@ -279,6 +279,7 @@ async function boot(
             agent: "code" as never,
             messageID: "msg_browser" as never,
             id: "call_browser" as never,
+            tool: { call: () => Effect.die("Unexpected nested tool call") },
             progress: () => Effect.void,
           }),
       ),
@@ -597,6 +598,7 @@ describe("browser permission flow", () => {
     agent: "code",
     messageID: "msg_permissions",
     id: "call_permissions",
+    tool: { call: () => Effect.die("Unexpected nested tool call") },
     progress: () => Effect.void,
   } as never
 

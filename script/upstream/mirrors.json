@@ -24,7 +24,7 @@
     },
     "packages/cli/src/server-process.ts": {
       "mirror": "packages/kilo-cli/src/server-process.ts",
-      "sha": "1c40512d2724ffdc0d5d1301c6b0831341a4f60e",
+      "sha": "131b23fd3c54a4229063a4cb0f9d3346dffb1a4b",
       "why": "Kilo starts the server with its own service replacements and authenticated remote HTTP aliases; upstream's `ServerProcess.run` has no option for either.",
       "invariants": [
         "`Options.overrides` stays optional and reaches the server launch as its last argument, so a caller that omits it gets upstream's behavior.",

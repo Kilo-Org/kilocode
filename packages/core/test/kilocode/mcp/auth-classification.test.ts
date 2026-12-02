@@ -1,9 +1,11 @@
+import { McpTarget } from "@opencode/core/mcp/target"
 import { expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Environment } from "@opencode/core/environment/index"
+import { KeyedMutex } from "@opencode/core/effect/keyed-mutex"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpConnection } from "@opencode/core/mcp/connection"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { hostEnvironmentLayer } from "../../fixture/environment"
 
 /**
@@ -22,14 +24,17 @@ const classify = async (input: { status: number; oauth?: boolean; host?: boolean
       Effect.gen(function* () {
         const environment = yield* Environment.Service
         const connection = McpConnection.make({
-          name: "fixture",
-          config: new ConfigMCP.Remote({
-            type: "remote",
-            url: new URL("/mcp", server.url).toString(),
-            ...(input.oauth === false ? { oauth: false } : {}),
-          }),
-          directory: import.meta.dir,
-          host: input.host === false ? undefined : { authFailure },
+          endpointLoads: KeyedMutex.makeUnsafe<string>(),
+          spec: {
+            name: "fixture",
+            target: Result.getOrThrow(McpTarget.remote("test", new ConfigMCP.Remote({
+              type: "remote",
+              url: new URL("/mcp", server.url).toString(),
+              ...(input.oauth === false ? { oauth: false } : {}),
+            }))),
+            directory: import.meta.dir,
+            host: input.host === false ? undefined : { authFailure },
+          },
           authProvider: Effect.succeed(undefined),
           elicitation: { create: () => Effect.die("unexpected elicitation"), complete: () => Effect.void },
           environment,

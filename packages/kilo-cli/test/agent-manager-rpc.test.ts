@@ -120,6 +120,7 @@ test(
         agent: Agent.ID.make("build"),
         messageID: SessionMessage.ID.make("msg_agent_manager_rpc"),
         id: ToolSchema.CallID.make("call_agent_manager_rpc"),
+        tool: { call: () => Effect.die("Unexpected nested tool call") },
         progress: () => Effect.void,
       }
 

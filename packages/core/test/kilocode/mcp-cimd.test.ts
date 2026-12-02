@@ -1,10 +1,11 @@
+import { McpTarget } from "@opencode/core/mcp/target"
 import { describe, expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
 import { McpOAuth } from "@opencode/core/mcp/oauth"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 
 const integrationID = Integration.ID.make("mcp_cimd")
 const methodID = Integration.MethodID.make("oauth")
@@ -67,11 +68,11 @@ const start = (target: string | ReturnType<typeof Bun.serve>, oauth?: ConfigMCP.
   Effect.gen(function* () {
     const authorization = yield* McpOAuth.authorize({
       name: "test",
-      config: new ConfigMCP.Remote({
+      target: Result.getOrThrow(McpTarget.remote("test", new ConfigMCP.Remote({
         type: "remote",
         url: typeof target === "string" ? target : target.url.href,
         ...(oauth ? { oauth } : {}),
-      }),
+      }))),
       integrationID,
       methodID,
       clientMetadata: McpClientMetadata.oauth,

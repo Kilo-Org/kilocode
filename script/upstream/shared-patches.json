@@ -2,11 +2,15 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 172,
-    "markedLines": 3177,
-    "unmarkedLines": 565,
+    "markedLines": 3152,
+    "unmarkedLines": 562,
     "deletedFiles": 0
   },
   "files": {
+    "packages/core/src/config/plugin/skill.ts": {
+      "rung": 3,
+      "seam": "Allow a host to invalidate this location's cached manifest scan before its next config update. The public skill editor only reloads registered transforms; neither it nor the host controls the config plugin's cached source list. The Kilo removal RPC invalidates only after deleting the manifest, including when file watching is disabled. Other updates retain upstream's unchanged-source fast path."
+    },
     "packages/tui/src/util/connected-provider.ts": {
       "rung": 3,
       "seam": "The host supplies an additional keyless provider ID for onboarding and model selection. A catalog of anonymous models does not prove a connection; actual integration connections still count first. Neither a server plugin nor the picker alone controls this shared TUI decision. Without a host override the upstream check is unchanged."
@@ -596,7 +600,7 @@
     },
     "packages/patchmark/test/slow-inputs.test.ts": {
       "rung": 4,
-      "seam": "Kilo CI stability: the 1 MB one-char-at-a-time streaming test keeps its deterministic scan-work assertion, but the wall-clock timeout in the same test is upstream's default, and Windows CI runners crossed it at ~18 s against a 15 s ceiling. The input is reduced to 256 KB, which keeps the identical constant-work-per-character bound, and the timeout is raised to 60 s as a guard for catastrophic regressions only. No seam: bun's per-test timeout and the payload size are inside an upstream test file, and the test suite belongs to the upstream package that Kilo cannot replace (inline patch, option 4). The slow-input linear-time bounds are also Kilo's: they compare one shape at two sizes instead of timing a fixed input, and the blockquote shape counts characters read through `charCodeAt` because a wall-clock ratio there measures the collector. The 58 marked lines this file adds raise only the markedLines budget from 2773 to 2831 (53 for the bounds, 5 for the streamed-table split and the wording fixes that followed review); file, unmarked-line and deletion budgets are unchanged."
+      "seam": "Kilo CI stability: the one-char-at-a-time streaming test uses 256 KB and a 60 s catastrophic timeout but keeps the upstream constant-work-per-character bound. Kilo's other slow-input bounds compare the same shape at two sizes or count source reads directly. The full-table test averages repeated parses per CPU sample so coarse Windows ticks cannot round the small parse down to zero; its 4x input step and 8x growth ceiling are unchanged. These are assertions and inputs in the package's own test harness: no plugin or host seam can set them."
     },
     "packages/server/test/artifact.test.ts": {
       "rung": 4,
@@ -653,10 +657,6 @@
     "packages/tui/test/fixture/tui-environment.tsx": {
       "rung": 4,
       "seam": "Kilo TUI tests mount the provider tree piecemeal. Upstream's DataProvider now requires ConfigProvider, so the shared fixture supplies a resolved default. A test fixture has no product seam to expose, and the Kilo tests cannot mount the full app shell."
-    },
-    "packages/client/test/fixture/service-timing.ts": {
-      "rung": 3,
-      "seam": "The shared service-timing fixture's `accelerate` takes an optional overrides object, so one probe can use a budget other than the accelerated 100 ms. A health probe is not a speed knob: at 100 ms a busy runner made a healthy replacement look unresponsive. Calls that pass no overrides behave exactly as before. No seam: the helper that wraps `Service.ensure`/`Service.stop` is a literal in the shared fixture, and only the caller that needs a longer probe can ask for it."
     },
     "packages/client/test/promise-service.test.ts": {
       "rung": 4,

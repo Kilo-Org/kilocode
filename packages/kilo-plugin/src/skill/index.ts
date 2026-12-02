@@ -1,5 +1,6 @@
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { ConfigSkillPlugin } from "@opencode/core/config/plugin/skill"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Event } from "@opencode/schema/config"
 import { KiloSkillRpc } from "@opencode/schema/kilocode/skill"
@@ -65,6 +66,7 @@ export const KiloSkillPlugin = define<Bus.Service | FSUtil.Service | Global.Serv
                   context.error("remove_failed", `Could not remove the skill manifest: ${error.message}`),
                 ),
               )
+            ConfigSkillPlugin.invalidate(config.value)
             yield* bus.publish(Event.Updated, {})
             yield* arrive(result.path)
             return {}
