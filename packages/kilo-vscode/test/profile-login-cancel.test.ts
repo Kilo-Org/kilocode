@@ -31,6 +31,7 @@ type Scope = {
   event(): void
   authReads(): number
   deferAuthRead(index: number): () => void
+  failAuthRead(index: number): () => void
   deferExactStatus(): () => void
   setConfirm(fn: () => Promise<{ confirmationRequired: false } | void>): void
   connectCalls(): number
@@ -54,7 +55,8 @@ function scope(): Scope {
   const authGates = new Map<number, Promise<void>>()
   const exactGates: Promise<void>[] = []
   const gateway = {
-    authStatus: async () => {
+    authStatus: async (_input?: unknown, options?: { signal?: AbortSignal }) => {
+      const read = ++authReads
       const snapshot = {
         authenticated: account.signedIn,
         method: account.signedIn ? "oauth" : "none",
@@ -68,7 +70,8 @@ function scope(): Scope {
               : { state: "signed_out", version: null }),
         }),
       }
-      await authGates.get(++authReads)
+      if (options?.signal?.aborted) throw options.signal.reason
+      await authGates.get(read)
       return snapshot
     },
     profile: async () => {
@@ -172,6 +175,13 @@ function scope(): Scope {
       const { promise, resolve } = Promise.withResolvers<void>()
       authGates.set(index, promise)
       return resolve
+    },
+    failAuthRead(index) {
+      const { promise, reject } = Promise.withResolvers<void>()
+      // The rejection is observed when the store awaits this gate; mark it handled before that.
+      void promise.catch(() => undefined)
+      authGates.set(index, promise)
+      return () => reject(new TypeError("account read failed"))
     },
     deferExactStatus() {
       const { promise, resolve } = Promise.withResolvers<void>()
@@ -348,6 +358,28 @@ describe("profile sign-in cancellation", () => {
     })
     expect(result).toEqual({ connects: 2, auth: "pending" })
   })
+
+  it("starts a legacy Connect when the account read fails on a connection already known to be legacy", () =>
+    run(async (profile, site) => {
+      profile.refresh()
+      await flush()
+      const fail = site.failAuthRead(site.authReads() + 1)
+      profile.login()
+      fail()
+      await flush()
+      expect(site.connectCalls()).toBe(1)
+      expect(profile.auth()).toMatchObject({ status: "pending", attemptID: "attempt-1" })
+    }))
+
+  it("does not guess the legacy mode when the connection was never read", () =>
+    run(async (profile, site) => {
+      const fail = site.failAuthRead(1)
+      profile.login()
+      fail()
+      await flush()
+      expect(site.connectCalls()).toBe(0)
+      expect(profile.auth()).toMatchObject({ status: "error", mode: "login" })
+    }))
 })
 
 function missingAttempt(attemptID: string) {
@@ -509,6 +541,43 @@ describe("guided v2 reconnect", () => {
       expect(profile.offer()).toBeUndefined()
     }))
 
+  it("fences a signed-in snapshot when an older inactive probe answers before a later probe", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      Object.assign(site.account, { signedIn: true, version: "candidate" })
+      const lastCandidateRead = site.authReads() + 3
+      const candidate = site.deferAuthRead(lastCandidateRead)
+      site.event()
+      await flush()
+      expect(site.authReads()).toBe(lastCandidateRead)
+
+      // Probe A observes the inactive account while probe B is already started but still unanswered.
+      site.account.managed = { state: "failed", reason: "inactive" }
+      const firstProbe = lastCandidateRead + 1
+      const inactive = site.deferAuthRead(firstProbe)
+      site.event()
+      site.account.managed = undefined
+      Object.assign(site.account, { signedIn: true, version: "external" })
+      const secondProbe = firstProbe + 1
+      const external = site.deferAuthRead(secondProbe)
+      site.event()
+      expect(site.authReads()).toBe(secondProbe)
+
+      inactive()
+      await flush()
+      expect(profile.data()).toBeNull()
+      candidate()
+      await flush()
+      expect(profile.data()).toBeNull()
+      external()
+      await flush()
+      expect(profile.data()?.profile.accountVersion).toBe("external")
+      expect(profile.offer()).toBeUndefined()
+    }))
+
   for (const failure of ["rejected", "timed out"] as const) {
     it(`recovers an exact late attempt after its first release ${failure}`, () =>
       run(async (profile, site) => {
@@ -556,6 +625,53 @@ describe("guided v2 reconnect", () => {
       }))
   }
 
+  it("keeps a reconnect's exact attempt when its status poll fails in transport", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      site.statuses.set("attempt-1", new TypeError("connection lost"))
+      profile.refresh()
+      await flush()
+      profile.reconnect(profile.offer()!)
+      await flush()
+      const settlement = profile.auth()
+      if (settlement.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${settlement.status}`)
+      expect(settlement).toMatchObject({ attemptID: "attempt-1", reason: "stop", step: "ready" })
+      // A transport failure releases nothing: the exact ID stays actionable.
+      expect(site.cancels).toHaveLength(0)
+
+      profile.releaseSettlement(settlement)
+      await flush()
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual(["attempt-1"])
+      site.statuses.set("attempt-1", missingAttempt("attempt-1"))
+      site.cancels[0]!.resolve()
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "cancelled", attemptID: "attempt-1" })
+    }))
+
+  it("lets the user leave a cancelled connect that never names its attempt, then releases the late ID", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      const reveal = site.deferConnect()
+      profile.refresh()
+      await flush()
+      profile.reconnect(profile.offer()!)
+      await flush()
+      const flow = profile.auth()
+      if (flow.status !== "initiating") throw new Error("Expected the connect in flight")
+      profile.cancel(flow.flow)
+      expect(profile.auth().status).toBe("stopping-connect")
+      profile.dismissReconnect(flow.flow)
+      expect(profile.auth().status).toBe("idle")
+      await flush()
+
+      site.statuses.set("attempt-1", held)
+      reveal()
+      await flush()
+      // The late ID is released exactly, and the UI never claims the stop was confirmed.
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual(["attempt-1"])
+      expect(profile.auth().status).toBe("idle")
+    }))
+
   it("keeps a manual balance refresh valid across same-version catalog activity", () =>
     run(async (profile, site) => {
       Object.assign(site.account, { legacy: true, signedIn: true, version: "same", balance: 17 })
@@ -579,11 +695,12 @@ describe("guided v2 reconnect", () => {
 
   it("observes a retained offer only while visible, without a provider event", () =>
     run(async (profile, site) => {
-      const scheduled: Array<() => void> = []
+      const offerTimers: Array<() => void> = []
       const originalTimeout = globalThis.setTimeout
+      // Replace only the store's offer poll, so unrelated process timers cannot perturb the test.
       globalThis.setTimeout = ((fn: () => void, delay?: number) => {
-        if (!delay) return originalTimeout(fn, delay)
-        scheduled.push(fn)
+        if (delay !== 2_000) return originalTimeout(fn, delay)
+        offerTimers.push(fn)
         return originalTimeout(() => undefined, 0)
       }) as typeof setTimeout
       try {
@@ -593,25 +710,29 @@ describe("guided v2 reconnect", () => {
         const offer = profile.offer()
         expect(offer).toBeDefined()
         const reads = site.authReads()
-        expect(scheduled).toHaveLength(0)
+        expect(offerTimers).toHaveLength(0)
         profile.setVisible(true)
         await flush()
         expect(site.authReads()).toBe(reads + 1)
-        expect(scheduled).toHaveLength(1)
+        expect(offerTimers).toHaveLength(1)
         expect(profile.offer()).toBe(offer)
         profile.setVisible(false)
         await flush()
-        expect(site.authReads()).toBe(reads + 1)
+        // Time passing while hidden must not read the account again.
+        const hidden = site.authReads()
+        for (const fire of offerTimers.splice(0)) fire()
+        await flush()
+        expect(site.authReads()).toBe(hidden)
         profile.setVisible(true)
         await flush()
         expect(site.authReads()).toBe(reads + 2)
-        expect(scheduled).toHaveLength(2)
+        expect(offerTimers).toHaveLength(1)
         site.account.managed = { state: "pending" }
-        scheduled[1]?.()
+        for (const fire of offerTimers.splice(0)) fire()
         await flush()
         expect(profile.offer()).toBeUndefined()
         expect(profile.data()).toBeNull()
-        expect(scheduled).toHaveLength(3)
+        expect(offerTimers).toHaveLength(1)
         profile.setVisible(false)
         site.account.managed = undefined
         Object.assign(site.account, { signedIn: true, version: "external" })
@@ -620,7 +741,7 @@ describe("guided v2 reconnect", () => {
         expect(profile.offer()).toBeUndefined()
         expect(profile.data()?.profile.accountVersion).toBe("external")
         expect(site.connectCalls()).toBe(0)
-        expect(scheduled).toHaveLength(3)
+        expect(offerTimers).toHaveLength(0)
       } finally {
         globalThis.setTimeout = originalTimeout
       }
@@ -732,6 +853,29 @@ describe("guided v2 reconnect", () => {
       expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual([phase.attemptID, phase.attemptID])
       site.cancels[1]?.resolve()
       releaseGet()
+    }))
+
+  it("leaves checking-cleanup and offers the way back when the readiness read cannot answer", () =>
+    run(async (profile, site) => {
+      const phase = await enroll(profile, site)
+      site.statuses.set(phase.attemptID, missingAttempt(phase.attemptID))
+      const unresolved = site.deferAuthRead(site.authReads() + 1)
+      const expiry = new AbortController()
+      expiry.abort()
+      const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(expiry.signal)
+      try {
+        profile.cancel(phase.flow, phase.attemptID)
+        await flush()
+        site.cancels[0]!.resolve()
+        await flush()
+        expect(profile.auth()).toMatchObject({ status: "settling", step: "cleanup" })
+        // The panel keeps an exit instead of staying in the bounded readiness read.
+        profile.dismissReconnect(phase.flow)
+        expect(profile.auth().status).toBe("idle")
+      } finally {
+        timeout.mockRestore()
+        unresolved()
+      }
     }))
 
   it("keeps Cancel fenced after the exact DELETE and missing GET until managed cleanup settles", () =>

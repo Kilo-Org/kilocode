@@ -50,6 +50,8 @@ function ReconnectSettlementCard(props: { profile: Profile; phase: ReconnectSett
             {language.t(cleanup() ? "profile.reconnect.checkRetry" : "profile.reconnect.checkStatus")}
           </Button>
         </Show>
+      </Show>
+      <Show when={props.phase.step === "ready" || cleanup()}>
         <Show
           when={cleanup()}
           fallback={
@@ -254,8 +256,11 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   }
                   if (phase.status === "stopping-connect") {
                     return (
-                      <Card>
+                      <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
                         <p role="status">{language.t("profile.reconnect.stopping")}</p>
+                        <Button variant="ghost" onClick={() => props.profile.dismissReconnect(phase.flow)}>
+                          {language.t("profile.reconnect.back")}
+                        </Button>
                       </Card>
                     )
                   }

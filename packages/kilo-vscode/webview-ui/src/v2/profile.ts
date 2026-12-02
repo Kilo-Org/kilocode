@@ -115,6 +115,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let generation = 0
   let readGeneration = 0
   let statusGeneration = 0
+  let statusApplied = 0
+  let invalidated = 0
+  let issuer: "legacy" | "managed" | undefined
   let refreshing: number | undefined
   let visibility = 0
   let visible = false
@@ -129,7 +132,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let cancelling: Promise<boolean> | undefined
   let signingOut: Promise<void> | undefined
 
-  const authStatus = () => rpc.authStatus({}, { location })
+  const authStatus = (options?: { signal?: AbortSignal }) => rpc.authStatus({}, { location, ...options })
+  // Whether this server connection carries the managed issuer, as its last successful account read showed.
+  const noteIssuer = (status: KiloGatewayRpc.AuthStatus) => {
+    issuer = status.uts === undefined ? "legacy" : "managed"
+  }
   const clearOffer = () => {
     watchingOffer = false
     setOffer(undefined)
@@ -173,7 +180,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const next = await readProfile({
       authStatus: async () => {
         current = undefined
-        return (current = await authStatus())
+        current = await authStatus()
+        noteIssuer(current)
+        return current
       },
       profile: () => rpc.profile({}, { location }),
       balance: () => rpc.balance({}, { location }),
@@ -188,9 +197,10 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const phase = auth()
     if (live(phase)) return
     const read = (refreshing = ++readGeneration)
+    const epoch = invalidated
     try {
       const { next, current } = await readSnapshot()
-      if (disposed || read !== readGeneration || auth() !== phase || signingOut) return
+      if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
       showSnapshot(next, current, phase)
     } finally {
       if (refreshing === read) refreshing = undefined
@@ -205,7 +215,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       // A newer managed transition can invalidate the incoming snapshot without changing the painted account.
       const signedOut = current.uts?.state === "signed_out" && current.uts.version === null
       const inactive = current.uts?.state === "failed" && current.uts.reason === "inactive"
-      if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++readGeneration
+      if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++invalidated
       return
     }
     if (current.uts) setData(null)
@@ -221,12 +231,14 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (disposed || signingOut || live(phase)) return
       // A newer observation owns the first publication too, even when there is no painted account to compare.
       if (data() === undefined) return void refresh().catch(v2.report)
-      // Catalog activity only supersedes a snapshot if it observes a change, not just because a probe started.
+      // A newer observation owns the account whenever it applies; a later probe alone does not supersede it.
       const read = readGeneration
       const status = ++statusGeneration
       void authStatus()
         .then((current) => {
-          if (disposed || read !== readGeneration || status !== statusGeneration || auth() !== phase || signingOut) return
+          if (disposed || read !== readGeneration || status <= statusApplied || auth() !== phase || signingOut) return
+          statusApplied = status
+          noteIssuer(current)
           return applyAccountStatus(current)
         })
         .catch(v2.report)
@@ -251,10 +263,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
     observingOffer = true
     try {
       const current = await authStatus()
-      if (disposed || showing !== visibility || read !== readGeneration || status !== statusGeneration) return
+      if (disposed || showing !== visibility || read !== readGeneration || status <= statusApplied) return
+      statusApplied = status
+      noteIssuer(current)
       await applyAccountStatus(current)
     } catch (error) {
-      if (!disposed && showing === visibility && read === readGeneration && status === statusGeneration) v2.report(error)
+      if (!disposed && showing === visibility && read === readGeneration && status > statusApplied) v2.report(error)
     } finally {
       observingOffer = false
       scheduleOfferObservation()
@@ -318,8 +332,24 @@ export function createProfile(v2: V2 = useV2()): Profile {
       }
     } catch (error) {
       if (auth() !== pending) return
-      if (!isMissingAttempt(error, pending.attemptID)) void settle(pending.attemptID)
-      fail(pending, pending.mode === "login" ? { error: text(error) } : {})
+      if (isMissingAttempt(error, pending.attemptID))
+        return fail(pending, pending.mode === "login" ? { error: text(error) } : {})
+      if (pending.mode === "reconnect") {
+        // A transport failure is not a refusal: keep the exact attempt behind the bounded checks.
+        return void recoverSettlement(
+          {
+            status: "settling",
+            flow: pending.flow,
+            mode: pending.mode,
+            attemptID: pending.attemptID,
+            reason: "stop",
+            step: "ready",
+          },
+          false,
+        )
+      }
+      void settle(pending.attemptID)
+      fail(pending, { error: text(error) })
     }
   }
 
@@ -388,7 +418,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
     clearTimeout(timer)
     const checking = { ...phase, step: "checking-cleanup" } as const
     setAuth(checking)
-    const current = await authStatus().catch(() => undefined)
+    // A stalled readiness read must not trap the panel; the way back is offered while it is bounded here.
+    const current = await authStatus({ signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT) }).catch(() => undefined)
     if (auth() !== checking) return
 
     // The integration DELETE and the managed store's asynchronous revocation have separate lifetimes.
@@ -519,14 +550,24 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (auth() !== phase) return
       await v2.data.location.integration.sync()
       if (auth() !== phase) return
-      const current = await authStatus()
+      const current = await authStatus().then(
+        (value) => {
+          noteIssuer(value)
+          return value
+        },
+        (error: unknown) => {
+          // A connection already known to be legacy still starts the ordinary Connect; an unknown mode never guesses.
+          if (mode !== "login" || issuer !== "legacy") throw error
+          return undefined
+        },
+      )
       if (auth() !== phase) return
-      const mayReconnect = eligible(current)
+      const mayReconnect = current !== undefined && eligible(current)
       if (mode === "reconnect" && !mayReconnect) {
         fail(phase)
         return
       }
-      if (mode === "login" && current.legacyAccount === true && current.uts !== undefined) {
+      if (mode === "login" && current?.legacyAccount === true && current.uts !== undefined) {
         setAuth({ status: "idle" })
         if (mayReconnect) updateOffer(current)
         else await refresh()
@@ -619,7 +660,19 @@ export function createProfile(v2: V2 = useV2()): Profile {
     dismissReconnect(flow: number) {
       const phase = auth()
       if (phase.status === "idle" || phase.mode !== "reconnect" || phase.flow !== flow) return
-      if (phase.status !== "cancelled" && phase.status !== "error" && !(phase.status === "settling" && phase.step === "cleanup"))
+      if (phase.status === "stopping-connect") {
+        // The connect may still name an attempt: that late ID is released exactly, but this stop is never confirmed.
+        if (connecting?.flow === flow) connecting = undefined
+        clearTimeout(timer)
+        setAuth({ status: "idle" })
+        void refresh().catch(v2.report)
+        return
+      }
+      if (
+        phase.status !== "cancelled" &&
+        phase.status !== "error" &&
+        !(phase.status === "settling" && (phase.step === "cleanup" || phase.step === "checking-cleanup"))
+      )
         return
       clearTimeout(timer)
       setAuth({ status: "idle" })
