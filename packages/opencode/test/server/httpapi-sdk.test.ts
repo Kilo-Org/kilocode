@@ -767,7 +767,10 @@ describe("HttpApi SDK", () => {
   )
 
   serverPathParity("matches generated SDK prompt no-reply routes", (serverPath) =>
-    withStandardProject(serverPath, ({ sdk }) =>
+    withProject(
+      serverPath,
+      { config: testProviderConfig("http://127.0.0.1:1/v1"), setup: writeStandardFiles },
+      ({ sdk }) =>
       Effect.gen(function* () {
         const session = yield* capture(() => sdk.session.create({ title: "prompt" }))
         const sessionID = String(record(session.data).id)
@@ -840,7 +843,12 @@ describe("HttpApi SDK", () => {
     ),
   )
   serverPathParity("rejects oversized user image files before persistence", (serverPath) =>
-    withProject(serverPath, { config: { attachment: { image: { max_base64_bytes: 4 } } } }, ({ sdk, directory }) =>
+    withProject(
+      serverPath,
+      {
+        config: { ...testProviderConfig("http://127.0.0.1:1/v1"), attachment: { image: { max_base64_bytes: 4 } } },
+      },
+      ({ sdk, directory }) =>
       Effect.gen(function* () {
         const filepath = path.join(directory, "oversized.png")
         yield* call(() => Bun.write(filepath, Buffer.alloc(1024, 1)))
@@ -871,7 +879,12 @@ describe("HttpApi SDK", () => {
     ),
   )
   serverPathParity("reads an SVG attachment as text instead of treating it as an image", (serverPath) =>
-    withProject(serverPath, { config: { attachment: { image: { max_base64_bytes: 4 } } } }, ({ sdk, directory }) =>
+    withProject(
+      serverPath,
+      {
+        config: { ...testProviderConfig("http://127.0.0.1:1/v1"), attachment: { image: { max_base64_bytes: 4 } } },
+      },
+      ({ sdk, directory }) =>
       Effect.gen(function* () {
         // SVG is relabelled text/plain before resolution, so it leaves the image path entirely:
         // the image base64 cap (set absurdly low here) no longer governs it, the Read tool does
