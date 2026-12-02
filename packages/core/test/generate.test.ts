@@ -17,9 +17,11 @@ import { TestLLM } from "@opencode/ai/testing"
 import { AISDK } from "@opencode/core/aisdk"
 import { Credential } from "@opencode/core/credential"
 import { Generate } from "@opencode/core/generate"
+// kilocode_change start
 import { Location } from "@opencode/core/location"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+// kilocode_change end
 import { Integration } from "@opencode/core/integration"
 import { IntegrationConnection } from "@opencode/core/integration/connection"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -33,7 +35,7 @@ import { Effect, Exit, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
-import { tempLocationLayer } from "./fixture/location"
+import { tempLocationLayer } from "./fixture/location" // kilocode_change
 
 const selected = Info.make({
   ...Info.default(Provider.ID.make("test-provider"), ID.make("gemini")),
@@ -86,7 +88,7 @@ const aisdk = Layer.mock(AISDK.Service, {
 const client = TestLLM.testLayer({ fallback: TestLLM.text("OK", "generate") })
 
 const resolver = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)))
-const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer, tempLocationLayer)
+const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer, tempLocationLayer) // kilocode_change
 const it = testEffect(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, client, generateDeps))))
 const resolverIt = testEffect(resolver)
 const retryIt = testEffect(
@@ -272,13 +274,14 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
           }),
         ).toBe("OK")
       }
-    }).pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, native, models, executor, tempLocationLayer)))))
+    }).pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, native, models, executor, tempLocationLayer))))) // kilocode_change
     expect(sessions).toHaveLength(2)
     expect(sessions[0]).toStartWith("ses_")
     expect(sessions[1]).not.toBe(sessions[0])
   }),
 )
 
+// kilocode_change start
 testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer and does not replay an authentication refusal", () =>
   Effect.gen(function* () {
     const location = yield* Location.Service
@@ -322,6 +325,7 @@ testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer
     expect(evictions).toBe(1)
   }),
 )
+// kilocode_change end
 
 describe("image and decision generation", () => {
   const catalog = [
@@ -490,7 +494,7 @@ describe("image and decision generation", () => {
     Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, npm, aisdk)),
   )
   const mediaIt = testEffect(
-    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor, tempLocationLayer))),
+    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor, tempLocationLayer))), // kilocode_change
   )
   const ref = (providerID: string, id: string, variant?: string) =>
     Ref.make({

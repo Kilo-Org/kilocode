@@ -28,7 +28,7 @@ const failingCredentialNode = makeGlobalNode({
       activate: () => Effect.void,
       update: () => Effect.void,
       remove: () => Effect.void,
-      removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
+      removeIntegration: () => Effect.die("unused Credential.removeIntegration"), // kilocode_change
     }),
   ),
   deps: [],

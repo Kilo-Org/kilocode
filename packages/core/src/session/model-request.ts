@@ -379,18 +379,18 @@ export const layer = Layer.effect(
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
         headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
       }
+      // kilocode_change start
       // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
       // account version and evicts the exact refused bearer. A Kilo request with no sender is refused by it.
       const managedGateway = model.ref.providerID === "kilo"
       const gatewayInput = {
-        // kilocode_change start
         location: session.location,
         ref: model.ref,
         // Config may override the provider model id after the picker selection; validate what will receive the prompt.
         outboundModelID: model.model.id,
         accountVersion: ManagedGatewayTransport.accountVersion(model.settings),
-        // kilocode_change end
       }
+      // kilocode_change end
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
@@ -399,6 +399,7 @@ export const layer = Layer.effect(
             Effect.gen(function* () {
               const request = yield* HttpClientRequest.toWeb(req)
               const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
+              // kilocode_change start
               const res = yield* (managedGateway
                 ? ManagedGatewaySend.send(gatewayInput, before.request)
                 : Effect.gen(function* () {
@@ -415,6 +416,7 @@ export const layer = Layer.effect(
                         : target
                     return yield* handler(sent)
                   }))
+              // kilocode_change end
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,
                 request: before.request,
@@ -423,9 +425,9 @@ export const layer = Layer.effect(
                   { status: res.status, headers: res.headers },
                 ),
               })
-              return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response)
+              return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response) // kilocode_change
             })
-        : ManagedGatewaySend.middleware(gatewayInput)
+        : ManagedGatewaySend.middleware(gatewayInput) // kilocode_change
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =

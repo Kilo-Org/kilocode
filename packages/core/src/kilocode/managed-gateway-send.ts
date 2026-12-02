@@ -20,11 +20,24 @@ export function send(
       catch: (error) => error instanceof Error ? error : new Error("Managed Gateway fetch failed"),
     })
     const target = HttpClientRequest.fromWeb(new Request(url, { method }))
-    if (response.status !== 401 && response.status !== 403) return HttpClientResponse.fromWeb(target, response)
-    if (outbound.refused) yield* outbound.refused(response.status)
-    const headers = new Headers(response.headers)
-    headers.set("x-should-retry", "false")
-    return HttpClientResponse.fromWeb(target, new Response(response.body, { status: response.status, headers }))
+    if (response.status >= 400) {
+      // A Gateway refusal invalidates the exact minted bearer before the error reaches the client; the refusal is
+      // terminal and never replayed, even when the error body is rewritten to its typed Kilo message.
+      const refused = response.status === 401 || response.status === 403
+      if (refused && outbound.refused) yield* outbound.refused(response.status)
+      const normalizeError = outbound.normalizeError
+      const rewritten = normalizeError ? yield* Effect.promise(() => normalizeError(response)) : response
+      const headers = new Headers(rewritten.headers)
+      if (refused) headers.set("x-should-retry", "false")
+      return HttpClientResponse.fromWeb(
+        target,
+        new Response(rewritten.body, { status: rewritten.status, statusText: rewritten.statusText, headers }),
+      )
+    }
+    if (outbound.normalizeStream && response.headers.get("content-type")?.includes("text/event-stream")) {
+      return HttpClientResponse.fromWeb(target, outbound.normalizeStream(response))
+    }
+    return HttpClientResponse.fromWeb(target, response)
   })
 }
 

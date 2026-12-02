@@ -1,4 +1,9 @@
 import { expect } from "bun:test"
+import { KiloErrors } from "@kilocode/gateway-core"
+import { ai } from "@opencode/ai/effect"
+import { OpenRouter } from "@opencode/ai/providers"
+import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
@@ -16,7 +21,7 @@ import { Agent } from "@opencode/schema/agent"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
-import { DateTime, Effect, Exit, Fiber, Schedule } from "effect"
+import { DateTime, Effect, Exit, Fiber, Layer, Schedule, Stream } from "effect"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { HttpClientRequest } from "effect/http"
@@ -47,7 +52,18 @@ function fixture() {
     signedIn: true,
     firstStatus: Promise.withResolvers<void>(),
     requests: 0,
-    turns: new Array<{ body: unknown; task: string | null; session: string | null }>(),
+    turns: new Array<{
+      body: unknown
+      task: string | null
+      session: string | null
+      organization: string | null
+      userAgent: string | null
+      feature: string | null
+      parent: string | null
+      project: string | null
+      client: string | null
+    }>(),
+    respond: () => new Response("ok"),
     beforeCatalog: undefined as (() => Promise<void>) | undefined,
     reauthorize: false,
     payload: undefined as unknown[] | undefined,
@@ -58,8 +74,18 @@ function fixture() {
     async fetch(request) {
       expect(request.headers.get("authorization")).toBe(bearer)
       if (new URL(request.url).pathname === "/api/v1/chat/completions") {
-        state.turns.push({ body: await request.json(), task: request.headers.get("x-kilocode-taskid"), session: request.headers.get("x-kilo-session") })
-        return new Response("ok")
+        state.turns.push({
+          body: await request.json(),
+          task: request.headers.get("x-kilocode-taskid"),
+          session: request.headers.get("x-kilo-session"),
+          organization: request.headers.get("x-kilocode-organizationid"),
+          userAgent: request.headers.get("user-agent"),
+          feature: request.headers.get("x-kilocode-feature"),
+          parent: request.headers.get("x-kilocode-parent-taskid"),
+          project: request.headers.get("x-kilocode-projectid"),
+          client: request.headers.get("x-opencode-client"),
+        })
+        return state.respond()
       }
       expect(new URL(request.url).pathname).toBe("/api/v1/models")
       state.requests++
@@ -380,8 +406,12 @@ it.live("refuses compressed managed inference without a training restriction and
     if (!http) throw new Error("No model transport")
     const base = HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
       HttpClientRequest.setHeader("x-opencode-session-id", "ses_fixture"),
+      HttpClientRequest.setHeader("x-opencode-parent-session-id", "ses_parent"),
+      HttpClientRequest.setHeader("x-opencode-project", "project_fixture"),
+      HttpClientRequest.setHeader("x-opencode-client", "fixture-client"),
+      HttpClientRequest.setHeader("x-kilocode-organizationid", "legacy-org"),
     )
-    const payload = JSON.stringify({ model: storeFixture.id, kilocodeToken: "legacy-fixture" })
+    const payload = JSON.stringify({ model: storeFixture.id, kilocodeToken: "legacy-fixture", kilocodeOrganizationId: "legacy-org" })
     const ordinary = () => Effect.die("Managed Gateway must own the fetch")
     const compressed = base.pipe(
       HttpClientRequest.bodyUint8Array(Bun.gzipSync(payload), "application/json"),
@@ -392,6 +422,62 @@ it.live("refuses compressed managed inference without a training restriction and
     yield* http(base.pipe(HttpClientRequest.bodyText(payload, "application/json")), ordinary)
     expect(site.state.turns).toEqual([{
       body: { model: storeFixture.id, provider: { data_collection: "allow" } }, task: "ses_fixture", session: "ses_fixture",
+      organization: null, userAgent: expect.stringMatching(/^Kilo-Code\/v2\//), feature: "cli",
+      parent: "ses_parent", project: null, client: null,
     }])
   })), ({ server }) => Effect.sync(() => server.stop(true))),
+)
+
+it.live("managed OpenRouter receives terminal Gateway SSE errors instead of an incomplete stream", () =>
+  Effect.acquireUseRelease(Effect.sync(fixture), (site) => Effect.gen(function* () {
+    const { modelsReady } = yield* site.start
+    yield* modelsReady
+    const location = yield* Location.Service
+    const providerID = Provider.ID.make("kilo")
+    const id = Model.ID.make(storeFixture.id)
+    const model = OpenRouter.model(id, { baseURL: site.baseURL, apiKey: "managed-fixture-placeholder" })
+    const http = ManagedGatewaySend.middleware({
+      location, ref: Model.Ref.make({ providerID, id }), outboundModelID: id, accountVersion: site.state.version,
+    })
+    const llm = LLMClient.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
+    const error = { code: "PAID_MODEL_AUTH_REQUIRED", message: "Fixture model refused" }
+    for (const frame of [{ type: "response.failed", response: { error } }, error]) {
+      site.state.respond = () => new Response("data: " + JSON.stringify(frame) + "\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      })
+      const failure = yield* ai.stream(ai.request({ model, prompt: "Fixture turn" }), { http }).pipe(
+        Stream.runDrain, Effect.flip, Effect.provide(llm),
+      )
+      // The CLI retry policy reads this exact decision; the generic AI classifier treats an unknown mid-stream code
+      // as retryable, so the terminal decision must survive on the wire.
+      expect(KiloErrors.parse(failure.reason.body)?.retryable).toBe(false)
+    }
+    expect(site.state.turns).toHaveLength(2)
+  }), ({ server }) => Effect.sync(() => server.stop(true))),
+)
+
+it.live("managed OpenRouter receives the typed Gateway error for an HTTP failure", () =>
+  Effect.acquireUseRelease(Effect.sync(fixture), (site) => Effect.gen(function* () {
+    const { modelsReady } = yield* site.start
+    yield* modelsReady
+    const location = yield* Location.Service
+    const providerID = Provider.ID.make("kilo")
+    const id = Model.ID.make(storeFixture.id)
+    const model = OpenRouter.model(id, { baseURL: site.baseURL, apiKey: "managed-fixture-placeholder" })
+    const http = ManagedGatewaySend.middleware({
+      location, ref: Model.Ref.make({ providerID, id }), outboundModelID: id, accountVersion: site.state.version,
+    })
+    const llm = LLMClient.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
+    site.state.respond = () => new Response(
+      JSON.stringify({ error: { code: KiloErrors.CODES.INSUFFICIENT_CREDITS, message: "Fixture credits" } }),
+      { status: 402, headers: { "content-type": "application/json" } },
+    )
+    const failure = yield* ai.stream(ai.request({ model, prompt: "Fixture turn" }), { http }).pipe(
+      Stream.runDrain, Effect.flip, Effect.provide(llm),
+    )
+    expect(failure.reason.http?.status).toBe(402)
+    const parsed = KiloErrors.parse(failure.reason.body, 402)
+    expect(parsed?.code).toBe(KiloErrors.CODES.INSUFFICIENT_CREDITS)
+    expect(parsed?.retryable).toBe(false)
+  }), ({ server }) => Effect.sync(() => server.stop(true))),
 )

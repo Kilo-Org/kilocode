@@ -6,13 +6,14 @@ import type {
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
+import { Session } from "@opencode/schema/session"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
 import { Context, Effect, Option, Schema, Scope } from "effect"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
 import * as GatewayPrivacy from "./privacy"
-import { KiloHeaders, KiloModels } from "@kilocode/gateway-core"
+import { KiloErrors, KiloHeaders, KiloModels, KiloStream } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 
@@ -25,6 +26,15 @@ const deviceMethodID = IntegrationMethodID.make("device")
 const loopbackMethodID = IntegrationMethodID.make("loopback")
 // The legacy `server` field is a Gateway API base, which this mode has none of. Keep the field for clients that read it.
 const MANAGED_SERVER = "uts"
+// Upstream OpenCode request identity. The Gateway attributes through the X-KILOCODE-* headers, so these are removed at
+// the last boundary and replaced by the Kilo request identity.
+const UPSTREAM_REQUEST_HEADERS = [
+  "x-opencode-session-id",
+  "x-opencode-parent-session-id",
+  "x-opencode-project",
+  "x-opencode-session",
+  "x-opencode-client",
+]
 
 export interface ManagedAuthorization {
   readonly url: string
@@ -341,6 +351,17 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         ],
       })
     })
+    // v1 attributed the client feature to the root session's platform, not to the direct session.
+    const rootPlatform = (sessionID: string) =>
+      Effect.gen(function* () {
+        let session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
+        while (Option.isSome(session) && session.value.parentID)
+          session = yield* ctx.session.get({ sessionID: session.value.parentID }).pipe(Effect.option)
+        const platform = Option.isSome(session)
+          ? session.value.metadata?.[KiloGatewayRpc.PLATFORM_METADATA_KEY]
+          : undefined
+        return typeof platform === "string" ? platform : undefined
+      })
     const unregister = Transport.register(ctx.location, (input, request) =>
       Effect.gen(function* () {
         const current = yield* refreshCatalog()
@@ -361,16 +382,26 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           throw new Error("The Kilo model is not in the managed account catalog.")
         }
         const { body, headers } = yield* GatewayPrivacy.rewriteBytes(request, rules.hide_prompt_training_models, input.outboundModelID, input.media === "video")
+        const session = headers.get("x-opencode-session-id") ?? headers.get("x-opencode-session")
+        const parentSessionID = headers.get("x-opencode-parent-session-id") ?? undefined
+        // The feature is attributed to the root session's client platform; the request only carries direct identity.
+        const platform = session ? yield* rootPlatform(session) : undefined
         const authorization = new Request(request.url, {
           method: request.method,
           headers,
         })
+        for (const name of UPSTREAM_REQUEST_HEADERS) authorization.headers.delete(name)
         authorization.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
-        const session = headers.get("x-opencode-session-id") ?? headers.get("x-opencode-session")
-        if (session) {
-          authorization.headers.set(KiloHeaders.HEADER_TASK, session)
-          authorization.headers.set("x-kilo-session", session)
-        }
+        for (const [name, value] of Object.entries(
+          KiloHeaders.request({
+            version: ctx.app.version,
+            ...(session ? { sessionID: session } : {}),
+            ...(parentSessionID ? { parentSessionID } : {}),
+            ...(platform ? { platform } : {}),
+          }),
+        ))
+          authorization.headers.set(name, value)
+        if (session) authorization.headers.set("x-kilo-session", session)
         const refusal = yield* Effect.tryPromise((signal) =>
           account.authorizeGateway(accountVersion, authorization, signal),
         ).pipe(Effect.orDie)
@@ -379,6 +410,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           request,
           headers: authorization.headers,
           body,
+          normalizeStream: KiloStream.transformResponse,
+          normalizeError: KiloErrors.rewriteHttpResponse,
           // A Gateway refusal invalidates the exact minted bearer for the next request; the refused request is
           // never replayed and no fallback credential is used.
           refused: (status: number) =>

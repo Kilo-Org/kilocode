@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { KiloPlugins, KiloPostPlugins } from "../src/index"
+import { KiloPostPlugins, KiloPlugins } from "../src/index"
 
 test("Gateway modes override built-in agents before config, and post-config steps keep policy, the ceiling, options and the free-tier filter", () => {
   expect(KiloPlugins.map((plugin) => plugin.id)).toEqual([
@@ -32,7 +32,9 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.agent-manager",
     "kilocode.background-jobs",
     "kilocode.session-drain",
+    "kilocode.session-sync",
     "kilocode.recall",
+    "kilocode.indexing",
     "kilocode.review",
     "kilocode.question",
     "kilocode.wakeup",
@@ -41,6 +43,8 @@ test("Gateway modes override built-in agents before config, and post-config step
   ])
   expect(KiloPostPlugins.map((plugin) => plugin.id)).toEqual([
     "kilo.agent.ceiling",
+    "kilocode.gateway.options",
+    "kilocode.gateway.opencode-free-tier",
     "kilocode.request-identity.referer",
     "kilocode.sandbox",
     "kilocode.subagent-delegation",

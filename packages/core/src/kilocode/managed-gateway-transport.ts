@@ -33,6 +33,9 @@ export type Outbound = {
   headers: Headers
   /** Exact body bytes materialized before the account fence. */
   readonly body?: Uint8Array<ArrayBuffer>
+  normalizeStream?: (response: Response) => Response
+  /** Rewrites a >=400 Gateway failure into its typed Kilo error before the client classifies it. */
+  normalizeError?: (response: Response) => Promise<Response>
   /** A 401/403 from the Gateway; evicts the exact minted bearer that authorized this request. */
   refused?: (status: number) => Effect.Effect<void>
 }

@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 188,
-    "markedLines": 4037,
+    "files": 199,
+    "markedLines": 4391,
     "unmarkedLines": 845,
     "deletedFiles": 0
   },
@@ -242,6 +242,50 @@
     "packages/core/src/credential.ts": {
       "rung": 3,
       "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. No plugin or host hook owns the pending refresh table."
+    },
+    "packages/core/src/effect/app-node-platform.ts": {
+      "rung": 3,
+      "seam": "Compose Bun timeout handling with the caller's fetch options rather than replacing them. The platform layer owns the FetchHttpClient service used by core requests."
+    },
+    "packages/core/src/model-resolver.ts": {
+      "rung": 4,
+      "seam": "Resolve Kilo models against the live managed catalog and preserve the account-bound endpoint and options. A plugin cannot change the generic resolver's credential lookup or stop a stale resolved Kilo model from being reused."
+    },
+    "packages/core/src/model.ts": {
+      "rung": 4,
+      "seam": "Discover the managed catalog before reading Kilo provider models, without serving an upstream or config model in its place. The model service owns picker snapshots and has no provider-read hook."
+    },
+    "packages/core/src/session/runner/model.ts": {
+      "rung": 4,
+      "seam": "Carry the selected account's model settings to the guarded send path and consult the live managed catalog when a Kilo model is missing from the runner's snapshot. The runner captures both before session hooks run."
+    },
+    "packages/core/test/aisdk.test.ts": {
+      "rung": 4,
+      "seam": "Exercise refusal of a redirected managed Gateway request using the real native session HTTP transport. The existing transport suite supplies the upstream runner fixture."
+    },
+    "packages/core/test/config/config.test.ts": {
+      "rung": 3,
+      "seam": "Complete the shared config test's local credential service fixture with the integration-scoped cleanup method. No config assertion changes."
+    },
+    "packages/core/test/fixture/config-nodes.ts": {
+      "rung": 3,
+      "seam": "Keep the shared config credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/fixture/policy.ts": {
+      "rung": 3,
+      "seam": "Keep the shared policy credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/generate.test.ts": {
+      "rung": 4,
+      "seam": "Exercise the managed send boundary with real stateless generation. The shared fixture supplies the app and request services used by the production path."
+    },
+    "packages/core/test/integration.test.ts": {
+      "rung": 3,
+      "seam": "Keep the failing credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/mcp-oauth.test.ts": {
+      "rung": 3,
+      "seam": "Keep the shared MCP credential fixture compatible with integration-scoped cleanup without performing it."
     },
     "packages/core/src/mcp/host.ts": {
       "rung": 3,

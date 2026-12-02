@@ -137,8 +137,10 @@ export interface Resolved {
   readonly transport?: Provider.Transport
   /** Milliseconds without streamed data before a WebSocket exchange fails; `false` disables the limit. */
   readonly chunkTimeout?: number | false
+  // kilocode_change start
   /** Merged provider and model settings; managed-account metadata travels here to the send boundary. */
   readonly settings?: Readonly<Record<string, unknown>>
+  // kilocode_change end
 }
 
 export type MediaError =
@@ -149,7 +151,7 @@ export type MediaError =
   | UnresolvedProviderVariablesError
   | Integration.AuthorizationError
 
-export type ResolvedMedia<Model> = { readonly model: Model; readonly settings?: Readonly<Record<string, unknown>> }
+export type ResolvedMedia<Model> = { readonly model: Model; readonly settings?: Readonly<Record<string, unknown>> } // kilocode_change
 
 export interface Interface {
   readonly resolve: (requested?: Ref) => Effect.Effect<Resolved | undefined, Error>
@@ -157,11 +159,11 @@ export interface Interface {
   readonly fallback: () => Effect.Effect<Info | undefined>
   readonly resolveModel: (model: Info, variant?: VariantID) => Effect.Effect<Resolved, Error>
   /** An enabled image model by ref, or undefined when no image model has that ref. */
-  readonly resolveImage: (ref: Ref) => Effect.Effect<ResolvedMedia<ImageModel> | undefined, MediaError>
+  readonly resolveImage: (ref: Ref) => Effect.Effect<ResolvedMedia<ImageModel> | undefined, MediaError> // kilocode_change
   /** An enabled video model by ref, or undefined when no video model has that ref. */
-  readonly resolveVideo: (ref: Ref) => Effect.Effect<ResolvedMedia<VideoModel> | undefined, MediaError>
+  readonly resolveVideo: (ref: Ref) => Effect.Effect<ResolvedMedia<VideoModel> | undefined, MediaError> // kilocode_change
   /** An enabled decision model by ref, or undefined when no decision model has that ref. */
-  readonly resolveDecision: (ref: Ref) => Effect.Effect<ResolvedMedia<DecisionModel> | undefined, MediaError>
+  readonly resolveDecision: (ref: Ref) => Effect.Effect<ResolvedMedia<DecisionModel> | undefined, MediaError> // kilocode_change
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ModelResolver") {}
@@ -522,7 +524,7 @@ export const layer = Layer.effect(
         // The WebSocket transport can't present a client certificate, so `tls` keeps the model on HTTP.
         transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
-        settings: runtimeInfo.settings,
+        settings: runtimeInfo.settings, // kilocode_change
       }
     })
     const loadMedia = Effect.fnUntraced(function* <Runtime>(
@@ -530,7 +532,7 @@ export const layer = Layer.effect(
       type: Model.Type,
       is: (value: unknown) => value is Runtime,
     ) {
-      const info = (yield* models.available([type], ref.providerID)).find(
+      const info = (yield* models.available([type], ref.providerID)).find( // kilocode_change
         (model) => model.providerID === ref.providerID && model.id === ref.id,
       )
       if (!info) return undefined
@@ -542,20 +544,22 @@ export const layer = Layer.effect(
         credential === undefined &&
         !hasConfiguredAuth(runtimeInfo) &&
         usesAPIKeyAuth(runtimeInfo.package)
-      const model = yield* fromCatalogMedia(
+      const model = yield* fromCatalogMedia( // kilocode_change
         keyless ? { ...runtimeInfo, settings: { ...runtimeInfo.settings, apiKey: false } } : runtimeInfo,
         is,
         credential,
         dependencies,
       )
-      return { model, settings: runtimeInfo.settings }
+      return { model, settings: runtimeInfo.settings } // kilocode_change
     })
     const fallback = Effect.fn("ModelResolver.fallback")(function* () {
       const model = yield* models.default()
       if (model && hasPackage(model)) return model
+      // kilocode_change start
       const usable = (model: Info) => hasPackage(model) && Model.supportsText(model)
       const ready = (yield* models.available()).find(usable)
       return ready ?? (yield* models.available(["chat"], Provider.ID.make("kilo"))).find(usable)
+      // kilocode_change end
     })
     return Service.of({
       resolve: Effect.fn("ModelResolver.resolve")(function* (requested) {

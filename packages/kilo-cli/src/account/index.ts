@@ -51,18 +51,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         throw new AccountError("A Kilo sign-in is pending revocation; run " + binary + " account logout")
       if (record?.phase === "revoking")
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
-      if (action === "login") {
-        if (record?.phase === "active") {
-          if (await legacyDatabasePresent()) {
-            requireConfirmationTerminal()
-            await confirmLegacy((await oauth.profile(record.grant, signal)).email)
-            if (!(await finishCleanup())) return 1
-          }
-          console.log("Already signed in to the Kilo personal account")
-          return 0
-        }
-        return signIn()
-      }
+      if (action === "login") return record?.phase === "active" ? alreadySignedIn(record.grant) : signIn()
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
       if (action === "status") {
@@ -95,6 +84,16 @@ export async function runAccount(args: string[], binary: string): Promise<number
         }
       }
 
+      async function alreadySignedIn(grant: Parameters<typeof oauth.profile>[0]) {
+        if (await legacyDatabasePresent()) {
+          requireConfirmationTerminal()
+          await confirmLegacy((await oauth.profile(grant, signal)).email)
+          if (!(await finishCleanup())) return 1
+        }
+        console.log("Already signed in to the Kilo personal account")
+        return 0
+      }
+
       async function finishCleanup() {
         try {
           await cleanupLegacyDatabase()
@@ -103,6 +102,15 @@ export async function runAccount(args: string[], binary: string): Promise<number
           console.error("Kilo is signed in, but the legacy credentials could not be removed; retry account login interactively.")
           return false
         }
+      }
+
+      async function verifyReconnect(expected: string | null, grant: Parameters<typeof oauth.profile>[0]) {
+        const profile = await oauth.profile(grant, signal)
+        if (!(await legacyDatabasePresent())) return false
+        if (expected === null) await confirmLegacy(profile.email)
+        else if (expected !== grant.sub)
+          throw new AccountError("That Kilo account does not match the account this profile expects.")
+        return true
       }
 
       async function signIn() {
@@ -148,11 +156,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         try {
           await store.write({ phase: "verifying", grant })
           verifying = true
-          const profile = await oauth.profile(grant, signal)
-          reconnect = await legacyDatabasePresent()
-          if (reconnect && expected === null) await confirmLegacy(profile.email)
-          if (reconnect && expected !== null && expected !== grant.sub)
-            throw new AccountError("That Kilo account does not match the account this profile expects.")
+          reconnect = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
           await store.write({ phase: "active", grant }, signal)
         } catch (error) {

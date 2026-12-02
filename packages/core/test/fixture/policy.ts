@@ -80,7 +80,7 @@ export const registerIntegrationPolicy = Effect.fn(function* (input: {
         activate: () => Effect.die("unused Credential.activate"),
         update: () => Effect.die("unused Credential.update"),
         remove: () => Effect.die("unused Credential.remove"),
-        removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
+        removeIntegration: () => Effect.die("unused Credential.removeIntegration"), // kilocode_change
       }),
     ),
     Effect.provideService(

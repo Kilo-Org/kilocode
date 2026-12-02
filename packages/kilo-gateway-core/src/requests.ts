@@ -65,25 +65,26 @@ function carriesDataCollection(body: string, expected: "allow" | "deny") {
 // 3. Injects `provider.data_collection` when specified (`"allow"` or `"deny"`).
 // A strict rewrite refuses an empty, undecodable or unverifiable body: forwarding it unchanged could send a prompt
 // without the deny instruction.
+function decodeBody(body: string | undefined, options?: TransformOptions) {
+  const decoded = body ? Option.getOrUndefined(decodeJsonRecord(body)) : undefined
+  if (!body || !decoded) {
+    if (options?.strict || options?.expectedModel !== undefined)
+      throw new Error("Kilo Gateway request body cannot be verified for the data policy")
+    return undefined
+  }
+  if (options?.expectedModel !== undefined && (!own(decoded, "model") || decoded.model !== options.expectedModel))
+    throw new Error("The requested Gateway model does not match the resolved model")
+  return { raw: body, data: decoded }
+}
+
 export function transformBody(
   urlOrPath: string | URL,
   body: string | undefined,
   options?: TransformOptions,
 ): string | undefined {
-  const required = options?.strict || options?.expectedModel !== undefined
-  if (typeof body !== "string" || body.length === 0) {
-    if (required) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
-    return body
-  }
-  const parsed = decodeJsonRecord(body)
-  if (Option.isNone(parsed)) {
-    // Fail closed: an undecodable body cannot carry the deny instruction, so it must not be forwarded.
-    if (required) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
-    return body
-  }
-  const data = parsed.value
-  if (options?.expectedModel !== undefined && (!own(data, "model") || data.model !== options.expectedModel))
-    throw new Error("The requested Gateway model does not match the resolved model")
+  const decoded = decodeBody(body, options)
+  if (!decoded) return body
+  const { data, raw } = decoded
 
   let changed = false
   // A null-prototype object never inherits a `provider` from an own `__proto__` key.
@@ -112,7 +113,7 @@ export function transformBody(
     }
   }
 
-  const transformed = changed ? JSON.stringify(next) : body
+  const transformed = changed ? JSON.stringify(next) : raw
   if (options?.strict && options.dataCollection && !carriesDataCollection(transformed, options.dataCollection))
     throw new Error("Kilo Gateway request body cannot be verified for the data policy")
   return transformed

@@ -3,8 +3,10 @@ import type { LanguageModelV3, LanguageModelV3StreamPart } from "@ai-sdk/provide
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { AISDK } from "@opencode/core/aisdk"
 import { ModelRetry } from "@opencode/core/model-retry"
+// kilocode_change start
 import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
+// kilocode_change end
 import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
 import { toSessionError } from "@opencode/core/session/to-session-error"
 import { Model } from "@opencode/core/model"
@@ -802,6 +804,7 @@ it.effect("routes AI SDK requests and responses through HTTP hook middleware", (
   }),
 )
 
+// kilocode_change start
 it.live("the actual SDK sends via the managed Gateway fetch and never follows a redirect", () =>
   Effect.gen(function* () {
     let outside = 0
@@ -810,7 +813,7 @@ it.live("the actual SDK sends via the managed Gateway fetch and never follows a 
     using foreign = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() { outside++; return new Response("wrong origin") } })
     using gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
       arrivals.push(request.headers.get("authorization"))
-      return Response.redirect(foreign.url, 307)
+      return Response.redirect(foreign.url.href, 307)
     } })
     const aisdk = yield* AISDK.Service
     yield* aisdk.hook.sdk((event) => {
@@ -843,6 +846,7 @@ it.live("the actual SDK sends via the managed Gateway fetch and never follows a 
     expect(outside).toBe(0)
   }),
 )
+// kilocode_change end
 
 it.effect("sends AI SDK requests directly when no HTTP hook middleware is attached", () =>
   Effect.gen(function* () {

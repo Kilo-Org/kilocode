@@ -32,7 +32,7 @@ import {
   useDialog,
 } from "../ui/dialog"
 import { DialogPrompt } from "../ui/dialog-prompt"
-import { DialogConfirm } from "../ui/dialog-confirm"
+import { DialogConfirm } from "../ui/dialog-confirm" // kilocode_change
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
@@ -101,6 +101,7 @@ export function connectionSummary(integration: IntegrationInfo) {
 }
 
 export function DialogIntegration(
+  // kilocode_change start
   props: {
     onConnected?: OnIntegrationConnected
     integrationID?: string
@@ -108,6 +109,7 @@ export function DialogIntegration(
     /** D312: the guided Reconnect of a legacy-only Kilo home; autoConnect starts its OAuth method directly. */
     reconnect?: boolean
   } = {},
+  // kilocode_change end
 ) {
   const data = useData()
   const currentLocation = useLocation()
@@ -129,11 +131,13 @@ export function DialogIntegration(
     const integration = integrations()[0]
     if (!integration) return
     const methods = connectMethods(integration)
+    // kilocode_change start
     if (props.reconnect) {
       const oauth = methods.find((method) => method.type === "oauth")
       if (oauth) beginOAuth(integration, oauth, location, dialog, props.onConnected, true)
       return
     }
+    // kilocode_change end
     if (credentialConnections(integration).length) {
       manageConnections(integration, methods, location, dialog, props.onConnected)
       return
@@ -613,7 +617,7 @@ async function beginOAuth(
   location: LocationRef,
   dialog: ReturnType<typeof useDialog>,
   onConnected?: OnIntegrationConnected,
-  reconnect = false,
+  reconnect = false, // kilocode_change
 ) {
   const answer = method.form ? await formAnswer(dialog, method.label, method.form) : undefined
   if (answer === null) return
@@ -624,7 +628,7 @@ async function beginOAuth(
       location={location}
       answer={answer}
       onConnected={onConnected}
-      reconnect={reconnect}
+      reconnect={reconnect /* kilocode_change */}
     />
   ))
 }
@@ -634,7 +638,7 @@ function OAuthStarting(props: {
   method: IntegrationOAuthMethod
   location: LocationRef
   answer?: FormAnswer
-  reconnect?: boolean
+  reconnect?: boolean // kilocode_change
   onConnected?: OnIntegrationConnected
 }) {
   const dialog = useDialog()
@@ -648,7 +652,7 @@ function OAuthStarting(props: {
         location: locationQuery(props.location),
         methodID: props.method.id,
         ...(props.answer ? { answer: props.answer } : {}),
-        ...(props.reconnect ? { reconnect: true as const } : {}),
+        ...(props.reconnect ? { reconnect: true as const } : {}), // kilocode_change
       })
       .then((result) => {
         if (result.data.mode === "code") {
@@ -753,6 +757,7 @@ function OAuthAuto(props: {
           timer = setTimeout(poll, 500)
           return
         }
+        // kilocode_change start
         // D312: a managed reconnect with no locally verified subject holds the issuer-verified account until the
         // person recognizes and confirms it. Nothing is published before that confirmation.
         if (status.status === "confirm") {
@@ -783,6 +788,7 @@ function OAuthAuto(props: {
           })
           return
         }
+        // kilocode_change end
         settled = true
         if (status.status === "complete") {
           void connected(props.integration, props.location, data, dialog, toast, props.onConnected)
