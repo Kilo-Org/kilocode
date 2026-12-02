@@ -81,11 +81,21 @@ object KiloBackendHttpClients {
                 return response
             }
             val tracked = object : ResponseBody() {
+                private val sourceLock = Any()
+                private var source: BufferedSource? = null
+
                 override fun contentType() = body.contentType()
                 override fun contentLength() = body.contentLength()
-                override fun source(): BufferedSource = trackedSource(call, body)
+
+                // One buffer per body, like a plain ResponseBody: peekBody() and a later
+                // string() must read through the same buffer, or bytes held there are lost.
+                override fun source(): BufferedSource = synchronized(sourceLock) {
+                    source ?: trackingSource(call, body).also { source = it }
+                }
+
                 override fun close() {
                     try {
+                        synchronized(sourceLock) { source }?.let { runCatching { it.close() } }
                         body.close()
                     } finally {
                         untrack(call, body)
@@ -108,7 +118,7 @@ object KiloBackendHttpClients {
          * body read through [ResponseBody.string] would otherwise stay tracked together
          * with the call that holds its client. Release on close or end of stream.
          */
-        private fun trackedSource(call: Call, body: ResponseBody): BufferedSource =
+        private fun trackingSource(call: Call, body: ResponseBody): BufferedSource =
             object : ForwardingSource(body.source()) {
                 override fun read(sink: Buffer, byteCount: Long): Long {
                     val read = super.read(sink, byteCount)

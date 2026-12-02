@@ -161,6 +161,27 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
+    fun `a peeked body still returns its full payload`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("{\"ok\":true}"))
+        server.start()
+        val client = KiloBackendHttpClients.api("secret")
+        try {
+            val response = client.newCall(Request.Builder().url(server.url("/data")).build()).execute()
+            assertEquals("{\"ok\":true}", response.peekBody(1024).string())
+            assertEquals(
+                "{\"ok\":true}",
+                response.body!!.string(),
+                "a second source() must read through the buffer peekBody() already filled",
+            )
+            assertEquals(0, KiloBackendHttpClients.trackedCalls(client))
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `shutdown cancels an in-flight blocking call`() = runBlocking {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val accepted = CompletableDeferred<Unit>()
