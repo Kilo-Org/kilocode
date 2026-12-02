@@ -183,7 +183,13 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       if (!parsed.handle) return undefined
       const raw = await factory(parsed.backend)(env, parsed.handle).read(signal)
       if (raw === undefined) return undefined
-      const record = Record.safeParse(JSON.parse(raw))
+      let value: unknown
+      try {
+        value = JSON.parse(raw)
+      } catch {
+        throw new AccountError("Invalid Kilo account credential record")
+      }
+      const record = Record.safeParse(value)
       if (!record.success) throw new AccountError("Invalid Kilo account credential record")
       if (parsed.revoking === 1 && (record.data.phase === "verifying" || record.data.phase === "active"))
         return { phase: "revoking" as const, refresh: record.data.grant.refresh }

@@ -207,7 +207,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
   })
 
   // The legacy cloud transport never starts: local capture keeps working, and `credential()` always refuses.
-  const admission = Effect.void
+  const admission = Effect.succeed<string | undefined>(undefined)
 
   const exchange = (input: { destination: string; local: boolean; organizationID: string | null; minValidityMs?: number }) =>
     exchangeLock.withPermit(
