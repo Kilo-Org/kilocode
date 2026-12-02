@@ -13,8 +13,8 @@ test("the agent container mounts the workspace .github scripts read-only over th
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ci-inference-container-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
 
+  fs.mkdirSync(path.join(root, "workspace", ".github"), { recursive: true })
   const workspace = fs.realpathSync(path.join(root, "workspace"))
-  fs.mkdirSync(path.join(workspace, ".github"), { recursive: true })
   const prefix = path.join(root, "npm-prefix")
   fs.mkdirSync(prefix)
 
