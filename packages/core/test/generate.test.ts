@@ -325,6 +325,52 @@ testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer
     expect(evictions).toBe(1)
   }),
 )
+
+testEffect(tempLocationLayer).live("a host without the managed capability keeps the configured Kilo transport", () =>
+  Effect.gen(function* () {
+    const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
+    const seen: string[] = []
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      seen.push(request.url)
+      const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: ref.id,
+        choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }
+      return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+    } })
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: endpoint.url.origin + "/api/v1" } }).model({ id: ref.id, provider: "kilo" })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
+    })
+    const executor = RequestExecutor.fetchLayer
+    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor)))))
+    expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
+    expect(seen).toHaveLength(1)
+  }),
+)
+
+testEffect(tempLocationLayer).live("a managed host without a sender fails closed instead of using the configured transport", () =>
+  Effect.gen(function* () {
+    const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
+    let configured = 0
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
+      configured++
+      return new Response("unexpected")
+    } })
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: endpoint.url.origin + "/api/v1" } }).model({ id: ref.id, provider: "kilo" })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
+    })
+    const executor = RequestExecutor.fetchLayer
+    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
+    expect(Exit.isFailure(yield* generate.text({ model: ref, prompt: "Refuse" }).pipe(Effect.exit))).toBe(true)
+    expect(configured).toBe(0)
+  }),
+)
 // kilocode_change end
 
 describe("image and decision generation", () => {

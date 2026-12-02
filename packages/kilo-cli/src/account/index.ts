@@ -2,9 +2,9 @@ import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
 import { createInterface } from "node:readline/promises"
 import { AccountError, client } from "./uts"
-import { cleanupLegacyDatabase, legacyDatabasePresent } from "./legacy"
+import { canonicalLegacyDatabase, cleanupLegacyDatabase, readLegacyCleanup, selectLegacyDatabase } from "./legacy"
 import { accountLocation } from "./location"
-import { withAccountStore } from "./store"
+import { withAccountStore, type LegacyCleanup } from "./store"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -35,6 +35,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     const { signal } = cancel
     const { dir, env } = accountLocation()
     const oauth = client(env)
+    const database = action === "login" ? await selectLegacyDatabase() : undefined
     return await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
       if (action === "logout") {
@@ -85,20 +86,26 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
 
       async function alreadySignedIn(grant: Parameters<typeof oauth.profile>[0]) {
-        if ((await store.metadata()).cleanupPending) {
-          if (!(await finishCleanup())) return 1
-        } else if (await legacyDatabasePresent()) {
-          requireConfirmationTerminal()
-          await confirmLegacy((await oauth.profile(grant, signal)).email)
-          if (!(await finishCleanup())) return 1
+        const pending = (await store.metadata()).legacyCleanup
+        if (pending) {
+          if (!database || await canonicalLegacyDatabase(database) !== pending.database)
+            throw new AccountError("Kilo is signed in. Retry account login in the profile where you started reconnecting to finish cleanup.")
+          if (!await finishCleanup(pending)) return 1
+        } else {
+          const cleanup = await readLegacyCleanup(database)
+          if (cleanup) {
+            requireConfirmationTerminal()
+            await confirmLegacy((await oauth.profile(grant, signal)).email)
+            if (!await finishCleanup(cleanup)) return 1
+          }
         }
         console.log("Already signed in to the Kilo personal account")
         return 0
       }
 
-      async function finishCleanup() {
+      async function finishCleanup(cleanup: LegacyCleanup) {
         try {
-          await cleanupLegacyDatabase()
+          cleanupLegacyDatabase(cleanup.database, cleanup.ids)
           await store.clearCleanupPending()
           return true
         } catch {
@@ -109,16 +116,17 @@ export async function runAccount(args: string[], binary: string): Promise<number
 
       async function verifyReconnect(expected: string | null, grant: Parameters<typeof oauth.profile>[0]) {
         const profile = await oauth.profile(grant, signal)
-        if (!(await legacyDatabasePresent())) return false
+        const cleanup = await readLegacyCleanup(database)
+        if (!cleanup) return undefined
         if (expected === null) await confirmLegacy(profile.email)
         else if (expected !== grant.sub)
           throw new AccountError("That Kilo account does not match the account this profile expects.")
-        return true
+        return cleanup
       }
 
       async function signIn() {
         const expected = (await store.metadata()).accountId
-        if (expected === null && await legacyDatabasePresent()) requireConfirmationTerminal()
+        if (expected === null && await readLegacyCleanup(database)) requireConfirmationTerminal()
         const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
@@ -155,13 +163,13 @@ export async function runAccount(args: string[], binary: string): Promise<number
             throw error
           })
         let verifying = false
-        let reconnect = false
+        let cleanup: LegacyCleanup | undefined
         try {
           await store.write({ phase: "verifying", grant })
           verifying = true
-          reconnect = await verifyReconnect(expected, grant)
+          cleanup = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          await store.write({ phase: "active", grant }, signal, reconnect)
+          await store.write({ phase: "active", grant }, signal, cleanup)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
@@ -173,7 +181,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
           }
           throw error
         }
-        if (reconnect && !(await finishCleanup())) return 1
+        if (cleanup && !await finishCleanup(cleanup)) return 1
         console.log("Signed in to the Kilo personal account")
         return 0
       }

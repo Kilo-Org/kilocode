@@ -386,7 +386,7 @@ export const layer = Layer.effect(
       // kilocode_change start
       // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
       // account version and evicts the exact refused bearer. The Kilo host's App layer enables it; any other host keeps
-      // its configured transport for the same provider, and a claimed Kilo request with no sender is refused inside it.
+      // its configured transport for the same provider, and a managed Kilo request with no sender is refused inside it.
       const managedGateway = model.ref.providerID === "kilo" && managedRouting
       const gatewayInput = {
         location: session.location,

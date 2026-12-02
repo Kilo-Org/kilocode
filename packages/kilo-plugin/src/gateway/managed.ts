@@ -8,7 +8,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { Session } from "@opencode/schema/session"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
-import { Context, Effect, Option, Schema, Scope } from "effect"
+import { Context, Effect, Option, Schema, Scope, Stream } from "effect"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
@@ -105,6 +105,59 @@ export interface ManagedAccountController {
 export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccountController>()(
   "@kilocode/kilo-plugin/ManagedAccount",
 ) {}
+
+/**
+ * The catalog a Location's managed catalog owner last settled on, with the privacy decision its inventory was
+ * filtered with. Read-only consumers (the final-inventory policy) read it instead of asking for a model list: a failed
+ * catalog never starts another fetch, so an outage cannot become a loop. The owner keeps refresh, retry and backoff.
+ */
+export interface ManagedCatalogSnapshot {
+  readonly version: string
+  /** Every decoded chat row, including rows hidden from the inventory by the policy. */
+  readonly models: readonly KiloModels.Model[]
+  /** Every decoded image row; the provider suppresses one whose id the chat catalog already carries. */
+  readonly images: readonly KiloModels.Model[]
+  /** The `hide_prompt_training_models` value the owner published this inventory with. */
+  readonly hideTraining: boolean
+  /** Whether the owner published the image rows; the send boundary refuses image media while this is false. */
+  readonly imageGeneration: boolean
+}
+
+interface CatalogPublication {
+  snapshot?: ManagedCatalogSnapshot
+}
+
+const catalogPublications = new Map<string, CatalogPublication>()
+
+function catalogPublicationKey(location: { readonly directory: string; readonly workspaceID?: string }) {
+  // The key carries the workspace, so two worktrees at one directory never share an inventory.
+  return JSON.stringify([location.directory, location.workspaceID ?? null])
+}
+
+export function managedCatalogSnapshot(location: {
+  readonly directory: string
+  readonly workspaceID?: string
+}): ManagedCatalogSnapshot | undefined {
+  return catalogPublications.get(catalogPublicationKey(location))?.snapshot
+}
+
+// A reload can activate a new instance before the old one disposes. Each claim installs a fresh slot, and a stale
+// instance can neither publish into nor delete the slot that replaced it.
+function claimCatalogPublication(location: { readonly directory: string; readonly workspaceID?: string }) {
+  const key = catalogPublicationKey(location)
+  const slot: CatalogPublication = {}
+  catalogPublications.set(key, slot)
+  return {
+    publish(snapshot: ManagedCatalogSnapshot | undefined) {
+      if (catalogPublications.get(key) !== slot) return
+      slot.snapshot = snapshot
+    },
+    release() {
+      if (catalogPublications.get(key) !== slot) return
+      catalogPublications.delete(key)
+    },
+  }
+}
 
 // The controller's closed failure set. The wire and the logs only ever carry one of these codes and one of the fixed
 // messages below; an unknown error never leaks its message.
@@ -250,6 +303,23 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     let catalog: Catalog | undefined
     let pending: { version: string; result: Promise<Catalog> } | undefined
 
+    // The final-inventory policy reads this instead of requesting the catalog, so a failed refresh can never be
+    // retried by a `provider.updated` reaction. Only this owner fetches.
+    const publication = claimCatalogPublication(ctx.location)
+    yield* Effect.addFinalizer(() => Effect.sync(() => publication.release()))
+    const publish = (value: Catalog | undefined) =>
+      publication.publish(
+        value && !("failure" in value)
+          ? {
+              version: value.version,
+              models: value.models,
+              images: value.images,
+              hideTraining,
+              imageGeneration,
+            }
+          : undefined,
+      )
+
     // A successful catalog is re-read after this long even for the same account version, so a receiver that was
     // briefly unreachable or returned an empty payload can recover without a sign-out.
     const CATALOG_FRESHNESS_MS = 5 * 60_000
@@ -296,6 +366,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         const changed = catalog !== undefined || pending !== undefined
         pending = undefined
         catalog = undefined
+        publish(undefined)
         if (changed) yield* ctx.provider.reload()
         return undefined
       }
@@ -311,6 +382,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         if (hideTraining !== next || imageGeneration !== images) {
           hideTraining = next
           imageGeneration = images
+          publish(catalog)
           yield* ctx.provider.reload()
         }
         return catalog
@@ -326,12 +398,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       pending = undefined
       if (current.state !== "signed_in" || current.version !== version) {
         catalog = undefined
+        publish(undefined)
         yield* ctx.provider.reload()
         return undefined
       }
       hideTraining = next
       imageGeneration = images
       catalog = result
+      publish(result)
       yield* ctx.provider.reload()
       return result
     })
@@ -339,6 +413,24 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     const discover = yield* Effect.cachedWithTTL(
       refreshCatalog().pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid),
       "1 second",
+    )
+
+    // A config change can flip the privacy decision or image generation without changing the account. Reapply those
+    // flags to the catalog this owner already has; never fetch here, so the policy path stays free of catalog reads.
+    const revalidate = Effect.gen(function* () {
+      if (!catalog || "failure" in catalog) return
+      const next = (yield* privacy).hide_prompt_training_models
+      const images = imageGenerationEnabled(yield* config.value.entries())
+      if (hideTraining === next && imageGeneration === images) return
+      hideTraining = next
+      imageGeneration = images
+      publish(catalog)
+      yield* ctx.provider.reload()
+    }).pipe(Effect.catchCause(() => Effect.void))
+    yield* ctx.event.subscribe().pipe(
+      Stream.filter((event) => event.type === "config.updated"),
+      Stream.runForEach(() => revalidate),
+      Effect.forkScoped({ startImmediately: true }),
     )
 
     yield* ctx.provider.transform((editor) => {

@@ -1,6 +1,6 @@
 export * as Credential from "./credential.js"
 
-import { asc, desc, eq, notInArray, type SQL } from "drizzle-orm" // kilocode_change
+import { and, asc, desc, eq, notInArray, sql, type SQL } from "drizzle-orm" // kilocode_change
 import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
 import { Credential } from "@opencode/schema/credential"
 import { CredentialLegacy } from "@opencode/schema/credential-legacy"
@@ -84,8 +84,8 @@ export interface Interface {
   /** Removes a stored credential. */
   readonly remove: (id: ID) => Effect.Effect<void>
   // kilocode_change start
-  /** Deletes every credential for one integration without reading stored values. */
-  readonly removeIntegration: (integrationID: Integration.ID) => Effect.Effect<void>
+  /** Deletes the specified integration credentials without reading stored values. */
+  readonly removeIntegration: (integrationID: Integration.ID, ids: readonly string[]) => Effect.Effect<void>
   // kilocode_change end
 }
 
@@ -376,9 +376,13 @@ const layer = Layer.effect(
           )
       }),
       // kilocode_change start
-      removeIntegration: Effect.fn("Credential.removeIntegration")(function* (integrationID) {
-        const removed = yield* db.delete(CredentialTable)
-          .where(eq(CredentialTable.integration_id, integrationID))
+      removeIntegration: Effect.fn("Credential.removeIntegration")(function* (integrationID, ids) {
+        const removed = yield* db
+          .delete(CredentialTable)
+          .where(and(
+            eq(CredentialTable.integration_id, integrationID),
+            sql`${CredentialTable.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+          ))
           .returning({ id: CredentialTable.id, active: CredentialTable.active })
           .all()
           .pipe(logFailure("integration credentials removal failed", { integrationID }))

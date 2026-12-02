@@ -534,3 +534,91 @@ it.live("hides a configured alias to a training model and repairs the rejected d
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
 )
+
+it.live("removes an image alias to a hidden training image and keeps the published image model", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
+        Effect.gen(function* () {
+          const kilo = Provider.ID.make("kilo")
+          site.state.payload = [
+            storeFixture,
+            { ...storeFixture, id: "fixture/training", mayTrainOnYourPrompts: true },
+            { id: "fixture/image", name: "Fixture image", context_length: 8192, supported_parameters: ["temperature"], architecture: { output_modalities: ["image"] } },
+            {
+              id: "fixture/training-image",
+              name: "Fixture training image",
+              context_length: 8192,
+              supported_parameters: ["temperature"],
+              mayTrainOnYourPrompts: true,
+              architecture: { output_modalities: ["image"] },
+            },
+          ]
+          site.state.config = [
+            new Document({
+              type: "document",
+              info: new KiloConfigPolicy.Info({
+                hide_prompt_training_models: true,
+                experimental: {
+                  image_generate: { model: { providerID: kilo, model: Model.ID.make("fixture/image-alias") } },
+                },
+                providers: {
+                  kilo: {
+                    models: {
+                      "fixture/image-alias": { modelID: Model.ID.make("fixture/training-image"), type: "image" },
+                    },
+                  },
+                },
+              }),
+            }),
+          ]
+          const { modelsReady } = yield* site.start
+          yield* modelsReady
+          const models = yield* ModelService.Service
+          expect(yield* models.get(kilo, Model.ID.make("fixture/training-image"))).toBeUndefined()
+          expect(yield* models.get(kilo, Model.ID.make("fixture/image-alias"))).toBeUndefined()
+          expect(
+            (yield* models.available(["image"]))
+              .filter((model) => model.providerID === kilo)
+              .map((model) => model.id),
+          ).toEqual([Model.ID.make("fixture/image")])
+        }),
+      ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("does not poll a failing catalog from the privacy policy while idle", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
+        Effect.gen(function* () {
+          site.state.signedIn = false
+          site.state.status = 503
+          site.state.config = [
+            new Document({
+              type: "document",
+              info: new KiloConfigPolicy.Info({ hide_prompt_training_models: true }),
+            }),
+          ]
+          const { rpc } = yield* site.start
+          // Wait for the owner's startup fiber to observe the signed-out account, so it exits instead of retrying.
+          yield* Effect.promise(() => site.state.firstStatus.promise)
+          yield* Effect.sleep("10 millis")
+          site.state.signedIn = true
+          // One read settles the owner on its error state and emits `provider.updated`.
+          expect(Exit.isFailure(yield* rpc.models({}).pipe(Effect.exit))).toBe(true)
+          const settled = site.state.requests
+          yield* Effect.sleep("250 millis")
+          const idle = site.state.requests
+          yield* Effect.sleep("250 millis")
+          expect(idle - settled).toBe(0)
+          expect(site.state.requests - idle).toBe(0)
+          expect(settled).toBeLessThanOrEqual(2)
+        }),
+      ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)

@@ -196,7 +196,10 @@ function profileErrorMessage(error: unknown, surface: "profile" | "teams") {
     : "Could not load your Kilo teams. Kilo may be unreachable, try again later."
 }
 
-export function DialogKiloLegacyCleanup(props: { location: LocationRef }) {
+export function DialogKiloLegacyCleanup(props: {
+  location: LocationRef
+  onFinished?: (active: () => boolean) => Promise<void>
+}) {
   const client = useClient()
   const dialog = useDialog()
   const toast = useToast()
@@ -216,23 +219,22 @@ export function DialogKiloLegacyCleanup(props: { location: LocationRef }) {
       onConfirm={() => {
         if (busy || disposed) return
         busy = true
-        void rpc["auth.retryLegacyCleanup"]({}, { location: { directory: props.location.directory } }).then(
-          (status) => {
+        void rpc["auth.retryLegacyCleanup"]({}, { location: { directory: props.location.directory } })
+          .then(async (status) => {
             if (disposed) return
-            busy = false
-            if (status.uts?.state !== "signed_in" || status.uts.cleanupPending) {
-              toast.show({ variant: "error", message: "Could not finish reconnecting to Kilo. Try again." })
-              return
-            }
+            if (status.uts?.state !== "signed_in" || status.uts.cleanupPending)
+              throw new Error("Could not finish reconnecting to Kilo")
+            if (props.onFinished) return props.onFinished(() => !disposed)
             toast.show({ variant: "success", message: "Reconnected to Kilo" })
             dialog.clear()
-          },
-          () => {
-            if (disposed) return
+          })
+          .catch(() => {
+            if (!disposed)
+              toast.show({ variant: "error", message: "Could not finish reconnecting to Kilo. Try again." })
+          })
+          .finally(() => {
             busy = false
-            toast.show({ variant: "error", message: "Could not remove the old Kilo token. Try again." })
-          },
-        )
+          })
       }}
     />
   )

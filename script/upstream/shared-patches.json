@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 201,
-    "markedLines": 4601,
+    "markedLines": 4690,
     "unmarkedLines": 845,
     "deletedFiles": 0
   },
@@ -17,7 +17,7 @@
     },
     "packages/tui/test/cli/tui/dialog-integration.test.tsx": {
       "rung": 4,
-      "seam": "Exercise a held Reconnect and confirm request through the mounted TUI dialog stack. Server-side tests cannot see a late response replace a newer dialog."
+      "seam": "Exercise a held Reconnect and confirm request through the mounted TUI dialog stack, including cancel during confirmation and resuming the original connection after cleanup. Server-side tests cannot see which dialog owns the attempt or whether the model picker is re-opened."
     },
     "packages/schema/src/integration.ts": {
       "rung": 4,
@@ -249,7 +249,7 @@
     },
     "packages/core/src/credential.ts": {
       "rung": 3,
-      "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. No plugin or host hook owns the pending refresh table."
+      "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. It also exposes a scoped removal against the original database and exact confirmed credential IDs for migration retries; the store owns the database connection and can use it without treating the current profile as the original. No plugin or host hook owns either boundary."
     },
     "packages/core/src/effect/app-node-platform.ts": {
       "rung": 3,
@@ -285,7 +285,7 @@
     },
     "packages/core/test/generate.test.ts": {
       "rung": 4,
-      "seam": "Exercise the managed send boundary with real stateless generation. The shared fixture supplies the app and request services used by the production path."
+      "seam": "Exercise the managed send boundary with real stateless generation, proving that installing the privacy policy alone does not disable ordinary transport and that a managed host without a sender fails closed. The shared fixture supplies the app and request services used by the production path."
     },
     "packages/core/test/integration.test.ts": {
       "rung": 3,

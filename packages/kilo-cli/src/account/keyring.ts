@@ -155,9 +155,14 @@ export function keyring(env: Environment, handle: string) {
 }
 
 const ITEM_NOT_FOUND = -25300
+type MacReference = {
+  get(): Uint8Array | null | undefined
+  set(reference: Uint8Array | null): void
+}
+
 type MacKeychain = {
   withDefault<T>(fn: (chain: bigint) => T): T | undefined
-  credential(name: string): {
+  credential(name: string, location: MacReference): {
     read(signal?: AbortSignal): Promise<string | undefined>
     write(value: string, signal?: AbortSignal): Promise<void>
     clear(signal?: AbortSignal): Promise<boolean>
@@ -171,10 +176,16 @@ function macKeychain(): MacKeychain {
     SecKeychainCopyDefault: { args: ["ptr"], returns: "i32" },
     SecKeychainFindGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
     SecKeychainAddGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+    SecKeychainItemCreatePersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
+    SecKeychainItemCopyFromPersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
+    SecKeychainItemCopyContent: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
     SecKeychainItemFreeContent: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainItemDelete: { args: ["ptr"], returns: "i32" },
   })
   const { symbols: cf } = dlopen("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", {
+    CFDataCreate: { args: ["ptr", "ptr", "i64"], returns: "ptr" },
+    CFDataGetLength: { args: ["ptr"], returns: "i64" },
+    CFDataGetBytePtr: { args: ["ptr"], returns: "ptr" },
     CFRelease: { args: ["ptr"], returns: "void" },
   })
   const service = Buffer.from(SERVICE)
@@ -193,58 +204,114 @@ function macKeychain(): MacKeychain {
     }
   }
 
+  function persistentReference(item: bigint) {
+    const result = Buffer.alloc(8)
+    if (api.SecKeychainItemCreatePersistentReference(item, ptr(result)) !== 0) throw unavailable()
+    const reference = result.readBigUInt64LE()
+    try {
+      const size = Number(cf.CFDataGetLength(reference))
+      const data = cf.CFDataGetBytePtr(reference)
+      if (!data || size <= 0 || size > MAX_REPLY_BYTES) throw unavailable()
+      return Uint8Array.from(new Uint8Array(toArrayBuffer(data, 0, size)))
+    } finally {
+      cf.CFRelease(reference)
+    }
+  }
+
+  function read(item: bigint) {
+    const result = Buffer.alloc(16)
+    if (api.SecKeychainItemCopyContent(item, null, null, ptr(result), ptr(result, 8)) !== 0) throw unavailable()
+    const data = result.readBigUInt64LE(8)
+    try {
+      const size = result.readUInt32LE()
+      if (!size || size > MAX_REPLY_BYTES || !data) throw new AccountError("Invalid macOS Keychain record")
+      return new TextDecoder("utf-8", { fatal: true }).decode(toArrayBuffer(data, 0, size))
+    } finally {
+      api.SecKeychainItemFreeContent(null, data)
+    }
+  }
+
   return (mac = {
     withDefault,
-    credential(name) {
+    credential(name, location) {
       const account = Buffer.from(name)
-      function read(chain: bigint) {
-        const result = Buffer.alloc(16)
-        const status = api.SecKeychainFindGenericPassword(chain, service.length, ptr(service), account.length,
-          ptr(account), ptr(result), ptr(result, 8), null)
-        if (status === ITEM_NOT_FOUND) return undefined
-        if (status !== 0) throw unavailable()
-        const data = result.readBigUInt64LE(8)
+
+      function resolve(reference: Uint8Array | undefined) {
+        const result = Buffer.alloc(8)
+        if (!reference) {
+          // Upgrade a previously unbound handle by searching the user's Keychains, not just today's default.
+          const status = api.SecKeychainFindGenericPassword(null, service.length, ptr(service), account.length,
+            ptr(account), null, null, ptr(result))
+          if (status === ITEM_NOT_FOUND)
+            throw new AccountError("Kilo could not locate its credential; make the original macOS Keychain available and retry")
+          if (status !== 0) throw unavailable()
+          const item = result.readBigUInt64LE()
+          try {
+            location.set(persistentReference(item))
+            return item
+          } catch (error) {
+            cf.CFRelease(item)
+            throw error
+          }
+        }
+        if (!reference.byteLength || reference.byteLength > MAX_REPLY_BYTES) throw unavailable()
+        const data = cf.CFDataCreate(null, ptr(reference), reference.byteLength)
+        if (!data) throw unavailable()
         try {
-          const size = result.readUInt32LE()
-          if (!size || size > MAX_REPLY_BYTES || !data) throw new AccountError("Invalid macOS Keychain record")
-          return new TextDecoder("utf-8", { fatal: true }).decode(toArrayBuffer(data, 0, size))
+          if (api.SecKeychainItemCopyFromPersistentReference(data, ptr(result)) !== 0) throw unavailable()
+          return result.readBigUInt64LE()
         } finally {
-          api.SecKeychainItemFreeContent(null, data)
+          cf.CFRelease(data)
         }
       }
+
       return {
         async read(signal) {
           signal?.throwIfAborted()
-          const result = withDefault((chain) => ({ value: read(chain) }))
-          if (!result) throw unavailable()
-          return result.value
+          const reference = location.get()
+          if (reference === null) return undefined
+          const item = resolve(reference)
+          try {
+            return read(item)
+          } finally {
+            cf.CFRelease(item)
+          }
         },
         async write(value, signal) {
           signal?.throwIfAborted()
           if (!withDefault((chain) => {
             const data = Buffer.from(value)
-            return api.SecKeychainAddGenericPassword(chain, service.length, ptr(service), account.length,
-              ptr(account), data.length, ptr(data), null) === 0 && read(chain) === value
+            const result = Buffer.alloc(8)
+            if (api.SecKeychainAddGenericPassword(chain, service.length, ptr(service), account.length,
+              ptr(account), data.length, ptr(data), ptr(result)) !== 0) throw unavailable()
+            const item = result.readBigUInt64LE()
+            let reference: Uint8Array
+            try {
+              reference = persistentReference(item)
+              location.set(reference)
+            } finally {
+              cf.CFRelease(item)
+            }
+            const saved = resolve(reference)
+            try {
+              return read(saved) === value
+            } finally {
+              cf.CFRelease(saved)
+            }
           })) throw unavailable()
         },
         async clear(signal) {
           signal?.throwIfAborted()
-          const removed = withDefault((chain) => {
-            const item = Buffer.alloc(8)
-            const status = api.SecKeychainFindGenericPassword(chain, service.length, ptr(service), account.length,
-              ptr(account), null, null, ptr(item))
-            if (status === ITEM_NOT_FOUND) return false
-            if (status !== 0) throw unavailable()
-            const ref = item.readBigUInt64LE()
-            try {
-              if (api.SecKeychainItemDelete(ref) !== 0) throw unavailable()
-              return true
-            } finally {
-              cf.CFRelease(ref)
-            }
-          })
-          if (removed === undefined) throw unavailable()
-          return removed
+          const reference = location.get()
+          if (reference === null) return true
+          const item = resolve(reference)
+          try {
+            if (api.SecKeychainItemDelete(item) !== 0) throw unavailable()
+            location.set(null)
+            return true
+          } finally {
+            cf.CFRelease(item)
+          }
         },
       }
     },
@@ -257,8 +324,11 @@ export async function selectCustody() {
   return (await probeSecretService()) ? "keyring" : "file"
 }
 
-export function nativeKeyring(backend: "mac-keychain" | "windows-credential-manager", env: Environment, handle: string) {
-  if (backend === "mac-keychain" && process.platform === "darwin") return macKeychain().credential(env + ":" + handle)
+export function nativeKeyring(
+  backend: "mac-keychain" | "windows-credential-manager", env: Environment, handle: string, location: MacReference,
+) {
+  if (backend === "mac-keychain" && process.platform === "darwin")
+    return macKeychain().credential(env + ":" + handle, location)
   if (backend === "windows-credential-manager" && process.platform === "win32")
     return windowsAcl().credential(SERVICE + ":" + env + ":" + handle)
   throw new AccountError("The native credential store for this Kilo account is unavailable on this platform")

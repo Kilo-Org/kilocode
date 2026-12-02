@@ -546,6 +546,7 @@ test("a late confirmation cannot close a different dialog", async () => {
   await sent.promise
   expect(fixture.app.captureCharFrame()).toContain("fixture@example.test")
   fixture.replace()
+  await fixture.app.waitFor(() => fixture.cancellations() === 1)
   confirm.resolve()
   await fixture.app.waitForFrame((frame) => frame.includes("Unrelated dialog"))
   await fixture.app.renderOnce()
@@ -553,11 +554,13 @@ test("a late confirmation cannot close a different dialog", async () => {
 })
 
 test("Reconnect offers only cleanup retry when sign-in succeeded but the old token remains", async () => {
+  const completed = Promise.withResolvers<string | undefined>()
   await using fixture = await renderOAuth({
     newDesigns: true,
     managed: true,
     status: async () => heldReconnect,
     confirm: async () => {},
+    onConnected: completed.resolve,
   })
   await fixture.app.waitForFrame((frame) => frame.includes("fixture@example.test"))
   fixture.app.mockInput.pressEnter()
@@ -565,8 +568,9 @@ test("Reconnect offers only cleanup retry when sign-in succeeded but the old tok
   expect(pending).not.toContain("Connected kilo")
   expect(pending).toContain("Retry")
   fixture.app.mockInput.pressEnter()
-  await fixture.app.waitFor(() => fixture.cleanupRetries() === 1)
-  await fixture.app.waitForFrame((frame) => !frame.includes("Finish reconnecting to Kilo"))
+  expect(await completed.promise).toBe("kilo")
+  expect(fixture.refreshed()).toEqual(new Set(["/api/model", "/api/provider"]))
+  expect(fixture.cancellations()).toBe(0)
   expect(fixture.enrollments()).toBe(1)
   expect(fixture.cleanupRetries()).toBe(1)
 })
@@ -579,6 +583,7 @@ async function renderOAuth(input: {
   status?: () => Promise<unknown>
   confirm?: () => Promise<void>
   managed?: boolean
+  onConnected?: (providerID?: string) => void
 }) {
   let replace: () => void = () => {
     throw new Error("OAuth fixture dialog is not mounted")
@@ -587,6 +592,8 @@ async function renderOAuth(input: {
   const oauth = `/api/integration/${integrationID}/connect/oauth`
   let enrollments = 0
   let cleanupRetries = 0
+  let cancellations = 0
+  const refreshed = new Set<string>()
   // kilocode_change end
   const calls = createFetch(async (url, request) => {
     const directory = decodeURIComponent(request.headers.get("x-opencode-directory") ?? process.cwd())
@@ -603,6 +610,12 @@ async function renderOAuth(input: {
         legacyAccount: cleanupPending,
         uts: { state: "signed_in", displayName: "Fixture", cleanupPending },
       } })
+    }
+    // kilocode_change end
+    // kilocode_change start
+    if (input.onConnected && (url.pathname === "/api/model" || url.pathname === "/api/provider")) {
+      if (cleanupRetries) refreshed.add(url.pathname)
+      return json({ location, data: url.pathname === "/api/provider" ? [{ id: "kilo" }] : [] })
     }
     // kilocode_change end
     if (url.pathname === "/api/integration")
@@ -634,8 +647,12 @@ async function renderOAuth(input: {
         },
       })
     } // kilocode_change
-    if (request.method === "DELETE" && url.pathname === `${oauth}/att_test`) // kilocode_change
+    // kilocode_change start
+    if (request.method === "DELETE" && url.pathname === `${oauth}/att_test`) {
+      cancellations++
       return new Response(null, { status: 204 })
+    }
+    // kilocode_change end
     // kilocode_change start
     if (url.pathname === `${oauth}/att_test/confirm` && input.confirm) {
       await input.confirm()
@@ -654,7 +671,13 @@ async function renderOAuth(input: {
     onMount(() => {
       void data.location.integration
         .sync()
-        .then(() => dialog.replace(() => <DialogIntegration integrationID={integrationID} autoConnect />)) // kilocode_change
+        // kilocode_change start
+        .then(() =>
+          dialog.replace(() => (
+            <DialogIntegration integrationID={integrationID} autoConnect onConnected={input.onConnected} />
+          )),
+        )
+        // kilocode_change end
     })
     return null
   }
@@ -690,6 +713,8 @@ async function renderOAuth(input: {
     replace: () => replace(), // kilocode_change
     enrollments: () => enrollments, // kilocode_change
     cleanupRetries: () => cleanupRetries, // kilocode_change
+    cancellations: () => cancellations, // kilocode_change
+    refreshed: () => refreshed, // kilocode_change
     [Symbol.asyncDispose]: async () => app.renderer.destroy(),
   }
 }

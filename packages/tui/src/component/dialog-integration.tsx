@@ -774,7 +774,14 @@ function OAuthAuto(props: {
         : undefined
     if (!owns()) return
     if (status?.uts?.state === "signed_in" && status.uts.cleanupPending) {
-      dialog.replace(() => <DialogKiloLegacyCleanup location={props.location} />)
+      dialog.replace(() => (
+        <DialogKiloLegacyCleanup
+          location={props.location}
+          onFinished={(active) =>
+            connected(props.integration, props.location, data, dialog, toast, props.onConnected, active, true)
+          }
+        />
+      ))
       return
     }
     return connected(
@@ -820,6 +827,7 @@ function OAuthAuto(props: {
           const key = Symbol("Reconnect confirmation")
           const owns = () => dialog.key === key
           let confirming = false
+          let committed = false
           dialog.replace(
             () => (
               <DialogConfirm
@@ -832,7 +840,10 @@ function OAuthAuto(props: {
                   confirming = true
                   void client.api.integration.oauth
                     .confirm({ ...attempt, accept: true })
-                    .then(() => finish(owns))
+                    .then(() => {
+                      committed = true
+                      return finish(owns)
+                    })
                     .catch((cause) => {
                       if (!owns()) return
                       confirming = false
@@ -842,7 +853,7 @@ function OAuthAuto(props: {
               />
             ),
             () => {
-              if (!confirming) void client.api.integration.oauth.cancel(attempt).catch(toast.error)
+              if (!committed) void client.api.integration.oauth.cancel(attempt).catch(() => undefined)
             },
             { key },
           )

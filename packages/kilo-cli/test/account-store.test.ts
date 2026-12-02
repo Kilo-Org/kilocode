@@ -48,7 +48,7 @@ test("an unreadable account metadata layout is not a known empty pointer", async
   const parent = await mkdtemp(join(tmpdir(), "kilo-account-metadata-"))
   const dir = join(parent, "account")
   try {
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, legacyCleanup: null })
     await ensurePrivateDirectory(dir)
     const path = join(dir, "development.keyring.sqlite")
     using malformed = new Database(path)
@@ -157,7 +157,7 @@ test("fences revocation through the canonical account.revoking column", async ()
     )
     expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: true })
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub, cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub, legacyCleanup: null })
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -182,7 +182,7 @@ test("records the verified subject only when an active grant is published and ke
           handle: expect.any(String),
           revoking: false,
           accountId: grant.sub,
-          cleanupPending: false,
+          legacyCleanup: null,
         })
       },
       keys.factory,
@@ -191,11 +191,11 @@ test("records the verified subject only when an active grant is published and ke
       handle: expect.any(String),
       revoking: false,
       accountId: grant.sub,
-      cleanupPending: false,
+      legacyCleanup: null,
     })
 
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub, cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub, legacyCleanup: null })
     expect(keys.items.size).toBe(0)
   } finally {
     await rm(parent, { recursive: true, force: true })
@@ -207,25 +207,26 @@ test("persists a pending legacy cleanup until a retry clears it and clears it on
   const dir = join(parent, "account")
   const keys = memoryKeyring()
   const grant = grantFor()
+  const legacyCleanup = { database: join(parent, "profile.sqlite"), ids: ["legacy"] }
   try {
     await withAccountStore(
       dir,
       "development",
       async (store) => {
-        await store.write({ phase: "active", grant }, undefined, true)
-        expect(await store.metadata()).toMatchObject({ handle: expect.any(String), cleanupPending: true })
+        await store.write({ phase: "active", grant }, undefined, legacyCleanup)
+        expect(await store.metadata()).toMatchObject({ handle: expect.any(String), legacyCleanup })
       },
       keys.factory,
     )
     // Another process/client reads the same durable debt.
-    expect(await accountMetadata(dir, "development")).toMatchObject({ cleanupPending: true })
+    expect(await accountMetadata(dir, "development")).toMatchObject({ legacyCleanup })
 
     await withAccountStore(dir, "development", (store) => store.clearCleanupPending(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toMatchObject({ cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toMatchObject({ legacyCleanup: null })
 
-    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }, undefined, true), keys.factory)
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }, undefined, legacyCleanup), keys.factory)
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null, cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null, legacyCleanup: null })
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -252,7 +253,7 @@ test("migrates a legacy account table to the canonical revoking column", async (
       handle,
       revoking: false,
       accountId: null,
-      cleanupPending: false,
+      legacyCleanup: null,
     })
 
     await withAccountStore(
@@ -260,7 +261,7 @@ test("migrates a legacy account table to the canonical revoking column", async (
       "development",
       async (store) => {
         await store.fenceRevocation()
-        expect(await store.metadata()).toEqual({ handle, revoking: true, accountId: null, cleanupPending: false })
+        expect(await store.metadata()).toEqual({ handle, revoking: true, accountId: null, legacyCleanup: null })
       },
       keys.factory,
     )
@@ -268,7 +269,6 @@ test("migrates a legacy account table to the canonical revoking column", async (
     using check = new Database(file, { readonly: true })
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()).toBeTruthy()
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()).toBeTruthy()
-    expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'cleanup_pending'").get()).toBeTruthy()
   } finally {
     await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })

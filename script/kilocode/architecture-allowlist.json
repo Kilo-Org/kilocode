@@ -21,12 +21,12 @@
         "packages/kilo-cli/src/account/store.ts": {
           "count": 6,
           "owner": "kilo-cli",
-          "reason": "The standalone account store opens its metadata and separate writer lock, and checks the metadata read-only for cross-process account changes. File retirement opens those two databases again only to snapshot retired handles while holding the writer lock; a separate retirement lock serializes deletion without blocking account publication. These files contain only opaque handles, verified subjects, and lock state, not session data or credential values."
+          "reason": "The standalone account store opens its metadata and separate writer lock, and checks the metadata read-only for cross-process account changes. File retirement opens those two databases again only to snapshot retired handles while holding the writer lock; a separate retirement lock serializes deletion without blocking account publication. These files contain only opaque handles, verified subjects, pending cleanup targets, and lock state, not session data or credential values."
         },
         "packages/kilo-cli/src/account/legacy.ts": {
-          "count": 1,
+          "count": 2,
           "owner": "kilo-cli",
-          "reason": "Standalone account login runs before Database.Service starts. It checks for a legacy Kilo integration row without reading its value and deletes only that integration's rows after verified reconnect. It must not start a server or migrate the existing database."
+          "reason": "Standalone account login runs before Database.Service starts. It snapshots legacy Kilo credential IDs with a read-only open and deletes only confirmed IDs from the originating profile with a separate write open. Neither operation reads credential values or creates or migrates a database."
         },
         "packages/kilo-cli/src/database.ts": {
           "count": 1,

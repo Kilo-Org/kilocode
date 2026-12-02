@@ -249,7 +249,6 @@ export function createProfile(v2: V2 = useV2()) {
     usage,
     usageLoading,
     usageError,
-    cleanupPending: () => data()?.cleanupPending === true,
     cleanupRetrying,
     retryLegacyCleanup() {
       if (cleanupRetrying()) return

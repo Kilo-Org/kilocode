@@ -14,7 +14,8 @@ import {
 } from "../src/account/managed"
 import { AccountError, RateLimitError, type Environment, type Grant } from "../src/account/uts"
 import { ensurePrivateDirectory } from "../src/account/file-store"
-import { accountMetadata, drainAccountMaintenance, withAccountStore } from "../src/account/store"
+import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
+import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
 
 const signal = new AbortController().signal
 const signedInFixture = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
@@ -54,7 +55,7 @@ class MemoryStore implements AccountStore {
   pointer: string | null = null
   revoking = false
   accountId: string | null = null
-  cleanupPending = false
+  legacyCleanup: LegacyCleanup | null = null
   writes: StoredAccountRecord[] = []
   reads = 0
   metadataCalls = 0
@@ -78,12 +79,12 @@ class MemoryStore implements AccountStore {
       handle: this.pointer,
       revoking: this.revoking,
       accountId: this.accountId,
-      cleanupPending: this.cleanupPending,
+      legacyCleanup: this.legacyCleanup,
     }
   }
 
   async clearCleanupPending() {
-    this.cleanupPending = false
+    this.legacyCleanup = null
   }
 
   async fenceRevocation() {
@@ -100,7 +101,7 @@ class MemoryStore implements AccountStore {
     return this.record
   }
 
-  async write(record: StoredAccountRecord, _signal?: AbortSignal, cleanupPending = false) {
+  async write(record: StoredAccountRecord, _signal?: AbortSignal, legacyCleanup?: LegacyCleanup) {
     if (this.failRevoking && record.phase === "revoking") {
       this.log.push("native-write-failed")
       throw new AccountError("Kilo could not save the credential; unlock your keyring and retry")
@@ -109,7 +110,7 @@ class MemoryStore implements AccountStore {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
-    this.cleanupPending = cleanupPending
+    this.legacyCleanup = legacyCleanup ?? null
     if (record.phase === "active") this.accountId = record.grant.sub
     if (record.phase === "active" && this.cleanupWait) {
       this.cleanupEntered?.resolve()
@@ -128,7 +129,7 @@ class MemoryStore implements AccountStore {
   async clear() {
     this.pointer = null
     this.revoking = false
-    this.cleanupPending = false
+    this.legacyCleanup = null
     this.record = undefined
   }
 }
@@ -348,37 +349,75 @@ test("device authorization persists the acquired grant before the profile wait, 
   expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
 })
 
-test("legacy cleanup retry removes only the legacy row, keeps the debt on failure, and never re-enrolls", async () => {
-  const store = new MemoryStore()
+test("a reconnect cleanup survives restart and removes only confirmed rows from the originating profile", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-cleanup-profiles-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
   const fake = fakeClient()
-  let failures = 1
-  let removals = 0
-  const account = createManagedAccount(localTo(store, fake.oauth), async () => true, async () => {
-    removals++
-    if (failures-- > 0) throw new Error("legacy row is locked")
-  })
-  const authorization = await account.reconnect({ flow: "device" }, signal)
-  fake.gates[0]!.resolve()
-  expect((await authorization.complete()).confirmationRequired).toBe(true)
-  await authorization.confirm!()
-  expect(await account.status(signal)).toEqual({ ...signedInFixture, cleanupPending: true })
-  const writes = store.writes.length
+  const local = locked(dir, keys, fake.oauth)
+  const createProfile = async (name: string) => {
+    const file = join(parent, name + ".sqlite")
+    {
+      using db = new Database(file)
+      db.exec("CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT)")
+      db.exec("INSERT INTO credential VALUES ('old', 'kilo'), ('unrelated', 'other')")
+    }
+    const target = await readLegacyCleanup(file)
+    if (!target) throw new Error("Missing fixture credentials")
+    return {
+      file,
+      controller: () => createManagedAccount(local, async () => !!await readLegacyCleanup(file), {
+        database: target.database,
+        ids: async () => (await readLegacyCleanup(file))?.ids ?? [],
+        remove: async (ids) => cleanupLegacyDatabase(target.database, ids),
+      }),
+      rows: () => {
+        using db = new Database(file, { readonly: true })
+        return db.query<{ id: string }, []>("SELECT id FROM credential ORDER BY id").all().map((row) => row.id)
+      },
+    }
+  }
+  try {
+    const a = await createProfile("first")
+    const b = await createProfile("second")
+    const original = a.controller()
+    const authorization = await original.reconnect({ flow: "device" }, signal)
+    fake.gates[0]?.resolve()
+    expect((await authorization.complete()).confirmationRequired).toBe(true)
+    {
+      using db = new Database(a.file)
+      db.exec("INSERT INTO credential VALUES ('later', 'kilo')")
+      db.exec("CREATE TRIGGER block_cleanup BEFORE DELETE ON credential BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    }
+    await authorization.confirm?.()
+    const signedIn = await original.status(signal)
+    expect(signedIn).toEqual({ ...signedInFixture, cleanupPending: true })
+    if (signedIn.state !== "signed_in") throw new Error("Missing the published fixture account")
+    await expect(original.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "cleanup_pending" })
 
-  await expect(account.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "cleanup_pending" })
-  expect(store.cleanupPending).toBe(true)
-  expect(store.record?.phase).toBe("active")
+    const wrong = b.controller()
+    expect(await wrong.status(signal)).toEqual(signedInFixture)
+    await expect(wrong.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "cleanup_pending" })
+    expect(a.rows()).toEqual(["later", "old", "unrelated"])
+    expect(b.rows()).toEqual(["old", "unrelated"])
 
-  await account.retryLegacyCleanup(signal)
-  await account.retryLegacyCleanup(signal)
-  expect(removals).toBe(2)
-  expect(store.cleanupPending).toBe(false)
-  expect(await account.status(signal)).toEqual(signedInFixture)
-  // The retry never enrolls again: no new grant was acquired and the active grant was not rewritten.
-  expect(fake.grants).toHaveLength(1)
-  expect(store.writes).toHaveLength(writes)
-
-  await account.logout(signal)
-  await expect(account.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "inactive" })
+    {
+      using db = new Database(a.file)
+      db.exec("DROP TRIGGER block_cleanup")
+    }
+    const resumed = a.controller()
+    expect(await resumed.status(signal)).toEqual(signedIn)
+    await resumed.retryLegacyCleanup(signal)
+    await resumed.retryLegacyCleanup(signal)
+    expect(await resumed.status(signal)).toEqual({ ...signedInFixture, version: signedIn.version })
+    expect(a.rows()).toEqual(["later", "unrelated"])
+    expect(b.rows()).toEqual(["old", "unrelated"])
+    expect(fake.counts.acquire).toBe(1)
+    await resumed.logout(signal)
+    await expect(resumed.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "inactive" })
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
 })
 
 test("loopback authorization exposes only the public listener URL and publishes after completion", async () => {
@@ -894,7 +933,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
       "development",
       async (store) => {
         await store.fenceRevocation()
-        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true, accountId: "fixture-subject", cleanupPending: false })
+        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true, accountId: "fixture-subject", legacyCleanup: null })
         expect(await store.read()).toEqual({ phase: "revoking", refresh: fake.grants[0]!.refresh })
       },
       keys.factory,
@@ -905,7 +944,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     await expect(account.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
 
     await account.logout(signal)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: "fixture-subject", cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: "fixture-subject", legacyCleanup: null })
     expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
     expect(keys.items.size).toBe(0)
     expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
@@ -1201,7 +1240,7 @@ test("issuer-first double failure survives a native outage and retries from reop
     const reopened = createManagedAccount(restarted)
     await reopened.logout(signal)
     expect(retry.revoked).toEqual([fake.grants[0]!.refresh])
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, legacyCleanup: null })
     expect(keys.items.size).toBe(0)
   } finally {
     await rm(parent, { recursive: true, force: true })
@@ -1367,7 +1406,7 @@ test("cancel while the native active write is held cannot commit a first trusted
     authorization.cancel()
     release.resolve()
     expect(await confirming).toMatchObject({ reason: "cancelled" })
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, cleanupPending: false })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, legacyCleanup: null })
     expect(fake.revoked.length).toBe(1)
     expect(fake.revoked[0] === fake.grants[0]?.refresh).toBe(true)
     expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })

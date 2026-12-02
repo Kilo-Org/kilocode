@@ -21,6 +21,7 @@ import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { Credential } from "@opencode/core/credential"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
+import { Database } from "@opencode/core/database/database"
 import { Flag } from "@opencode/core/flag"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
@@ -49,9 +50,10 @@ import { Npm } from "@opencode/util/npm"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { sql } from "drizzle-orm"
 import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
-import { cleanupLegacyCredentials, LEGACY_INTEGRATION_ID } from "./account/legacy"
+import { canonicalLegacyDatabase, LEGACY_INTEGRATION_ID } from "./account/legacy"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloGatewayModel } from "./gateway-model"
@@ -130,15 +132,23 @@ const pluginLayer = Layer.unwrap(
             { phase },
           )
         const credentials = yield* Credential.Service
-        const legacyAccountPresent = credentials.present?.(IntegrationID.make(LEGACY_INTEGRATION_ID)) ?? Effect.succeed(false)
-        // D312: after a verified managed publish, remove only the exact persisted `kilo` rows. Injected
-        // `KILO_AUTH_CONTENT` is not a stored row and is never touched; the account keeps a retryable cleanup state.
-        const cleanupLegacy = cleanupLegacyCredentials(credentials)
+        const integration = IntegrationID.make(LEGACY_INTEGRATION_ID)
+        const legacyAccountPresent = credentials.present?.(integration) ?? Effect.succeed(false)
+        const db = (yield* Database.Service).db
+        const main = (yield* db.all<{ name: string; file: string }>("PRAGMA database_list").pipe(Effect.orDie))
+          .find((entry) => entry.name === "main")
+        const database = main?.file ? yield* Effect.promise(() => canonicalLegacyDatabase(main.file)) : undefined
+        const legacy = database ? {
+          database,
+          ids: () => Effect.runPromise(db.all<{ id: string }>(sql`SELECT id FROM credential WHERE integration_id = ${integration}`)
+            .pipe(Effect.map((rows) => rows.map((row) => row.id)))),
+          remove: (ids: readonly string[]) => Effect.runPromise(credentials.removeIntegration(integration, ids)),
+        } : undefined
         const account = {
           ...createManagedAccount(
             undefined,
             () => Effect.runPromise(legacyAccountPresent),
-            () => Effect.runPromise(cleanupLegacy),
+            legacy,
           ),
           legacyAccountPresent,
         }
@@ -158,6 +168,7 @@ const plugins = makeGlobalNode({
     Global.node,
     Npm.node,
     Credential.node,
+    Database.node,
     Automation.node,
     SessionSync.node,
     Remote.node,

@@ -148,8 +148,13 @@ export const layer = Layer.effect(
 
     // kilocode_change start
     // Every Kilo generation path sends through the one managed boundary; another provider gets ordinary transport.
-    const boundary = (ref: Model.Ref, outboundModelID: string, settings: Readonly<Record<string, unknown>> | undefined, media: "image" | "decision" | "video") => {
-      if (!managedRouting) return ((_request, handler) => handler(_request)) as HttpMiddleware
+    const boundary = (
+      ref: Model.Ref,
+      outboundModelID: string,
+      settings: Readonly<Record<string, unknown>> | undefined,
+      media: "image" | "decision" | "video",
+    ): HttpMiddleware => {
+      if (!managedRouting) return (request, handler) => handler(request)
       const input = {
         location: { directory: location.directory, workspaceID: location.workspaceID },
         ref,

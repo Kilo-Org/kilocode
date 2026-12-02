@@ -266,7 +266,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   {language.t("profile.stale")}
                 </p>
               </Show>
-              <Show when={props.profile.cleanupPending()}>
+              <Show when={data().cleanupPending}>
                 <Card>
                   <p
                     style={{

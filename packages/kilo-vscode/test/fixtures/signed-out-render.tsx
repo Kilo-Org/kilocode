@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
+import type { DeviceAuthState, Profile, ProfileData } from "../../webview-ui/src/v2/profile"
 
 const window = new Window({ url: "http://localhost" })
 Object.defineProperty(window, "origin", { configurable: true, value: "http://localhost" })
@@ -135,6 +136,7 @@ const REJECTED_BODY = JSON.stringify({
                 code="ABCD-1234"
                 verificationUrl="https://app.kilo.ai/device?code=ABCD-1234"
                 onCancel={() => undefined}
+                onRetry={() => undefined}
               />
             </V2Scope>
           </DialogProvider>
@@ -152,7 +154,7 @@ const REJECTED_BODY = JSON.stringify({
 // 4. ProfilePanel: sends profileReady on mount and starts login (showing DeviceAuthCard even if stale profile data exists) when profileLogin arrives.
 {
   posted.length = 0
-  const [data, setData] = createSignal<unknown>({
+  const [data, setData] = createSignal<ProfileData | null>({
     profile: {
       email: "stale@example.com",
       name: "Stale User",
@@ -163,9 +165,10 @@ const REJECTED_BODY = JSON.stringify({
     balance: null,
     kiloPass: null,
   })
-  const [auth, setAuth] = createSignal<{ status: "idle" | "initiating" | "pending" }>({ status: "idle" })
+  const [auth, setAuth] = createSignal<DeviceAuthState>({ status: "idle" })
   let logins = 0
-  const fakeProfile = {
+  let retries = 0
+  const fakeProfile: Profile = {
     data,
     status: () => undefined,
     auth,
@@ -175,11 +178,17 @@ const REJECTED_BODY = JSON.stringify({
     usageError: () => undefined,
     requestUsage: () => undefined,
     refreshUsage: () => undefined,
+    cleanupRetrying: () => false,
+    retryLegacyCleanup: () => {
+      retries++
+      setData((current) => current && { ...current, cleanupPending: false })
+    },
     login: () => {
       logins++
       setData(null)
       setAuth({ status: "initiating" })
     },
+    confirmReconnect: () => undefined,
     cancel: () => undefined,
     logout: () => undefined,
     setOrganization: () => undefined,
@@ -193,7 +202,7 @@ const REJECTED_BODY = JSON.stringify({
         <LanguageProvider>
           <DialogProvider>
             <V2Scope value={{ open: () => undefined } as never}>
-              <ProfilePanel profile={fakeProfile as never} />
+              <ProfilePanel profile={fakeProfile} />
             </V2Scope>
           </DialogProvider>
         </LanguageProvider>
@@ -201,6 +210,18 @@ const REJECTED_BODY = JSON.stringify({
     ),
     root,
   )
+
+  assert.ok(root.textContent?.includes("Stale User"))
+  assert.ok(!root.textContent?.includes("old Kilo token"))
+  setData((current) => current && { ...current, cleanupPending: true })
+  assert.ok(root.textContent?.includes("old Kilo token"))
+  const retryButton = Array.from(root.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "Retry",
+  )
+  assert.ok(retryButton)
+  retryButton.click()
+  assert.equal(retries, 1)
+  assert.ok(!root.textContent?.includes("old Kilo token"))
 
   assert.deepEqual(
     posted.filter((msg) => (msg as { type?: string }).type === "profileReady"),
@@ -303,7 +324,7 @@ const REJECTED_BODY = JSON.stringify({
     )
   }
 
-  const fakeProfile = {
+  const fakeProfile: Profile = {
     data: () => null,
     status: () => undefined,
     auth: () => ({ status: "error", error: "", rateLimitedSeconds: 42 }),
@@ -313,7 +334,10 @@ const REJECTED_BODY = JSON.stringify({
     usageError: () => undefined,
     requestUsage: () => undefined,
     refreshUsage: () => undefined,
+    cleanupRetrying: () => false,
+    retryLegacyCleanup: () => undefined,
     login: () => undefined,
+    confirmReconnect: () => undefined,
     cancel: () => undefined,
     logout: () => undefined,
     setOrganization: () => undefined,
@@ -326,7 +350,7 @@ const REJECTED_BODY = JSON.stringify({
         <LanguageProvider>
           <DialogProvider>
             <V2Scope value={{ open: () => undefined } as never}>
-              <ProfilePanel profile={fakeProfile as never} />
+              <ProfilePanel profile={fakeProfile} />
             </V2Scope>
           </DialogProvider>
         </LanguageProvider>

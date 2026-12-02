@@ -1,30 +1,46 @@
-// D312: the legacy Kilo credential row is removed only after a verified managed publish. The row is identified by its
-// exact integration id; its value is never selected, decoded or printed. The host removes it through the live
-// credential service, and a standalone `account login` removes it in the native database with the same predicate.
+// Only the originating profile's confirmed Kilo credential IDs are removed. The credential value is never read.
 import { Database } from "bun:sqlite"
-import { existsSync } from "node:fs"
-import type { Credential } from "@opencode/core/credential"
-import { IntegrationID } from "@opencode/schema/integration-id"
+import { realpath } from "node:fs/promises"
+import { resolve } from "node:path"
+import { Global } from "@opencode/util/global"
 import { KiloDatabase } from "../database"
+import type { LegacyCleanup } from "./store"
 
 export const LEGACY_INTEGRATION_ID = "kilo"
 
-export const cleanupLegacyCredentials = (credentials: Credential.Interface) =>
-  credentials.removeIntegration(IntegrationID.make(LEGACY_INTEGRATION_ID))
-
-async function withLegacyDatabase(operation: (db: Database) => boolean) {
-  const file = await KiloDatabase.select(process.env)
-  if (!existsSync(file)) return false
-  using db = new Database(file)
-  db.run("PRAGMA busy_timeout = 2000")
-  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential'").get()) return false
-  return operation(db)
+export async function canonicalLegacyDatabase(file: string): Promise<string | undefined> {
+  try {
+    return await realpath(file)
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+    throw error
+  }
 }
 
-export const legacyDatabasePresent = () => withLegacyDatabase((db) =>
-  Boolean(db.query("SELECT 1 FROM credential WHERE integration_id = ? LIMIT 1").get(LEGACY_INTEGRATION_ID)),
-)
+export async function selectLegacyDatabase(): Promise<string | undefined> {
+  const configured = process.env.OPENCODE_DB
+  if (configured === ":memory:") return undefined
+  return KiloDatabase.select({
+    OPENCODE_DB: configured ? resolve(Global.Path.data, configured) : undefined,
+    KILO_DISABLE_CHANNEL_DB: process.env.KILO_DISABLE_CHANNEL_DB,
+  })
+}
 
-export const cleanupLegacyDatabase = () => withLegacyDatabase((db) =>
-  db.run("DELETE FROM credential WHERE integration_id = ?", [LEGACY_INTEGRATION_ID]).changes > 0,
-)
+export async function readLegacyCleanup(file: string | undefined): Promise<LegacyCleanup | undefined> {
+  const database = file && await canonicalLegacyDatabase(file)
+  if (!database) return undefined
+  using db = new Database(database, { readonly: true })
+  db.run("PRAGMA busy_timeout = 2000")
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential'").get()) return undefined
+  const ids = db.query<{ id: string }, [string]>("SELECT id FROM credential WHERE integration_id = ?")
+    .all(LEGACY_INTEGRATION_ID).map((row) => row.id)
+  return ids.length ? { database, ids } : undefined
+}
+
+export function cleanupLegacyDatabase(file: string, ids: readonly string[]) {
+  using db = new Database(file, { readwrite: true })
+  db.run("PRAGMA busy_timeout = 2000")
+  db.run("DELETE FROM credential WHERE integration_id = ? AND id IN (SELECT value FROM json_each(?))", [
+    LEGACY_INTEGRATION_ID, JSON.stringify(ids),
+  ])
+}
