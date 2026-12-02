@@ -1210,7 +1210,7 @@ export const dict = {
 
   "settings.display.preview.title": "預覽",
   "settings.display.presets.title": "顯示預設集",
-  "settings.display.presets.description": "變更下方的顯示選項，而非權限。儲存後套用。",
+  "settings.display.presets.description": "變更下方的顯示選項，而非權限。",
   "settings.display.preview.model": "範例模型",
   "settings.display.preview.prompt": "移除問候語中的多餘空格，並檢查測試。",
   "settings.display.preview.reasoning":

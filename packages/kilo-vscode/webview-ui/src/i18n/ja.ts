@@ -1317,8 +1317,7 @@ export const dict = {
 
   "settings.display.preview.title": "プレビュー",
   "settings.display.presets.title": "表示プリセット",
-  "settings.display.presets.description":
-    "下の表示オプションを変更します。権限は変更しません。適用するには保存してください。",
+  "settings.display.presets.description": "下の表示オプションを変更します。権限は変更しません。",
   "settings.display.preview.model": "サンプルモデル",
   "settings.display.preview.prompt": "挨拶から余分な空白を削除し、テストを確認してください。",
   "settings.display.preview.reasoning":
