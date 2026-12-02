@@ -46,6 +46,8 @@ export class AuthError extends Schema.TaggedErrorClass<AuthError>()("AuthError",
 export interface Interface {
   readonly get: (providerID: string) => Effect.Effect<Info | undefined, AuthError>
   readonly present: (providerID: string) => Effect.Effect<boolean, AuthError> // kilocode_change - presence only
+  // kilocode_change - migration-only removal of the exact persisted Kilo aliases after a verified UTS publish
+  readonly removePersisted?: (key: string) => Effect.Effect<void, AuthError>
   readonly all: () => Effect.Effect<Record<string, Info>, AuthError>
   readonly set: (key: string, info: Info) => Effect.Effect<void, AuthError>
   readonly remove: (key: string) => Effect.Effect<void, AuthError>
@@ -87,19 +89,13 @@ const layer = Layer.effect(
     })
     // kilocode_change end
 
-    // kilocode_change start - report an entry's presence without decoding it, for managed reconnect eligibility
+    // kilocode_change start - report a persisted entry's presence without decoding it, for managed reconnect eligibility.
+    // Injected KILO_AUTH_CONTENT is ignored here: it is not a credential this client may read, use or delete.
     const present = Effect.fn("Auth.present")(function* (providerID: string) {
       const norm = providerID.replace(/\/+$/, "")
-      const content = process.env.KILO_AUTH_CONTENT
-      if (content) {
-        try {
-          const parsed = JSON.parse(content)
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return Object.hasOwn(parsed, norm)
-        } catch {}
-      }
       const data = yield* readFile
       if (!data || typeof data !== "object" || Array.isArray(data)) return false
-      return Object.hasOwn(data, norm)
+      return Object.hasOwn(data, norm) || Object.hasOwn(data, norm + "/")
     })
     // kilocode_change end
     const get = Effect.fn("Auth.get")(function* (providerID: string) {
@@ -138,7 +134,24 @@ const layer = Layer.effect(
       // kilocode_change end
     })
 
-    return Service.of({ get, present, all, set, remove }) // kilocode_change - present
+    // kilocode_change start - delete only the exact Kilo rows persisted on disk, never injected content or other keys
+    const removePersisted = Effect.fn("Auth.removePersisted")(function* (key: string) {
+      const norm = key.replace(/\/+$/, "")
+      if (!isKiloAuthKey(norm)) return
+      const data = (yield* readFile) as Record<string, unknown>
+      if (!data || typeof data !== "object" || Array.isArray(data)) return
+      let changed = false
+      for (const alias of [norm, norm + "/"]) {
+        if (!Object.hasOwn(data, alias)) continue
+        delete data[alias]
+        changed = true
+      }
+      if (!changed) return
+      yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))
+    })
+    // kilocode_change end
+
+    return Service.of({ get, present, all, set, remove, removePersisted }) // kilocode_change - present
   }),
 )
 

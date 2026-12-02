@@ -43,6 +43,7 @@ import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
+import { legacyKiloPresent } from "@/kilocode/account/legacy"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
 const FIM_TIMEOUT_MS = 30_000
@@ -123,7 +124,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
         )
         // Presence only: never decode or read the legacy entry; the host uses it to gate the reconnect CTA.
-        const legacyAccount = yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false))
+        const legacyAccount = legacyKiloPresent()
         if (uts.state === "signed_in") return { authenticated: true, type: "oauth" as const, uts, legacyAccount }
         const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
         return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
