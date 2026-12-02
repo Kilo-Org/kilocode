@@ -94,7 +94,7 @@
   },
   "module:packages/kilo-gateway/src/api/url.ts": {
     "state": "ported",
-    "note": "packages/kilo-gateway-core/src/server.ts gateway, openrouter, apiUrl and modelsUrl. Compared with live main 9e4e3a43c802bd2172cd23dbf2dbaeb6e109905e: inference uses openrouter for custom/token servers, while media/FIM retain gateway; configured KILO_AI_GATEWAY_URL and KILO_API_URL routing remains distinct. account.test.ts covers configured, custom, scoped-token and explicit personal routes.",
+    "note": "packages/kilo-gateway-core/src/server.ts gateway, openrouter, apiUrl and modelsUrl. Compared with live main 9e4e3a43c802bd2172cd23dbf2dbaeb6e109905e: inference uses openrouter for custom/token servers, while media retains gateway; configured KILO_AI_GATEWAY_URL and KILO_API_URL routing remains distinct. account.test.ts covers configured, custom, scoped-token and explicit personal routes.",
     "by": "gateway-account-parity"
   },
   "module:packages/kilo-gateway/src/auth/device-auth-tui.ts": {
@@ -124,12 +124,12 @@
   },
   "module:packages/kilo-gateway/src/edit-prompt.ts": {
     "state": "dropped",
-    "note": "Built the Mercury Next Edit prompt. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Built the Mercury Next Edit prompt. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-gateway/src/edit.ts": {
     "state": "dropped",
-    "note": "Resolved Next Edit targets and extracted fenced edit bodies. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Resolved Next Edit targets and extracted fenced edit bodies. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-gateway/src/fim.ts": {
@@ -174,7 +174,7 @@
   },
   "module:packages/kilo-gateway/src/server/fim.ts": {
     "state": "dropped",
-    "note": "Hono route of v1 createKiloRoutes, which had no caller on v1. The live v1 FIM route is packages/opencode/src/kilocode/server/httpapi/handlers/kilo-gateway.ts (server box); v2 resolves the target through the kilocode.gateway RPC.",
+    "note": "Hono route of v1 createKiloRoutes, which had no caller on v1. Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "gateway-finish"
   },
   "module:packages/kilo-gateway/src/server/routes.ts": {
@@ -990,22 +990,22 @@
   },
   "module:packages/opencode/test/kilocode/server/httpapi-kilo-edit.test.ts": {
     "state": "dropped",
-    "note": "Tested the v1 /kilo/edit route. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Tested the v1 /kilo/edit route. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/migrate-default.ts": {
     "state": "dropped",
-    "note": "One-time migration of stored kilo-code.new.autocomplete provider/model values to the unset default. The v2 extension reads new keys (kilo-code.v2.autocomplete.*), which have no stored v1 values to migrate; unset already resolves to the default model (packages/kilo-vscode/src/services/autocomplete/settings.ts readAutocompleteSettings).",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "autocomplete-inline"
   },
   "module:packages/kilo-vscode/tests/unit/autocomplete-migrate-default.test.ts": {
     "state": "dropped",
-    "note": "Tests the dropped migrate-default.ts migration of kilo-code.new.autocomplete values; v2 reads kilo-code.v2.autocomplete.* keys with no v1 values to migrate.",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "autocomplete-inline"
   },
   "module:packages/kilo-vscode/docs/error-handling/autocomplete-settings-link.md": {
     "state": "dropped",
-    "note": "Work note for v1 issue #6284 (status bar settings link), not runtime code. The v2 status bar tooltip links to kilo-code.v2.settings with the autocomplete tab (packages/kilo-vscode/src/services/autocomplete/AutocompleteStatusBar.ts).",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "autocomplete-inline"
   },
   "module:packages/opencode/src/kilocode/review/review.txt": {
@@ -2707,22 +2707,22 @@
   },
   "module:packages/kilo-vscode/src/services/autocomplete/next-edit/constants.ts": {
     "state": "dropped",
-    "note": "Next Edit constants. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Next Edit constants. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/next-edit/types.ts": {
     "state": "dropped",
-    "note": "Next Edit types. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Next Edit types. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/postprocessing/removePrefixOverlap.ts": {
     "state": "dropped",
-    "note": "Removed the prefix that Mercury repeated in its FIM output. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Removed the prefix that Mercury repeated in its FIM output. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/postprocessing/__tests__/removePrefixOverlap.test.ts": {
     "state": "dropped",
-    "note": "Tested the dropped removePrefixOverlap.ts. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Tested the dropped removePrefixOverlap.ts. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-gateway/src/autocomplete.ts": {

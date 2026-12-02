@@ -53,7 +53,7 @@ The technical rules (direction, placement, clients, identity, behavioral referen
 
 ### M3 VS Code on v2
 
-- [#15314](https://github.com/Kilo-Org/kilocode/issues/15314) Editor services: the generation endpoints (enhance prompt, commit message, branch name). Autocomplete (FIM) is retired with Mistral's Codestral shutdown.
+- [#15314](https://github.com/Kilo-Org/kilocode/issues/15314) Editor services: the generation endpoints (enhance prompt, commit message, branch name).
 - [#15315](https://github.com/Kilo-Org/kilocode/issues/15315) VS Code client: a new package on `origin/v2`, the v1 UI ported onto `@opencode/client` plus Kilo RPCs.
 
 ### M4 Cutover

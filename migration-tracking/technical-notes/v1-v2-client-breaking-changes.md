@@ -137,7 +137,6 @@ Settings are read-only on v2 until a Kilo settings RPC exists. It replaces the v
 | kilo.authStatus | `GET /kilo/auth-status` | kilocode.gateway.authStatus | `POST /api/rpc/kilocode.gateway/authStatus` body `{ "input": {} }` |
 | kilo.profile | `GET /kilo/profile` | kilocode.gateway.profile, balance, kiloPass | Three RPC calls; v1 returned one combined object |
 | kilo.organization.set | `POST /kilo/organization` `{ organizationId }` | kilocode.gateway.organization.set | Body `{ "input": { "organizationID": ... } }`. The RPC event `rpc.kilocode.gateway.organization` follows |
-| kilo.fim | `POST /kilo/fim` (SSE response) | removed | Autocomplete is retired with Mistral's Codestral shutdown (31 Dec 2026); v2 has no replacement |
 | kilo.edit | `POST /kilo/edit` | removed | Next Edit and the Mercury models are retired; v2 has no replacement |
 | kilo.cloudSessions | `GET /kilo/cloud-sessions` | needs Kilo RPC | Cloud session import: [#15306] |
 | kilo.cloud.session.get | `GET /kilo/cloud/session/{id}` | needs Kilo RPC | [#15306] |
@@ -222,11 +221,11 @@ Settings are read-only on v2 until a Kilo settings RPC exists. It replaces the v
 |---|---|
 | v2 operation | 55 (for `session.deleteMessage` only the queued case) |
 | Kilo RPC | 8 (10 RPC methods) |
-| needs Kilo RPC | 62 |
+| needs Kilo RPC | 61 |
 | dropped | 4 |
-| Total | 129 |
+| Total | 128 |
 
-The rows that need a Kilo RPC, here and in the raw routes, name the feature epic that adds each one. The v2 extension shows no control for them until the feature lands; it does not stub them. The reference adapter on `vscode-v2-boot` turned these features off with 17 flags (`src/features.ts`: marketplace, notebook, agentManager, sessionBoard, sessionImport, retention, providerUsage, autocomplete, cloudSessions, suggestions, remote, sandboxNetwork, anacondaDesktop, commitMessage, configRemoval, memory, indexing) and logged every unmapped call once (`unmapped` set in `v2/client.ts`). The native extension has neither: a feature is absent until it is built on its v2 operation.
+The rows that need a Kilo RPC, here and in the raw routes, name the feature epic that adds each one. The v2 extension shows no control for them until the feature lands; it does not stub them. The reference adapter on `vscode-v2-boot` turned these features off with 16 flags (`src/features.ts`: marketplace, notebook, agentManager, sessionBoard, sessionImport, retention, providerUsage, cloudSessions, suggestions, remote, sandboxNetwork, anacondaDesktop, commitMessage, configRemoval, memory, indexing) and logged every unmapped call once (`unmapped` set in `v2/client.ts`). The native extension has neither: a feature is absent until it is built on its v2 operation.
 
 ## Daemon and the port range
 
