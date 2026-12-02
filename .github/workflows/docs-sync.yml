@@ -99,7 +99,7 @@ jobs:
 
       - name: Run docs-sync unit tests
         run: |
-          node --test .github/ci-inference/broker.test.mjs
+          node --test .github/ci-inference/broker.test.mjs .github/ci-inference/container.test.mjs
           for f in .github/docs-sync/*.test.mjs; do node "$f"; done
 
   sync:
@@ -238,7 +238,14 @@ jobs:
         # guards the fix step must guard this stream before it reaches the job log.
         run: |
           set -o pipefail
-          node .github/ci-inference/broker.mjs node .github/docs-sync/edit.mjs | node .github/docs-sync/redact-stream.mjs
+          node .github/ci-inference/broker.mjs node .github/docs-sync/edit.mjs | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/redact-stream.mjs
+
+      # The edit pass ran model-steered code against this workspace. Restore the
+      # dispatched ref's scripts again so every later host step in this
+      # id-token job executes the code it started with, not an edit-pass rewrite.
+      - name: Restore docs-sync scripts after the edit pass
+        if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
+        run: git restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
 
       - name: Verify docs build and tests
         id: verify
@@ -264,14 +271,14 @@ jobs:
           # Build the policy into a variable first and require a non-empty
           # value: this step runs only when the policy is in place, and
           # agent-policy.mjs validates the mode as it builds it.
-          if ! KILO_POLICY="$(node .github/docs-sync/agent-policy.mjs docs-write)" || [ -z "$KILO_POLICY" ]; then
+          if ! KILO_POLICY="$(env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/agent-policy.mjs docs-write)" || [ -z "$KILO_POLICY" ]; then
             echo "::error::the docs-write agent policy is required for this pass and could not be built"
             exit 1
           fi
           KILO_CONFIG_CONTENT="$KILO_POLICY" \
             node .github/ci-inference/broker.mjs kilo run "The docs build or tests failed. Read the attached docs-sync-out/verify.log and fix the packages/kilo-docs changes so they pass. Do not revert doc edits; fix them. Do not modify anything outside packages/kilo-docs." \
             -m "$EDIT_MODEL" --variant "$DOCS_SYNC_VARIANT" --dir "$GITHUB_WORKSPACE" -f docs-sync-out/verify.log \
-            | node .github/docs-sync/redact-stream.mjs \
+            | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/redact-stream.mjs \
             | tee -a docs-sync-out/edit-log.txt \
             || echo "::warning::kilo fix pass exited nonzero; re-verifying anyway"
 
@@ -301,7 +308,7 @@ jobs:
 
       - name: Write the learnings file
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: node .github/docs-sync/learn.mjs --apply
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/learn.mjs --apply
 
       - name: Package the handoff
         id: pack
@@ -317,7 +324,7 @@ jobs:
           MARKER_PRS: ${{ steps.learn.outputs.marker_prs }}
           BRANCH: ${{ steps.prep.outputs.branch }}
           VERIFIED: ${{ steps.verified.outputs.ok }}
-        run: node .github/docs-sync/handoff.mjs pack
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/handoff.mjs pack
 
       - name: Upload the handoff
         if: steps.pack.outputs.publish == 'true'

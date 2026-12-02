@@ -34,7 +34,13 @@ dockerEnv.KILO_CONFIG_CONTENT = JSON.stringify(config)
 const workspace = realpathSync(process.env.GITHUB_WORKSPACE)
 const prefix = realpathSync(execFileSync("npm", ["prefix", "-g"], { encoding: "utf8" }).trim())
 const path = ["/ci-node/bin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
-const mounts = ["--volume", `${workspace}:${workspace}`, "--volume", `${prefix}:/ci-node:ro`]
+const mounts = [
+  "--volume", `${workspace}:${workspace}`,
+  // The agent's subprocesses share the runner UID: without this read-only
+  // overlay they could rewrite the workflow scripts later host steps run.
+  "--volume", `${workspace}/.github:${workspace}/.github:ro`,
+  "--volume", `${prefix}:/ci-node:ro`,
+]
 const bun = spawnSync("sh", ["-c", "command -v bun"], { encoding: "utf8" })
 if (bun.status === 0 && bun.stdout.trim()) mounts.push("--volume", `${realpathSync(bun.stdout.trim())}:/usr/local/bin/bun:ro`)
 

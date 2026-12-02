@@ -188,7 +188,7 @@ jobs:
               -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
               --dir "$GITHUB_WORKSPACE" \
               -f v2-port-out/pr.json -f v2-port-out/pr.diff \
-              2>&1 | node .github/docs-sync/redact-stream.mjs | tee "v2-port-out/draft-log-$attempt.txt"; then
+              2>&1 | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/redact-stream.mjs | tee "v2-port-out/draft-log-$attempt.txt"; then
               break
             fi
             if [ "$attempt" -ge 2 ]; then
