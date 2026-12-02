@@ -513,9 +513,10 @@ function serverGate(server: object): ServerEnrollmentGate {
 function claimGate(gate: ServerEnrollmentGate, slot: "pending" | "settlement", promise: Promise<void>): boolean {
   if (gate[slot]) return false
   gate[slot] = promise
-  void promise.finally(() => {
+  const release = () => {
     if (gate[slot] === promise) gate[slot] = undefined
-  })
+  }
+  void promise.then(release, release)
   return true
 }
 
