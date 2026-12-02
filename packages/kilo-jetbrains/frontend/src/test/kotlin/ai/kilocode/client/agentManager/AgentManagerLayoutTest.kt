@@ -7,6 +7,7 @@ import ai.kilocode.client.ui.tree.ActiveTreeColors
 import ai.kilocode.client.util.edtWait
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ui.UIUtil
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -83,7 +84,10 @@ class AgentManagerLayoutTest : BasePlatformTestCase() {
         val second = layout.create("Second")
         fun counts(rows: List<Row> = items): List<String> = layout.nodes(rows).filter { it.branch }.map {
             assertTrue(it.item.inlineBadges)
-            it.item.badges.single().text
+            val badge = it.item.badges.single()
+            assertEquals(UIUtil.getListBackground().rgb, badge.style.bg().rgb)
+            assertEquals(UIUtil.getListForeground().rgb, badge.style.fg().rgb)
+            badge.text
         }
 
         assertEquals(listOf("0", "0"), counts())
