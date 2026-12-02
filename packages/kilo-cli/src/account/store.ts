@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, mkdir, open } from "node:fs/promises"
+import { lstat, open } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
-import { keyring } from "./keyring"
+import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
+import { keyring, probeSecretService } from "./keyring"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -15,12 +16,16 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
+const Backend = z.literal(["keyring", "file"])
+type Backend = z.infer<typeof Backend>
 const Metadata = z.object({
   handle: Handle.nullable(),
   revoking: z.literal([0, 1]).default(0),
   verified_sub: z.string().min(1).nullable().default(null),
+  // Which custody holds the live record. A restored keyring must not read a file-backed grant as absent.
+  backend: Backend.default("keyring"),
 })
-const Retired = z.array(z.object({ handle: Handle }))
+const Retired = z.array(z.object({ handle: Handle, backend: Backend.default("keyring") }))
 // `accountId` is the subject of the last grant this store published as active. The publisher is the verified
 // profile exchange in managed.ts, so a reconnect can only compare against an identity the issuer already confirmed.
 export type AccountMetadata = { handle: string | null; revoking: boolean; accountId: string | null }
@@ -43,6 +48,7 @@ type Keyring = {
   clear(signal?: AbortSignal): Promise<boolean>
 }
 type KeyringFactory = (env: Environment, handle: string) => Keyring
+type KeyringFor = (backend: Backend) => KeyringFactory
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch((error: unknown) => {
@@ -50,9 +56,7 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
     throw error
   })
   if (!stat) return { handle: null, revoking: false, accountId: null }
-  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account directory is not private")
-  }
+  await privateDirectory(dir)
   const file = join(dir, env + ".keyring.sqlite")
   let descriptor
   try {
@@ -80,13 +84,14 @@ export async function withAccountStore<T>(
   dir: string,
   env: Environment,
   fn: (store: ReturnType<typeof credentialStore>) => Promise<T>,
-  keys: KeyringFactory = keyring,
+  keys?: KeyringFactory,
+  backendOverride?: Backend,
 ) {
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  const stat = await lstat(dir)
-  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new AccountError("Kilo account directory is not private")
-  }
+  await ensurePrivateDirectory(dir)
+  // D311: the OS keyring is preferred; without one the grant rides the owner-only file store. The choice is
+  // persisted per record so a keyring that appears later cannot orphan a file-backed grant.
+  const backend: Backend =
+    backendOverride ?? (keys ? "keyring" : (await probeSecretService()) ? "keyring" : "file")
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
   using lock = new Database(lockPath)
@@ -115,37 +120,51 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
     }
-    return await fn(credentialStore(metadata, env, keys))
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
+      metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
+    }
+    return await fn(credentialStore(metadata, env, dir, backend, keys))
   } finally {
     lock.run("ROLLBACK")
   }
 }
 
-function credentialStore(metadata: Database, env: Environment, keys: KeyringFactory) {
+function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend, keys?: KeyringFactory) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
+  // An injected keyring (tests) serves every record; otherwise each handle is read from the custody it was
+  // written to, so a later keyring does not make an existing file-backed grant look absent.
+  const factory: KeyringFor = (backend) =>
+    keys ?? ((inner, handle) => (backend === "file" ? fileKeyring(dir, inner, handle) : keyring(inner, handle)))
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
-  const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
-    const { handle: previous } = Metadata.parse(pointer.get())
-    if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
-    metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
+  const publish = metadata.transaction((next: string | null, verified: string | undefined, backend: Backend) => {
+    const previous = Metadata.parse(pointer.get())
+    if (previous.handle)
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, ?)", [
+        previous.handle,
+        previous.backend,
+      ])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0, backend = ? WHERE id = 1", [next, backend])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
-    return previous
+    return previous.handle
   })
 
-  async function cleanup(handle: string, confirmed: boolean, signal?: AbortSignal) {
-    const removed = await keys(env, handle).clear(signal)
+  async function cleanup(handle: string, backend: Backend, confirmed: boolean, signal?: AbortSignal) {
+    const removed = await factory(backend)(env, handle).clear(signal)
     if (removed || confirmed) metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
     else metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), handle])
   }
 
   async function cleanupUncertain(signal?: AbortSignal) {
     const [first] = Retired.parse(
-      metadata.query("SELECT handle FROM retired WHERE confirmed = 0 ORDER BY checked LIMIT 1").all(),
+      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 ORDER BY checked LIMIT 1").all(),
     )
     if (first)
-      await cleanup(first.handle, false, signal).catch(() => {
+      await cleanup(first.handle, first.backend, false, signal).catch(() => {
         metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), first.handle])
       })
   }
@@ -162,7 +181,7 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
     async read(signal?: AbortSignal) {
       const parsed = Metadata.parse(pointer.get())
       if (!parsed.handle) return undefined
-      const raw = await keys(env, parsed.handle).read(signal)
+      const raw = await factory(parsed.backend)(env, parsed.handle).read(signal)
       if (raw === undefined) return undefined
       const record = Record.safeParse(JSON.parse(raw))
       if (!record.success) throw new AccountError("Invalid Kilo account credential record")
@@ -174,32 +193,34 @@ function credentialStore(metadata: Database, env: Environment, keys: KeyringFact
       signal?.throwIfAborted()
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
-      metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 0)", [handle])
-      await keys(env, handle).write(JSON.stringify(record), signal)
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, selected])
+      await factory(selected)(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
-      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined)
+      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, selected)
       // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
       if (record.phase === "active") return handle
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
-      if (previous) await cleanup(previous, true, signal).catch(() => undefined)
+      if (previous) await cleanup(previous, selected, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
-      const { handle: live } = Metadata.parse(pointer.get())
-      if (live) {
-        // Keep the live pointer until the keyring deletion is confirmed, so a failed removal
+      const live = Metadata.parse(pointer.get())
+      if (live.handle) {
+        // Keep the live pointer until the custody deletion is confirmed, so a failed removal
         // leaves the grant-bearing record readable and logout can resume.
-        await keys(env, live).clear(signal)
+        await factory(live.backend)(env, live.handle).clear(signal)
         signal?.throwIfAborted()
         metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
-        metadata.run("DELETE FROM retired WHERE handle = ?", [live])
+        metadata.run("DELETE FROM retired WHERE handle = ?", [live.handle])
       } else {
         metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
       }
-      const retired = Retired.parse(metadata.query("SELECT handle FROM retired WHERE confirmed = 1 LIMIT 8").all())
-      for (const { handle } of retired) await cleanup(handle, true, signal)
+      const retired = Retired.parse(
+        metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 LIMIT 8").all(),
+      )
+      for (const { handle, backend } of retired) await cleanup(handle, backend, true, signal)
       if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 LIMIT 1").get()) {
         throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")
       }

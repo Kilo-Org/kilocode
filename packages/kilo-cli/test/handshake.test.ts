@@ -55,10 +55,13 @@ test("a client starts the host, confirms a Kilo v2 server through the handshake 
       version: KiloApp.version,
       channel: KiloApp.channel,
     })
+    // The client speaks only the managed account protocol; no legacy Gateway URL is advertised.
     expect(await client.rpc(KiloGatewayRpc.Definition).authStatus({}, options)).toEqual({
+      legacyAccount: false,
       authenticated: false,
       organizationID: null,
-      server: backend.url,
+      server: "uts",
+      uts: { state: "signed_out", version: null },
     })
   } finally {
     // The stdio server stops when its input closes.
@@ -69,7 +72,7 @@ test("a client starts the host, confirms a Kilo v2 server through the handshake 
 }, 60_000)
 
 test.skipIf(process.platform !== "linux")(
-  "matched serve ignores inherited legacy and stale-store UTS selectors",
+  "serve ignores inherited legacy and stale-store selectors and always serves the managed account",
   async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kilo-selector-"))
     const workspace = path.join(root, "project")
@@ -122,7 +125,9 @@ test.skipIf(process.platform !== "linux")(
           await child.exited
         }
       }
-      expect(statuses.map((status) => status.uts?.state)).toEqual(["signed_out", undefined])
+      // Both the inherited `legacy` selector and the `uts` selector resolve to the same managed signed-out state.
+      expect(statuses.map((status) => status.uts?.state)).toEqual(["signed_out", "signed_out"])
+      expect(statuses.every((status) => status.server === "uts" && status.authenticated === false)).toBe(true)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

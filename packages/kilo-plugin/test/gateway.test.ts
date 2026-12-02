@@ -1585,7 +1585,8 @@ describe("KiloGatewayPlugin", () => {
                   ]),
                 ),
               )
-              expect(KiloPostPlugins).toContain(GatewayOptions.Plugin)
+              // The managed client composition owns its request options; the legacy options plugin is not registered.
+              expect(KiloPostPlugins).not.toContain(GatewayOptions.Plugin)
               yield* GatewayOptions.Plugin.effect(host)
               const session = yield* host.session.create({ title: "Native verbosity precedence" })
               const hooks = yield* PluginHooks.Service

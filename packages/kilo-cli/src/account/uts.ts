@@ -569,6 +569,17 @@ export function client(
     request.headers.set("Authorization", `Bearer ${token.access}`)
   }
 
+  // A Gateway refusal means the bearer this client minted is no longer accepted. Evict exactly that entry so the
+  // next request mints again; never replay the refused request.
+  function invalidate(grant: Grant) {
+    const id = key(grant, "gateway")
+    minted.delete(id)
+    const flight = minting.get(id)
+    if (!flight) return
+    minting.delete(id)
+    flight.controller.abort()
+  }
+
   function forget() {
     epoch++
     minted.clear()
@@ -576,7 +587,7 @@ export function client(
     minting.clear()
   }
 
-  return { acquire, status, revoke, profile, profileSession, balance, authorizeGateway, forget }
+  return { acquire, status, revoke, profile, profileSession, balance, authorizeGateway, invalidate, forget }
 }
 
 export type Display = (

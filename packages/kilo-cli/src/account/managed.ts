@@ -1,6 +1,4 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
-import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
 import {
   AccountError,
   RateLimitError,
@@ -11,6 +9,7 @@ import {
   type Environment,
   type Grant,
 } from "./uts"
+import { accountLocation } from "./location"
 import { accountMetadata, withAccountStore, type AccountMetadata } from "./store"
 
 export type ManagedFailure =
@@ -77,6 +76,8 @@ export type ManagedAccount = {
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
   gatewayBase(): string
   authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<void>
+  /** A 401/403 from the Gateway invalidates that exact minted bearer; the next request mints a fresh one. */
+  invalidateGateway(accountVersion: string): Promise<void>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -123,6 +124,7 @@ export interface AccountClient {
   ): Promise<ProfileSession>
   balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
   authorizeGateway(grant: Grant, request: Request, signal: AbortSignal, beforeSend: () => Promise<void>): Promise<void>
+  invalidate?(grant: Grant): void
   revoke(refresh: string, signal: AbortSignal): Promise<void>
   forget(): void
 }
@@ -134,20 +136,15 @@ export type LocalAccount = {
 
 function localAccount(): LocalAccount {
   let shared: { env: Environment; oauth: AccountClient } | undefined
-  function location() {
-    if (process.platform !== "linux") throw new ManagedAccountError("store_unavailable")
-    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
-    const xdg = process.env.XDG_DATA_HOME
-    return { env, dir: join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts") }
-  }
+  // The standalone command and this controller share the directory and custody selection (`accountLocation`).
   return {
     run: (work) => {
-      const { env, dir } = location()
+      const { env, dir } = accountLocation()
       if (shared?.env !== env) shared = { env, oauth: client(env) }
       return withAccountStore(dir, env, (store) => work(store, shared!.oauth))
     },
     handle: () => {
-      const { env, dir } = location()
+      const { env, dir } = accountLocation()
       return accountMetadata(dir, env)
     },
   }
@@ -721,6 +718,14 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     if (account.accountVersion !== accountVersion) throw new ManagedAccountError("inactive")
     const { oauth, grant, handle } = account
     await oauth.authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version))
+    if (cached?.handle !== handle) cached = account
+  }
+
+  async function invalidateGateway(accountVersion: string) {
+    // Only the bearer of the account the request was authorized under can be evicted; never a replacement's.
+    const account = cached
+    if (!account || account.accountVersion !== accountVersion) return
+    account.oauth.invalidate?.(account.grant)
   }
 
   function logout(signal: AbortSignal): Promise<void> {
@@ -783,6 +788,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     balance,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     authorizeGateway,
+    invalidateGateway,
     logout,
   }
 }

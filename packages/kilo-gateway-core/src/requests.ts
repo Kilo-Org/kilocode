@@ -16,6 +16,7 @@ export const ACCOUNT_BODY_KEYS = new Set([
   "hasPersonalAccount",
   "key",
   "kiloCredentials",
+  "kiloManagedAccountVersion",
   "name",
   "organizationID",
   "organizationName",
@@ -29,6 +30,8 @@ export const ACCOUNT_BODY_KEYS = new Set([
 
 export interface TransformOptions {
   readonly dataCollection?: "allow" | "deny"
+  /** Refuse a body this rewrite cannot decode or verify instead of forwarding it unchanged. */
+  readonly strict?: boolean
 }
 
 // Transforms a JSON request body for the Kilo Gateway (ported from v1 `packages/kilo-gateway/src/responses.ts`
@@ -43,7 +46,11 @@ export function transformBody(
 ): string | undefined {
   if (typeof body !== "string" || body.length === 0) return body
   const parsed = decodeJsonRecord(body)
-  if (Option.isNone(parsed)) return body
+  if (Option.isNone(parsed)) {
+    // Fail closed: an undecodable body cannot carry the deny instruction, so it must not be forwarded.
+    if (options?.strict) throw new Error("Kilo Gateway request body cannot be verified for the data policy")
+    return body
+  }
   const data = parsed.value
 
   let changed = false
@@ -96,6 +103,8 @@ export async function rewriteRequest(request: Request, options?: TransformOption
   }
 
   const rawBody = await request.clone().text().catch(() => undefined)
+  if (rawBody === undefined && options?.strict)
+    throw new Error("Kilo Gateway request body cannot be read for the data policy")
   const transformed = transformBody(request.url, rawBody, options)
   if (transformed === rawBody && !headersChanged) return request
 

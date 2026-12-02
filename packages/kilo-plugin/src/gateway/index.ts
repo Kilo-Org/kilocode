@@ -24,6 +24,7 @@ import type { ConnectionInfo } from "@opencode/client"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway-transport"
 import { Variant } from "@opencode/core/variant"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -1203,6 +1204,7 @@ export function toModelInfo(
   baseURL: string,
   headers: Record<string, string>,
   credentials: boolean,
+  accountVersion?: string,
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
   // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
@@ -1210,6 +1212,8 @@ export function toModelInfo(
   const settings = {
     baseURL,
     ...(source.id === KiloDefaults.SMALL_MODEL ? { kiloCredentials: credentials } : {}),
+    // Managed models carry the exact account version they were published for into the send boundary.
+    ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }),
     ...(pkg === "@opencode/ai/providers/openai-compatible" ? { provider: id } : {}),
     ...(source.aiSDKProvider === "openai" ? { store: false } : {}),
     // kilo_port(gateway:e19fc2acea57) Native OpenRouter includes usage; Gateway Gemini 3 defaults to high reasoning.

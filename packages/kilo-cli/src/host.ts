@@ -1,8 +1,6 @@
 export * as KiloHost from "./host"
 
 import {
-  KiloManagedPlugins,
-  KiloManagedPostPlugins,
   KiloPlugins,
   KiloPostPlugins,
   KiloRemote,
@@ -24,7 +22,6 @@ import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { Credential } from "@opencode/core/credential"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Flag } from "@opencode/core/flag"
-import { ModelResolver } from "@opencode/core/model-resolver"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
@@ -39,7 +36,6 @@ import { Automation } from "@opencode/core/automation"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
-import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { ToolOutput } from "@opencode/core/tool-output"
@@ -53,11 +49,9 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
-import { managedAccount } from "./managed-mode"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloPluginNpm } from "./plugin-npm"
-import { KiloGatewayModel } from "./gateway-model"
 import { KiloSessionRevert } from "./session-revert"
 import { KiloSmallModel } from "./small-model"
 import { SessionSync } from "./session-sync"
@@ -71,11 +65,10 @@ import { Remote } from "./remote"
 export const activations = new Map<string, number>()
 
 /**
- * The managed account mode. `serve` registers the managed Gateway instead of the legacy one only when the selector and
- * the host wire capability match, and the Gateway model resolver overrides stay out so no activation reads a legacy
- * Kilo credential. An old host that sets only the selector stays legacy.
+ * The CLI's Kilo account is always the managed UTS account: there is no legacy Gateway, stored legacy credential or
+ * issuer selector in any entry. `serve` advertises the managed runtime docs contract.
  */
-export const managed = managedAccount(process.env)
+export const managed = true
 
 // The server's SdkPlugins store with the Kilo plugins registered, the seam upstream offers to embedders. The
 // plugin loader gives a registered plugin only its Scope, so the host provides the global services that a Kilo
@@ -95,10 +88,7 @@ type HostServices =
 
 const pluginLayer = Layer.unwrap(
   Effect.gen(function* () {
-    // The account module (keyring, crypto, store) loads only in the opt-in mode; the legacy server never imports it.
-    const controller = managed
-      ? (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount()
-      : undefined
+    const controller = (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount()
     return Layer.effectDiscard(
       Effect.gen(function* () {
         const sdk = yield* SdkPlugins.Service
@@ -120,14 +110,6 @@ const pluginLayer = Layer.unwrap(
               activations.set(id, Duration.toMillis(duration))
             }),
           )
-        const register = (plugin: PluginDefinition<HostServices>, phase?: "post") =>
-          sdk.register(
-            {
-              id: plugin.id,
-              effect: (context) => timed(plugin.id, plugin.effect(context).pipe(Effect.provide(services))),
-            },
-            { phase },
-          )
         const registerManaged = (
           plugin: PluginDefinition<HostServices | ManagedAccount>,
           account: ManagedAccountController,
@@ -144,15 +126,19 @@ const pluginLayer = Layer.unwrap(
             },
             { phase },
           )
-        if (controller) {
-          const credentials = yield* Credential.Service
-          const account = { ...controller, legacyAccountPresent: credentials.present?.(IntegrationID.make("kilo")) }
-          yield* Effect.forEach(KiloManagedPlugins, (plugin) => registerManaged(plugin, account))
-          yield* Effect.forEach(KiloManagedPostPlugins, (plugin) => registerManaged(plugin, account, "post"))
-        } else {
-          yield* Effect.forEach(KiloPlugins, (plugin) => register(plugin))
-          yield* Effect.forEach(KiloPostPlugins, (plugin) => register(plugin, "post"))
+        const credentials = yield* Credential.Service
+        const account = {
+          ...controller,
+          legacyAccountPresent: credentials.present?.(IntegrationID.make("kilo")) ?? Effect.succeed(false),
+          // D312: after a verified managed publish, remove only the exact persisted `kilo` rows. Injected
+          // `KILO_AUTH_CONTENT` is not a stored row and is never touched; the operation is idempotent.
+          cleanupLegacyAccount: credentials.list(IntegrationID.make("kilo")).pipe(
+            Effect.flatMap((rows) => Effect.forEach(rows, (row) => credentials.remove(row.id))),
+            Effect.asVoid,
+          ),
         }
+        yield* Effect.forEach(KiloPlugins, (plugin) => registerManaged(plugin, account))
+        yield* Effect.forEach(KiloPostPlugins, (plugin) => registerManaged(plugin, account, "post"))
       }),
     )
   }),
@@ -282,13 +268,6 @@ export const overrides: LayerNode.Replacements = [
       ).pipe(Layer.provide(layer)),
     ),
   ),
-  // The managed account mode has no Gateway models or stored Kilo credential, so its resolver stays upstream's.
-  ...(managed
-    ? []
-    : [
-        ModelResolver.node.replace(KiloGatewayModel.resolverNode),
-        SessionRunnerModel.node.replace(KiloGatewayModel.node),
-      ]),
   Session.node.replace(KiloSessionRevert.node),
   // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),

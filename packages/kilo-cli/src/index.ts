@@ -4,24 +4,14 @@ import "./env"
 import "./global-boot"
 import "./preload"
 import { ensurePluginRuntime } from "@opencode/plugin/runtime"
-import { probeSecretService } from "./account/keyring"
 
 export { ensurePluginRuntime }
 
-if (process.argv[2] === "serve") {
-  const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
-  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
-}
-const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-if (issuer && issuer !== "legacy") {
-  if (issuer !== "uts") {
-    console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
-    process.exit(1)
-  }
-  if (process.argv[2] !== "serve") {
-    const [{ runAccount }, { KiloBinary }] = await Promise.all([import("./account"), import("./binary")])
-    process.exit(await runAccount(process.argv.slice(2), KiloBinary))
-  }
+// The standalone account commands are resolved by verb, before any server work. They are the same managed UTS
+// account the host uses: there is no issuer selector and no legacy credential entry point.
+if (process.argv[2] === "account") {
+  const [{ runAccount }, { KiloBinary }] = await Promise.all([import("./account"), import("./binary")])
+  process.exit(await runAccount(process.argv.slice(2), KiloBinary))
 }
 
 // The session database file, before a server reads it. After ./preload, so the upstream modules it loads go through

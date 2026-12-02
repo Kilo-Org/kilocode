@@ -61,6 +61,8 @@ export interface ManagedBalance {
 export interface ManagedAccountController {
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
   readonly legacyAccountPresent?: Effect.Effect<boolean>
+  /** Removes only the exact persisted legacy Kilo row(s), after a verified managed publish. Idempotent. */
+  readonly cleanupLegacyAccount?: Effect.Effect<void>
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
   reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
@@ -69,6 +71,8 @@ export interface ManagedAccountController {
   balance(signal: AbortSignal): Promise<ManagedBalance>
   gatewayBase(): string
   authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<void>
+  /** Evicts the exact minted bearer a 401/403 refused; never a replacement account's. */
+  invalidateGateway?(accountVersion: string): Promise<void>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -203,10 +207,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     const privacy = KiloConfigPolicy.get(config.value)
     let hideTraining = (yield* privacy).hide_prompt_training_models
     type Catalog =
-      | { version: string; models: readonly KiloModels.Model[] }
+      | { version: string; models: readonly KiloModels.Model[]; fetchedAt: number }
       | { failure: KiloGatewayRpc.CatalogFailure; remedy?: string }
     let catalog: Catalog | undefined
     let pending: { version: string; result: Promise<Catalog> } | undefined
+
+    // A successful catalog is re-read after this long even for the same account version, so a receiver that was
+    // briefly unreachable or returned an empty payload can recover without a sign-out.
+    const CATALOG_FRESHNESS_MS = 5 * 60_000
 
     const loadCatalog = async (version: string): Promise<Catalog> => {
       const signal = AbortSignal.timeout(6_000)
@@ -215,12 +223,19 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         await account.authorizeGateway(version, request, signal)
         const response = await fetch(request, { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } })
         if (!response.ok) {
-          const kind = response.status === 401 || response.status === 403 ? "unauthorized" : "http"
-          return { failure: { kind, status: response.status } }
+          if (response.status === 401 || response.status === 403) {
+            // The bearer was refused: evict exactly that mint so the next read mints again.
+            await account.invalidateGateway?.(version)
+            return { failure: { kind: "unauthorized", status: response.status } }
+          }
+          return { failure: { kind: "http", status: response.status } }
         }
         const parsed = catalogEnvelope(await response.json().catch(() => undefined))
         if (Option.isNone(parsed)) return { failure: { kind: "schema" } }
-        return { version, models: KiloModels.catalogModels(parsed.value, false) }
+        const models = KiloModels.catalogModels(parsed.value, false)
+        // A nonempty payload with no decodable row is a schema failure, not a successful empty catalog.
+        if (models.length === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
+        return { version, models, fetchedAt: Date.now() }
       } catch (error) {
         if (
           typeof error === "object" &&
@@ -247,7 +262,12 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         return undefined
       }
       const version = status.version
-      if (catalog && "version" in catalog && catalog.version === version) {
+      if (
+        catalog &&
+        "version" in catalog &&
+        catalog.version === version &&
+        Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS
+      ) {
         const next = (yield* privacy).hide_prompt_training_models
         if (hideTraining !== next) {
           hideTraining = next
@@ -293,14 +313,17 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           settings: { baseURL, apiKey: "managed-account", transport: "http" },
           headers,
         },
-        models: models.map((model) => toModelInfo(model, baseURL, headers, true)),
+        models: models.map((model) => toModelInfo(model, baseURL, headers, true, catalog && "version" in catalog ? catalog.version : undefined)),
       })
     })
-    const unregister = Transport.register(ctx.location.directory, (model, request) =>
+    const unregister = Transport.register(ctx.location.directory, (model, request, preparedVersion) =>
       Effect.gen(function* () {
         const current = yield* refreshCatalog()
         const rules = yield* privacy
         if (!current || "failure" in current) throw new Error("The Kilo Gateway catalog is unavailable.")
+        // The turn was prepared under one account version; a replacement account must never receive it.
+        if (preparedVersion === undefined || current.version !== preparedVersion)
+          throw new Error("The Kilo account changed before inference.")
         if (
           !current.models.some(
             (entry) => entry.id === model.id && GatewayPrivacy.visible(entry, rules.hide_prompt_training_models),
@@ -309,13 +332,29 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           throw new Error("The Kilo model is not in the managed account catalog.")
         }
         const outgoing = yield* GatewayPrivacy.rewrite(request, rules.hide_prompt_training_models)
+        // Finish and materialize every body change before the final account fence, then send those exact bytes.
+        const body = outgoing.body
+          ? new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer()))
+          : undefined
         const authorization = new Request(outgoing.url, { method: outgoing.method, headers: outgoing.headers })
         authorization.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
-        yield* Effect.tryPromise((signal) => account.authorizeGateway(current.version, authorization, signal)).pipe(
+        yield* Effect.tryPromise((signal) => account.authorizeGateway(preparedVersion, authorization, signal)).pipe(
           Effect.orDie,
         )
         if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
-        return { request: outgoing, headers: authorization.headers }
+        return {
+          request: outgoing,
+          headers: authorization.headers,
+          body,
+          // A Gateway refusal invalidates the exact minted bearer for the next request; the refused request is
+          // never replayed and no fallback credential is used.
+          refused: (status: number) =>
+            status === 401 || status === 403
+              ? Effect.tryPromise(() => account.invalidateGateway?.(preparedVersion) ?? Promise.resolve()).pipe(
+                  Effect.ignore,
+                )
+              : Effect.void,
+        }
       }),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
@@ -334,6 +373,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
           catch: (error) => authorizationFailure(error),
         })
+        // D312: only a verified active publish lets the exact persisted legacy row go. Cancel, failure and an
+        // unconfirmed hold leave it untouched; the cleanup itself is idempotent.
+        const cleanupLegacy = account.cleanupLegacyAccount ?? Effect.void
+        const published = () => cleanupLegacy.pipe(Effect.ignore, Effect.andThen(refreshCatalog()))
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
         // away without completing (a canceled attempt, a disposed Location, a refused completion).
         let closed = false
@@ -355,7 +398,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           }).pipe(
             Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
               if (result.confirmationRequired !== true)
-                return refreshCatalog().pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
+                return published().pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
               const { confirm } = attempt
               if (!reconnect || !result.account || !confirm)
                 return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
@@ -366,7 +409,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 ...(result.account.name === null ? {} : { name: result.account.name }),
                 confirm: () =>
                   Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
-                    Effect.tap(() => refreshCatalog()),
+                    Effect.tap(() => published()),
                     Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
                   ),
               })

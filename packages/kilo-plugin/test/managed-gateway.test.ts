@@ -39,7 +39,13 @@ const transport = SessionModelTransport.Service.of({
 })
 
 function fixture() {
-  const state = { status: 200, version: "version-one", requests: 0, reauthorize: false }
+  const state = {
+    status: 200,
+    version: "version-one",
+    requests: 0,
+    reauthorize: false,
+    payload: undefined as unknown[] | undefined,
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -48,7 +54,12 @@ function fixture() {
       expect(new URL(request.url).pathname).toBe("/api/v1/models")
       state.requests++
       return Response.json(
-        { data: [storeFixture, { ...storeFixture, id: "fixture/training", mayTrainOnYourPrompts: true }] },
+        {
+          data: state.payload ?? [
+            storeFixture,
+            { ...storeFixture, id: "fixture/training", mayTrainOnYourPrompts: true },
+          ],
+        },
         { status: state.status },
       )
     },
@@ -98,6 +109,7 @@ function fixture() {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         cost: [],
         limit: { context: 10_000, output: 4096 },
+        settings: { kiloManagedAccountVersion: state.version },
       })
       const prepared = yield* requests.primary({
         session,
@@ -204,6 +216,48 @@ it.live("reports failed discovery and coalesces a managed retry when the next re
         site.state.version = "version-two"
         expect((yield* rpc.models({}))[0]?.id).toBe(storeFixture.id)
         expect(site.state.requests - previous).toBe(2)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("refuses a turn prepared under a replaced account version", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        const { run, modelsReady } = yield* site.start
+        yield* modelsReady
+        // Prepare under version one, then replace the account before the send.
+        const http = yield* run()
+        if (!http) throw new Error("No model transport")
+        site.state.version = "version-two"
+        let sent = 0
+        const exit = yield* http(HttpClientRequest.post(`${site.baseURL}/chat/completions`), (request) =>
+          Effect.sync(() => {
+            sent++
+            expect(request.headers.authorization).toBe(bearer)
+            return HttpClientResponse.fromWeb(request, new Response("ok"))
+          }),
+        ).pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(sent).toBe(0)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("treats an all-invalid catalog payload as a schema failure and recovers on the next read", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.payload = [{ id: 5 }]
+        const { rpc } = yield* site.start
+        expect(Exit.isFailure(yield* rpc.models({}).pipe(Effect.exit))).toBe(true)
+        expect(yield* rpc["catalog.status"]({})).toEqual({ failure: { kind: "schema" } })
+        site.state.payload = undefined
+        expect((yield* rpc.models({}))[0]?.id).toBe(storeFixture.id)
       }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),

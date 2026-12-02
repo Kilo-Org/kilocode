@@ -1,20 +1,10 @@
 import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
-import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
-import { AccountError, client, environment } from "./uts"
+import { AccountError, client } from "./uts"
+import { accountLocation } from "./location"
 import { withAccountStore } from "./store"
 
-function accountDirectory() {
-  const xdg = process.env.XDG_DATA_HOME
-  return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
-}
-
 export async function runAccount(args: string[], binary: string): Promise<number> {
-  if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
-    console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
-    return 1
-  }
   const [command, action, option, ...rest] = args
   const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | logout"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
@@ -32,14 +22,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     rest.length ||
     (option !== undefined && (action !== "login" || option !== "--device"))
   ) {
-    console.error(
-      "UTS is available only for the personal account commands; unset KILO_CLI_TOKEN_ISSUER to use ordinary CLI and IDE features.",
-    )
     console.error(usage)
-    return 1
-  }
-  if (process.platform !== "linux") {
-    console.error("Kilo UTS account commands currently require Linux with Secret Service, gdbus, and secret-tool.")
     return 1
   }
   const cancel = new AbortController()
@@ -48,9 +31,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
-    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+    const { dir, env } = accountLocation()
     const oauth = client(env)
-    return await withAccountStore(accountDirectory(), env, async (store) => {
+    return await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
       if (action === "logout") {
         if (record && record.phase !== "enrolling") {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmod, mkdtemp, rm } from "node:fs/promises"
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { accountMetadata, withAccountStore } from "../src/account/store"
@@ -220,6 +220,78 @@ test("migrates a legacy account table to the canonical revoking column", async (
     using check = new Database(file, { readonly: true })
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()).toBeTruthy()
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()).toBeTruthy()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("stores a grant in an owner-only file without a keyring and reads it across a restart", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-file-"))
+  const grant = grantFor()
+  let handle = ""
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        handle = await store.write({ phase: "active", grant })
+        expect(await store.read()).toEqual({ phase: "active", grant })
+      },
+      undefined,
+      "file",
+    )
+    const file = join(dir, "development.secrets", handle + ".json")
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ phase: "active", grant })
+
+    // A keyring that appears later must not make the file-backed live grant look absent or mint a second one.
+    const keys = memoryKeyring()
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect(await store.read()).toEqual({ phase: "active", grant })
+        expect((await store.metadata()).handle).toBe(handle)
+      },
+      keys.factory,
+      "keyring",
+    )
+    expect(keys.items.size).toBe(0)
+
+    await withAccountStore(dir, "development", (store) => store.clear(), undefined, "file")
+    expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("refuses a symlinked or malformed file-backed account record", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-file-"))
+  const grant = grantFor()
+  let handle = ""
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        handle = await store.write({ phase: "active", grant })
+      },
+      undefined,
+      "file",
+    )
+    const file = join(dir, "development.secrets", handle + ".json")
+    await writeFile(join(dir, "outside.json"), "{}", { mode: 0o600 })
+    await rm(file)
+    await symlink(join(dir, "outside.json"), file)
+    await expect(
+      withAccountStore(dir, "development", (store) => store.read(), undefined, "file"),
+    ).rejects.toThrow(/ELOOP|not private/)
+
+    await rm(file)
+    await writeFile(file, "not a record", { mode: 0o600 })
+    await expect(
+      withAccountStore(dir, "development", (store) => store.read(), undefined, "file"),
+    ).rejects.toThrow(/Invalid Kilo account credential record/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

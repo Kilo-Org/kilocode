@@ -389,29 +389,46 @@ export const layer = Layer.effect(
               const request = yield* HttpClientRequest.toWeb(req)
               const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
               // kilocode_change start
-              const managed = managedGateway ? yield* managedGateway(model.ref, before.request) : undefined
+              const managed = managedGateway
+                ? yield* managedGateway(
+                    model.ref,
+                    before.request,
+                    ManagedGatewayTransport.accountVersion(model.settings),
+                  )
+                : undefined
               const outgoing = managed?.request ?? before.request
               const target = managed
                 ? HttpClientRequest.fromWeb(new Request(outgoing.url, { method: outgoing.method, headers: managed.headers }))
                 : HttpClientRequest.fromWeb(outgoing)
               // kilocode_change end
-              // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
-              // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
+              // A managed turn already materialized its body before the account fence; send those exact bytes.
+              // kilocode_change start
               const sent =
-                outgoing === request
-                  ? HttpClientRequest.setBody(target, req.body)
-                  : outgoing.body
-                    ? HttpClientRequest.bodyUint8Array(
-                        target,
-                        new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer())),
-                        outgoing.headers.get("content-type") ?? undefined,
-                      )
-                    : target
+                managed?.body !== undefined
+                  ? HttpClientRequest.bodyUint8Array(
+                      target,
+                      managed.body,
+                      outgoing.headers.get("content-type") ?? undefined,
+                    )
+                  : // kilocode_change end
+                    // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
+                    // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
+                    outgoing === request
+                    ? HttpClientRequest.setBody(target, req.body)
+                    : outgoing.body
+                      ? HttpClientRequest.bodyUint8Array(
+                          target,
+                          new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer())),
+                          outgoing.headers.get("content-type") ?? undefined,
+                        )
+                      : target
               // kilocode_change start
               const response = handler(sent)
               const res = yield* managedGateway
                 ? response.pipe(Effect.provideService(FetchHttpClient.RequestInit, managedFetch))
                 : response
+              // An authentication refusal evicts the exact minted bearer; the request is never replayed.
+              if (managed?.refused) yield* managed.refused(res.status)
               // kilocode_change end
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,

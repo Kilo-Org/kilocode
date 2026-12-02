@@ -100,6 +100,24 @@ describe("KiloRequests", () => {
     })
   })
 
+  test("refuses a body the deny rewrite cannot verify", async () => {
+    const request = (body: BodyInit, headers: Record<string, string>) =>
+      new Request("https://ai-gateway.kilo.ai/api/v1/chat/completions", { method: "POST", body, headers })
+    await expect(
+      KiloRequests.rewriteRequest(request("not json", { "content-type": "application/json" }), {
+        dataCollection: "deny",
+        strict: true,
+      }),
+    ).rejects.toThrow(/cannot be verified/)
+    const compressed = Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ messages: [] })))
+    await expect(
+      KiloRequests.rewriteRequest(
+        request(compressed, { "content-type": "application/json", "content-encoding": "gzip" }),
+        { dataCollection: "deny", strict: true },
+      ),
+    ).rejects.toThrow(/cannot be verified/)
+  })
+
   test("keeps stored and non-JSON bodies and merges data_collection into existing provider options", () => {
     const input = [
       { type: "item_reference", id: "ref_1" },
