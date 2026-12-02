@@ -8,13 +8,9 @@ import { probeSecretService } from "./account/keyring"
 
 export { ensurePluginRuntime }
 
-if (
-  !process.env.KILO_CLI_TOKEN_ISSUER &&
-  process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" &&
-  process.platform === "linux" &&
-  process.argv[2] === "serve"
-) {
-  process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
+if (process.argv[2] === "serve") {
+  const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
+  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer && issuer !== "legacy") {

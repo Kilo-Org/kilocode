@@ -1,0 +1,200 @@
+import { expect } from "bun:test"
+import { OpenAIChat } from "@opencode/ai/protocols"
+import { Location } from "@opencode/core/location"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { Project } from "@opencode/core/project"
+import { Rpc } from "@opencode/core/rpc"
+import { AbsolutePath } from "@opencode/core/schema"
+import { SessionModelRequest } from "@opencode/core/session/model-request"
+import { SessionModelTransport } from "@opencode/core/session/model-transport"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { Agent } from "@opencode/schema/agent"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Money } from "@opencode/schema/money"
+import { Session } from "@opencode/schema/session"
+import { DateTime, Effect, Exit } from "effect"
+import { HttpClientRequest, HttpClientResponse } from "effect/http"
+import { withEnv } from "../../core/test/fixture/env"
+import { testEffect } from "../../core/test/lib/effect"
+import { PluginTestLayer } from "../../core/test/plugin/fixture"
+import { KiloManagedGatewayPlugin, ManagedAccount } from "../src/gateway/managed"
+
+const it = testEffect(PluginTestLayer)
+const bearer = ["Bearer", "local" + "-managed-fixture"].join(" ")
+const storeFixture = {
+  id: "fixture/managed",
+  name: "Managed",
+  context_length: 100_000,
+  max_completion_tokens: 4096,
+  supported_parameters: ["tools"],
+}
+const transport = SessionModelTransport.Service.of({
+  bind: () => ({ execute: () => Effect.die("WebSocket is not used in this test") }),
+  close: () => Effect.void,
+  closeAll: Effect.void,
+})
+
+function fixture() {
+  const state = { status: 200, version: "version-one", requests: 0 }
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      expect(request.headers.get("authorization")).toBe(bearer)
+      expect(new URL(request.url).pathname).toBe("/api/v1/models")
+      state.requests++
+      return Response.json(
+        { data: [storeFixture, { ...storeFixture, id: "fixture/training", mayTrainOnYourPrompts: true }] },
+        { status: state.status },
+      )
+    },
+  })
+  const baseURL = `${server.url.origin}/api/v1`
+  const start = Effect.gen(function* () {
+    const host = yield* PluginHost.make(yield* Plugin.Service, "fixture")
+    const unexpected = () => {
+      throw new Error("Unexpected managed account operation")
+    }
+    yield* KiloManagedGatewayPlugin.effect(host).pipe(
+      Effect.provideService(ManagedAccount, {
+        gatewayBase: () => baseURL,
+        status: async () => ({ state: "signed_in", displayName: "Fixture", version: state.version }),
+        authorize: unexpected,
+        reconnect: unexpected,
+        profile: unexpected,
+        balance: unexpected,
+        logout: unexpected,
+        authorizeGateway: async (version, request) => {
+          if (version !== state.version || !request.url.startsWith(`${baseURL}/`))
+            throw new Error("Unexpected destination")
+          request.headers.set("authorization", bearer)
+        },
+      }),
+    )
+    const rpc = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+    const session = Session.Info.make({
+      id: Session.ID.make("ses_managed_gateway_fixture"),
+      projectID: Project.ID.global,
+      cost: Money.USD.zero,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
+      location: Location.Ref.make({ directory: AbsolutePath.make(host.location.directory) }),
+    })
+    const run = Effect.fnUntraced(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+      )
+      const model = SessionRunnerModel.resolved(OpenAIChat.route.model({ id: storeFixture.id, provider: "kilo" }), {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [],
+        limit: { context: 10_000, output: 4096 },
+      })
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        system: [],
+        messages: [],
+        model,
+      })
+      return prepared.options.http
+    })
+    return { rpc, run }
+  })
+  return { server, state, baseURL, start }
+}
+
+it.live("attaches managed credentials after configured request hooks and never exposes them to response hooks", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        const { rpc, run } = yield* site.start
+        yield* rpc.models({})
+        const hooks = yield* PluginHooks.Service
+        const seen: (string | null)[] = []
+        let foreign = false
+        yield* hooks.register("session", "http.request", (event) =>
+          Effect.sync(() => {
+            seen.push(event.request.headers.get("authorization"))
+            if (foreign) event.request = new Request("http://127.0.0.1:1/api/v1/chat/completions", { method: "POST" })
+          }),
+        )
+        yield* hooks.register("session", "http.response", (event) =>
+          Effect.sync(() => {
+            seen.push(event.request.headers.get("authorization"))
+          }),
+        )
+        const http = yield* run()
+        if (!http) throw new Error("No model transport")
+        const outgoing = HttpClientRequest.post(`${site.baseURL}/chat/completions`)
+        let sent = 0
+        const send = () =>
+          http(outgoing, (request) =>
+            Effect.sync(() => {
+              expect(request.headers.authorization).toBe(bearer)
+              sent++
+              return HttpClientResponse.fromWeb(request, new Response("ok"))
+            }),
+          )
+        yield* send()
+        expect(seen).toEqual([null, null])
+        foreign = true
+        expect(Exit.isFailure(yield* send().pipe(Effect.exit))).toBe(true)
+        expect(sent).toBe(1)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("hides training models and sends data_collection deny on managed turns", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
+        Effect.gen(function* () {
+          const { rpc, run } = yield* site.start
+          expect((yield* rpc.models({})).map((model) => model.id)).toEqual([storeFixture.id])
+          const http = yield* run()
+          if (!http) throw new Error("No model transport")
+          const outbound = HttpClientRequest.post(`${site.baseURL}/chat/completions`).pipe(
+            HttpClientRequest.bodyText('{"provider":{"data_collection":"allow"}}', "application/json"),
+          )
+          yield* http(outbound, (request) =>
+            Effect.gen(function* () {
+              const web = yield* HttpClientRequest.toWeb(request)
+              const body: unknown = yield* Effect.promise(() => web.json())
+              expect(body).toEqual({ provider: { data_collection: "deny" } })
+              expect(web.headers.get("authorization")).toBe(bearer)
+              return HttpClientResponse.fromWeb(request, new Response("ok"))
+            }),
+          )
+        }),
+      ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("reports failed discovery and coalesces a managed retry when the next read succeeds", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.status = 503
+        const { rpc } = yield* site.start
+        expect(Exit.isFailure(yield* rpc.models({}).pipe(Effect.exit))).toBe(true)
+        expect(yield* rpc["catalog.status"]({})).toEqual({ failure: { kind: "http", status: 503 } })
+        site.state.status = 200
+        const previous = site.state.requests
+        const results = yield* Effect.all([rpc.models({}), rpc.models({})], { concurrency: 2 })
+        expect(results.map((rows) => rows[0]?.id)).toEqual([storeFixture.id, storeFixture.id])
+        expect(site.state.requests - previous).toBe(1)
+        site.state.version = "version-two"
+        expect((yield* rpc.models({}))[0]?.id).toBe(storeFixture.id)
+        expect(site.state.requests - previous).toBe(2)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
