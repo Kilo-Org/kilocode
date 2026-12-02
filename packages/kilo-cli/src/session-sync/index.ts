@@ -33,7 +33,8 @@ import {
   request,
   retryTime,
 } from "./protocol"
-import { makeCredential, managed, refuse } from "./managed"
+import { managedAccount } from "../managed-mode"
+import { makeCredential, refuse } from "./managed"
 
 const BlobRefs = Schema.fromJsonString(Schema.Array(Schema.Struct({ hash: Schema.String, bytes: Schema.Number })))
 const decodeBlobs = Schema.decodeUnknownSync(BlobRefs)
@@ -213,7 +214,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
   // This gate is local-only, including during construction. A transient unreadable setting retains
   // the last capture state but never starts transport; an explicit off or sign-out pauses both.
   const admission = Effect.gen(function* () {
-    if (managed) return
+    if (managedAccount()) return
     const setting = yield* preference.enabled.pipe(Effect.result)
     if (setting._tag === "Failure") {
       backgroundError = setting.failure
@@ -865,7 +866,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     live,
     liveTicket,
     livePosition,
-    organization: (input) => managed ? Effect.void : Effect.gen(function* () {
+    organization: (input) => managedAccount() ? Effect.void : Effect.gen(function* () {
       activeOrganization = input.organizationID
       verified.clear()
       if (input.organizationID === undefined) return
@@ -983,7 +984,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       )),
   })
   yield* admission
-  if (!managed && options.background !== false) {
+  if (!managedAccount() && options.background !== false) {
     const background = lock.withPermit(runPass()).pipe(Effect.catch(() => Effect.void))
     yield* background.pipe(Effect.repeat(Schedule.spaced(1000)), Effect.forkScoped)
     yield* Effect.addFinalizer(() => background.pipe(Effect.timeoutOption(1500), Effect.asVoid))

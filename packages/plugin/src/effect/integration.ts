@@ -101,7 +101,8 @@ export type IntegrationOAuthMethodRegistration = {
   readonly label?: (credential: Credential.OAuth) => string | undefined
   // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
   /** Opts the method into credentialless completion; the plugin exposes its account through its own RPC. */
-  readonly managed?: true
+  /** A predicate keeps stored connections visible until the plugin owns the connection. */
+  readonly managed?: true | (() => boolean)
   // kilocode_change end
 }
 export type IntegrationMethodRegistration =

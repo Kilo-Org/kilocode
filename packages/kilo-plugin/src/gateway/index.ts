@@ -49,6 +49,7 @@ import { GatewayOptions } from "./options.js"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
 import { KiloSessionSync } from "../session-sync"
+import { ManagedAccount, readManagedStatus, registerManagedMethods } from "./managed"
 
 // v2 adapter for the Kilo Gateway (issue #14991, PRs 1-3: login, teams, catalog authority, requests, and errors).
 // Kilo logic lives in @kilocode/gateway-core; this file maps it onto the v2 plugin API. The `kilocode.gateway` RPC
@@ -98,6 +99,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     const bus = yield* Bus.Service
     const global = yield* Global.Service
     const sessionSync = yield* Effect.serviceOption(KiloSessionSync.Service)
+    const managed = Option.getOrUndefined(yield* Effect.serviceOption(ManagedAccount))
     let reportedOrganization: string | null | undefined
     let reportedToken: string | undefined
     const configService = yield* Effect.serviceOption(Config.Service)
@@ -120,7 +122,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       failed: false,
       anonymous: true,
     }
-    const scopeCompatible = () => !catalog.organizationID && (!catalog.account || KiloAccount.compatible(catalog.account))
+    const scopeCompatible = () =>
+      !managed?.ownsGateway?.() && !catalog.organizationID && (!catalog.account || KiloAccount.compatible(catalog.account))
     const activeAccount = () => scopeCompatible() && catalog.account?.token ? catalog.account : undefined
     const snapshots = GatewayCatalog.createSnapshots(ctx.storage)
     const sessionMetadata = new Map<string, KiloGatewayRpc.SessionMetadata>()
@@ -193,6 +196,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       ctx.storage.get(key).pipe(Effect.map((value) => Option.getOrUndefined(GatewayAccountSelection.decodeSelection(value))))
 
     const resolveCurrentAccount = Effect.fnUntraced(function* (mode?: "read-only") {
+      if (managed?.ownsGateway?.()) throw new Error("The Kilo account changed. Select a model again.")
       const input = GatewayAccountSelection.overrides(yield* config.entries(), process.env)
       const connection = input.content === undefined ? yield* ctx.integration.connection.active(id) : undefined
       const credential = connection
@@ -504,7 +508,11 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       )
     })
 
-    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server, global.data)))
+    if (managed) {
+      yield* registerManagedMethods(ctx.integration, managed, () => managed.refreshMode?.() ?? Effect.void)
+    } else {
+      yield* ctx.integration.transform((editor) => editor.method.update(device(() => server, global.data)))
+    }
 
     // The first start (no stored catalog) and team scope, which fails closed, wait for the catalog, but only for
     // FIRST_CATALOG_WAIT: the server answers 503 when the plugins of a Location take longer than 5 seconds to
@@ -590,6 +598,10 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     // kilo_port(gateway:73ba28ce78a5) Gateway base URL, Kilo referer and title, team header, and the token or the
     // anonymous key, which v1 kilo.ts set on the provider.
     yield* ctx.provider.transform((editor) => {
+      if (managed?.ownsGateway?.()) {
+        editor.remove(id)
+        return
+      }
       if (!editor.get(id)) return
       const account = catalog.account
       const base = account?.baseURL ?? gateway
@@ -782,6 +794,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       "http.request",
       (event) =>
         Effect.sync(() => {
+          if (managed?.ownsGateway?.()) throw new Error("The Kilo account changed before inference. Select a model again.")
           if (catalog.failed) throw new Error("Unable to retrieve Kilo model catalog")
           const headers = new Headers(event.request.headers)
           headers.delete("x-api-key")
@@ -938,14 +951,22 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
             }).pipe(Effect.orElseSucceed(() => undefined)),
         }),
         authStatus: () =>
-          Effect.sync(() =>
-            GatewayAccountSelection.authStatus(
+          Effect.gen(function* () {
+            const uts = managed ? yield* readManagedStatus(managed) : undefined
+            const ownsGateway = managed?.ownsGateway?.() === true
+            if (ownsGateway && uts) {
+              return { authenticated: uts.state === "signed_in", organizationID: null, server: "uts", uts, legacyAccount: false }
+            }
+            const legacy = GatewayAccountSelection.authStatus(
               scopeCompatible() ? catalog.account : undefined,
               catalog.organizationID,
               catalog.connection,
               catalog.account?.server ?? server,
-            ),
-          ),
+            )
+            if (!uts || !managed) return legacy
+            const legacyAccount = yield* (managed.legacyAccountPresent ?? Effect.succeed(false))
+            return { ...legacy, uts, legacyAccount }
+          }),
         profile: (_input, context) =>
           Effect.gen(function* () {
             // Device authorization stores the credential before the model catalog settles.

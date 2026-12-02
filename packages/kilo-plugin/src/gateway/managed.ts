@@ -1,5 +1,6 @@
 // The CLI injects the active managed account; the plugin never reads or writes its stored grant.
 import type {
+  IntegrationDomain,
   IntegrationManagedCompletion,
   IntegrationOAuthMethodRegistration,
 } from "@opencode/plugin/effect/integration"
@@ -57,6 +58,8 @@ export interface ManagedBalance {
 export interface ManagedAccountController {
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
   readonly legacyAccountPresent?: Effect.Effect<boolean>
+  readonly ownsGateway?: () => boolean
+  readonly refreshMode?: () => Effect.Effect<void>
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
   reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
@@ -177,20 +180,87 @@ function authStatus(status: ManagedAccountStatus, legacyAccount: boolean): KiloG
   }
 }
 
+export function readManagedStatus(account: ManagedAccountController) {
+  return Effect.tryPromise({
+    try: (signal) => account.status(signal),
+    catch: (error) => error,
+  }).pipe(Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))))
+}
+
+export function registerManagedMethods(
+  integration: IntegrationDomain,
+  account: ManagedAccountController,
+  onPublished: () => Effect.Effect<void>,
+) {
+  const legacyPresent = account.legacyAccountPresent ?? Effect.succeed(false)
+  const begin = (flow: "device" | "loopback", reconnect: boolean) =>
+    Effect.gen(function* () {
+      const abort = new AbortController()
+      yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+      if (reconnect && !(yield* legacyPresent)) {
+        return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
+      }
+      const attempt = yield* Effect.tryPromise({
+        try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
+        catch: authorizationFailure,
+      })
+      let closed = false
+      const close = () => {
+        if (closed) return
+        closed = true
+        attempt.cancel()
+        abort.abort()
+      }
+      yield* Effect.addFinalizer(() => Effect.sync(close))
+      return {
+        mode: "auto" as const,
+        url: attempt.url,
+        instructions: attempt.instructions,
+        ...(attempt.expiresAt === undefined ? {} : { expiresAt: attempt.expiresAt }),
+        callback: Effect.tryPromise({ try: attempt.complete, catch: authorizationFailure }).pipe(
+          Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
+            if (result.confirmationRequired !== true)
+              return onPublished().pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
+            const { confirm } = attempt
+            if (!reconnect || !result.account || !confirm)
+              return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
+            return Effect.succeed({
+              type: "confirm" as const,
+              displayName: result.displayName,
+              email: result.account.email,
+              ...(result.account.name === null ? {} : { name: result.account.name }),
+              confirm: () =>
+                Effect.tryPromise({ try: confirm, catch: authorizationFailure }).pipe(
+                  Effect.tap(onPublished),
+                  Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
+                ),
+            })
+          }),
+        ),
+      }
+    })
+
+  const registration = (methodID: IntegrationMethodID, label: string, flow: "device" | "loopback") =>
+    ({
+      integrationID: id,
+      method: { id: methodID, type: "oauth", label },
+      managed: account.ownsGateway ?? true,
+      authorize: (_answer, selection) => begin(flow, selection?.reconnect === true),
+    }) satisfies IntegrationOAuthMethodRegistration
+
+  return integration.transform((editor) => {
+    editor.method.update(registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"))
+    editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
+  })
+}
+
 export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
   id: "kilocode.gateway.managed",
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
     const legacyPresent = account.legacyAccountPresent ?? Effect.succeed(false)
 
-    const readStatus = Effect.tryPromise({
-      try: (signal) => account.status(signal),
-      catch: (error) => error,
-    }).pipe(
-      // A store or keyring failure must not hide the account mode: report its closed failure code in `uts` instead of
-      // failing `authStatus`, and never echo the underlying message.
-      Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
-    )
+    const readStatus = readManagedStatus(account)
 
     const baseURL = account.gatewayBase()
     const headers = KiloHeaders.provider({ version: ctx.app.version })
@@ -256,73 +326,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     )
     yield* Effect.forkScoped(refreshCatalog())
 
-    const begin = (flow: "device" | "loopback", reconnect: boolean) =>
-      Effect.gen(function* () {
-        const abort = new AbortController()
-        yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
-        // An explicit reconnect is refused before any challenge unless the legacy entry exists.
-        if (reconnect) {
-          const legacy = yield* legacyPresent
-          if (!legacy) return yield* Effect.fail(authorizationFailure({ reason: "invalid_request" }))
-        }
-        const attempt = yield* Effect.tryPromise({
-          try: () => (reconnect ? account.reconnect({ flow }, abort.signal) : account.authorize(flow, abort.signal)),
-          catch: (error) => authorizationFailure(error),
-        })
-        // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
-        // away without completing (a canceled attempt, a disposed Location, a refused completion).
-        let closed = false
-        const close = () => {
-          if (closed) return
-          closed = true
-          attempt.cancel()
-          abort.abort()
-        }
-        yield* Effect.addFinalizer(() => Effect.sync(close))
-        return {
-          mode: "auto" as const,
-          url: attempt.url,
-          instructions: attempt.instructions,
-          ...(attempt.expiresAt === undefined ? {} : { expiresAt: attempt.expiresAt }),
-          callback: Effect.tryPromise({
-            try: () => attempt.complete(),
-            catch: (error) => authorizationFailure(error),
-          }).pipe(
-            Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
-              if (result.confirmationRequired !== true)
-                return refreshCatalog().pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
-              const { confirm } = attempt
-              if (!reconnect || !result.account || !confirm)
-                return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
-              return Effect.succeed({
-                type: "confirm" as const,
-                displayName: result.displayName,
-                email: result.account.email,
-                ...(result.account.name === null ? {} : { name: result.account.name }),
-                confirm: () =>
-                  Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
-                    Effect.tap(() => refreshCatalog()),
-                    Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
-                  ),
-              })
-            }),
-          ),
-        }
-      })
-
-    const registration = (methodID: IntegrationMethodID, label: string, flow: "device" | "loopback") =>
-      ({
-        integrationID: id,
-        method: { id: methodID, type: "oauth", label },
-        // A credentialless method: core persists nothing and the gateway RPCs are the only account surface.
-        managed: true,
-        authorize: (_answer, selection) => begin(flow, selection?.reconnect === true),
-      }) satisfies IntegrationOAuthMethodRegistration
-
-    yield* ctx.integration.transform((editor) => {
-      editor.method.update(registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"))
-      editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
-    })
+    yield* registerManagedMethods(ctx.integration, account, refreshCatalog)
 
     // A signed-out controller answers `inactive`; a destination that refuses UTS is a typed unavailable; every other
     // closed failure (store, issuer, revocation) is a real failure with a constant message.
@@ -348,6 +352,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             catch: (error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)]),
           }).pipe(
             Effect.tap(() => refreshCatalog()),
+            Effect.tap(() => account.refreshMode?.() ?? Effect.void),
             Effect.as({}),
           ),
         profile: (_input, context) =>
