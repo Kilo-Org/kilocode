@@ -446,11 +446,20 @@ export const TuiThreadCommand = cmd({
 
         const network = resolveNetworkOptionsNoConfig(args)
         const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
-        const listener = managedAccount
-          ? await client.call("managedAccountServer", undefined)
-          : external
-            ? await client.call("server", network)
-            : undefined
+        let listener: { url: string } | undefined
+        if (managedAccount) {
+          try {
+            listener = await client.call("managedAccountServer", undefined)
+          } catch (error) {
+            // A listener that never bound must leave the user with a retry, not a dead TUI.
+            UI.error("Kilo sign-in could not start its local listener. Retry the command.")
+            console.error("Kilo managed listener failed to start", error)
+            shutdownAndExit({ reason: "managed-listener-failed", code: 1 })
+            return
+          }
+        } else if (external) {
+          listener = await client.call("server", network)
+        }
         const transport = {
           url: listener?.url ?? "http://kilo.internal",
           fetch: listener ? undefined : createWorkerFetch(client),

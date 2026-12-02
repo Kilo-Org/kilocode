@@ -12,6 +12,18 @@ import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
 export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
 export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
 
+/**
+ * The managed Kilo wire refuses an authorize request while another attempt owns the sign-in with
+ * `sign_in_in_progress`. That refusal belongs to the new attempt, so the caller keeps the running
+ * attempt's dialog instead of clearing the stack. The legacy wire never answers this way.
+ */
+export function isSignInInProgress(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("data" in error)) return false
+  const { data } = error
+  if (typeof data !== "object" || data === null || !("reason" in data)) return false
+  return data.reason === "sign_in_in_progress"
+}
+
 // ---------------------------------------------------------------------------
 // Failed-state gutter/description helpers
 // ---------------------------------------------------------------------------

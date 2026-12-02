@@ -18,6 +18,7 @@ import { createWorkerShutdown } from "@/cli/tui/worker-shutdown" // kilocode_cha
 import { KiloSessions } from "@/kilo-sessions/kilo-sessions" // kilocode_change
 import { KiloRpc } from "@/kilocode/util/rpc" // kilocode_change
 import { WorkerConsole } from "@/kilocode/cli/cmd/tui/worker-console" // kilocode_change
+import { createManagedListener } from "@/cli/tui/managed-listener" // kilocode_change
 
 // kilocode_change start - queue parent requests before the await below; KiloRpc.listen replays them
 KiloRpc.arm()
@@ -53,6 +54,7 @@ GlobalBus.on("event", (event) => {
 })
 
 let server: Awaited<ReturnType<typeof Server.listen>> | undefined
+const managed = createManagedListener() // kilocode_change - owns the private managed sign-in listener
 const remoteExit = createWorkerRemoteExit(Rpc.emit) // kilocode_change
 // kilocode_change start - drain ingest before dispose so GlobalBus/remote stay live
 const runShutdown = createWorkerShutdown({
@@ -60,6 +62,7 @@ const runShutdown = createWorkerShutdown({
   dispose: () => InstanceRuntime.disposeAllInstances(),
   stopServer: async () => {
     if (server) await server.stop(true)
+    await managed.stop() // kilocode_change
     process.off("unhandledRejection", onUnhandledRejection)
     process.off("uncaughtException", onUncaughtException)
   },
@@ -105,9 +108,7 @@ export const rpc = {
   },
   // kilocode_change start - private managed TUI RPC takes no caller-selected network options
   async managedAccountServer() {
-    if (server) await server.stop(true)
-    server = await Server.listenEphemeralLoopback()
-    return { url: server.url.toString() }
+    return managed.start()
   },
   // kilocode_change end
   async checkUpgrade(input: { directory: string }) {

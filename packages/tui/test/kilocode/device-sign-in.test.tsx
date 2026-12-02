@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */ // kilocode_change - new file
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui"
 import { testRender, useRenderer } from "@opentui/solid"
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { onCleanup, onMount, Show } from "solid-js"
 import { DialogProvider as ConnectDialog } from "../../src/component/dialog-provider"
 import { TuiConfigProvider } from "../../src/config"
@@ -23,17 +23,32 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { createFetch, directory, eventSource, json } from "../fixture/tui-sdk"
 
+afterEach(() => {
+  delete process.env.KILO_CLI_TOKEN_ISSUER
+  delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+})
+
 for (const outcome of [
   "approved",
   "denied",
   "dismissed",
   "dismissed before challenge",
   "legacy after dismissing the picker",
-  "repeated selection before challenge",
+  "second refusal before the challenge",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
     await Bun.write(`${tmp.path}/kv.json`, JSON.stringify({ animations_enabled: false }))
+    // The dialog only takes the managed path when the CLI opt-in is on; the legacy case proves
+    // that flag off keeps the exact legacy sign-in behavior.
+    const legacy = outcome === "legacy after dismissing the picker"
+    if (legacy) {
+      delete process.env.KILO_CLI_TOKEN_ISSUER
+      delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+    } else {
+      process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+      process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE = "1"
+    }
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
@@ -142,14 +157,19 @@ for (const outcome of [
       app.mockInput.pressEnter()
       await wait(() => wire.length === 1)
       expect(wire[0]).toMatchObject({ path: "/provider/kilo/oauth/authorize", method: "POST", body: { method: 0 } })
-      const legacy = outcome === "legacy after dismissing the picker"
       if (outcome === "dismissed before challenge" || legacy) {
         app.mockInput.pressEscape()
         await wait(() => !app.captureCharFrame().includes("Connect a provider"))
       }
-      if (outcome === "repeated selection before challenge") {
+      if (outcome === "second refusal before the challenge") {
+        // A second selection is refused while the first attempt is still starting.
         app.mockInput.pressEnter()
+        await wait(() => wire.filter((item) => item.path.endsWith("/authorize")).length === 2)
+        expect(wire[1]).toMatchObject({ path: "/provider/kilo/oauth/authorize", method: "POST", body: { method: 0 } })
         await app.flush()
+        // The refusal belongs to the second attempt: the first one keeps the picker and its attempt.
+        expect(app.captureCharFrame()).toContain("Connect a provider")
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
       }
       authorization.resolve(
         json({
@@ -170,9 +190,17 @@ for (const outcome of [
         expect(wire[1].body).toEqual({ method: 0 })
         return
       }
-      if (outcome === "repeated selection before challenge") {
-        await wait(() => wire.length >= 2)
-        expect(wire[1]).toMatchObject({ path: "/provider/kilo/oauth/callback", body: { method: 0, attemptID } })
+      if (outcome === "second refusal before the challenge") {
+        await wait(() => app.captureCharFrame().includes("Waiting for authorization"))
+        expect(wire.find((item) => item.path.endsWith("/callback"))).toMatchObject({
+          path: "/provider/kilo/oauth/callback",
+          method: "POST",
+          body: { method: 0, attemptID },
+        })
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        return
       }
       if (outcome !== "dismissed before challenge") {
         await wait(() => wire.length === 2 && app.captureCharFrame().includes("Waiting for authorization"))
@@ -182,7 +210,7 @@ for (const outcome of [
           body: { method: 0, attemptID },
         })
       }
-      if (outcome === "approved" || outcome === "repeated selection before challenge") {
+      if (outcome === "approved") {
         callback.resolve(json(true))
         await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
         expect(wire.map((item) => item.method)).toEqual(["POST", "POST"])
@@ -205,8 +233,7 @@ for (const outcome of [
       }
       await app.flush()
       expect(app.captureCharFrame()).not.toContain("Waiting for authorization")
-      if (outcome !== "approved" && outcome !== "repeated selection before challenge")
-        expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
+      if (outcome !== "approved") expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
     } finally {
       authorization.resolve(json(null))
       callback.resolve(json(false))
