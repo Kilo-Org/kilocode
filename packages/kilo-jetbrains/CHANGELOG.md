@@ -798,6 +798,144 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.10] - 2026-12-02
+
+### Added
+- feat(cli): support additional repositories in Cloud workspaces by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16465
+- feat(secrets): export GitHub Actions secrets to Infisical by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16676
+- feat(cli): add dormant UTS personal account commands by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16709
+- feat(cli): browse Personal and Organization Cloud repositories by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16704
+- feat(jetbrains): run shell and compound configs in worktrees by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16560
+- feat(cli): support managed Kilo sign-in in serve by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16715
+- feat(jetbrains): browse repositories in the active Cloud scope by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16701
+- feat(cli): prepare native UTS key custody by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16737
+- feat(cli): add guided UTS reconnect for existing Kilo accounts by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16739
+
+### Fixed
+- fix(agent-manager): ignore repeated worktree delete keys by @ykakade in https://github.com/Kilo-Org/kilocode/pull/14982
+- fix(cli): finish shell calls after foreground exit by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16449
+- fix(jetbrains): address agent exceptions and UI freezes by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16393
+- fix(jetbrains): adopt only the session a follow-up answer created by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16454
+- fix(ci): bind JetBrains publish runs to the release PR merge commit by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16403
+- fix(core-config): keep valid settings when a config value is invalid by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16417
+- fix(jetbrains): report backend fetch failures by status and size by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16413
+- fix(jetbrains): surface a refused permission or question answer by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16406
+- fix(vscode): standardize the Brazilian Portuguese MCP settings wording by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16451
+- fix(vscode): preserve session state and prompt attribution by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16455
+- fix(core): report integration OAuth attempt state for closed handles by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16470
+- fix(jetbrains-build): use a dedicated connector for release archive downloads by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16407
+- fix(vscode): refresh the provider view when the panel project changes by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16452
+- fix(jetbrains): clear Cloud session state when signing out by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16409
+- fix(jetbrains): resolve legacy migration provider identity once by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16450
+- fix(kilo-console): write a tool action alongside new permission patterns by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16415
+- fix(vscode): scope the auto-approve setting to the user by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16453
+- fix(vscode): share one continuation check across permission replies by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16414
+- fix(jetbrains): keep Cloud permission cards on allow once and reject by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16471
+- fix(account): keep a stored account active when another one is removed by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16473
+- fix(core-config): honor the MCP working directory and provider selection in v1 config by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16475
+- fix(core): serialize credential refresh per stored connection by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16402
+- fix(jetbrains): apply the gateway provider rule and clear disables in every scope by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16408
+- fix(core): apply the secret file read policy to the explore agent by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16476
+- fix(account): store the console server with each account by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16477
+- fix(core): type the in-flight integration OAuth attempt completion result by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16483
+- fix(vscode): require a known workspace root for file mention attachments by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16485
+- fix(apply_patch): include move destinations in edit approvals and path guards by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16498
+- fix(jetbrains): scope hosted attachments to one organization by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16501
+- fix(jetbrains): keep a migrated provider key in its declared credential shape by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16500
+- fix(core): bind write approvals to the target file by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16474
+- fix(vscode): show approval card text in an escaped display form by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16484
+- fix(core-config): add request header lowering to v1 provider options by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16486
+- fix(cli): apply cross-process turn ownership to failed-turn recovery by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16505
+- fix(account): retain an organization selection across sign-ins by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16513
+- fix(tui): move the redo boundary by conversation order by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16507
+- fix(jetbrains): keep automatic cleanup off after a one-off pass by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16503
+- fix(vscode): confirm each immediate settings write with the host by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16487
+- fix(kilo-console): read an agent rule set into one map per tool by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16517
+- fix(vscode): report the applied account context after an organization switch by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16488
+- fix(jetbrains): map migrated mode groups to CLI permission keys by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16416
+- fix(vscode): apply the environment-file level to shell readers by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16491
+- fix(cli): apply permission rules to workflow and subagent tool calls by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16499
+- fix(jetbrains): report a failed profile read after an account step by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16443
+- fix(vscode): settle the settings save on the host's answer to it by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16519
+- fix(cli): pause session-export uploads while the ingest credential is rejected by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16506
+- fix(vscode): remove a saved permission rule from the prompt by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16479
+- fix(providers): validate provider endpoint inputs and keep the gateway credential by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16480
+- fix(ci): set persist-credentials on JetBrains release checkouts by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16524
+- fix(core): keep the stored refresh secret across a ChatGPT token refresh by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16523
+- fix(core-config): align v1 permission block migration actions by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16516
+- fix(ci): install release signing and publishing tools at fixed versions by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16522
+- fix(vscode): require a resolved session directory for session actions by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16515
+- fix(tui): scope sync store writes to the current workspace selection by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16512
+- fix(vscode): persist auto-approve before enabling and verify each answer by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16518
+- fix(llm): compose Cloudflare AI Gateway and provider credentials by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16511
+- fix(cli): spread typed Gemini schema nodes into anyOf/oneOf branches by @romulorosa in https://github.com/Kilo-Org/kilocode/pull/16540
+- fix(jetbrains): show counts and fix Agent Manager section dragging by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16528
+- fix(jetbrains): remove Cloud compute badges from Agent Manager tree by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16527
+- fix: prompt to sign in again when Kilo rejects the stored login by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16556
+- fix: tell a rejected Kilo login apart from an outage by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16564
+- fix(ci): restore native Intel Mac checks by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16599
+- fix(ci): scope v1 CLI build token to draft release uploads by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16605
+- fix(ci): use the static IP runner for v1 publishing by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16610
+- fix(ci): make v1 release permissions read-only by default by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16606
+- fix(ci): pin actions used to sign and publish v1 releases by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16607
+- fix(ci): pause kilo-bench for v1 prereleases by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16611
+- fix(ci): isolate v1 CLI builds from draft release uploads by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16609
+- fix(ci): waive kilo-bench for all v1 releases by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16637
+- fix(vscode): route Agent Manager sign-in actions to Profile panel by @WebReflection in https://github.com/Kilo-Org/kilocode/pull/16569
+- fix(vscode): reconcile Agent Manager session and activity state after disposal by @WebReflection in https://github.com/Kilo-Org/kilocode/pull/16568
+- fix(ci): restore kilo-bench smoke tests for prereleases by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16622
+- fix(vscode): avoid 300x150 webview collapse glitch when switching tabs by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16640
+- fix(jetbrains): preserve the selected chat model provider by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16674
+- fix(core): wait for Windows lock directory handoff by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16711
+- fix(jetbrains): restore Cloud v2 transcript replay and streaming by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16700
+- fix(vscode): retain unavailable external model selections by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16673
+- fix(jetbrains): improve Agent Manager section drops and counts by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16705
+- fix(jetbrains): finish the exact managed sign-in attempt by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16720
+- fix(vscode): cancel the exact managed sign-in attempt by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16721
+- fix(ci): restore Git LFS auth for JetBrains releases by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16751
+- fix(ci): report sanitized Kilo review failure reasons by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16748
+
+### Changed
+- release(jetbrains): v7.2.1-rc.9 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16391
+- ci: retry a release-watch sync until it completes by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16404
+- refactor(docs-sync): declare the headless agent scope in the committed policy by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16405
+- test(jetbrains): wait on observed state in four timing-sensitive tests by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16478
+- test(vscode): repair two unit tests left stale by earlier changes by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16490
+- test(vscode): repair two unit-test harnesses by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16495
+- ci(nix-hashes): scope each job's repository permission to what it uses by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16520
+- chore(ci): move v1 workflows to Blacksmith and retire screenshot CI by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16580
+- ci: drop unused secret pass-through and dead workflows by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16586
+- ci: keep org and Kilo credentials out of fork-triggered workflows by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16587
+- chore(vscode): use trusted publishing for Marketplace releases by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16572
+- ci(vscode): run Marketplace publishing in the release environment by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16596
+- chore(vscode): use trusted publishing for Open VSX releases by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16598
+- chore(release): waive bench for the 7.8.34 prerelease by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16603
+- ci: scope CI credentials per job and build release jobs from a clean state by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16604
+- ci(release): bind published files to producer digests and check the draft before publishing by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16616
+- ci(release): describe signed Windows zips and upload every release asset before publishing by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16620
+- ci: add the kilo-credentials action for STS secret bundles by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16621
+- ci: add an STS bundle check to nix-hashes by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16625
+- ci: read the maintainer app key from STS in nix-hashes and JetBrains prepare by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16629
+- chore(release): pause conda publishing by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16612
+- docs(release): note that published releases are immutable by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16644
+- ci: one-shot workflow to copy nine GitHub secrets to Infisical (delete after use) by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16647
+- chore(jetbrains): bump CLI pin to v7.8.40 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16638
+- ci: remove the one-shot secret copy workflow by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16653
+- ci: update AUR and Homebrew from a release-keys job with STS credentials by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16651
+- ci: push the release commit from a release-keys job and split the publish job by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16652
+- ci: read the notifier and triage credentials from STS by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16654
+- ci: stop passing the PostHog key to docs check builds by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16656
+- ci: read the JetBrains release keys from STS by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16655
+- ci(docs-sync): publish from a separate job with a checked handoff by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16658
+- ci(docs-sync): read the publishing app key from sts by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16664
+- ci: migrate supported Kilocode jobs to Blacksmith by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16685
+- test(vscode): pin the CLI account contract and token-issuer pass-through by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16706
+- ci: prefer the community sweep channel variable by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16678
+- ci: keep the OpenCode release watcher credential-free by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16730
+- test(cli): remove startup deadline from stdin regression by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16740
+- ci: run Kilo code reviews on Blacksmith by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16735
+
+
 ## [7.2.1-rc.9] - 2026-11-19
 
 ### Added
