@@ -11,11 +11,12 @@ import { Rpc } from "@opencode/core/rpc"
 import { IntegrationMethodID } from "@opencode/schema/integration-id"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Global } from "@opencode/util/global"
-import { Effect } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { KiloGatewayPlugin } from "../src/gateway"
+import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountStatus } from "../src/gateway/managed"
 
 const it = testEffect(PluginTestLayer)
 const kilo = Provider.ID.make("kilo")
@@ -150,5 +151,38 @@ describe("KiloGatewayPlugin profile and authStatus RPCs", () => {
         ),
       (backend) => Effect.sync(() => backend[Symbol.dispose]()),
     ),
+  )
+})
+
+describe("KiloManagedGatewayPlugin authStatus RPC", () => {
+  it.effect("takes the managed snapshot after a delayed legacy presence read", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<boolean>()
+      const published = { state: "signed_in", displayName: "Fixture", version: "fixture-version" } as const
+      let status: ManagedAccountStatus = { state: "signed_out", version: null }
+      const unexpected = () => {
+        throw new Error("Unexpected managed account operation")
+      }
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      yield* KiloManagedGatewayPlugin.effect(host).pipe(
+        Effect.provideService(ManagedAccount, {
+          legacyAccountPresent: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          status: async () => status,
+          authorize: unexpected,
+          reconnect: unexpected,
+          profile: unexpected,
+          balance: unexpected,
+          logout: unexpected,
+        }),
+      )
+      const client = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+      const reading = yield* client.authStatus({}).pipe(Effect.forkScoped)
+      yield* Deferred.await(entered)
+      status = published
+      yield* Deferred.succeed(release, true)
+      expect(yield* Fiber.join(reading)).toMatchObject({ authenticated: true, legacyAccount: true, uts: published })
+    }),
   )
 })

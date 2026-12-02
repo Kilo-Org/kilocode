@@ -716,6 +716,7 @@ export const dict = {
     "Tu inicio de sesión en Kilo ha caducado o se ha revocado. Vuelve a iniciar sesión para continuar.",
   "profile.unavailable": "No se pudo cargar tu perfil de Kilo. Es posible que Kilo no esté disponible en este momento.",
   "profile.stale": "No se pudo actualizar tu perfil. Se muestran los últimos datos cargados.",
+  "profile.rateLimited": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en {{seconds}} segundos.",
   "profile.action.login": "Iniciar sesión con Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Actualizar saldo",

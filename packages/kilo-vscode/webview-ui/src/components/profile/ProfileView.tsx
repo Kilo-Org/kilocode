@@ -91,6 +91,13 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     props.profile.refresh()
   }
 
+  const authError = () => {
+    const state = props.profile.auth()
+    if (state.rateLimitedSeconds !== undefined)
+      return language.t("profile.rateLimited", { seconds: state.rateLimitedSeconds })
+    return state.error
+  }
+
   const notice = () => {
     if (profileStatus() === "expired") return language.t("profile.expired")
     if (profileStatus() === "unavailable") return language.t("profile.unavailable")
@@ -200,7 +207,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   code={props.profile.auth().code}
                   verificationUrl={props.profile.auth().verificationUrl}
                   expiresIn={props.profile.auth().expiresIn}
-                  error={props.profile.auth().error}
+                  error={authError()}
                   onCancel={handleCancelLogin}
                   onRetry={handleLogin}
                 />

@@ -87,7 +87,7 @@ describe("serverPlans", () => {
 
 test("environment drops v1-only variables and sets the client", () => {
   const env = environment(
-    { KILO_PARENT_PID: "1", KILO_TELEMETRY_LEVEL: "all", PATH: "/bin" },
+    { KILO_PARENT_PID: "1", KILO_TELEMETRY_LEVEL: "all", PATH: "/bin", KILO_CLI_MANAGED_ACCOUNT_WIRE: "0" },
     { OPENCODE_PASSWORD: "x" },
   )
   expect(env.KILO_PARENT_PID).toBeUndefined()
@@ -98,6 +98,8 @@ test("environment drops v1-only variables and sets the client", () => {
     KILO_PLATFORM: "vscode",
     OPENCODE_PASSWORD: "x",
     NODE_USE_SYSTEM_CA: "1",
+    // The host advertises the managed account wire it understands; an inherited value cannot mask it.
+    KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
   })
 })
 
