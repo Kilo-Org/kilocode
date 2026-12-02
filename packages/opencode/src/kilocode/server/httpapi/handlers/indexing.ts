@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
+import { denyUnsupportedKiloOperation } from "@/kilocode/account/http"
 
 export const indexingHandlers = HttpApiBuilder.group(InstanceHttpApi, "indexing", (handlers) =>
   Effect.gen(function* () {
@@ -14,6 +15,7 @@ export const indexingHandlers = HttpApiBuilder.group(InstanceHttpApi, "indexing"
       return yield* EffectBridge.fromPromise(() => mod.KiloIndexing.current())
     })
     const models = Effect.fn("IndexingHttpApi.models")(function* () {
+      yield* denyUnsupportedKiloOperation
       return yield* EffectBridge.fromPromise(() => mod.KiloIndexing.models())
     })
     const warnings = Effect.fn("IndexingHttpApi.warnings")(function* () {

@@ -204,7 +204,7 @@ export namespace RemoteSender {
     provide?: Provide
     permission?: {
       readonly list: () => Promise<ReadonlyArray<Permission.Request>>
-      readonly reply: (input: Permission.ReplyInput) => Promise<void>
+      readonly reply: (input: Permission.ReplyInput) => Promise<boolean>
     }
     question?: {
       readonly list: () => Promise<ReadonlyArray<Question.Request>>
@@ -1434,7 +1434,11 @@ export namespace RemoteSender {
         }
         const dir = msg.sessionId ? directoryFor(msg.sessionId) : Promise.resolve(options.directory)
         dispatchQuick(msg, dir, async () => {
-          await permission.reply({ ...parsed.data, requestID: PermissionV1.ID.make(parsed.data.requestID) })
+          const settled = await permission.reply({
+            ...parsed.data,
+            requestID: PermissionV1.ID.make(parsed.data.requestID),
+          })
+          if (!settled) throw new Error("Permission reply was refused; the request is still pending.")
         })
         return
       }

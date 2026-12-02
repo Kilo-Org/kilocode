@@ -41,6 +41,8 @@ import {
   WorkspacePullRequestRefresh,
   WorkspacePullRequestResult,
   WorkspacePullRequestSummary,
+  WorkspaceRepositoryCatalog,
+  WorkspaceRepositoryCatalogInput,
   WorkspaceRepositoryFailureCode,
   WorkspaceRepositoryFailures,
   WorkspaceRepositoryListInput,
@@ -93,6 +95,11 @@ const WebRepositories = z.object({
   errorMessage: z.string().optional(),
   unavailableReason: z.string().optional(),
   repositories: z.array(z.object({ fullName: z.string(), platformIntegrationId: z.uuid().optional() })),
+})
+const WebRepositoryCatalog = Schema.Struct({
+  repositories: WorkspaceRepositoryCatalog.fields.repositories,
+  integrationInstalled: Schema.Boolean,
+  partial: Schema.optional(Schema.Boolean),
 })
 
 const WorkspaceSessionSummary = z.object({
@@ -462,8 +469,7 @@ export function provider(options: Options): Provider {
 
   const resolve = (orgID?: string) => resolveRaw(orgID).pipe(Effect.mapError(authFailure))
 
-  // Continuation resolves the bearer only: Cloud takes the organization from the
-  // source sessions' ingest rows, so no organization is attached here.
+  // Explicitly personal requests and continuation need the bearer without an inferred organization.
   const resolveToken: Effect.Effect<CloudAuth.Resolved, HostedFailure> = provided(CloudAuth.token(env)).pipe(
     Effect.map((token) => ({ token }) satisfies CloudAuth.Resolved),
     Effect.mapError(authFailure),
@@ -584,6 +590,7 @@ export function provider(options: Options): Provider {
         code: "unauthorized",
         message: "Kilo Cloud rejected these credentials",
         retryable: false,
+        status: response.status,
       })
     }
     if (response.status === 402) {
@@ -895,10 +902,10 @@ export function provider(options: Options): Provider {
       ),
     )
 
-  const discoverIntegration = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput) =>
+  const webRepositories = (auth: CloudAuth.Resolved, input: { organizationId?: string; forceRefresh?: boolean }) =>
     Effect.gen(function* () {
       const base = yield* webOrigin
-      const payload = encodeURIComponent(JSON.stringify({ organizationId: input.organizationID }))
+      const payload = encodeURIComponent(JSON.stringify(input))
       const response = yield* Effect.tryPromise({
         try: () =>
           createBearerHttpClient({
@@ -907,14 +914,22 @@ export function provider(options: Options): Provider {
             ...(options.fetch ? { fetch: options.fetch } : {}),
           }).request({
             method: "GET",
-            path: `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`,
+            path: input.organizationId
+              ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
+              : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
             headers: headers(auth),
           }),
         catch: () => workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"),
       })
       const body = yield* repositoryResponse(response, true)
       const wrapped = z.object({ json: z.unknown() }).safeParse(body)
-      const parsed = WebRepositories.safeParse(wrapped.success ? wrapped.data.json : body)
+      return wrapped.success ? wrapped.data.json : body
+    })
+
+  const discoverIntegration = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput) =>
+    Effect.gen(function* () {
+      const body = yield* webRepositories(auth, { organizationId: input.organizationID })
+      const parsed = WebRepositories.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported repository inventory"))
       const inventory = parsed.data
       if (inventory.partial || inventory.errorMessage || inventory.unavailableReason) {
@@ -967,6 +982,31 @@ export function provider(options: Options): Provider {
       const auth = yield* resolve(input.organizationID)
       const pin = input.integrationID ?? (yield* discoverIntegration(auth, input))
       return yield* repositoryPage(auth, input, pin)
+    })
+
+  const listWorkspaceRepositoryCatalog = (raw: WorkspaceRepositoryCatalogInput) =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceRepositoryCatalogInput, raw)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      const body = yield* webRepositories(auth, {
+        organizationId: auth.organizationID,
+        forceRefresh: false,
+      }).pipe(
+        Effect.mapError((error) =>
+          error.status === 403 ? workspaceRepositoryFailure("hosted_workspace_repository_access_denied") : error,
+        ),
+      )
+      const inventory = yield* decode(
+        WebRepositoryCatalog,
+        body,
+        "Kilo Cloud returned an unsupported repository inventory",
+      )
+      return {
+        ...(auth.organizationID === undefined ? {} : { organizationID: auth.organizationID }),
+        repositories: inventory.repositories,
+        hasIntegration: inventory.integrationInstalled,
+        partial: inventory.partial === true,
+      }
     })
 
   const continuationMutation = (auth: CloudAuth.Resolved, input: unknown) =>
@@ -1095,7 +1135,7 @@ export function provider(options: Options): Provider {
   const listWorkspaces = (raw: WorkspaceListInput = {}): Effect.Effect<HostedWorkspacePage, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceListInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const payload: Record<string, unknown> = {}
       if (input.limit !== undefined) payload.limit = input.limit
       if (input.sessionLimit !== undefined) payload.sessionLimit = input.sessionLimit
@@ -1104,8 +1144,14 @@ export function provider(options: Options): Provider {
       const body = yield* query(auth, "listHostedWorkspaces", payload)
       const parsed = WorkspacePage.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace page"))
-      const items = yield* Effect.forEach(parsed.data.items, workspace)
-      return { items, ...(parsed.data.nextCursor == null ? {} : { cursor: parsed.data.nextCursor }) }
+      const rows = input.personal ? parsed.data.items.filter((row) => row.organizationId === null) : parsed.data.items
+      const items = yield* Effect.forEach(rows, workspace)
+      // Keep the Cloud cursor even if filtering removed every row on this page.
+      const cursor = parsed.data.nextCursor
+      return {
+        items: input.personal ? items.map((item) => ({ ...item, organizationID: null })) : items,
+        ...(cursor == null ? {} : { cursor }),
+      }
     })
 
   const getWorkspace = (raw: WorkspaceGetInput): Effect.Effect<HostedWorkspace, HostedFailure> =>
@@ -1485,7 +1531,7 @@ export function provider(options: Options): Provider {
     Effect.gen(function* () {
       const input = yield* check(CreateWorkspaceInput, raw)
       const selection = yield* workspaceRepositorySelection(input)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       if (selection) {
         yield* repositoryPage(auth, { ...selection, page: 1 }, selection.integrationID)
       }
@@ -1583,7 +1629,7 @@ export function provider(options: Options): Provider {
   ): Effect.Effect<WorkspaceSessionStartResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceSessionStartInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const body = yield* mutation(auth, "createHostedWorkspaceSession", {
         workspaceId: input.id.workspaceID,
         operationKey: input.operationKey,
@@ -1727,6 +1773,7 @@ export function provider(options: Options): Provider {
     deleteWorkspace,
     createWorkspace,
     listWorkspaceRepositories,
+    listWorkspaceRepositoryCatalog,
     continueWorkspace,
     startWorkspaceSession,
     listWorkspaceProfiles,

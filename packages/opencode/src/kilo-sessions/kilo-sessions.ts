@@ -1,3 +1,4 @@
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { GlobalBus } from "@/bus/global"
@@ -223,6 +224,7 @@ export namespace KiloSessions {
   }
 
   async function kilocodeToken() {
+    if (usesManagedKiloAccount()) return undefined
     return withInFlightCache(tokenKey, ttlMs, async () => {
       const auth = await runtime.runPromise((svc) => svc.get("kilo"))
       if (auth?.type === "api" && auth.key.length > 0) return auth.key
@@ -2024,6 +2026,7 @@ export namespace KiloSessions {
   }
 
   async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
+    if (usesManagedKiloAccount()) return undefined
     // Per-session org from metadata (remote create_session) wins over process-global env/auth.
     const fromMeta = await resolveSessionOrg(sessionId, info)
     if (fromMeta) return fromMeta

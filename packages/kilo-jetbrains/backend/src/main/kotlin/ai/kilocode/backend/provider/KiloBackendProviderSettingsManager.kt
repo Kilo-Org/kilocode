@@ -17,6 +17,11 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import com.intellij.util.EnvironmentUtil
@@ -108,14 +113,26 @@ internal class KiloBackendProviderSettingsManager(
         val body = KiloCliDataParser.buildProviderOAuthJson(input.method, input.inputs)
         val raw = post("/provider/${enc(input.providerId)}/oauth/authorize?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
         val parsed = KiloCliDataParser.parseOAuthReady(raw)
-        return ProviderOAuthReadyDto(parsed.first, parsed.second, parsed.third)
+        val attempt = KiloCliDataParser.parseOAuthAttempt(raw)
+        return ProviderOAuthReadyDto(parsed.first, parsed.second, parsed.third, attemptID = attempt)
     }
 
     suspend fun callback(input: ProviderOAuthCallbackDto): ProviderActionResultDto {
-        val body = KiloCliDataParser.buildProviderOAuthJson(input.method, code = input.code)
+        val body = KiloCliDataParser.buildProviderOAuthJson(input.method, code = input.code, attemptID = input.attemptID)
         post("/provider/${enc(input.providerId)}/oauth/callback?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
         dispose()
         return ProviderActionResultDto(state(input.directory))
+    }
+
+    /**
+     * Cancels one exact managed attempt. Legacy flows carry no attempt id and cancel nothing, so
+     * an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelOAuth(input: ProviderOAuthCancelDto): Boolean {
+        val attempt = input.attemptID.takeIf { it.isNotBlank() } ?: return false
+        return runCatching {
+            delete("/provider/kilo/oauth?attemptID=${enc(attempt)}")
+        }.getOrDefault(false)
     }
 
     suspend fun disconnect(input: ProviderDisconnectDto): ProviderActionResultDto {
@@ -275,6 +292,13 @@ internal class KiloBackendProviderSettingsManager(
     private suspend fun get(path: String) = request(Request.Builder().url(url(path)).get().build())
     private suspend fun post(path: String, body: String, timeoutSeconds: Long = CALL_TIMEOUT_SECONDS) = request(Request.Builder().url(url(path)).post(body.toRequestBody(JSON)).build(), timeoutSeconds)
     private suspend fun put(path: String, body: String) = request(Request.Builder().url(url(path)).put(body.toRequestBody(JSON)).build())
+    private suspend fun delete(path: String): Boolean {
+        val http = app.http?.let { KiloBackendHttpClients.bounded(it, CALL_TIMEOUT_SECONDS) }
+            ?: throw IllegalStateException("Kilo HTTP client is unavailable")
+        return withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url(url(path)).delete().build()).execute().use { it.isSuccessful }
+        }
+    }
     private suspend fun patch(directory: String, scope: String, body: String) {
         val path = if (scope == "workspace") "/config?directory=${enc(directory)}" else "/global/config"
         request(Request.Builder().url(url(path)).patch(body.toRequestBody(JSON)).build())
@@ -340,7 +364,11 @@ internal class KiloBackendProviderSettingsManager(
                 http.newCall(request.newBuilder().header("Accept", "application/json").build()).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     LOG.debug { "provider settings http: completed ${request.method} ${request.url.encodedPath} code=${response.code} bytes=${body.length} durationMs=${System.currentTimeMillis() - start}" }
-                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}: $body")
+                    if (!response.isSuccessful) {
+                        // Never carry the response body: a provider OAuth failure can embed codes
+                        // and tokens. Surface the status and, when typed, one bounded reason token.
+                        throw IllegalStateException("HTTP ${response.code}" + failureReason(body)?.let { " ($it)" }.orEmpty())
+                    }
                     body
                 }
             } catch (e: Exception) {
@@ -351,8 +379,17 @@ internal class KiloBackendProviderSettingsManager(
     }
 
     private fun url(path: String) = "http://127.0.0.1:${app.port}$path"
-
     private fun enc(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8)
+
+    /** One bounded typed reason from an error body; never the body itself. */
+    private fun failureReason(body: String): String? = runCatching {
+        val obj = Json.parseToJsonElement(body).jsonObject
+        (obj["error"]?.jsonPrimitive?.contentOrNull
+            ?: obj["reason"]?.jsonPrimitive?.contentOrNull
+            ?: obj["data"]?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull)
+            ?.takeIf { Regex("^[a-z_]{1,40}$").matches(it) }
+    }.getOrNull()
+
 
     private fun validate(input: CustomProviderSaveDto): String? {
         if (input.id.trim() == GATEWAY_PROVIDER_ID) return "Kilo Gateway cannot be saved as a custom provider."

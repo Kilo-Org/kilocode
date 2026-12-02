@@ -137,6 +137,7 @@ function client(
   return kiloCloud({
     auth: {
       get: (id) => Effect.succeed(id === "kilo" ? (info ?? undefined) : undefined),
+      present: (id) => Effect.succeed(id === "kilo"),
       all: () => (info ? Effect.succeed({ kilo: info }) : Effect.succeed({})),
       set: () => Effect.die(new Error("PR observations must not change stored credentials")),
       remove: () => Effect.die(new Error("PR observations must not remove stored credentials")),

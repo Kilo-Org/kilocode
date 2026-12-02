@@ -63,6 +63,14 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const personal = createMemo(() => props.profileData?.profile.hasPersonalAccount !== false)
   const signed = createMemo(() => (props.deviceAuth.status === "idle" ? props.profileData : null))
+  const pendingAuth = () => {
+    const auth = props.deviceAuth
+    return auth.status === "pending" ? auth : undefined
+  }
+  const failedAuth = () => {
+    const auth = props.deviceAuth
+    return auth.status === "error" ? auth : undefined
+  }
 
   // Load current profile and usage when navigating to this view.
   onMount(() => {
@@ -268,10 +276,11 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
               >
                 <DeviceAuthCard
                   status={props.deviceAuth.status}
-                  code={props.deviceAuth.code}
-                  verificationUrl={props.deviceAuth.verificationUrl}
-                  expiresIn={props.deviceAuth.expiresIn}
-                  error={props.deviceAuth.error}
+                  code={pendingAuth()?.code}
+                  verificationUrl={pendingAuth()?.verificationUrl}
+                  expiresIn={pendingAuth()?.expiresIn}
+                  error={failedAuth()?.error}
+                  retryAfterSeconds={failedAuth()?.retryAfterSeconds}
                   onCancel={handleCancelLogin}
                   onRetry={handleLogin}
                 />

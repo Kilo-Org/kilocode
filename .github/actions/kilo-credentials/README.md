@@ -2,7 +2,7 @@
 
 Reads the job's secret bundle from Kilo STS and sets each requested secret as a step output.
 
-**Callers.** Eighteen jobs read an STS bundle. Each action call requests only the keys in its
+**Callers.** Seventeen jobs read an STS bundle. Each action call requests only the keys in its
 `secrets:` input. That input limits what the action requests, not what STS serves: STS returns the
 whole bundle of the policy that matches the job. `publish-jetbrains.yml` and
 `publish-jetbrains-bundled.yml` share the policy `ci-kilocode-release-jetbrains`, so the `bundle`
@@ -28,7 +28,6 @@ token until that policy is split per workflow.
 | `.github/workflows/stale-bot-pr-notify.yml` | `notify` | `ci-kilocode-notify`, `automation` | Posts the bot pull requests that need attention to Slack (security alerts webhook); reads the bundle only when there is something to post |
 | `.github/workflows/v2-upstream-release-notify.yml` | `notify` | `ci-kilocode-notify`, `automation` | Posts an upstream v2 release that `v2` lacks to Slack (v2 sync webhook); runs only when the post was not made yet. The `check` job runs the tooling of `v2`, looks up the cache marker and holds no credential |
 | `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Mints an app token with `members: read` for the private member check (app key) and posts the queue to Slack (community triage bot token and webhook) |
-| `.github/workflows/watch-opencode-releases.yml` | `check-release` | `ci-kilocode-opencode-watch`, `automation` | Announces a new upstream release in Slack (opencode watch webhook). The sync request still reads the GitHub secrets `OPENCODE_WATCH_SYNC_URL`, `OPENCODE_WATCH_SYNC_SECRET` and `OPENCODE_WATCH_VERCEL_SECRET`, which no STS bundle holds |
 
 The Kilo Maintainer app id comes from the repository variable `KILO_MAINTAINER_APP_ID` (the app id
 is public). No workflow reads the app key from the GitHub secret `KILO_MAINTAINER_APP_SECRET` any
