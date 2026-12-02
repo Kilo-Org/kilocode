@@ -267,8 +267,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       .register(KiloGatewayRpc.Definition, {
         authStatus: () =>
           Effect.gen(function* () {
-            const status = yield* readStatus
-            return authStatus(status, yield* legacyPresent)
+            const legacyAccount = yield* legacyPresent
+            return authStatus(yield* readStatus, legacyAccount)
           }),
         "auth.logout": (_input, context) =>
           Effect.tryPromise({
