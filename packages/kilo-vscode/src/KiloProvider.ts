@@ -494,8 +494,8 @@ type ManagedCancellation = {
 }
 const managedCancellations = new WeakMap<KiloConnectionService, ManagedCancellation>()
 /** In-flight starts and the settlement gate they leave behind, shared by every panel on this connection. */
-const pendingStarts = new WeakMap<KiloConnectionService, Promise<void>>()
-const settlementGates = new WeakMap<KiloConnectionService, Promise<void>>()
+const pendingStarts = new WeakMap<KiloClient, Promise<void>>()
+const settlementGates = new WeakMap<KiloClient, Promise<void>>()
 
 type EnrollmentOwner = { token: number; client: KiloClient; directory: string }
 type Enrollment =
@@ -5477,14 +5477,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     }
     // A Cancel before the CLI named the attempt cannot DELETE it yet. Gate a replacement on this shared
     // connection until the in-flight start returns and the CLI reports the enrollment settled, for both flows.
-    const pending = pendingStarts.get(this.connectionService)
+    const client = this.client
+    const pending = client ? pendingStarts.get(client) : undefined
     const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
-    if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
-      const client = this.client
-      const gate = client ? pending.then(() => this.awaitEnrollmentSettled(client)) : pending
-      settlementGates.set(this.connectionService, gate)
+    if (client && pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
+      // The gate stays registered until authoritative settlement; a UI timeout below ends only the user's wait.
+      const gate = pending.then(() => this.awaitEnrollmentSettled(client))
+      settlementGates.set(client, gate)
       void gate.finally(() => {
-        if (settlementGates.get(this.connectionService) === gate) settlementGates.delete(this.connectionService)
+        if (settlementGates.get(client) === gate) settlementGates.delete(client)
       })
     }
     this.retireEnrollment()
@@ -5497,13 +5498,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     return promise
   }
 
-  /** Wait for authoritative CLI truth that no enrollment is still in flight, bounded so a dead CLI cannot hang the UI. */
+  /** Wait for authoritative CLI truth that no enrollment is still in flight; a replacement client ends the wait. */
   private async awaitEnrollmentSettled(client: KiloClient): Promise<void> {
-    const deadline = Date.now() + 30_000
-    while (Date.now() < deadline) {
-      if (this.client !== client) return
+    while (this.client === client) {
       const status = await this.readEnrollmentStatus(client)
-      if (managedEnrollmentSettled(status)) return
+      if (managedEnrollmentSettled(status) || this.client !== client) return
       const waited = Promise.withResolvers<void>()
       setTimeout(waited.resolve, 250)
       await waited.promise
@@ -5553,7 +5552,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "login", owner }
     const current = () => this.ownsEnrollment(owner) && this.client === owner.client
     const authorizeSettled = Promise.withResolvers<void>()
-    pendingStarts.set(this.connectionService, authorizeSettled.promise)
+    pendingStarts.set(owner.client, authorizeSettled.promise)
     try {
       await handleLogin(
         {
@@ -5589,8 +5588,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         () => (current() ? owner.token : -1),
       )
     } finally {
-      if (pendingStarts.get(this.connectionService) === authorizeSettled.promise) {
-        pendingStarts.delete(this.connectionService)
+      if (pendingStarts.get(owner.client) === authorizeSettled.promise) {
+        pendingStarts.delete(owner.client)
       }
       authorizeSettled.resolve()
     }
@@ -5729,7 +5728,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private async startEnrollment(reconnect: boolean): Promise<void> {
     const owner = this.openEnrollment()
     if (!owner) return
-    const gate = settlementGates.get(this.connectionService)
+    const gate = settlementGates.get(owner.client)
     if (gate) {
       const bounded = await Promise.race([gate.then(() => true), this.waitBounded()])
       if (!bounded) {
@@ -5762,12 +5761,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "reconnect", owner, flow }
     this.postMessage({ type: "reconnectAvailability", available: false })
     const started = Promise.withResolvers<void>()
-    pendingStarts.set(this.connectionService, started.promise)
+    pendingStarts.set(owner.client, started.promise)
     try {
       await flow.start()
     } finally {
-      if (pendingStarts.get(this.connectionService) === started.promise) {
-        pendingStarts.delete(this.connectionService)
+      if (pendingStarts.get(owner.client) === started.promise) {
+        pendingStarts.delete(owner.client)
       }
       started.resolve()
     }
@@ -7066,8 +7065,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * Does NOT kill the server — that's the connection service's job.
    */
   dispose(): void {
-    // A panel that owned a held grant must retire its exact enrollment, or no surviving card can confirm it.
-    this.retireEnrollment()
+    // Same retirement path as Cancel: it registers any unnamed attempt so a new panel cannot overtake it.
+    this.cancelLogin()
     this.opts.onHidden?.()
     if (this.opts.focusContext) {
       void vscode.commands.executeCommand("setContext", this.opts.focusContext, false)
