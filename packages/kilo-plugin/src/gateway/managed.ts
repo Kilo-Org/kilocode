@@ -240,10 +240,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         }
         const parsed = catalogEnvelope(await response.json().catch(() => undefined))
         if (Option.isNone(parsed)) return { failure: { kind: "schema" } }
-        const { models, decoded } = KiloModels.catalogDecode(parsed.value, false)
+        const { models, images, decoded } = KiloModels.catalogDecode(parsed.value, false)
         // A nonempty payload with no decodable row is a schema failure, not an empty chat catalog.
         if (decoded === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
-        return { version, models, images: KiloModels.catalogImageModels(parsed.value), fetchedAt: Date.now() }
+        return { version, models, images, fetchedAt: Date.now() }
       } catch (error) {
         if (
           typeof error === "object" &&
@@ -291,6 +291,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       if (pending !== wanted) return catalog
       const current = yield* readStatus
       const next = (yield* privacy).hide_prompt_training_models
+      const images = imageGenerationEnabled(yield* config.value.entries())
       if (pending !== wanted) return catalog
       pending = undefined
       if (current.state !== "signed_in" || current.version !== version) {
@@ -299,7 +300,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         return undefined
       }
       hideTraining = next
-      imageGeneration = imageGenerationEnabled(yield* config.value.entries())
+      imageGeneration = images
       catalog = result
       yield* ctx.provider.reload()
       return result
@@ -400,7 +401,6 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       }
     })
     yield* Effect.forkScoped(loadWithRetry)
-    yield* Effect.forkScoped(Effect.forever(Effect.sleep("15 seconds").pipe(Effect.andThen(discover))))
 
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
@@ -568,7 +568,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.gen(function* () {
             const current = yield* refreshCatalog()
             if (current && "failure" in current)
-              return yield* context.error("failed", KiloGatewayRpc.catalogFailureMessage(current.failure))
+              return yield* Effect.fail(context.error("failed", KiloGatewayRpc.catalogFailureMessage(current.failure)))
             return (current?.images ?? []).filter((model) => GatewayPrivacy.visible(model, hideTraining)).map(
               ({ id, name, description }) => ({ id, name, ...(description === undefined ? {} : { description }) }),
             )

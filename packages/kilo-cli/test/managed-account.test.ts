@@ -1111,6 +1111,21 @@ test("issuer-first double failure survives a native outage and retries from reop
 })
 
 
+test("ordinary sign-in never publishes if a legacy row appears during profile verification", async () => {
+  const { store, fake } = setup()
+  let legacy = false
+  const pendingProfile = fake.holdProfile()
+  const account = createManagedAccount(localTo(store, fake.oauth), async () => legacy)
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]?.resolve()
+  await pendingProfile
+  legacy = true
+  fake.releaseProfile()
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(store.writes.some((record) => record.phase === "active")).toBe(false)
+  expect(fake.revoked).toHaveLength(1)
+})
+
 test("reconnect publishes only after the fresh profile matches the previously verified subject", async () => {
   const { store, fake, account } = setup()
   store.accountId = "fixture-subject"

@@ -31,6 +31,7 @@ import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
 import { KiloMcpRecovery } from "@opencode/core/kilocode/mcp/recovery"
 import { KiloMcpRefresh } from "@opencode/core/kilocode/mcp/refresh"
 import { Model } from "@opencode/core/model"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Automation } from "@opencode/core/automation"
@@ -91,7 +92,7 @@ type HostServices =
 
 const pluginLayer = Layer.unwrap(
   Effect.gen(function* () {
-    const controller = (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount()
+    const { createManagedAccount } = yield* Effect.promise(() => import("./account/managed"))
     return Layer.effectDiscard(
       Effect.gen(function* () {
         const sdk = yield* SdkPlugins.Service
@@ -130,9 +131,10 @@ const pluginLayer = Layer.unwrap(
             { phase },
           )
         const credentials = yield* Credential.Service
+        const legacyAccountPresent = credentials.present?.(IntegrationID.make(LEGACY_INTEGRATION_ID)) ?? Effect.succeed(false)
         const account = {
-          ...controller,
-          legacyAccountPresent: credentials.present?.(IntegrationID.make(LEGACY_INTEGRATION_ID)) ?? Effect.succeed(false),
+          ...createManagedAccount(undefined, () => Effect.runPromise(legacyAccountPresent)),
+          legacyAccountPresent,
           // D312: after a verified managed publish, remove only the exact persisted `kilo` rows. Injected
           // `KILO_AUTH_CONTENT` is not a stored row and is never touched; the operation is idempotent.
           cleanupLegacyAccount: cleanupLegacyCredentials(credentials),
@@ -181,6 +183,7 @@ export const overrides: LayerNode.Replacements = [
   KiloWorkflowDelivery.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
   ModelResolver.node.replace(KiloGatewayModel.resolverNode),
+  SessionRunnerModel.node.replace(KiloGatewayModel.node),
   SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   ToolOutput.node.replace(SessionSyncOutput.node),
   // Read Office documents and notebooks as text through the native read tool (rung 2, service

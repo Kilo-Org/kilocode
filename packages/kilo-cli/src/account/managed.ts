@@ -201,7 +201,7 @@ type Attempt =
 type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string; accountVersion: string }
 type CachedAccount = ActiveAccount & { session?: ProfileSession }
 
-export function createManagedAccount(local: LocalAccount = localAccount()): ManagedAccount {
+export function createManagedAccount(local: LocalAccount = localAccount(), legacyPresent?: () => Promise<boolean>): ManagedAccount {
   let attempt: Attempt = { kind: "idle" }
   let revision = 0
   let generation = 0
@@ -375,6 +375,7 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
         }
       if (input.expected !== undefined && acquired.sub !== input.expected)
         throw new ManagedAccountError("account_mismatch")
+      if (!input.reconnect && await legacyPresent?.()) throw new ManagedAccountError("account_mismatch")
       const handle = await store.write({ phase: "active", grant: acquired }, input.signal)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.

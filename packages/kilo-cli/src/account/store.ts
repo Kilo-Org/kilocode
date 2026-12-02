@@ -209,9 +209,8 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       await factory(selected)(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
       const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, selected)
-      if (record.phase === "active" && previous?.backend !== "file") return handle
       if (record.phase === "active") {
-        await cleanup(previous.handle, previous.backend, true).catch(() => undefined)
+        if (previous?.backend === "file") await cleanup(previous.handle, previous.backend, true).catch(() => undefined)
         return handle
       }
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.

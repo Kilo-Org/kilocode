@@ -2,7 +2,6 @@ export * as KiloGatewayModel from "./gateway-model"
 
 import { KiloErrors } from "@kilocode/gateway-core"
 import { ModelResolver } from "@opencode/core/model-resolver"
-import { Provider } from "@opencode/core/provider"
 import { Rpc } from "@opencode/core/rpc"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"

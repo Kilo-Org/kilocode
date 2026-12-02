@@ -337,7 +337,7 @@ it.live("explicit Kilo resolution awaits discovery without blocking unrelated mo
       } finally {
         release.resolve()
       }
-      expect((yield* Fiber.join(waiting)).map((model) => model?.id)).toEqual([storeFixture.id, storeFixture.id])
+      expect((yield* Fiber.join(waiting)).map((model) => model?.id)).toEqual([Model.ID.make(storeFixture.id), Model.ID.make(storeFixture.id)])
       expect(site.state.requests).toBe(1)
     }),
     ({ server }) => Effect.sync(() => server.stop(true)),

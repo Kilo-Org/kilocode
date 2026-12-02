@@ -81,7 +81,7 @@ it.effect("builds Kilo image models from the provider settings instead of a prov
       const resolver = yield* ModelResolver.Service
       return yield* resolver.resolveImage(Model.Ref.make({ providerID: kilo, id: Model.ID.make("google/image") }))
     }).pipe(Effect.provide(KiloGatewayModel.resolverLayer(base)))
-    expect(model?.model.provider).toBe("kilo")
+    expect(String(model?.model.provider)).toBe("kilo")
     expect(model?.settings?.kiloManagedAccountVersion).toBe("image-selected-version")
     expect(calls).toEqual([])
   }),

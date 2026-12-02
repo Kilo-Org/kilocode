@@ -87,7 +87,7 @@ it.live("an upgraded opted-in database stops capturing new sessions and can pers
       yield* create(db, "ses_after_upgrade")
       expect(yield* db.all("SELECT DISTINCT session_id FROM _kilo_sync_dirty")).toEqual([{ session_id: "ses_before_upgrade" }])
       expect(yield* sync.disable({ directory: root })).toMatchObject({ enabled: false })
-      expect(JSON.parse(yield* Effect.promise(() => readFile(path.join(root, "config", "kilo2.json"), "utf8")))).toMatchObject({ session_sync: false })
+      expect(JSON.parse(yield* Effect.promise(() => readFile(path.join(root, "config", "kilo2.jsonc"), "utf8")))).toMatchObject({ session_sync: false })
     }))
   }),
 )

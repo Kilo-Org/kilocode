@@ -98,6 +98,7 @@ const layer = Layer.effect(
     const providers = yield* Provider.Service
     const bus = yield* Bus.Service
     const location = yield* Location.Service
+    const scope = yield* Effect.scope
     const disableFree = ["1", "true"].includes(process.env.OPENCODE_DISABLE_FREE_MODELS?.toLowerCase() ?? "")
     let input: Provider.Snapshot | undefined
     const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
@@ -258,6 +259,15 @@ const layer = Layer.effect(
     const discover = (providerID: Provider.ID | undefined) => Effect.suspend(() =>
       providerID === "kilo" ? ManagedGatewayTransport.discover(location) ?? Effect.void : Effect.void,
     )
+    let nextDiscovery = 0
+    const refreshPicker = Effect.suspend(() => {
+      const now = Date.now()
+      if (now < nextDiscovery) return Effect.void
+      const discovery = ManagedGatewayTransport.discover(location)
+      if (!discovery) return Effect.void
+      nextDiscovery = now + 15_000
+      return discovery.pipe(Effect.forkIn(scope), Effect.asVoid)
+    })
     const prepare = providers.snapshot().pipe(
       Effect.tap((current) =>
         Effect.sync(() => {
@@ -293,7 +303,7 @@ const layer = Layer.effect(
       ),
       all: Effect.fn("Model.all")(() => read().pipe(Effect.map((value) => value.all))),
       available: Effect.fn("Model.available")((types?: readonly Model.Type[], providerID?: Provider.ID) =>
-        discover(providerID).pipe(
+        (providerID === undefined ? refreshPicker : discover(providerID)).pipe(
           Effect.andThen(read()),
           Effect.map((value) =>
             types === undefined || types.length === 0
