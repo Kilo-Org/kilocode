@@ -696,7 +696,7 @@ test("reports a cancellation still settling as pending, and settles on the next 
   issuer.revoke = async (value) => {
     entered.resolve()
     await release.promise
-    return revoke(value)
+    return revoke(value, AbortSignal.timeout(20_000))
   }
   const started = await account.reconnect("device")
   issued.resolve(grant)
