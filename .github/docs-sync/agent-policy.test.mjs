@@ -323,11 +323,11 @@ check("the fix step requires a built policy before it runs", () => {
   // before `kilo run` starts.
   assert.match(
     block,
-    /if ! \w+="\$\(node \.github\/docs-sync\/agent-policy\.mjs docs-write\)" \|\| \[ -z "\$\w+" \]; then/,
+    /if ! \w+="\$\(env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node \.github\/docs-sync\/agent-policy\.mjs docs-write\)" \|\| \[ -z "\$\w+" \]; then/,
     "the fix step must assign the policy to a variable and check the assignment",
   )
   assert.match(block, /^\s+exit 1$/m, "the check must stop the step")
-  const guard = block.search(/if ! \w+="\$\(node \.github\/docs-sync\/agent-policy\.mjs docs-write\)"/)
+  const guard = block.search(/if ! \w+="\$\(env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node \.github\/docs-sync\/agent-policy\.mjs docs-write\)"/)
   const kilo = block.indexOf(".github/ci-inference/broker.mjs kilo run")
   assert.ok(
     guard >= 0 && kilo > guard,
@@ -343,7 +343,7 @@ check("the fix step requires a built policy before it runs", () => {
     block.includes('--variant "$DOCS_SYNC_VARIANT"') && block.includes("-f docs-sync-out/verify.log"),
     "the step keeps --variant and the verify.log attachment",
   )
-  assert.match(block, /\| node \.github\/docs-sync\/redact-stream\.mjs/, "the step keeps the redaction filter")
+  assert.match(block, /\| env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node \.github\/docs-sync\/redact-stream\.mjs/, "the step keeps the redaction filter without the OIDC capability")
   assert.match(
     block,
     /tee -a docs-sync-out\/edit-log\.txt[\s\S]*\|\| echo "::warning::/,
@@ -362,7 +362,7 @@ check("the re-verify step is bounded", () => {
 check("the edit pass pipes the CLI stream through the redaction filter", () => {
   assert.match(
     step("Update docs"),
-    /broker\.mjs node \.github\/docs-sync\/edit\.mjs \| node \.github\/docs-sync\/redact-stream\.mjs/,
+    /broker\.mjs node \.github\/docs-sync\/edit\.mjs \| env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node \.github\/docs-sync\/redact-stream\.mjs/,
     "the streamed CLI output must pass the same filter the fix step uses",
   )
 })
