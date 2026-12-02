@@ -288,6 +288,7 @@ export const RunCommand = effectCmd({
     const { KiloRunDrain } = yield* Effect.promise(() => import("@/kilocode/cli/run-drain"))
     const { KiloHeadless } = yield* Effect.promise(() => import("@/kilocode/permission/headless"))
     const { KiloRun, KiloRunDaemon } = yield* Effect.promise(() => import("@/kilocode/cli/cmd/run"))
+    const { kiloErrorLine } = yield* Effect.promise(() => import("@/kilocode/kilo-errors"))
     // kilocode_change end
     const agentSvc = yield* Agent.Service
     const flags = yield* RuntimeFlags.Service
@@ -512,6 +513,14 @@ export const RunCommand = effectCmd({
       }
 
       async function session(sdk: KiloClient): Promise<SessionInfo | undefined> {
+        // kilocode_change start - do not enter unrestricted mode without the policy decision
+        if (skipPermissions) {
+          const { data: policy } = await sdk.permission.policy()
+          if (!policy || policy.status === "unavailable" || (policy.status === "active" && !policy.unrestricted)) {
+            die("Cannot skip permissions: unrestricted approval is not permitted by the organization policy.")
+          }
+        }
+        // kilocode_change end
         // kilocode_change start - import cloud session before local lookup
         if (args.session && args["cloud-fork"]) {
           try {
@@ -915,6 +924,7 @@ export const RunCommand = effectCmd({
               if ("data" in props.error && props.error.data && "message" in props.error.data) {
                 err = String(props.error.data.message)
               }
+              err = kiloErrorLine(props.error) ?? err // kilocode_change - tell signed-out users how to sign in
               error = error ? error + EOL + err : err
               // kilocode_change start - stderr first so --format json still surfaces the diagnostic
               UI.error(err)
@@ -945,6 +955,25 @@ export const RunCommand = effectCmd({
             if (event.type === "permission.asked") {
               const permission = event.properties
               if (!KiloRunAuto.allowed(tracked, permission.sessionID)) continue // kilocode_change
+              // kilocode_change start - a reply can be refused after the request was emitted
+              const rejectManual = async () => {
+                const msg = "managed permission requires interactive approval; auto-rejecting"
+                error = error ? error + EOL + msg : msg
+                UI.error(msg)
+                emit("error", { error: msg })
+                await client.permission.reply({ requestID: permission.id, reply: "reject" })
+              }
+              const approve = async () => {
+                const result = await client.permission.reply({ requestID: permission.id, reply: "once" })
+                if (result.data === false) await rejectManual()
+              }
+              // kilocode_change end
+              // kilocode_change start - managed requests require a human even under --auto or --yolo
+              if (permission.managed) {
+                await rejectManual()
+                continue
+              }
+              // kilocode_change end
               // kilocode_change start - skill shell batches need an interactive human decision. The server ignores
               // non-interactive approvals, so headless runs must reject explicitly rather than leave them pending.
               if (permission.metadata?.["skillShell"] === true || permission.metadata?.["sandboxEscalation"] === true) {
@@ -955,10 +984,7 @@ export const RunCommand = effectCmd({
               // kilocode_change start - approve root and tracked Task child permissions in auto mode
               if (args.auto) {
                 if (!sessions.has(permission.sessionID) && !KiloRunAuto.allowed(tracked, permission.sessionID)) continue
-                await client.permission.reply({
-                  requestID: permission.id,
-                  reply: "once",
-                })
+                await approve()
                 continue
               }
               // kilocode_change end
@@ -969,10 +995,7 @@ export const RunCommand = effectCmd({
               if (permission.sessionID !== sessionID) {
                 if (!sessions.has(permission.sessionID) && !KiloRunAuto.allowed(tracked, permission.sessionID)) continue
                 if (skipPermissions) {
-                  await client.permission.reply({
-                    requestID: permission.id,
-                    reply: "once",
-                  })
+                  await approve()
                   continue
                 }
                 UI.println(
@@ -992,10 +1015,7 @@ export const RunCommand = effectCmd({
               if (!sessions.has(permission.sessionID)) continue
 
               if (skipPermissions) {
-                await client.permission.reply({
-                  requestID: permission.id,
-                  reply: "once",
-                })
+                await approve() // kilocode_change - detect refused automatic replies
               } else {
                 UI.println(
                   UI.Style.TEXT_WARNING_BOLD + "!",
@@ -1081,6 +1101,18 @@ export const RunCommand = effectCmd({
           try {
             await drain.race(KiloRunDrain.check(client, drain.signal))
             await drain.ready()
+            if (args.attach && (args.session || args.continue)) {
+              const pending = await client.permission.list(undefined, { signal: drain.signal })
+              const blocked =
+                pending.data?.filter((request) => request.sessionID === sessionID && request.managed) ?? []
+              if (blocked.length) {
+                const message = "managed permission requires interactive approval; auto-rejecting"
+                if (!emit("error", { error: message })) UI.error(message)
+                for (const request of blocked) await client.permission.reply({ requestID: request.id, reply: "reject" })
+                process.exitCode = 1
+                return
+              }
+            }
             const result = await drain.race(
               builtin
                 ? KiloRun.runBuiltin(client, sessionID, builtin, args.model, sess.model, cwd)

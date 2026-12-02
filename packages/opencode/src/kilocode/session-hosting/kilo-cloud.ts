@@ -37,9 +37,23 @@ import {
   WorkspacePullRequestDiffFileResult,
   WorkspaceProfileDefaultInput,
   WorkspaceProfileListInput,
+  WorkspacePullRequestInput,
+  WorkspacePullRequestRefresh,
+  WorkspacePullRequestResult,
+  WorkspacePullRequestSummary,
+  WorkspaceRepositoryCatalog,
+  WorkspaceRepositoryCatalogInput,
+  WorkspaceRepositoryFailureCode,
+  WorkspaceRepositoryFailures,
+  WorkspaceRepositoryListInput,
+  WorkspaceRepositoryPage,
   WorkspaceSessionStartInput,
   WorkspaceStatusInput,
   markDeletionDispatched,
+  pullRequestFailure,
+  refreshState,
+  workspaceRepositoryFailure,
+  workspaceRepositorySelection,
   type Attachment,
   type Availability,
   type ContinueWorkspaceSession,
@@ -75,6 +89,18 @@ const MEMBERSHIP_PAGE_LIMIT = 20
 const MEMBERSHIP_SESSION_PAGE_LIMIT = 10
 
 const Envelope = z.object({ result: z.object({ data: z.unknown() }) })
+const WebRepositories = z.object({
+  integrationInstalled: z.boolean(),
+  partial: z.boolean().optional(),
+  errorMessage: z.string().optional(),
+  unavailableReason: z.string().optional(),
+  repositories: z.array(z.object({ fullName: z.string(), platformIntegrationId: z.uuid().optional() })),
+})
+const WebRepositoryCatalog = Schema.Struct({
+  repositories: WorkspaceRepositoryCatalog.fields.repositories,
+  integrationInstalled: Schema.Boolean,
+  partial: Schema.optional(Schema.Boolean),
+})
 
 const WorkspaceSessionSummary = z.object({
   kiloSessionId: z.string().min(1),
@@ -111,6 +137,12 @@ const WorkspaceSummary = z.object({
 const WorkspacePage = z.object({
   items: z.array(WorkspaceSummary),
   nextCursor: z.string().nullable(),
+})
+
+const PullRequestProjection = z.object({
+  workspaceId: z.string(),
+  pullRequest: z.unknown().optional(),
+  refresh: z.unknown().optional(),
 })
 
 const CloudWorkspaceStatus = z.object({
@@ -437,8 +469,7 @@ export function provider(options: Options): Provider {
 
   const resolve = (orgID?: string) => resolveRaw(orgID).pipe(Effect.mapError(authFailure))
 
-  // Continuation resolves the bearer only: Cloud takes the organization from the
-  // source sessions' ingest rows, so no organization is attached here.
+  // Explicitly personal requests and continuation need the bearer without an inferred organization.
   const resolveToken: Effect.Effect<CloudAuth.Resolved, HostedFailure> = provided(CloudAuth.token(env)).pipe(
     Effect.map((token) => ({ token }) satisfies CloudAuth.Resolved),
     Effect.mapError(authFailure),
@@ -479,12 +510,13 @@ export function provider(options: Options): Provider {
   })
 
   const controlError = (error: unknown): HostedFailure => {
+    const status = error instanceof ControlTokenError && error.status != null ? { status: error.status } : {}
     if (error instanceof ControlTokenError) {
       if (error.reason === "unauthorized") {
-        return new HostedFailure({ code: "unauthorized", message: error.message, retryable: false })
+        return new HostedFailure({ code: "unauthorized", message: error.message, retryable: false, ...status })
       }
       if (error.reason === "invalid_response") {
-        return new HostedFailure({ code: "invalid_response", message: error.message, retryable: false })
+        return new HostedFailure({ code: "invalid_response", message: error.message, retryable: false, ...status })
       }
     }
     unreachable()
@@ -492,6 +524,7 @@ export function provider(options: Options): Provider {
       code: "unavailable",
       message: error instanceof ControlTokenError ? error.message : "Kilo control token could not be issued",
       retryable: true,
+      ...status,
     })
   }
 
@@ -557,6 +590,7 @@ export function provider(options: Options): Provider {
         code: "unauthorized",
         message: "Kilo Cloud rejected these credentials",
         retryable: false,
+        status: response.status,
       })
     }
     if (response.status === 402) {
@@ -617,7 +651,11 @@ export function provider(options: Options): Provider {
       })
     }
     if (code === "operation_key_reuse_mismatch") {
-      return new HostedFailure({ code, message: "This operation key was used for a different request", retryable: false })
+      return new HostedFailure({
+        code,
+        message: "This operation key was used for a different request",
+        retryable: false,
+      })
     }
     if (code === "creation_in_progress") {
       return new HostedFailure({ code, message: "Kilo Cloud is still completing this workspace", retryable: true })
@@ -821,13 +859,155 @@ export function provider(options: Options): Provider {
       headers: headers(auth),
     }).pipe(Effect.flatMap(consume), Effect.flatMap(data))
 
-  const mutation = (auth: CloudAuth.Resolved, procedure: string, input: unknown) =>
+  const repositoryResponse = (response: Response, catalog = false) =>
+    Effect.gen(function* () {
+      if (response.ok) return yield* decodeBody(response).pipe(Effect.flatMap(data))
+      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      for (const candidate of errorCandidates(body)) {
+        if (
+          Schema.is(WorkspaceRepositoryFailureCode)(candidate) &&
+          WorkspaceRepositoryFailures[candidate] === response.status
+        ) {
+          return yield* Effect.fail(workspaceRepositoryFailure(candidate))
+        }
+        if (
+          response.status === 409 &&
+          (candidate === "creation_in_progress" || candidate === "operation_key_reuse_mismatch")
+        ) {
+          return yield* Effect.fail(
+            new HostedFailure({
+              code: candidate,
+              message: candidate,
+              retryable: candidate === "creation_in_progress",
+              status: 409,
+            }),
+          )
+        }
+      }
+      if (catalog && response.status === 404) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_unsupported"))
+      }
+      return yield* Effect.fail(failure(response, body))
+    })
+
+  const mutation = (auth: CloudAuth.Resolved, procedure: string, input: unknown, repositories = false) =>
     request(auth, {
       method: "POST",
       path: `/trpc/${procedure}`,
       headers: { ...headers(auth), "content-type": "application/json" },
       body: JSON.stringify(input),
-    }).pipe(Effect.flatMap(consume), Effect.flatMap(data))
+    }).pipe(
+      Effect.flatMap((response) =>
+        repositories ? repositoryResponse(response) : consume(response).pipe(Effect.flatMap(data)),
+      ),
+    )
+
+  const webRepositories = (auth: CloudAuth.Resolved, input: { organizationId?: string; forceRefresh?: boolean }) =>
+    Effect.gen(function* () {
+      const base = yield* webOrigin
+      const payload = encodeURIComponent(JSON.stringify(input))
+      const response = yield* Effect.tryPromise({
+        try: () =>
+          createBearerHttpClient({
+            origin: base,
+            apiKey: Redacted.value(auth.token),
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+          }).request({
+            method: "GET",
+            path: input.organizationId
+              ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
+              : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
+            headers: headers(auth),
+          }),
+        catch: () => workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"),
+      })
+      const body = yield* repositoryResponse(response, true)
+      const wrapped = z.object({ json: z.unknown() }).safeParse(body)
+      return wrapped.success ? wrapped.data.json : body
+    })
+
+  const discoverIntegration = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput) =>
+    Effect.gen(function* () {
+      const body = yield* webRepositories(auth, { organizationId: input.organizationID })
+      const parsed = WebRepositories.safeParse(body)
+      if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported repository inventory"))
+      const inventory = parsed.data
+      if (inventory.partial || inventory.errorMessage || inventory.unavailableReason) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"))
+      }
+      const matches = inventory.repositories.filter(
+        (repo) => repo.fullName.toLowerCase() === input.primaryRepo.toLowerCase(),
+      )
+      if (!inventory.integrationInstalled || !matches.length) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_unavailable"))
+      }
+      const pins = new Set(matches.map((repo) => repo.platformIntegrationId?.toLowerCase()))
+      const pin = pins.values().next().value
+      if (pins.size !== 1 || !pin) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_integration_ambiguous"))
+      }
+      return pin
+    })
+
+  const repositoryPage = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput, pin: string) =>
+    Effect.gen(function* () {
+      const payload = encodeURIComponent(
+        JSON.stringify({
+          organizationId: input.organizationID,
+          integrationId: pin,
+          primaryRepo: input.primaryRepo,
+          ...(input.page === undefined ? {} : { page: input.page }),
+        }),
+      )
+      const response = yield* request(auth, {
+        method: "GET",
+        path: `/trpc/listHostedWorkspaceRepositories?input=${payload}`,
+        headers: headers(auth),
+      })
+      const body = yield* repositoryResponse(response, true)
+      const version = z.looseObject({ hostedAdditionalRepositoriesVersion: z.literal(1) }).safeParse(body)
+      if (!version.success) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_unsupported"))
+      }
+      return yield* decode(
+        WorkspaceRepositoryPage,
+        { ...version.data, integrationID: pin },
+        "Kilo Cloud returned an unsupported repository page",
+      )
+    })
+
+  const listWorkspaceRepositories = (raw: WorkspaceRepositoryListInput) =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceRepositoryListInput, raw)
+      const auth = yield* resolve(input.organizationID)
+      const pin = input.integrationID ?? (yield* discoverIntegration(auth, input))
+      return yield* repositoryPage(auth, input, pin)
+    })
+
+  const listWorkspaceRepositoryCatalog = (raw: WorkspaceRepositoryCatalogInput) =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceRepositoryCatalogInput, raw)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      const body = yield* webRepositories(auth, {
+        organizationId: auth.organizationID,
+        forceRefresh: false,
+      }).pipe(
+        Effect.mapError((error) =>
+          error.status === 403 ? workspaceRepositoryFailure("hosted_workspace_repository_access_denied") : error,
+        ),
+      )
+      const inventory = yield* decode(
+        WebRepositoryCatalog,
+        body,
+        "Kilo Cloud returned an unsupported repository inventory",
+      )
+      return {
+        ...(auth.organizationID === undefined ? {} : { organizationID: auth.organizationID }),
+        repositories: inventory.repositories,
+        hasIntegration: inventory.integrationInstalled,
+        partial: inventory.partial === true,
+      }
+    })
 
   const continuationMutation = (auth: CloudAuth.Resolved, input: unknown) =>
     request(auth, {
@@ -955,7 +1135,7 @@ export function provider(options: Options): Provider {
   const listWorkspaces = (raw: WorkspaceListInput = {}): Effect.Effect<HostedWorkspacePage, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceListInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const payload: Record<string, unknown> = {}
       if (input.limit !== undefined) payload.limit = input.limit
       if (input.sessionLimit !== undefined) payload.sessionLimit = input.sessionLimit
@@ -964,8 +1144,14 @@ export function provider(options: Options): Provider {
       const body = yield* query(auth, "listHostedWorkspaces", payload)
       const parsed = WorkspacePage.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace page"))
-      const items = yield* Effect.forEach(parsed.data.items, workspace)
-      return { items, ...(parsed.data.nextCursor == null ? {} : { cursor: parsed.data.nextCursor }) }
+      const rows = input.personal ? parsed.data.items.filter((row) => row.organizationId === null) : parsed.data.items
+      const items = yield* Effect.forEach(rows, workspace)
+      // Keep the Cloud cursor even if filtering removed every row on this page.
+      const cursor = parsed.data.nextCursor
+      return {
+        items: input.personal ? items.map((item) => ({ ...item, organizationID: null })) : items,
+        ...(cursor == null ? {} : { cursor }),
+      }
     })
 
   const getWorkspace = (raw: WorkspaceGetInput): Effect.Effect<HostedWorkspace, HostedFailure> =>
@@ -1040,6 +1226,96 @@ export function provider(options: Options): Provider {
           remainingRuntimeLocationCount: parsed.data.deletion.remainingRuntimeLocationCount,
         },
       } satisfies HostedWorkspaceStatus
+    })
+
+  const pullRequest = (
+    raw: WorkspacePullRequestInput,
+    refresh: boolean,
+  ): Effect.Effect<WorkspacePullRequestResult, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspacePullRequestInput, raw)
+      if (input.id.providerID !== PROVIDER) {
+        return yield* Effect.fail(
+          new HostedFailure({
+            code: "invalid_request",
+            message: "Session host provider does not match",
+            retryable: false,
+          }),
+        )
+      }
+      return yield* Effect.gen(function* () {
+        const auth = yield* resolve(input.organizationID)
+        const payload = { workspaceId: input.id.workspaceID }
+        const response = yield* request(
+          auth,
+          refresh
+            ? {
+                method: "POST",
+                path: "/trpc/refreshHostedWorkspacePullRequest",
+                headers: { ...headers(auth), "content-type": "application/json" },
+                body: JSON.stringify(payload),
+                // The Worker allows 110 seconds for its internal refresh call.
+                timeoutMs: 120_000,
+              }
+            : {
+                method: "GET",
+                path: `/trpc/getHostedWorkspace?input=${encodeURIComponent(JSON.stringify({ ...payload, sessionLimit: 1 }))}`,
+                headers: headers(auth),
+              },
+        )
+        const body = yield* consume(response).pipe(
+          Effect.mapError(
+            (err) =>
+              new HostedFailure({
+                code: err.code,
+                message: err.message,
+                retryable: err.retryable,
+                status: response.status,
+              }),
+          ),
+          Effect.flatMap(data),
+        )
+        const parsed = PullRequestProjection.safeParse(body)
+        if (!parsed.success || parsed.data.workspaceId !== input.id.workspaceID) {
+          return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace PR projection"))
+        }
+        if (!refresh && parsed.data.pullRequest === undefined) {
+          return { id: input.id, state: "unsupported", pullRequest: null } as const
+        }
+        const summary = yield* decode(
+          Schema.NullOr(WorkspacePullRequestSummary),
+          parsed.data.pullRequest,
+          "Kilo Cloud returned an unsupported PR summary",
+        )
+        if (summary !== null) {
+          const url = yield* Effect.try({
+            try: () => new URL(summary.url),
+            catch: () => invalid("Kilo Cloud returned an unsupported PR URL"),
+          })
+          const match = /^\/[A-Za-z\d_.-]+\/[A-Za-z\d_.-]+\/pull\/([1-9]\d*)$/.exec(url.pathname)
+          if (
+            url.origin !== "https://github.com" ||
+            summary.url !== `${url.origin}${url.pathname}` ||
+            match?.at(1) !== String(summary.number)
+          ) {
+            return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported PR URL"))
+          }
+        }
+        if (!refresh) {
+          return { id: input.id, state: summary === null ? "no_pr" : "available", pullRequest: summary } as const
+        }
+        const metadata = yield* decode(
+          WorkspacePullRequestRefresh,
+          parsed.data.refresh,
+          "Kilo Cloud returned an unsupported PR refresh result",
+        )
+        const state = refreshState(metadata.status)
+        return yield* decode(
+          WorkspacePullRequestResult,
+          { id: input.id, state, pullRequest: summary, refresh: metadata },
+          "Kilo Cloud returned an inconsistent PR refresh result",
+        )
+      }).pipe(Effect.catch((err) => Effect.succeed(pullRequestFailure(input.id, err))))
     })
 
   const workspaceScope = (input: { id: HostedWorkspaceID; organizationID?: string }) => ({
@@ -1254,18 +1530,27 @@ export function provider(options: Options): Provider {
   const createWorkspace = (raw: CreateWorkspaceInput): Effect.Effect<CreateWorkspaceResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(CreateWorkspaceInput, raw)
-      const auth = yield* resolve(input.organizationID)
-      const body = yield* mutation(auth, "createHostedWorkspace", {
+      const selection = yield* workspaceRepositorySelection(input)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      if (selection) {
+        yield* repositoryPage(auth, { ...selection, page: 1 }, selection.integrationID)
+      }
+      const payload = {
         operationKey: input.operationKey,
         clientProvenance: "agent-manager",
-        repository: repositoryPayload(input.repository),
+        repository: {
+          ...repositoryPayload(input.repository),
+          ...(selection ? { githubIntegrationId: selection.integrationID } : {}),
+        },
+        ...(selection ? { additionalRepositoryIds: selection.ids } : {}),
         ...(input.profile === undefined ? {} : { profile: profilePayload(input.profile) }),
         ...(input.prompt === undefined || input.messageID === undefined
           ? {}
           : { message: { prompt: input.prompt, id: input.messageID } }),
         agent: agentPayload(input.agent),
         ...(auth.organizationID ? { options: { kilocodeOrganizationId: auth.organizationID } } : {}),
-      })
+      }
+      const body = yield* mutation(auth, "createHostedWorkspace", payload, selection !== undefined)
       const parsed = WorkspaceCreate.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace result"))
       if (input.messageID !== undefined && parsed.data.messageId !== input.messageID) {
@@ -1344,7 +1629,7 @@ export function provider(options: Options): Provider {
   ): Effect.Effect<WorkspaceSessionStartResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceSessionStartInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const body = yield* mutation(auth, "createHostedWorkspaceSession", {
         workspaceId: input.id.workspaceID,
         operationKey: input.operationKey,
@@ -1405,10 +1690,11 @@ export function provider(options: Options): Provider {
   ): Effect.Effect<WorkspaceProfileDefaultResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceProfileDefaultInput, raw)
-      const auth = yield* resolve()
+      const auth = yield* resolve(input.organizationID)
       const body = yield* mutation(auth, procedure, { profileId: input.id })
       const parsed = z.object({ success: z.literal(true) }).safeParse(body)
-      if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported profile default result"))
+      if (!parsed.success)
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported profile default result"))
       return { success: true }
     })
 
@@ -1477,6 +1763,8 @@ export function provider(options: Options): Provider {
     listWorkspaces,
     getWorkspace,
     getWorkspaceStatus,
+    getWorkspacePullRequest: (input) => pullRequest(input, false),
+    refreshWorkspacePullRequest: (input) => pullRequest(input, true),
     getWorkspaceChanges,
     refreshWorkspaceChanges,
     getWorkspaceChangeFile,
@@ -1484,6 +1772,8 @@ export function provider(options: Options): Provider {
     getWorkspacePullRequestDiffFile,
     deleteWorkspace,
     createWorkspace,
+    listWorkspaceRepositories,
+    listWorkspaceRepositoryCatalog,
     continueWorkspace,
     startWorkspaceSession,
     listWorkspaceProfiles,

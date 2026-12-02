@@ -16,11 +16,11 @@ import ai.kilocode.rpc.dto.ModelSelectionUpdateDto
 import ai.kilocode.rpc.dto.ModelStateDto
 import ai.kilocode.rpc.dto.ModelVariantUpdateDto
 import ai.kilocode.rpc.dto.ProfileDto
+import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.RetentionStatusDto
 import ai.kilocode.rpc.dto.RetentionPatchDto
 import ai.kilocode.rpc.dto.SpeechModelDto
 import ai.kilocode.rpc.dto.SpeechRequestDto
-import ai.kilocode.rpc.dto.ProfileStatusDto
 import ai.kilocode.log.KiloLog
 import ai.kilocode.client.settings.KiloLogSettingsService
 import com.intellij.openapi.components.Service
@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +56,8 @@ class KiloAppService internal constructor(
         private val LOG = KiloLog.create(KiloAppService::class.java)
         private val init = KiloAppStateDto(KiloAppStatusDto.DISCONNECTED)
         private const val DEFAULT_SPEECH_MODEL = "openai/whisper-1"
+        private const val RESTORE_ATTEMPTS = 3
+        private const val RESTORE_RETRY_MS = 200L
     }
 
     private val started = AtomicBoolean(false)
@@ -120,6 +123,7 @@ class KiloAppService internal constructor(
         val version = state.downloadVersion
         val platform = state.downloadPlatform
         if (version != null && platform != null) info = CoreInfo(version, platform)
+        if (_state.value.profile != state.profile || _state.value.profileSignedOut != state.profileSignedOut) speechModel = null
         _state.value = state
         if (state.status == KiloAppStatusDto.READY) {
             refreshModelFavoritesAsync()
@@ -355,6 +359,9 @@ class KiloAppService internal constructor(
         }
     }
 
+    /** Effective telemetry level reported by the connected CLI. */
+    fun telemetryConfig(): Boolean? = _state.value.config?.telemetry
+
     suspend fun updateConfig(patch: ConfigPatchDto): KiloAppStateDto? = try {
         LOG.info("config update: sending RPC ${summary(patch)}")
         val next = call { updateConfig(patch) }
@@ -364,6 +371,17 @@ class KiloAppService internal constructor(
     } catch (e: Exception) {
         LOG.warn("config update failed ${summary(patch)}", e)
         null
+    }
+
+    private suspend fun setTelemetryLevel(enabled: Boolean): Boolean = try {
+        val next = call { setTelemetryLevel(enabled) }
+        _state.value = next
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        LOG.warn("telemetry level update failed", e)
+        false
     }
 
     fun updateConfigAsync(
@@ -396,25 +414,72 @@ class KiloAppService internal constructor(
         done(runRetention(force))
     }
 
-    /** Run cleanup once without leaving automatic retention enabled when the saved policy is off. */
-    suspend fun runManualRetention(policy: RetentionPatchDto): RetentionStatusDto? {
-        if (policy.enabled == true) return runRetention(true)
-        val enabled = policy.copy(enabled = true)
-        if (updateConfig(ConfigPatchDto(retention = enabled)) == null) return null
-        return try {
-            runRetention(true)
-        } finally {
-            withContext(NonCancellable) {
-                updateConfig(ConfigPatchDto(retention = policy.copy(enabled = false)))
-            }
+    /**
+     * Run cleanup once, then restore the saved retention policy so a disabled policy stays disabled.
+     * Reports when the cleanup did not run or did not report a result, and when the saved policy
+     * could not be confirmed back in place.
+     */
+    internal suspend fun runManualRetention(policy: RetentionPatchDto): ManualRetentionResult {
+        if (policy.enabled == true) {
+            val status = runRetention(true) ?: return ManualRetentionResult.RunFailed
+            return ManualRetentionResult.Complete(status)
         }
+        if (updateConfig(ConfigPatchDto(retention = policy.copy(enabled = true))) == null) {
+            // The write may have landed even though the call reported nothing, so put the saved
+            // policy back before reporting that the cleanup never started.
+            val restored = withContext(NonCancellable) { restoreRetention(policy) }
+            return if (restored) ManualRetentionResult.NotStarted else ManualRetentionResult.NotStartedWithPolicyOn
+        }
+        var status: RetentionStatusDto? = null
+        var cancelled: CancellationException? = null
+        var restored = false
+        try {
+            status = runRetention(true)
+        } catch (e: CancellationException) {
+            cancelled = e
+        } catch (e: Exception) {
+            LOG.warn("manual cleanup: run failed", e)
+        } finally {
+            restored = withContext(NonCancellable) { restoreRetention(policy) }
+        }
+        val failure = cancelled
+        if (!restored) return ManualRetentionResult.PolicyNotRestored
+        if (failure != null) throw failure
+        if (status == null) return ManualRetentionResult.RunFailed
+        return ManualRetentionResult.Complete(status)
     }
 
-    fun runManualRetentionAsync(
+    /**
+     * Write a saved cleanup policy back with `enabled = false`, retrying a bounded number of times.
+     * Returns whether the write landed.
+     */
+    internal suspend fun restoreRetention(policy: RetentionPatchDto): Boolean {
+        val patch = ConfigPatchDto(retention = policy.copy(enabled = false))
+        repeat(RESTORE_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(RESTORE_RETRY_MS)
+            try {
+                if (updateConfig(patch) != null) return true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LOG.warn("manual cleanup: retention restore attempt failed", e)
+                return@repeat
+            }
+            LOG.warn("manual cleanup: retention restore attempt reported no result")
+        }
+        return false
+    }
+
+    internal fun runManualRetentionAsync(
         policy: RetentionPatchDto,
-        done: (RetentionStatusDto?) -> Unit,
+        done: (ManualRetentionResult) -> Unit,
     ): Job = cs.launch {
         done(runManualRetention(policy))
+    }
+
+    /** Run the saved-policy write-back on the app-lifetime scope, so it survives a closed page. */
+    internal fun restoreRetentionAsync(policy: RetentionPatchDto, done: (Boolean) -> Unit): Job = cs.launch {
+        done(restoreRetention(policy))
     }
 
     fun applyLogConfigAsync(config: LogConfigDto): Job = cs.launch {
@@ -431,6 +496,14 @@ class KiloAppService internal constructor(
     } catch (e: Exception) {
         LOG.warn("index worktrees read failed", e)
         false
+    }
+
+    /** Persist telemetry consent through the CLI on the app scope, even if settings closes. */
+    fun setTelemetryLevelAsync(
+        enabled: Boolean,
+        done: (Boolean) -> Unit,
+    ): Job = cs.launch {
+        done(setTelemetryLevel(enabled))
     }
 
     /**
@@ -452,11 +525,17 @@ class KiloAppService internal constructor(
 
     /** Refresh the user profile and return the latest data. Null = not logged in. */
     suspend fun refreshProfile(): ProfileDto? = try {
-        call { refreshProfile() }.also { setProfile(it) }
+        call { refreshProfile() }
     } catch (e: Exception) {
         LOG.warn("profile refresh failed", e)
         null
     }
+
+    /**
+     * Re-read the account and report the outcome, for an action whose result must tell a failed
+     * read apart from a signed-out answer. A failed read leaves the published account alone.
+     */
+    suspend fun refreshAccount(): ProfileSyncDto = call { refreshAccount() }
 
     /** Refresh profile in fire-and-forget fashion from non-suspend context. */
     fun refreshProfileAsync() {
@@ -468,24 +547,42 @@ class KiloAppService internal constructor(
      * Returns [DeviceAuthDto] with the URL/code to display.
      * Throws on failure.
      */
-    suspend fun startLogin(directory: String? = null): DeviceAuthDto = call { startLogin(directory) }
+    suspend fun startLogin(directory: String? = null, reconnect: Boolean = false): DeviceAuthDto = call { startLogin(directory, reconnect) }
 
     /**
      * Complete the login flow. Blocks until authentication finishes.
-     * Returns the user profile, or null if unavailable.
+     *
+     * The result carries the account, a definitive signed-out answer, or the reason the follow-up
+     * profile read did not complete. A thrown failure is the account step itself failing.
      */
-    suspend fun completeLogin(directory: String? = null): ProfileDto? = try {
-        call { completeLogin(directory) }.also { setProfile(it) }
+    suspend fun completeLogin(directory: String? = null, attemptID: String? = null): ProfileSyncDto =
+        call { completeLogin(directory, attemptID) }
+
+    /**
+     * Approve the exact pending managed attempt the user confirmed. A stale attempt publishes
+     * nothing and reports the CLI's typed reason.
+     */
+    suspend fun confirmLogin(attemptID: String?): ProfileSyncDto = call { confirmLogin(attemptID) }
+
+    /**
+     * Cancel one pending managed sign-in attempt. Legacy attempts carry no attempt id and cancel
+     * nothing, so an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelLogin(attemptID: String?): Boolean = try {
+        call { cancelLogin(attemptID) }
     } catch (e: Exception) {
-        LOG.warn("login completion failed", e)
-        null
+        LOG.warn("cancel login failed", e)
+        false
+    }
+
+    /** End a managed attempt even when the Settings panel that started it is being disposed. */
+    internal fun cancelLoginAsync(attemptID: String) {
+        cs.launch { cancelLogin(attemptID) }
     }
 
     /** Log out and clear the user profile. */
     suspend fun logout(): Boolean = try {
-        call { logout() }.also { ok ->
-            if (ok) setProfile(null)
-        }
+        call { logout() }
     } catch (e: Exception) {
         LOG.warn("logout failed", e)
         false
@@ -494,14 +591,11 @@ class KiloAppService internal constructor(
     /**
      * Switch active account context.
      * Pass null for personal account, organization ID for org context.
-     * Returns the updated profile, or null if not logged in.
+     *
+     * The result carries the account, a definitive signed-out answer, or the reason the follow-up
+     * profile read did not complete. A thrown failure is the account step itself failing.
      */
-    suspend fun setOrganization(organizationId: String?): ProfileDto? = try {
-        call { setOrganization(organizationId) }.also { setProfile(it) }
-    } catch (e: Exception) {
-        LOG.warn("organization switch failed", e)
-        null
-    }
+    suspend fun setOrganization(organizationId: String?): ProfileSyncDto = call { setOrganization(organizationId) }
 
     /**
      * Collect app state changes and invoke [fn] for each update.
@@ -513,15 +607,6 @@ class KiloAppService internal constructor(
                 fn(next)
             }
         }
-    }
-
-    private fun setProfile(profile: ProfileDto?) {
-        speechModel = null
-        val current = _state.value
-        val progress = current.progress?.copy(
-            profile = if (profile == null) ProfileStatusDto.NOT_LOGGED_IN else ProfileStatusDto.LOADED,
-        )
-        _state.value = current.copy(profile = profile, progress = progress)
     }
 }
 

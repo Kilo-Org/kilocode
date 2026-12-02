@@ -461,6 +461,21 @@ export const layer = Layer.effect(
       let error: Error | undefined
       const taskAbort = new AbortController()
       // kilocode_change start - shared reader for the child session id written by task.ts ctx.metadata (#6321)
+      const scope = yield* permission.authorizationScope()
+      const grants: NonNullable<Permission.AskOutcome["recheck"]>[] = []
+      const authorize = (req: Parameters<Tool.Context["ask"]>[0], managedOnly?: boolean) =>
+        KiloSessionPrompt.askPermission({
+          permission,
+          agents,
+          sessions,
+          agent: taskAgent,
+          session,
+          currentOrigins: config.get().pipe(Effect.map((cfg) => cfg.permission_origins)),
+          request: { ...req, sessionID, managedOnly: managedOnly ?? req.managedOnly, scope },
+          authorized: (outcome) => {
+            if (outcome.recheck) grants.push(outcome.recheck)
+          },
+        }).pipe(Effect.asVoid, Effect.orDie)
       const childID = () => {
         const meta = part.state.status !== "pending" ? part.state.metadata : undefined
         return (meta as { sessionId?: string } | undefined)?.sessionId
@@ -475,7 +490,7 @@ export const layer = Layer.effect(
           callID: part.callID,
           // kilocode_change start
           extra: {
-            bypassAgentCheck: true,
+            namedAgentTypes: [task.agent],
             promptOps,
             workflow, // kilocode_change
           },
@@ -490,18 +505,9 @@ export const layer = Layer.effect(
               } satisfies SessionV1.ToolPart)
             }),
           // kilocode_change start - resolve permissions at ask time so active tools see config edits
-          ask: (req: any) =>
-            KiloSessionPrompt.askPermission({
-              permission,
-              agents,
-              sessions,
-              agent: taskAgent,
-              session,
-              request: {
-                ...req,
-                sessionID,
-              },
-            }).pipe(Effect.orDie),
+          ask: authorize,
+          checkManaged: (req) => authorize(req, true),
+          recheck: () => Effect.forEach(grants, (check) => check(), { discard: true }).pipe(Effect.orDie),
           // kilocode_change end
         })
         .pipe(
@@ -1471,6 +1477,7 @@ export const layer = Layer.effect(
 
         const permissions: PermissionV1.Rule[] = []
         for (const [t, enabled] of Object.entries(input.tools ?? {})) {
+          if (t === "*" && enabled && !(yield* permission.canEnableUnrestricted())) continue // kilocode_change
           permissions.push({ permission: t, action: enabled ? "allow" : "deny", pattern: "*" })
         }
         if (permissions.length > 0) {
@@ -1760,7 +1767,7 @@ export const layer = Layer.effect(
 
         const outcome: "break" | "continue" = yield* Effect.gen(function* () {
           const lastUserMsg = msgs.findLast((m) => m.info.role === "user")
-          const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
+          const namedAgentTypes = lastUserMsg?.parts.flatMap((p) => (p.type === "agent" ? [p.name] : [])) ?? [] // kilocode_change
           const promptOps = yield* ops(sessionID) // kilocode_change
 
           // kilocode_change start
@@ -1779,7 +1786,7 @@ export const layer = Layer.effect(
             session,
             model,
             processor: handle,
-            bypassAgentCheck,
+            namedAgentTypes, // kilocode_change
             messages: msgs,
             promptOps,
             goalOps: goals, // kilocode_change

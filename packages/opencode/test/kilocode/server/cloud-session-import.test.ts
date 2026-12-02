@@ -4,24 +4,33 @@ import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { Database } from "@opencode-ai/core/database/database"
 import { EventSequenceTable, EventTable } from "@opencode-ai/core/event/sql"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { MessageTable, PartTable, SessionTable } from "@opencode-ai/core/session/sql"
 import { Effect, Schema } from "effect"
 import { eq } from "drizzle-orm"
 import { SessionID } from "../../../src/session/schema"
+import { Storage } from "@/storage/storage"
+import * as Visibility from "@/kilocode/session/visibility"
 
 const bodies = new Map<string, unknown>()
+const orgs = new Map<string, string | null>()
+const org = "3b359483-18de-4a46-adcf-ae11a609810c"
 const ingest = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch(request) {
     const url = new URL(request.url)
+    const auth = request.headers.get("authorization")
+    const token = auth?.startsWith("Bearer ") ? auth.slice(7) : undefined
+    if (url.pathname === "/api/trpc/cliSessionsV2.get") {
+      if (!token || !orgs.has(token)) return new Response(null, { status: 404 })
+      return Response.json({ result: { data: { session_id: "ses_cloud", organization_id: orgs.get(token) } } })
+    }
     if (request.method !== "GET" || url.pathname !== "/api/session/ses_cloud/export" || url.search) {
       return Response.json({ error: "Unexpected test request" }, { status: 503 })
     }
-    const auth = request.headers.get("authorization")
-    const token = auth?.startsWith("Bearer ") ? auth.slice(7) : undefined
     if (!token || !bodies.has(token)) {
       return Response.json({ error: "Unexpected test token" }, { status: 503 })
     }
@@ -104,12 +113,15 @@ function data(diff = false) {
   }
 }
 
-async function request(directory: string, body: unknown) {
+async function request(directory: string, body: unknown, org?: string | null) {
   const auth = process.env.KILO_AUTH_CONTENT
+  const api = process.env.KILO_API_URL
   const fetcher = globalThis.fetch
   const token = `test-${crypto.randomUUID()}`
   bodies.set(token, body)
+  if (org !== undefined) orgs.set(token, org)
   process.env.KILO_AUTH_CONTENT = JSON.stringify({ kilo: { type: "api", key: token } })
+  process.env.KILO_API_URL = ingest.url.origin
   globalThis.fetch = Object.assign(
     (input: URL | RequestInfo, init?: BunFetchRequestInit | RequestInit) => {
       const req = new Request(input, init)
@@ -130,9 +142,12 @@ async function request(directory: string, body: unknown) {
     )
   } finally {
     bodies.delete(token)
+    orgs.delete(token)
     globalThis.fetch = fetcher
     if (auth === undefined) delete process.env.KILO_AUTH_CONTENT
     else process.env.KILO_AUTH_CONTENT = auth
+    if (api === undefined) delete process.env.KILO_API_URL
+    else process.env.KILO_API_URL = api
   }
 }
 
@@ -261,6 +276,31 @@ describe("cloud session import", () => {
       { seq: 0, type: "session.created.1" },
     ])
     expect(sequence?.seq).toBe(0)
+  })
+
+  test("persists authenticated Cloud organization rather than the raw archive's metadata", async () => {
+    await using dir = await tmpdir({ git: true })
+    const source = data()
+    const response = await request(
+      dir.path,
+      {
+        ...source,
+        info: { ...source.info, metadata: { orgId: null }, cost: 9.75 },
+      },
+      org,
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body).toMatchObject({ metadata: { orgId: null }, cost: 9.75 })
+    const id = Schema.decodeUnknownSync(Schema.Struct({ id: SessionID }))(body).id
+    created.push(id)
+    expect(
+      await Effect.runPromise(
+        Storage.Service.use((storage) => Visibility.organization(storage, id)).pipe(
+          Effect.provide(AppNodeBuilder.build(Storage.node)),
+        ),
+      ),
+    ).toBe(org)
   })
 
   test("rolls back persistence before restoring files", async () => {

@@ -44,6 +44,8 @@ const EXCLUDE_PATTERNS = [
   /^https?:\/\/synthetic\.new/,
   // API endpoints (not user-facing)
   /^https?:\/\/api\.kilo\.ai\/api\//,
+  /^https:\/\/(?:staging-)?app\.kilo\.ai\/api\/profile\/?$/, // kilocode_change - authenticated profile API
+  /^https:\/\/uts(?:-staging)?\.kiloapps\.io\/?$/, // kilocode_change - token issuer origins
   /^https?:\/\/supermassive-black-hole\.kiloapps\.io\/v1\/session-export\//, // kilocode_change
   /^https?:\/\/ingest\.kilosessions\.ai/,
   /^https?:\/\/api\.openai\.com/,
