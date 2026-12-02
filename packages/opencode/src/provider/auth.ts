@@ -11,6 +11,7 @@ import { errorMessage } from "@/util/error" // kilocode_change
 
 // kilocode_change start
 import { Telemetry } from "@kilocode/kilo-telemetry"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { ModelCache } from "./model-cache"
 // kilocode_change end
 
@@ -93,6 +94,17 @@ export type Error = Auth.AuthError | OauthMissing | OauthCodeMissing | OauthCall
 
 type Hook = NonNullable<Hooks["auth"]>
 
+// kilocode_change start
+/**
+ * The managed Kilo wire has no legacy auth plugin, but every host still needs one Kilo method to start its managed
+ * enrollment. An existing hook wins, so a build that ships one keeps its own methods.
+ */
+export function managedKiloMethods(methods: Methods, managed = usesManagedKiloAccount()): Methods {
+  if (managed !== true || methods["kilo"] !== undefined) return methods
+  return { ...methods, kilo: [new Method({ type: "oauth", label: "Kilo account" })] }
+}
+// kilocode_change end
+
 export interface Interface {
   readonly methods: () => Effect.Effect<Methods>
   readonly authorize: (
@@ -137,7 +149,7 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
     const decode = Schema.decodeUnknownSync(Methods)
     const methods = Effect.fn("ProviderAuth.methods")(function* () {
       const hooks = (yield* InstanceState.get(state)).hooks
-      return decode(
+      return managedKiloMethods(decode(
         Record.map(hooks, (item) =>
           item.methods.map((method) => ({
             type: method.type,
@@ -164,7 +176,7 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
             }),
           })),
         ),
-      )
+      ))
     })
 
     const authorize = Effect.fn("ProviderAuth.authorize")(function* (
