@@ -84,7 +84,15 @@ function loginStart(ctx: AuthContext) {
  */
 export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt: () => number): Promise<void> {
   const client = ctx.client
-  if (!client) return
+  if (!client) {
+    // A cold-launch click can land before the backend connects. Answer it so
+    // the button leaves the initiating state and can be retried.
+    ctx.postMessage({
+      type: "deviceAuthFailed",
+      error: "The Kilo backend is still starting. Retry in a moment.",
+    })
+    return
+  }
 
   console.log("[Kilo New] KiloProvider: 🔐 Starting login flow...")
   const start = loginStart(ctx)

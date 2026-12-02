@@ -8,7 +8,7 @@ afterEach(() => {
   for (const resource of resources.splice(0).reverse()) resource.dispose()
 })
 
-function attach() {
+function attach(options: { connectionState?: string } = {}) {
   const connection = new KiloConnectionService({} as never)
   resources.push(connection)
   const provider = new KiloProvider({} as never, connection, undefined, {})
@@ -21,7 +21,7 @@ function attach() {
     syncWebviewState: (reason: string) => Promise<void>
   }
   internal.initConnectionPromise = Promise.resolve()
-  internal.connectionState = "connected"
+  internal.connectionState = options.connectionState ?? "connected"
   internal.syncWebviewState = () => gate.promise
 
   const pending = Promise.withResolvers<(message: Record<string, unknown>) => Promise<void>>()
@@ -52,5 +52,17 @@ describe("enrollment deep link readiness", () => {
 
     release()
     await handled
+  })
+
+  it("answers a sign-in click while the backend is still connecting", async () => {
+    const { sent, receive } = attach({ connectionState: "connecting" })
+
+    const handle = await receive
+    await handle({ type: "login" })
+
+    expect(sent).toContainEqual({
+      type: "deviceAuthFailed",
+      error: "The Kilo backend is still starting. Retry in a moment.",
+    })
   })
 })
