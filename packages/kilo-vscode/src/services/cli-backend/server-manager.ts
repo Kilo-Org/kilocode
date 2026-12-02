@@ -165,8 +165,6 @@ export class ServerManager {
           ...resolveTreeSitterEnv(this.context.extensionPath),
           ...bwrapEnv,
           ...extraEnv,
-          KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
-          KILO_CLI_TOKEN_ISSUER: undefined,
           KILO_TELEMETRY_HOST_DISABLED: vscode.env.isTelemetryEnabled ? "0" : "1",
           KILO_EXPERIMENTAL_CLAUDE_MIGRATION: claudeMigration,
         },

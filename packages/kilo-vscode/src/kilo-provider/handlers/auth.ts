@@ -13,6 +13,8 @@ import type { AccountPhase, AccountPhaseSnapshot } from "../account-generation"
 
 export interface AuthContext {
   readonly client: KiloClient | null
+  /** False when this flow's CLI backend was replaced; a retired client may not claim or invalidate the account. */
+  ownsBackend?(): boolean
   postMessage(msg: unknown): void
   getWorkspaceDirectory(): string
   disposeGlobal(canPublishProfile?: () => boolean): Promise<void>
@@ -105,12 +107,21 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     )
     console.log("[Kilo New] KiloProvider: 🔐 Got auth URL:", auth.url)
 
-    // The managed CLI names its enrollment attempt; the legacy flow has no such field.
+    // The managed CLI names its enrollment attempt. A challenge without one is an ordinary enrollment in
+    // disguise: there is no attempt to cancel or settle, so it must never reach the legacy callback.
     const attemptID = "attemptID" in auth && typeof auth.attemptID === "string" ? auth.attemptID : undefined
     // A cancel that landed while authorize was in flight must not publish a challenge:
     // end the exact managed attempt it named and stop.
     if (attempt !== getAttempt()) {
       if (attemptID !== undefined) await ctx.cancelManagedAttempt?.(attemptID)
+      return
+    }
+    if (attemptID === undefined) {
+      ctx.postMessage({
+        type: "deviceAuthFailed",
+        reason: "not_available_in_this_mode",
+        error: "This Kilo version cannot complete the managed sign-in. Update Kilo and try again.",
+      })
       return
     }
     ctx.setManagedAttempt?.(attemptID)
@@ -130,9 +141,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     // Step 2: Wait for callback (blocks until polling completes)
     const settlement = { providerID: "kilo", method: 0, directory: dir }
     try {
-      await client.provider.oauth.callback(attemptID === undefined ? settlement : { ...settlement, attemptID }, {
-        throwOnError: true,
-      })
+      await client.provider.oauth.callback({ ...settlement, attemptID }, { throwOnError: true })
     } finally {
       ctx.clearManagedAttempt?.(attemptID)
     }
@@ -205,6 +214,7 @@ async function claimAfterCompletedSignOut(
   const committed = await client.kilo.profile(undefined).catch(() => undefined)
   const version = committed?.data ? profileAccountVersion(committed.data) : undefined
   if (committed?.data && canClaimVerifiedProfile(ctx, captured, version, cliVersionAtStart, signOutRequest)) {
+    if (ctx.ownsBackend?.() === false) return undefined
     if (version !== undefined) ctx.recordCliAccountVersion?.(version)
     return ctx.claimAccount?.() ?? captured
   }
@@ -232,9 +242,19 @@ async function commitLogin(
   cliVersionAtStart: string | null | undefined,
   onClaim: (generation: number) => void,
 ): Promise<void> {
+  // A replaced backend owns neither the account generation nor the disposal that follows; only CLI truth
+  // (the reconcile path) may publish for it, never a late callback here.
+  if (ctx.ownsBackend?.() === false) {
+    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+    return
+  }
   // A sign-out still at the CLI decides whether the grant this callback committed survives: wait for its
   // confirmed outcome instead of claiming into a request that may already have removed the account.
   await ctx.awaitSignOuts?.()
+  if (ctx.ownsBackend?.() === false) {
+    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+    return
+  }
   let generation: number | undefined
   if ((ctx.signedOutCount?.() ?? 0) !== signOuts) {
     const claimedAfter = await claimAfterCompletedSignOut(
@@ -308,7 +328,7 @@ export async function publishConfirmedAccount(
   ownsFlow = () => true,
 ): Promise<"published" | "cancelled" | "failed"> {
   await ctx.awaitSignOuts?.()
-  if (!ownsFlow()) return "cancelled"
+  if (!ownsFlow() || ctx.ownsBackend?.() === false) return "cancelled"
   // Claim only from the phase this flow's proof began on (when the caller has it): a Cancel or newer flow
   // that ran while the replay was in flight retires the receipt instead of letting it claim afterwards.
   const claimed = claimForProof(ctx, basis)
@@ -486,6 +506,7 @@ async function publishCommitted(
   expectedEmail?: string,
 ): Promise<"published" | "none" | "stale"> {
   while (true) {
+    if (ctx.ownsBackend?.() === false) return "none"
     // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
     // bookkeeping cannot drop the account it failed to remove, and a newer transition still supersedes it.
     const captured = ctx.accountGeneration?.() ?? generation

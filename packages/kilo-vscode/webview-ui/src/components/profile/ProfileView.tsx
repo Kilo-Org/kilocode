@@ -386,7 +386,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
         <Show
           when={signed()}
           fallback={
-            <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
+            <Show when={!props.reconnectConfirm}>
+              <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
               <Show
                 when={props.deviceAuth.status !== "idle"}
                 fallback={
@@ -428,7 +429,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   onRetry={props.deviceAuth.kind === "reconnect" ? reconnect : handleLogin}
                 />
               </Show>
-            </div>
+              </div>
+            </Show>
           }
         >
           {(data) => (

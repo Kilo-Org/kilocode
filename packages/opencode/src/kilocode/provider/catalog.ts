@@ -30,6 +30,7 @@ export async function recommend(
   _models: Readonly<Record<string, unknown>>,
   _options: Options | undefined,
   _info: Auth.Info | undefined,
+  _scope?: string | null | undefined,
 ): Promise<undefined> {
   return undefined
 }

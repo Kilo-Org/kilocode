@@ -417,11 +417,13 @@ export function createReconnect(
       const version = await owned(exact, current)
       if (!current()) return
       if (version === undefined) {
+        // A failed status read, a lost replay, or an unreadable reply is an unknown outcome, not proof of a
+        // different account. Reconcile CLI truth and let the user retry without switching accounts.
         retire(mine)
         host.post({
           type: "deviceAuthFailed",
-          reason: "account_mismatch",
-          error: MISMATCH,
+          reason: "unavailable",
+          error: "The Kilo CLI could not confirm the account yet. Try the reconnect again.",
         })
         host.reconcile?.()
         return
