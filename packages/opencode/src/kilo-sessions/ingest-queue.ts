@@ -34,6 +34,7 @@ export namespace IngestQueue {
       }
     | {
         type: "session_diff"
+        orgId?: string | null
         data: SDK.SnapshotFileDiff[]
       }
     | {

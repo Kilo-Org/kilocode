@@ -208,6 +208,46 @@ const drainIngest = Effect.gen(function* () {
   yield* Effect.promise(() => KiloSessions.drainIngestForShutdown())
 })
 
+// kilocode_change start - exercise the normal live diff envelope, including explicit personal scope
+it.instance("a live edit sends the diff with the session's organization provenance", () => {
+  const requests: Req[] = []
+  installFetch(mockFetch(requests))
+  patchEnv({ KILO_API_KEY: "test-token", KILO_SESSION_INGEST_URL: "http://127.0.0.1:8821" })
+  reset("test-token")
+
+  return Effect.gen(function* () {
+    const instance = yield* TestInstance
+    const kilo = yield* KiloSessions.Service
+    const sessions = yield* Session.Service
+    yield* kilo.init()
+
+    for (const orgId of [null, ORG_META]) {
+      const session = yield* sessions.create(orgId === null ? {} : { metadata: { orgId } })
+      yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
+      const file = `${orgId === null ? "personal" : "organization"}.ts`
+      const diff = [{ file, additions: 1, deletions: 0, patch: "+export {}" }]
+      GlobalBus.emit("event", {
+        directory: instance.directory,
+        payload: { id: crypto.randomUUID(), type: Session.Event.Diff.type, properties: { sessionID: session.id, diff } },
+      })
+      const observed = yield* pollWithTimeout(
+        Effect.sync(() =>
+          requests
+            .flatMap((request) => request.body?.data ?? [])
+            .find(
+              (item) =>
+                item.type === "session_diff" && item.data.some((entry: { file: string }) => entry.file === file),
+            ),
+        ),
+        "live diff was not ingested",
+        "5 seconds",
+      )
+      expect(observed).toEqual({ type: "session_diff", data: diff, orgId })
+    }
+  }).pipe(Effect.provide(layer()))
+})
+// kilocode_change end
+
 it.instance("meta org precedence: session metadata > KILO_ORG_ID > auth accountId", () => {
   const requests: Req[] = []
   installFetch(mockFetch(requests))

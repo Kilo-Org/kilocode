@@ -761,6 +761,27 @@ export namespace KiloSessions {
     )
   }
 
+  async function diffItem(sessionId: string, local: Snapshot.FileDiff[], info?: Session.Info): Promise<IngestQueue.Data> {
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const session =
+      info ??
+      (await AppRuntime.runPromise(Session.Service.use((svc) => svc.get(SessionID.make(sessionId)))).catch(
+        () => undefined,
+      ))
+    let orgId: string | null | undefined
+    if (session) {
+      const reported = session.metadata?.orgId
+      if (typeof reported === "string" && isUuid(reported)) orgId = reported
+      else if (reported == null) {
+        orgId = await getOrgId(sessionId, session)
+          .then((org) => org ?? null)
+          .catch(() => undefined)
+      }
+    }
+    const data = await cumulative(sessionId, local)
+    return { type: "session_diff", data, ...(orgId === undefined ? {} : { orgId }) }
+  }
+
   export const layer: Layer.Layer<Service, never, Config.Service | Session.Service> = Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -938,10 +959,8 @@ export namespace KiloSessions {
               await syncPrLinkForSession(part.sessionID)
             }
           })
-          watch(Session.Event.Diff, (evt) =>
-            cumulative(evt.properties.sessionID, evt.properties.diff).then((diff) =>
-              ingest.sync(evt.properties.sessionID, [{ type: "session_diff", data: diff }]),
-            ),
+          watch(Session.Event.Diff, async ({ properties: { sessionID, diff } }) =>
+            ingest.sync(sessionID, [await diffItem(sessionID, diff)]),
           )
           watch(Session.Event.TurnOpen, (evt) => {
             const sessionID = evt.properties.sessionID
@@ -1893,7 +1912,7 @@ export namespace KiloSessions {
         ])
       }),
     )
-    const diffs = await cumulative(sessionId, local)
+    const diff = await diffItem(sessionId, local, session)
     const messages = await AppRuntime.runPromise(MessageV2.stream(SessionID.make(sessionId)))
     messages.reverse()
     const mdls = await models(
@@ -1914,10 +1933,7 @@ export namespace KiloSessions {
         data: x.info,
       })),
       ...messages.flatMap((x) => x.parts.map((y) => ({ type: "part" as const, data: y }))),
-      {
-        type: "session_diff",
-        data: diffs,
-      },
+      diff,
       {
         type: "model",
         data: mdls,
