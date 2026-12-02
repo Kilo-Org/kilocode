@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from "node:crypto"
-import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount, type LogoutOutcome } from "./local"
+import {
+  enroll,
+  localAccount,
+  localAccountVersion,
+  revokeAccount,
+  type LocalAccount,
+  type LogoutOutcome,
+} from "./local"
 import type { AccountStore } from "./store"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
-import {
-  MAX_RETRY_AFTER_SECONDS,
-  type AccountFailureReason,
-  type AccountState,
-  type ReconnectCompletion,
-} from "./wire"
+import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
-type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
+type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -149,12 +151,10 @@ export function managedAccount(
                 attemptID,
                 url: value.url,
                 method: "auto",
-                instructions: value.kind === "device"
-                  ? `Open URL and enter code: ${value.code}`
-                  : "Open URL to sign in to your Kilo account.",
-                ...(reconnect && value.kind === "device"
-                  ? { expiresAt: Math.min(value.expiresAt, Date.now() + Math.max(0, Math.floor(until - performance.now()))) }
-                  : {}),
+                instructions:
+                  value.kind === "device"
+                    ? `Open URL and enter code: ${value.code}`
+                    : "Open URL to sign in to your Kilo account.",
               })
             },
             async () => {},
@@ -222,12 +222,13 @@ export function managedAccount(
         challenge.reject(fail(result.reason, result.retryAfterSeconds))
       }
       if (state === owner) {
-        state = result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
-          ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
-          : {
-              phase: "idle",
-              settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
-            }
+        state =
+          result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
+            ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
+            : {
+                phase: "idle",
+                settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
+              }
       }
       return result
     })
@@ -249,16 +250,17 @@ export function managedAccount(
     while (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
     if (owner !== state) throw staleRead
     const reading = run(async (store, oauth) => ({
-      record: await store.read(signal), version: store.version(), oauth,
+      record: await store.read(signal),
+      version: store.version(),
+      oauth,
     }))
-    const clear = () => { storeReadReleased = undefined }
+    const clear = () => {
+      storeReadReleased = undefined
+    }
     storeReadReleased = reading.then(clear, clear)
     const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
-      if (!local.record && settled?.state === "failed" && settled.reason === "unavailable") {
-        return { state: { ...settled, version: null } }
-      }
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
@@ -282,9 +284,7 @@ export function managedAccount(
     for (let retry = 0; retry < 2; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
-      // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
-      // settled cancellation, so a host cannot reopen enrollment until a later read sees the settled state.
-      if (owner.phase === "cancelling") return { state: { state: "pending" } }
+      if (owner.phase === "cancelling") return { state: failure("cancelled") }
       if (owner.phase === "logging_out") return { state: failure("revocation_pending") }
       if (owner.phase === "cooldown") {
         const seconds = retryRemaining(owner.retryNotBefore)
@@ -303,7 +303,9 @@ export function managedAccount(
           if (refreshing?.owner !== owner || refreshing.version !== stamp) {
             const current = { owner, version: stamp, result: load(owner) }
             refreshing = current
-            const clear = () => { if (refreshing === current) refreshing = undefined }
+            const clear = () => {
+              if (refreshing === current) refreshing = undefined
+            }
             void current.result.then(clear, clear)
           }
           const loaded = await refreshing.result
@@ -378,8 +380,7 @@ export function managedAccount(
     const owner = state
     if (owner.phase === "idle" && owner.settled?.attemptID === attemptID && owner.settled.expiredHold)
       throw fail("expired")
-    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect)
-      throw fail("account_busy")
+    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect) throw fail("account_busy")
     const { reconnect } = owner
     const { hold } = reconnect
     if (!hold) throw fail("account_busy")

@@ -183,9 +183,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.reconnect === true && !(yield* access.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        const start = payload.reconnect === true
-          ? managedAccountOperation((account) => account.reconnect(payload.flow ?? "device"))
-          : managedAccountOperation((account) => account.start(payload.flow ?? "device"))
+        const start =
+          payload.reconnect === true
+            ? managedAccountOperation((account) => account.reconnect(payload.flow ?? "device"))
+            : managedAccountOperation((account) => account.start(payload.flow ?? "device"))
         return yield* start.pipe(
           Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
           Effect.catch((error) => {
@@ -233,10 +234,13 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         }
         const { attemptID } = ctx.payload
         const completed = yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
-          Effect.mapError((error) => new ProviderAuthApiError({
-            name: "ProviderAuthOauthCallbackFailed",
-            data: { reason: error.error === "pending" ? "unavailable" : error.error },
-          })),
+          Effect.mapError(
+            (error) =>
+              new ProviderAuthApiError({
+                name: "ProviderAuthOauthCallbackFailed",
+                data: { reason: error.error === "pending" ? "unavailable" : error.error },
+              }),
+          ),
         )
         // A held reconnect has not published; only a verified publish may remove the legacy row.
         const published = completed === undefined || !completed.confirmationRequired

@@ -59,7 +59,10 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
       const record = await store.read(signal)
       if (record?.phase === "revoking" || record?.phase === "verifying")
-        throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again", "revocation_pending")
+        throw new AccountError(
+          "Kilo sign-out is pending; run " + binary + " account logout again",
+          "revocation_pending",
+        )
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
       if (action === "status") {
