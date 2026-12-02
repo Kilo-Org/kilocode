@@ -35,6 +35,8 @@ function npm(input: { directory: string; name: string; failure?: Error }): Npm.I
     resolve: () => Effect.die("unused"),
     check: () => Effect.die("unused"),
     update: () => Effect.die("unused"),
+    follows: () => Effect.succeed(false),
+    reject: () => Effect.succeed(false),
     which: () => Effect.die("unused"),
   }
 }

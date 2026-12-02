@@ -77,7 +77,7 @@ export function model(input: ModelOptions) {
     {
       id: input.id,
       auth: AuthOptions.bearer({ apiKey: input.apiKey }, "KILO_API_KEY"),
-      headers: input.headers,
+      transport: { headers: input.headers },
     },
   )
 }

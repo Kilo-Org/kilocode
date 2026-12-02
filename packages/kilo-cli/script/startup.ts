@@ -33,6 +33,7 @@ process.env.XDG_STATE_HOME = path.join(root, "state")
 process.env.XDG_CACHE_HOME = path.join(root, "cache")
 process.env.OPENCODE_DISABLE_AUTOUPDATE = "1"
 const { createRoutes } = await import("@opencode/server/routes")
+const { pluginsLoaded } = await import("../../server/test/fixture/routes")
 const { KiloHost } = await import("../src/host")
 
 using backend = fixture()
@@ -64,14 +65,14 @@ const boot = (overrides: LayerNode.Replacements) =>
         .pipe(HttpEffect.toWebHandlerWith(context))
       const url = new URL("/api/model", "http://kilo.local")
       url.searchParams.set("location[directory]", directory)
-      // The first request boots the Location. The model list answers after all its plugins are active.
+      // The first request boots the Location, but model.list can answer before its plugins are active.
       const start = performance.now()
       const response = yield* Effect.promise(() =>
         handler(new Request(url, { headers: { authorization: `Basic ${btoa("opencode:secret")}` } })),
       )
-      const total = performance.now() - start
       if (response.status !== 200) return yield* Effect.die(new Error(`/api/model answered ${response.status}`))
-      return { total, plugins: new Map(KiloHost.activations) }
+      yield* pluginsLoaded(context, directory)
+      return { total: performance.now() - start, plugins: new Map(KiloHost.activations) }
     }),
   ).pipe(Effect.provideService(References.MinimumLogLevel, "Error"), Effect.runPromise)
 

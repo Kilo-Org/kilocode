@@ -146,6 +146,7 @@ const layer = Layer.effect(
         }),
       )
     return SessionRunnerModel.Service.of({
+      select: runner.select,
       resolve: (session, available, request) =>
         runner.resolve(session, available, request).pipe(
           Effect.catch((error) =>

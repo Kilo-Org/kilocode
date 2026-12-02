@@ -17,7 +17,8 @@ export const Plugin = define({
   id: "kilocode.review",
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service
-    const env = yield* initEnv(ctx, bus)
+    // Probe git remotes and gh auth once, when a review actually needs repository context.
+    const env = yield* Effect.cached(initEnv(ctx, bus))
 
     yield* ctx.command.transform((editor) =>
       editor.add({
@@ -36,7 +37,7 @@ export const Plugin = define({
             )
             const args = parseArgs(input.prompt.text, refs)
             if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
-            const scope = yield* initScope(args, env)
+            const scope = yield* initScope(args, yield* env)
             const text = generatePrompt(args, scope)
 
             yield* ctx.session

@@ -1,11 +1,10 @@
 import { existsSync } from "node:fs" // kilocode_change(location-boot)
 import { FileSystem } from "@opencode/core/filesystem"
 import { Location } from "@opencode/core/location"
-import { Plugin } from "@opencode/core/plugin"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
-import { LocationNotFoundError, InvalidRequestError } from "@opencode/protocol/errors" // kilocode_change(location-boot)
+import { LocationNotFoundError, InvalidRequestError } from "@opencode/protocol/errors"
 import { Effect, Layer, RcMap, Schema } from "effect" // kilocode_change(location-boot)
 import { HttpServerRequest, HttpServerResponse } from "effect/http" // kilocode_change(location-boot)
 import { HttpApiMiddleware } from "effect/http-api"
@@ -33,12 +32,6 @@ export function locationErrors<A, E, R>(effect: Effect.Effect<A, E, R>) {
     ),
   )
 }
-
-// kilocode_change start - location-boot: wait for activation without a deadline
-// Plugins of a cold Location can take longer than any fixed deadline while other Locations boot, and the
-// catalog is complete a moment later. Failing the request turned that delay into an error for the client.
-export const awaitPlugins = Plugin.awaitActivation
-// kilocode_change end
 
 export function response<A, E, R>(data: Effect.Effect<A, E, R>) {
   return Effect.gen(function* () {

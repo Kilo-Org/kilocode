@@ -34,7 +34,7 @@ if (process.argv[2] === "serve" && !process.env.OPENCODE_SSH_ASKPASS_PORT) {
   const parsed = parseStdioServeArgs(process.argv.slice(2))
   if (parsed) {
     handled = true
-    await runStdioServe(parsed)
+    await runStdioServe(parsed, ensurePluginRuntime)
   }
 }
 if (!handled) await import("./main")
