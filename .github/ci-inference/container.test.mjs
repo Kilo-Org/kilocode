@@ -18,18 +18,20 @@ test("the agent container mounts the workspace .github scripts read-only over th
   const prefix = path.join(root, "npm-prefix")
   fs.mkdirSync(prefix)
 
+  // container.mjs spawns docker with a minimal env, so the stub gets its log
+  // path baked in rather than from the environment.
+  const log = path.join(root, "docker-argv.json")
   const bin = path.join(root, "bin")
   fs.mkdirSync(bin)
   fs.writeFileSync(
     path.join(bin, "docker"),
-    `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(process.env.DOCKER_ARGV_LOG, JSON.stringify(process.argv.slice(2)))\n`,
+    `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)))\n`,
     { mode: 0o755 },
   )
   fs.writeFileSync(path.join(bin, "npm"), `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(prefix)} + "\\n")\n`, {
     mode: 0o755,
   })
 
-  const log = path.join(root, "docker-argv.json")
   const run = spawnSync(process.execPath, [CONTAINER, "run", "hello"], {
     cwd: workspace,
     encoding: "utf8",
@@ -38,7 +40,6 @@ test("the agent container mounts the workspace .github scripts read-only over th
       GITHUB_WORKSPACE: workspace,
       CI_INFERENCE_SOURCE: "legacy",
       KILO_CONFIG_CONTENT: "{}",
-      DOCKER_ARGV_LOG: log,
     },
   })
   assert.equal(run.status, 0, run.stderr)
