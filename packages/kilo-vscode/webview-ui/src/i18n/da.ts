@@ -707,7 +707,6 @@ export const dict = {
   "profile.reconnect.description":
     "Genforbind Kilo for at flytte denne konto til den nye sikre logind. Din konto forbliver den samme.",
   "profile.reconnect.action": "Genforbind Kilo",
-  "profile.reconnect.confirm": "Genforbind som {account}",
   "profile.reconnect.confirm.title": "Er dette din Kilo-konto?",
   "profile.reconnect.confirm.description":
     "Kilo kunne ikke bekræfte den konto, der er gemt på denne enhed, og kontrollerede derfor den konto, du loggede ind med. Godkendelse beholder samme konto.",

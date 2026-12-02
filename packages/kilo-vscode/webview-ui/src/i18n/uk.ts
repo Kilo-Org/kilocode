@@ -659,7 +659,6 @@ export const dict = {
   "profile.reconnect.description":
     "Перепідключіть Kilo, щоб перевести цей обліковий запис на новий безпечний вхід. Обліковий запис залишиться тим самим.",
   "profile.reconnect.action": "Перепідключити Kilo",
-  "profile.reconnect.confirm": "Перепідключитися як {account}",
   "profile.reconnect.confirm.title": "Це ваш обліковий запис Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo не вдалося перевірити обліковий запис, збережений на цьому пристрої, тому він перевірив обліковий запис, з яким ви ввійшли. Підтвердження збереже той самий обліковий запис.",

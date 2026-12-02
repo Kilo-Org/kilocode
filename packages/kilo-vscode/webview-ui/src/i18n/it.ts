@@ -537,7 +537,6 @@ export const dict = {
   "profile.reconnect.description":
     "Riconnetti Kilo per spostare questo account sul nuovo accesso sicuro. L'account rimane lo stesso.",
   "profile.reconnect.action": "Riconnetti Kilo",
-  "profile.reconnect.confirm": "Riconnetti come {account}",
   "profile.reconnect.confirm.title": "È il tuo account Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo non è riuscito a verificare l'account salvato su questo dispositivo, quindi ha controllato l'account con cui hai effettuato l'accesso. L'approvazione mantiene lo stesso account.",

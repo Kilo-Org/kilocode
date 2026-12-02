@@ -661,7 +661,6 @@ export const dict = {
   "profile.reconnect.description":
     "이 계정을 새로운 보안 로그인으로 옮기려면 Kilo를 다시 연결하세요. 계정은 그대로 유지됩니다.",
   "profile.reconnect.action": "Kilo 다시 연결",
-  "profile.reconnect.confirm": "{account}(으)로 다시 연결",
   "profile.reconnect.confirm.title": "이 Kilo 계정이 맞나요?",
   "profile.reconnect.confirm.description":
     "Kilo가 이 기기에 저장된 계정을 확인하지 못해 로그인한 계정을 확인했습니다. 승인하면 동일한 계정이 유지됩니다.",

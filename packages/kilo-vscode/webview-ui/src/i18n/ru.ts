@@ -705,7 +705,6 @@ export const dict = {
   "profile.reconnect.description":
     "Переподключите Kilo, чтобы перевести этот аккаунт на новый безопасный вход. Аккаунт останется прежним.",
   "profile.reconnect.action": "Переподключить Kilo",
-  "profile.reconnect.confirm": "Переподключиться как {account}",
   "profile.reconnect.confirm.title": "Это ваш аккаунт Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo не удалось проверить аккаунт, сохранённый на этом устройстве, поэтому он проверил аккаунт, с которым вы вошли. После подтверждения останется тот же аккаунт.",

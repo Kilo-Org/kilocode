@@ -660,7 +660,6 @@ export const dict = {
   "profile.reconnect.description":
     "Verbind Kilo opnieuw om dit account over te zetten naar de nieuwe veilige aanmelding. Je account blijft hetzelfde.",
   "profile.reconnect.action": "Kilo opnieuw verbinden",
-  "profile.reconnect.confirm": "Opnieuw verbinden als {account}",
   "profile.reconnect.confirm.title": "Is dit je Kilo-account?",
   "profile.reconnect.confirm.description":
     "Kilo kon het account dat op dit apparaat is opgeslagen niet verifiëren en heeft daarom het account gecontroleerd waarmee je bent aangemeld. Goedkeuren behoudt hetzelfde account.",

@@ -658,7 +658,6 @@ export const dict = {
   "profile.reconnect.description":
     "Bu hesabı yeni güvenli oturum açmaya taşımak için Kilo'yu yeniden bağlayın. Hesabınız aynı kalır.",
   "profile.reconnect.action": "Kilo'yu yeniden bağla",
-  "profile.reconnect.confirm": "{account} olarak yeniden bağlan",
   "profile.reconnect.confirm.title": "Bu sizin Kilo hesabınız mı?",
   "profile.reconnect.confirm.description":
     "Kilo bu cihazda kayıtlı hesabı doğrulayamadı, bu yüzden oturum açtığınız hesabı kontrol etti. Onaylamak aynı hesabı korur.",

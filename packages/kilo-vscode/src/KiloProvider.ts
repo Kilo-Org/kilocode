@@ -5505,11 +5505,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   /** The live CLI process every panel shares; a replaced SDK client still belongs to the same owner. */
   private serverKey(): object {
-    return this.connectionService.getServerInstance() ?? this.connectionService
+    // The accessor is part of the live service; a narrowed double that omits it keys on the service itself.
+    return this.connectionService.getServerInstance?.() ?? this.connectionService
   }
 
   private cancelLogin(attemptID?: string): void {
     const enrollment = this.enrollment
+    const wasOpen = enrollment.kind !== "idle"
     if (attemptID !== undefined) {
       if (enrollment.kind === "reconnect") {
         enrollment.flow.cancel(attemptID)
@@ -5537,7 +5539,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       gate.pendingOwner = undefined
     }
     this.retireEnrollment()
-    this.postMessage({ type: "deviceAuthCancelled" })
+    if (wasOpen) this.postMessage({ type: "deviceAuthCancelled" })
   }
 
   private waitBounded(): Promise<boolean> {

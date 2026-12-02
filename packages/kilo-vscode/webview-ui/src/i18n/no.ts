@@ -669,7 +669,6 @@ export const dict = {
   "profile.reconnect.description":
     "Koble til Kilo på nytt for å flytte denne kontoen til den nye sikre påloggingen. Kontoen forblir den samme.",
   "profile.reconnect.action": "Koble til Kilo på nytt",
-  "profile.reconnect.confirm": "Koble til på nytt som {account}",
   "profile.reconnect.confirm.title": "Er dette Kilo-kontoen din?",
   "profile.reconnect.confirm.description":
     "Kilo kunne ikke bekrefte kontoen som er lagret på denne enheten, og kontrollerte derfor kontoen du logget inn med. Godkjenning beholder samme konto.",

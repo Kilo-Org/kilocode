@@ -708,7 +708,6 @@ export const dict = {
   "profile.reconnect.description":
     "Ponovo povežite Kilo da premjestite ovaj račun na novu sigurnu prijavu. Vaš račun ostaje isti.",
   "profile.reconnect.action": "Ponovo poveži Kilo",
-  "profile.reconnect.confirm": "Ponovo se poveži kao {account}",
   "profile.reconnect.confirm.title": "Je li ovo vaš Kilo račun?",
   "profile.reconnect.confirm.description":
     "Kilo nije mogao potvrditi račun sačuvan na ovom uređaju, pa je provjerio račun s kojim ste se prijavili. Odobravanje zadržava isti račun.",

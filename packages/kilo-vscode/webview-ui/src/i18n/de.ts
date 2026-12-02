@@ -721,7 +721,6 @@ export const dict = {
   "profile.reconnect.description":
     "Verbinde Kilo erneut, um dieses Konto auf die neue sichere Anmeldung umzustellen. Dein Konto bleibt dasselbe.",
   "profile.reconnect.action": "Kilo erneut verbinden",
-  "profile.reconnect.confirm": "Erneut verbinden als {account}",
   "profile.reconnect.confirm.title": "Ist das dein Kilo-Konto?",
   "profile.reconnect.confirm.description":
     "Kilo konnte das auf diesem Gerät gespeicherte Konto nicht bestätigen und hat deshalb das Konto geprüft, mit dem du dich angemeldet hast. Wenn du es bestätigst, bleibt dasselbe Konto erhalten.",

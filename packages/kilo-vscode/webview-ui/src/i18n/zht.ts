@@ -638,7 +638,6 @@ export const dict = {
   "profile.reconnect.title": "Kilo 帳戶模式",
   "profile.reconnect.description": "重新連接 Kilo，將此帳戶移轉到新的安全登入方式。你的帳戶保持不變。",
   "profile.reconnect.action": "重新連接 Kilo",
-  "profile.reconnect.confirm": "以 {account} 重新連接",
   "profile.reconnect.confirm.title": "這是你的 Kilo 帳戶嗎？",
   "profile.reconnect.confirm.description":
     "Kilo 無法驗證此裝置上儲存的帳戶，因此檢查了你登入所用的帳戶。核准後將保留同一帳戶。",

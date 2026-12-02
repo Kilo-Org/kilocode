@@ -698,7 +698,6 @@ export const dict = {
   "profile.reconnect.description":
     "เชื่อมต่อ Kilo ใหม่เพื่อย้ายบัญชีนี้ไปยังการลงชื่อเข้าใช้ที่ปลอดภัยใหม่ บัญชีของคุณยังคงเดิม",
   "profile.reconnect.action": "เชื่อมต่อ Kilo ใหม่",
-  "profile.reconnect.confirm": "เชื่อมต่อใหม่ในชื่อ {account}",
   "profile.reconnect.confirm.title": "นี่คือบัญชี Kilo ของคุณหรือไม่",
   "profile.reconnect.confirm.description":
     "Kilo ไม่สามารถยืนยันบัญชีที่บันทึกไว้ในอุปกรณ์นี้ได้ จึงตรวจสอบบัญชีที่คุณลงชื่อเข้าใช้ การอนุมัติจะคงบัญชีเดิมไว้",

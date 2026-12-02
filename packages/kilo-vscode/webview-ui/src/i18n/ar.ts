@@ -652,7 +652,6 @@ export const dict = {
   "profile.reconnect.title": "وضع حساب Kilo",
   "profile.reconnect.description": "أعد توصيل Kilo لنقل هذا الحساب إلى تسجيل الدخول الآمن الجديد. يبقى حسابك كما هو.",
   "profile.reconnect.action": "إعادة توصيل Kilo",
-  "profile.reconnect.confirm": "إعادة التوصيل باسم {account}",
   "profile.reconnect.confirm.title": "هل هذا حساب Kilo الخاص بك؟",
   "profile.reconnect.confirm.description":
     "تعذّر على Kilo التحقق من الحساب المحفوظ على هذا الجهاز، لذا تحقق من الحساب الذي سجّلت الدخول به. الموافقة تحافظ على الحساب نفسه.",

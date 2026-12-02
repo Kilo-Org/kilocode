@@ -702,7 +702,6 @@ export const dict = {
   "profile.reconnect.description":
     "このアカウントを新しい安全なサインインに移行するには、Kilo を再接続します。アカウントは変わりません。",
   "profile.reconnect.action": "Kilo を再接続",
-  "profile.reconnect.confirm": "{account} として再接続",
   "profile.reconnect.confirm.title": "これはあなたの Kilo アカウントですか？",
   "profile.reconnect.confirm.description":
     "Kilo はこのデバイスに保存されたアカウントを確認できなかったため、サインインしたアカウントを確認しました。承認すると同じアカウントが維持されます。",
