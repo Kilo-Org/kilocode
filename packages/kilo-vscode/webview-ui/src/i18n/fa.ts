@@ -626,8 +626,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "آیا این حساب Kilo شماست؟",
   "profile.reconnect.confirm.description":
     "Kilo نتوانست حسابی را که در این دستگاه ذخیره شده است تأیید کند، بنابراین حسابی را که با آن وارد شدید بررسی کرد. تأیید همان حساب را حفظ می‌کند.",
-  "profile.reconnect.confirm.account": "لغو",
-  "profile.reconnect.cancel": "در حال اتصال دوباره حساب Kilo",
+  "profile.reconnect.confirm.account": "اتصال دوباره به‌عنوان {account}",
+  "profile.reconnect.cancel": "لغو",
+  "deviceAuth.title.reconnect": "در حال اتصال دوباره حساب Kilo",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
   "profile.usage.title": "طرح‌ها و میزان استفاده",

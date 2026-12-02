@@ -712,8 +712,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "Je li ovo vaš Kilo račun?",
   "profile.reconnect.confirm.description":
     "Kilo nije mogao potvrditi račun sačuvan na ovom uređaju, pa je provjerio račun s kojim ste se prijavili. Odobravanje zadržava isti račun.",
-  "profile.reconnect.confirm.account": "Otkaži",
-  "profile.reconnect.cancel": "Ponovno povezivanje vašeg Kilo računa",
+  "profile.reconnect.confirm.account": "Ponovo se poveži kao {account}",
+  "profile.reconnect.cancel": "Otkaži",
+  "deviceAuth.title.reconnect": "Ponovno povezivanje vašeg Kilo računa",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
   "profile.usage.title": "Planovi i korištenje",

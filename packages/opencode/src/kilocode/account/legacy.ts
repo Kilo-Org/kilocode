@@ -1,0 +1,54 @@
+import { readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { Global } from "@opencode-ai/core/global"
+
+function read(file: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"))
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function authFile() {
+  return join(Global.Path.data, "auth.json")
+}
+
+/**
+ * Presence only: a canonical or suffixed Kilo auth row, or a token in the pre-managed CLI config. No value is
+ * decoded, exposed or sent; legacy-only users are routed through managed enrollment (Reconnect).
+ */
+export function legacyKiloPresent() {
+  const auth = read(authFile())
+  if (auth && (Object.hasOwn(auth, "kilo") || Object.hasOwn(auth, "kilo/"))) return true
+  const old = read(join(homedir(), ".kilocode", "cli", "config.json"))
+  const providers = old?.providers
+  return (
+    Array.isArray(providers) &&
+    providers.some(
+      (item) =>
+        typeof item === "object" &&
+        item !== null &&
+        "kilocodeToken" in item &&
+        typeof item.kilocodeToken === "string" &&
+        item.kilocodeToken.length > 0,
+    )
+  )
+}
+
+/** Remove only the exact persisted auth rows after a verified managed publish; injected content is untouched. */
+export function removeLegacyKiloAuth() {
+  const auth = read(authFile())
+  if (!auth) return
+  let changed = false
+  for (const key of ["kilo", "kilo/"]) {
+    if (!Object.hasOwn(auth, key)) continue
+    delete auth[key]
+    changed = true
+  }
+  if (changed) writeFileSync(authFile(), JSON.stringify(auth), { mode: 0o600 })
+}

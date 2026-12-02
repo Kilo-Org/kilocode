@@ -281,7 +281,7 @@ async function commitLogin(
   generation ??= ctx.claimAccount?.() ?? start
   onClaim(generation)
   const signOutEpoch = ctx.signOutEpoch?.() ?? 0
-  const current = () => ctx.accountCurrent?.(generation) !== false
+  const current = () => ctx.accountCurrent?.(generation) !== false && ctx.ownsBackend?.() !== false
   console.log("[Kilo New] KiloProvider: 🔐 Login successful")
 
   ctx.invalidateProviderUsage()
@@ -426,10 +426,10 @@ function postFinalProfile(
   profile: unknown,
   profileVersion: string | undefined,
 ): boolean {
-  // A superseded generation must not publish its account, but the card belongs to this local attempt: leaving it
-  // pending would hide the account another surface already committed. A sign-out settles it without success; a
-  // newer signed-in account settles it as the success it also shows.
-  const landed = current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out"
+  // A superseded generation or a replaced backend must not publish its account; the card still belongs to this
+  // local attempt, so a sign-out or replacement settles it without publishing.
+  const landed =
+    ctx.ownsBackend?.() !== false && current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out"
   if (landed) {
     if (profileVersion !== undefined) ctx.recordCliAccountVersion?.(profileVersion)
     ctx.postMessage({ type: "profileData", data: profile })
@@ -472,6 +472,10 @@ function postCommittedProfile(
   capturedCurrent: boolean,
   data: unknown,
 ) {
+  if (ctx.ownsBackend?.() === false) {
+    if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+    return
+  }
   const version = profileAccountVersion(data)
   if (capturedCurrent && version !== undefined) ctx.recordCliAccountVersion?.(version)
   // A valid profile captured under a stable generation is CLI truth. If the host still calls that state
@@ -524,6 +528,7 @@ async function publishCommitted(
       (!capturedCurrent || !provenRecord(committed.data, expectedVersion, expectedEmail))
     )
       return "stale"
+    if (ctx.ownsBackend?.() === false) return "stale"
     postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)
     return "published"
   }

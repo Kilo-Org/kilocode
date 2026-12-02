@@ -662,8 +662,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "Bu sizin Kilo hesabınız mı?",
   "profile.reconnect.confirm.description":
     "Kilo bu cihazda kayıtlı hesabı doğrulayamadı, bu yüzden oturum açtığınız hesabı kontrol etti. Onaylamak aynı hesabı korur.",
-  "profile.reconnect.confirm.account": "İptal",
-  "profile.reconnect.cancel": "Kilo hesabınız yeniden bağlanıyor",
+  "profile.reconnect.confirm.account": "{account} olarak yeniden bağlan",
+  "profile.reconnect.cancel": "İptal",
+  "deviceAuth.title.reconnect": "Kilo hesabınız yeniden bağlanıyor",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",
   "profile.usage.title": "Planlar ve kullanım",

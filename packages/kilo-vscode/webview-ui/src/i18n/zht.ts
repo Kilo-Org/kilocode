@@ -642,8 +642,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "這是你的 Kilo 帳戶嗎？",
   "profile.reconnect.confirm.description":
     "Kilo 無法驗證此裝置上儲存的帳戶，因此檢查了你登入所用的帳戶。核准後將保留同一帳戶。",
-  "profile.reconnect.confirm.account": "取消",
-  "profile.reconnect.cancel": "正在重新連接你的 Kilo 帳戶",
+  "profile.reconnect.confirm.account": "以 {account} 重新連接",
+  "profile.reconnect.cancel": "取消",
+  "deviceAuth.title.reconnect": "正在重新連接你的 Kilo 帳戶",
   "profile.balance.title": "餘額",
   "profile.balance.refresh": "重新整理餘額",
   "profile.usage.title": "方案與用量",

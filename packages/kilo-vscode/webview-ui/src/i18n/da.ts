@@ -711,8 +711,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "Er dette din Kilo-konto?",
   "profile.reconnect.confirm.description":
     "Kilo kunne ikke bekræfte den konto, der er gemt på denne enhed, og kontrollerede derfor den konto, du loggede ind med. Godkendelse beholder samme konto.",
-  "profile.reconnect.confirm.account": "Annuller",
-  "profile.reconnect.cancel": "Genforbinder din Kilo-konto",
+  "profile.reconnect.confirm.account": "Genforbind som {account}",
+  "profile.reconnect.cancel": "Annuller",
+  "deviceAuth.title.reconnect": "Genforbinder din Kilo-konto",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Opdatér saldo",
   "profile.usage.title": "Abonnementer og forbrug",

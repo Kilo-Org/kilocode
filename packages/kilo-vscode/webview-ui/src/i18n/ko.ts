@@ -665,8 +665,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "이 Kilo 계정이 맞나요?",
   "profile.reconnect.confirm.description":
     "Kilo가 이 기기에 저장된 계정을 확인하지 못해 로그인한 계정을 확인했습니다. 승인하면 동일한 계정이 유지됩니다.",
-  "profile.reconnect.confirm.account": "취소",
-  "profile.reconnect.cancel": "Kilo 계정을 다시 연결하는 중",
+  "profile.reconnect.confirm.account": "{account}(으)로 다시 연결",
+  "profile.reconnect.cancel": "취소",
+  "deviceAuth.title.reconnect": "Kilo 계정을 다시 연결하는 중",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
   "profile.usage.title": "요금제 및 사용량",

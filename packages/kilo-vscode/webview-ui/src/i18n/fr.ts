@@ -724,8 +724,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "Est-ce bien votre compte Kilo ?",
   "profile.reconnect.confirm.description":
     "Kilo n'a pas pu vérifier le compte enregistré sur cet appareil et a donc vérifié le compte avec lequel vous vous êtes connecté. L'approbation conserve ce même compte.",
-  "profile.reconnect.confirm.account": "Annuler",
-  "profile.reconnect.cancel": "Reconnexion de votre compte Kilo",
+  "profile.reconnect.confirm.account": "Reconnecter en tant que {account}",
+  "profile.reconnect.cancel": "Annuler",
+  "deviceAuth.title.reconnect": "Reconnexion de votre compte Kilo",
   "profile.balance.title": "Solde",
   "profile.balance.refresh": "Actualiser le solde",
   "profile.usage.title": "Forfaits et utilisation",

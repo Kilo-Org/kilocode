@@ -663,8 +663,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "Це ваш обліковий запис Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo не вдалося перевірити обліковий запис, збережений на цьому пристрої, тому він перевірив обліковий запис, з яким ви ввійшли. Підтвердження збереже той самий обліковий запис.",
-  "profile.reconnect.confirm.account": "Скасувати",
-  "profile.reconnect.cancel": "Перепідключення облікового запису Kilo",
+  "profile.reconnect.confirm.account": "Перепідключитися як {account}",
+  "profile.reconnect.cancel": "Скасувати",
+  "deviceAuth.title.reconnect": "Перепідключення облікового запису Kilo",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Оновити баланс",
   "profile.usage.title": "Плани та використання",

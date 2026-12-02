@@ -702,8 +702,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "นี่คือบัญชี Kilo ของคุณหรือไม่",
   "profile.reconnect.confirm.description":
     "Kilo ไม่สามารถยืนยันบัญชีที่บันทึกไว้ในอุปกรณ์นี้ได้ จึงตรวจสอบบัญชีที่คุณลงชื่อเข้าใช้ การอนุมัติจะคงบัญชีเดิมไว้",
-  "profile.reconnect.confirm.account": "ยกเลิก",
-  "profile.reconnect.cancel": "กำลังเชื่อมต่อบัญชี Kilo ของคุณใหม่",
+  "profile.reconnect.confirm.account": "เชื่อมต่อใหม่ในชื่อ {account}",
+  "profile.reconnect.cancel": "ยกเลิก",
+  "deviceAuth.title.reconnect": "กำลังเชื่อมต่อบัญชี Kilo ของคุณใหม่",
   "profile.balance.title": "ยอดคงเหลือ",
   "profile.balance.refresh": "รีเฟรชยอดคงเหลือ",
   "profile.usage.title": "แผนและการใช้งาน",

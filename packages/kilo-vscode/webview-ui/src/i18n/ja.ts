@@ -706,8 +706,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "これはあなたの Kilo アカウントですか？",
   "profile.reconnect.confirm.description":
     "Kilo はこのデバイスに保存されたアカウントを確認できなかったため、サインインしたアカウントを確認しました。承認すると同じアカウントが維持されます。",
-  "profile.reconnect.confirm.account": "キャンセル",
-  "profile.reconnect.cancel": "Kilo アカウントを再接続しています",
+  "profile.reconnect.confirm.account": "{account} として再接続",
+  "profile.reconnect.cancel": "キャンセル",
+  "deviceAuth.title.reconnect": "Kilo アカウントを再接続しています",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
   "profile.usage.title": "プランと使用状況",

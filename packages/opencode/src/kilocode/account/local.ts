@@ -10,7 +10,7 @@ import {
   type Environment,
   type Grant,
 } from "./uts"
-import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "./store"
+import { accountBackend, accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "./store"
 import { keyringFor, type KeyringFactory } from "./keyring"
 import { windowsLocalAppData } from "./windows-shell"
 
@@ -34,14 +34,15 @@ export function accountLocation(
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
 }
 
-let active: { dir: string; env: Environment; oauth: AccountClient; native: KeyringFactory } | undefined
+let active: { dir: string; env: Environment; oauth: AccountClient; native: KeyringFactory; backend: "native" | "file" } | undefined
 
 export const localAccount: LocalAccount = async (run) => {
   const { dir, env } = accountLocation()
   if (active?.dir !== dir || active.env !== env) {
-    active = { dir, env, oauth: client(env), native: await keyringFor(dir) }
+    const { name, factory } = await keyringFor(dir, accountBackend(dir, env))
+    active = { dir, env, oauth: client(env), native: factory, backend: name }
   }
-  return withAccountStore(dir, env, (store) => run(store, active!.oauth), active.native)
+  return withAccountStore(dir, env, (store) => run(store, active!.oauth), active.native, active.backend)
 }
 
 export function localAccountVersion() {

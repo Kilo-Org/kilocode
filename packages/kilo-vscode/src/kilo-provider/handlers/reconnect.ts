@@ -28,6 +28,7 @@ export type ReconnectReason =
   | "sign_in_in_progress"
   | "not_available_in_this_mode"
   | "rate_limited"
+  | "reconnect_required"
   | "unavailable"
 
 const RECONNECT_ACCOUNT_MISMATCH = "account_mismatch" satisfies ReconnectReason
@@ -46,6 +47,7 @@ const REASONS: Record<ReconnectReason, true> = {
   sign_in_in_progress: true,
   not_available_in_this_mode: true,
   rate_limited: true,
+  reconnect_required: true,
   unavailable: true,
 }
 

@@ -656,8 +656,9 @@ export const dict = {
   "profile.reconnect.confirm.title": "هل هذا حساب Kilo الخاص بك؟",
   "profile.reconnect.confirm.description":
     "تعذّر على Kilo التحقق من الحساب المحفوظ على هذا الجهاز، لذا تحقق من الحساب الذي سجّلت الدخول به. الموافقة تحافظ على الحساب نفسه.",
-  "profile.reconnect.confirm.account": "إلغاء",
-  "profile.reconnect.cancel": "جارٍ إعادة توصيل حساب Kilo",
+  "profile.reconnect.confirm.account": "إعادة التوصيل باسم {account}",
+  "profile.reconnect.cancel": "إلغاء",
+  "deviceAuth.title.reconnect": "جارٍ إعادة توصيل حساب Kilo",
   "profile.balance.title": "الرصيد",
   "profile.balance.refresh": "تحديث الرصيد",
   "profile.usage.title": "الخطط والاستخدام",
