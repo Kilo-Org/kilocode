@@ -10,6 +10,7 @@ import { Provider } from "../../src/provider/provider"
 import { TestConfig } from "../fixture/config"
 import { testInstanceStoreLayer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { profile, profilePath } from "./fixture/client-context"
 
 const it = testEffect(AppNodeBuilder.build(Provider.node))
 const inference = testEffect(testInstanceStoreLayer)
@@ -334,19 +335,34 @@ for (const scenario of scenarios) {
 
 inference.instance("non-Kilo inference keeps OAuth over environment and configured API keys", () =>
   Effect.gen(function* () {
+    const origin = "https://kilo.test"
     yield* environment({
-      KILO_API_KEY: "kilo-env-token",
+      KILO_API_URL: origin,
+      KILO_API_KEY: "rejected-kilo-env-token",
       KILO_ORG_ID: undefined,
       OPENAI_API_KEY: "openai-env-token",
       KILO_AUTH_CONTENT: JSON.stringify({ openai: oauth }),
     })
     const calls: Headers[] = []
+    const profiles: (string | null)[] = []
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const original = globalThis.fetch
         globalThis.fetch = Object.assign(
-          async (_input: RequestInfo | URL, init?: RequestInit) => {
-            calls.push(new Headers(init?.headers))
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(input instanceof Request ? input.url : input)
+            const headers = new Headers(init?.headers)
+            if (url.href === `${origin}${profilePath}`) {
+              const bearer = headers.get("authorization")
+              profiles.push(bearer)
+              return bearer === "Bearer kilo-env-token"
+                ? profile("oauth/saved-auth")
+                : new Response(null, { status: 401 })
+            }
+            if (url.href !== "https://chatgpt.com/backend-api/codex/responses") {
+              throw new Error("Unexpected request in OAuth fixture")
+            }
+            calls.push(headers)
             return Response.json({ error: { message: "test inference response" } }, { status: 401 })
           },
           { preconnect: original.preconnect },
@@ -379,10 +395,20 @@ inference.instance("non-Kilo inference keeps OAuth over environment and configur
       expect(Provider.toPublicInfo(item).options.apiKey).toBe("configured-openai-key")
       const model = yield* provider.getModel(ProviderV2.ID.openai, ModelV2.ID.make("gpt-5"))
       const language = yield* provider.getLanguage(model)
-      const error = yield* Effect.tryPromise(() =>
+      const generate = Effect.tryPromise(() =>
         language.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "test" }] }] }),
       ).pipe(Effect.flip)
+      const denied = yield* generate
+      expect(denied.cause).toMatchObject({
+        reason: "policy",
+        isRetryable: false,
+        denial: { reason: "credential_rejected" },
+      })
+      expect(calls).toHaveLength(0)
+      process.env.KILO_API_KEY = "kilo-env-token"
+      const error = yield* generate
       expect(error.cause).toMatchObject({ message: "test inference response" })
+      expect(profiles).toEqual(["Bearer rejected-kilo-env-token", "Bearer kilo-env-token"])
       expect(calls).toHaveLength(1)
       expect(calls.at(0)?.get("authorization")).toBe("Bearer stored-token")
       expect(calls.at(0)?.get("chatgpt-account-id")).toBe("stored-org")

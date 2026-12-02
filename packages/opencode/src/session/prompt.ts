@@ -2044,8 +2044,11 @@ export const layer = Layer.effect(
       prior?: KiloSessionControl.Ticket,
     ) => Effect.Effect<MessageV2.WithParts, NotFoundError | AccountContextError> = Effect.fn("SessionPrompt.loop")(
       function* (input: LoopInput, prior?: KiloSessionControl.Ticket) {
+        // Capture cancellation before admission without unpausing a denied session.
+        const checkpoint = prior ?? (yield* control.begin(input.sessionID, false))
         const binding = yield* sessions.admit(input.sessionID)
-        const ticket = prior ?? (yield* control.begin(input.sessionID, true))
+        if (!checkpoint.current()) return yield* lastAssistant(input.sessionID)
+        const ticket = prior ?? (yield* control.begin(input.sessionID, true, checkpoint))
         if (!ticket.running()) return yield* lastAssistant(input.sessionID)
         const session = yield* sessions.get(input.sessionID)
         if (!input.resume) {

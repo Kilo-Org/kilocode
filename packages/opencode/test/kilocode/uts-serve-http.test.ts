@@ -112,6 +112,39 @@ linux(
 )
 
 async function hostCompatibility() {
+  const org = { id: "bc0f8fab-1ee3-4eb4-83f8-7cbe800887e0", name: "Test organization" }
+  const context = {
+    status: "available",
+    organizations: [{ id: org.id, managed: true }],
+    lockedOrganizationId: org.id,
+    lockedOrganization: { name: org.name, status: "available" },
+  }
+  const profile = {
+    user: { id: "test-account", email: "test@example.com" },
+    organizations: [{ ...org, role: "member" }],
+    hasPersonalAccount: false,
+    clientContext: context,
+  }
+  const bearer = `Bearer ${persisted.kilo.key}`
+  const path = "/api/profile?client_context=v1"
+  const calls: { method: string; path: string; bearer: string | null; organization: string | null }[] = []
+  using cloud = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url)
+      const call = {
+        method: req.method,
+        path: `${url.pathname}${url.search}`,
+        bearer: req.headers.get("authorization"),
+        organization: req.headers.get("x-kilocode-organizationid"),
+      }
+      calls.push(call)
+      if (call.method !== "GET" || call.path !== path) return new Response(null, { status: 404 })
+      if (call.bearer !== bearer || call.organization !== null) return new Response(null, { status: 401 })
+      return Response.json(profile)
+    },
+  })
   const modes: { label: string; issuer?: string; capability?: string; managed?: true; binary?: string }[] = [
     ...(baseline ? [{ label: "pre-PR default", binary: baseline }] : []),
     { label: "default" },
@@ -137,6 +170,7 @@ async function hostCompatibility() {
       child = serve(
         root,
         {
+          KILO_API_URL: cloud.url.origin,
           ...(mode.issuer !== undefined && { KILO_CLI_TOKEN_ISSUER: mode.issuer }),
           ...(mode.capability !== undefined && { KILO_CLI_MANAGED_ACCOUNT_WIRE: mode.capability }),
           ...(mode.managed && { KILO_SERVER_PASSWORD: password }),
@@ -165,7 +199,20 @@ async function hostCompatibility() {
         expect(await Bun.file(utsStore).exists()).toBe(true)
         expect((await doc?.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
       } else {
-        expect(statusBody, mode.label).toEqual({ authenticated: true, type: "api" })
+        const state = { ...context, hasPersonalAccount: profile.hasPersonalAccount }
+        expect(statusBody, mode.label).toEqual({
+          authenticated: true,
+          type: "api",
+          ...(!mode.binary && {
+            clientContext: state,
+            workDenied: {
+              reason: "organization_locked",
+              message:
+                "This account can only be used in the organization that restricts it. Select that organization to continue.",
+              context: state,
+            },
+          }),
+        })
         expect(callbackBody, mode.label).toEqual({
           name: "ProviderAuthOauthMissing",
           data: { providerID: "kilo" },
@@ -174,10 +221,18 @@ async function hostCompatibility() {
         expect(await Bun.file(utsStore).exists(), mode.label).toBe(false)
         if (doc) {
           const body = await doc.text()
-          defaultDoc ??= body
-          expect(body === defaultDoc, mode.label).toBe(true)
+          if (mode.binary) {
+            // The older binary predates the context fields, so compare bytes only across current modes.
+            expect(JSON.parse(body).paths, mode.label).not.toHaveProperty(["/provider/kilo/oauth"])
+          } else {
+            defaultDoc ??= body
+            expect(body === defaultDoc, mode.label).toBe(true)
+          }
         }
       }
+      expect(calls.splice(0), mode.label).toEqual(
+        mode.managed || mode.binary ? [] : [{ method: "GET", path, bearer, organization: null }],
+      )
     } finally {
       child?.kill()
       await child?.exited

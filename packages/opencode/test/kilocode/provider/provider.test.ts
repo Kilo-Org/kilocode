@@ -7,6 +7,7 @@ import { Plugin } from "@/plugin/index"
 import { Provider } from "@/provider/provider"
 import { disposeAllInstances } from "../../fixture/fixture"
 import { testEffect } from "../../lib/effect"
+import { profile, profilePath } from "../fixture/client-context"
 
 const originalEnv = new Map<string, string | undefined>()
 
@@ -61,8 +62,37 @@ it.instance(
 it.instance(
   "getSmallModel falls back to Kilo auto when the kilo provider is configured",
   Effect.gen(function* () {
+    const calls: string[] = []
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch(request) {
+            const url = new URL(request.url)
+            const path = url.pathname + url.search
+            calls.push(path)
+            if (request.headers.get("authorization") !== "Bearer kilo-key") return new Response(null, { status: 401 })
+            if (path === profilePath) return profile("oauth/small-model")
+            if (path === "/api/openrouter/models") {
+              return Response.json({ data: [{ id: "kilo-auto/small", name: "Kilo Auto Small", context_length: 4096 }] })
+            }
+            return new Response(null, { status: 404 })
+          },
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    )
+    for (const key of ["KILO_API_KEY", "KILO_ORG_ID", "KILO_AUTH_CONTENT", "KILO_API_URL", "KILO_CONFIG_CONTENT"]) {
+      yield* clearEnv(key)
+    }
+    process.env.KILO_API_URL = server.url.origin
+    process.env.KILO_CONFIG_CONTENT = JSON.stringify({
+      provider: { kilo: { options: { baseURL: `${server.url.origin}/api` } } },
+    })
     const model = yield* Provider.use.getSmallModel(ProviderV2.ID.make("test-provider"))
     expect(model).toMatchObject({ providerID: "kilo", id: "kilo-auto/small" })
+    expect(calls).toEqual([profilePath, "/api/openrouter/models"])
   }),
   {
     config: {
