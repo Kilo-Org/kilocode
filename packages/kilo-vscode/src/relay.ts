@@ -94,6 +94,22 @@ export function bridge(input: {
     }
   }
 
+  const stream = async (id: number, response: Response, signal: AbortSignal) => {
+    if (signal.aborted) return
+    input.post({
+      type: "response",
+      id,
+      status: response.status,
+      statusText: response.statusText,
+      headers: [...response.headers.entries()],
+    })
+    if (!response.body) return
+    for await (const data of response.body) {
+      if (signal.aborted) break
+      input.post({ type: "chunk", id, data })
+    }
+  }
+
   const send = async (message: Request) => {
     const abort = new AbortController()
     let retained: RetainedConnect | undefined
@@ -128,19 +144,7 @@ export function bridge(input: {
         return
       }
       const response = (await input.response?.(url, result)) ?? result
-      if (abort.signal.aborted) return
-      input.post({
-        type: "response",
-        id: message.id,
-        status: response.status,
-        statusText: response.statusText,
-        headers: [...response.headers.entries()],
-      })
-      if (!response.body) return
-      for await (const data of response.body) {
-        if (abort.signal.aborted) break
-        input.post({ type: "chunk", id: message.id, data })
-      }
+      await stream(message.id, response, abort.signal)
     })().then(
       () => undefined,
       (error: unknown) => error,

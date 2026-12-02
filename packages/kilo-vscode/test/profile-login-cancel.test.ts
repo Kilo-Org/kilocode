@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import type { Integration } from "@opencode/schema"
 import { createRoot } from "solid-js"
@@ -123,8 +123,9 @@ function scope(): Scope {
             confirms.push(attemptID)
             return confirm()
           },
-          cancel: ({ attemptID }: { attemptID: string }) => {
+          cancel: ({ attemptID }: { attemptID: string }, options?: { signal?: AbortSignal }) => {
             const { promise, resolve, reject } = Promise.withResolvers<void>()
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true })
             cancels.push({
               attemptID,
               resolve() {
@@ -421,7 +422,11 @@ describe("guided v2 reconnect", () => {
       expect(profile.offer()).toBeDefined()
     }))
 
-  for (const managed of [{ state: "pending" }, { state: "failed", reason: "revocation_pending" }] as const) {
+  for (const managed of [
+    { state: "pending" },
+    { state: "failed", reason: "revocation_pending" },
+    { state: "failed", reason: "inactive" },
+  ] as const) {
     for (const painted of [false, true]) {
       const transition = managed.state === "pending" ? managed.state : managed.reason
       it(`fences an in-flight account on ${transition} with ${painted ? "a painted account" : "no painted account"}`, () =>
@@ -476,6 +481,48 @@ describe("guided v2 reconnect", () => {
       expect(profile.data()).toBeNull()
       expect(profile.offer()).toBeUndefined()
     }))
+
+  for (const failure of ["rejected", "timed out"] as const) {
+    it(`recovers an exact late attempt after its first release ${failure}`, () =>
+      run(async (profile, site) => {
+        site.account.legacy = true
+        const reveal = site.deferConnect()
+        profile.refresh()
+        await flush()
+        profile.reconnect(profile.offer()!)
+        await flush()
+        const flow = profile.auth()
+        if (flow.status !== "initiating") throw new Error("Expected the connect in flight")
+        profile.cancel(flow.flow)
+        expect(profile.auth().status).toBe("stopping-connect")
+        profile.retry(flow.flow)
+        expect(site.connectCalls()).toBe(1)
+
+        const deadline = new AbortController()
+        const timeout = spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal)
+        try {
+          site.statuses.set("attempt-1", held)
+          reveal()
+          await flush()
+          expect(site.cancels.map((request) => request.attemptID)).toEqual(["attempt-1"])
+          if (failure === "timed out") deadline.abort(new Error("Timed out"))
+          else site.cancels[0]!.reject(new Error("Connection lost"))
+          await flush()
+          const settlement = profile.auth()
+          if (settlement.status !== "settling") throw new Error("Expected recoverable exact settlement")
+          expect(settlement).toMatchObject({ step: "ready", attemptID: "attempt-1" })
+          profile.releaseSettlement(settlement)
+          await flush()
+          expect(site.cancels.map((request) => request.attemptID)).toEqual(["attempt-1", "attempt-1"])
+          site.cancels[1]!.resolve()
+          await flush()
+          expect(profile.auth()).toMatchObject({ status: "cancelled", attemptID: "attempt-1" })
+          expect(site.connectCalls()).toBe(1)
+        } finally {
+          timeout.mockRestore()
+        }
+      }))
+  }
 
   it("keeps a manual balance refresh valid across same-version catalog activity", () =>
     run(async (profile, site) => {

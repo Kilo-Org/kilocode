@@ -252,6 +252,13 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   if (phase.status === "settling") {
                     return <ReconnectSettlementCard profile={props.profile} phase={phase} />
                   }
+                  if (phase.status === "stopping-connect") {
+                    return (
+                      <Card>
+                        <p role="status">{language.t("profile.reconnect.stopping")}</p>
+                      </Card>
+                    )
+                  }
                   if (phase.status === "held" || phase.status === "confirming") {
                     return (
                       <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>

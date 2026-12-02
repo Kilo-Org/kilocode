@@ -17,9 +17,11 @@ const KILO = "kilo"
 const POLL = 1000
 const OFFER_POLL = 2_000
 const CLEANUP_POLLS = 5
+const EXACT_SETTLEMENT_TIMEOUT = 10_000
 
 type DeviceMode = "login" | "reconnect"
 type DeviceFlow = { flow: number; mode: DeviceMode }
+type ConnectResult = { attemptID: string; url: string; instructions: string; time: { expires: number } }
 type Challenge = { code?: string; verificationUrl: string; expiresIn: number }
 type Held = DeviceFlow & { attemptID: string; confirmation: Integration.ManagedConfirmation }
 type HeldPhase = Held & { status: "held"; retry?: "confirm" | "status" }
@@ -32,6 +34,7 @@ export type ReconnectSettlement = DeviceFlow & {
 type DeviceAuthState =
   | { status: "idle" }
   | (DeviceFlow & { status: "initiating" })
+  | (DeviceFlow & { status: "stopping-connect" })
   | (DeviceFlow & { status: "success" })
   | (DeviceFlow & { status: "cancelled"; attemptID?: string })
   | (DeviceFlow & { status: "pending"; attemptID: string; challenge: Challenge })
@@ -42,9 +45,13 @@ type DeviceAuthState =
 
 function live(
   phase: DeviceAuthState,
-): phase is Extract<DeviceAuthState, { status: "initiating" | "pending" | "held" | "confirming" | "settling" }> {
+): phase is Extract<
+  DeviceAuthState,
+  { status: "initiating" | "stopping-connect" | "pending" | "held" | "confirming" | "settling" }
+> {
   return (
     phase.status === "initiating" ||
+    phase.status === "stopping-connect" ||
     phase.status === "pending" ||
     phase.status === "held" ||
     phase.status === "confirming" ||
@@ -118,7 +125,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let held = false
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let connecting: Promise<void> | undefined
+  let connecting: { flow: number; done: Promise<void> } | undefined
   let cancelling: Promise<boolean> | undefined
   let signingOut: Promise<void> | undefined
 
@@ -197,7 +204,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
     if (action !== "refresh" && action !== "clear") {
       // A newer managed transition can invalidate the incoming snapshot without changing the painted account.
       const signedOut = current.uts?.state === "signed_out" && current.uts.version === null
-      if (refreshing === readGeneration && (signedOut || managedBusy(current))) ++readGeneration
+      const inactive = current.uts?.state === "failed" && current.uts.reason === "inactive"
+      if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++readGeneration
       return
     }
     if (current.uts) setData(null)
@@ -367,8 +375,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
   }
 
   // Queue a new connect behind cleanup of a prior exact attempt.
-  const settle = (attemptID: string) => {
-    cancelling = oauth.cancel(attempt(attemptID)).then(
+  const settle = (attemptID: string, bounded = false) => {
+    const options = bounded ? { signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT) } : undefined
+    cancelling = oauth.cancel(attempt(attemptID), options).then(
       () => true,
       () => false,
     )
@@ -400,7 +409,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const recoverSettlement = async (phase: ReconnectSettlement, release: boolean) => {
     let checking = { ...phase, step: release ? "deleting" : "checking" } as const
     setAuth(checking)
-    const released = release && (await settle(phase.attemptID))
+    const released = release && (await settle(phase.attemptID, true))
     if (auth() !== checking) return
     if (phase.reason === "expired") {
       if (released) await checkRelease(phase, CLEANUP_POLLS)
@@ -414,7 +423,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
       setAuth(checking)
     }
     try {
-      const { data: result } = await oauth.status(attempt(phase.attemptID))
+      const { data: result } = await oauth.status(attempt(phase.attemptID), {
+        signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT),
+      })
       if (auth() !== checking) return
       if (result.status === "complete") return complete(phase)
       if (result.status === "failed" || (result.status === "expired" && released))
@@ -436,7 +447,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   const cancel = (flow: number, attemptID?: string) => {
     const phase = auth()
-    if (!live(phase) || phase.status === "settling") return
+    if (!live(phase) || phase.status === "settling" || phase.status === "stopping-connect") return
     const exact = "attemptID" in phase ? phase.attemptID : undefined
     if (phase.flow !== flow || exact !== attemptID) return
     clearTimeout(timer)
@@ -445,6 +456,10 @@ export function createProfile(v2: V2 = useV2()): Profile {
         { status: "settling", flow, mode: phase.mode, attemptID: exact, reason: "stop", step: "ready" },
         true,
       )
+      return
+    }
+    if (phase.mode === "reconnect" && connecting?.flow === flow) {
+      setAuth({ status: "stopping-connect", flow, mode: phase.mode })
       return
     }
     const cancelled = { status: "cancelled", flow: phase.flow, mode: phase.mode } as const
@@ -462,6 +477,32 @@ export function createProfile(v2: V2 = useV2()): Profile {
     if (phase.status !== "idle") cancel(phase.flow, "attemptID" in phase ? phase.attemptID : undefined)
   }
 
+  const projectConnect = (phase: DeviceFlow, result: ConnectResult | undefined) => {
+    // The generated Promise client does not validate response fields at runtime.
+    if (typeof result?.attemptID !== "string" || !result.attemptID.trim())
+      throw new Error("Kilo did not name the sign-in attempt.")
+    const currentPhase = auth()
+    if (currentPhase !== phase) {
+      if (currentPhase.status === "stopping-connect" && currentPhase.flow === phase.flow) {
+        void recoverSettlement(
+          { ...currentPhase, status: "settling", attemptID: result.attemptID, reason: "stop", step: "ready" },
+          true,
+        )
+      } else {
+        void settle(result.attemptID, phase.mode === "reconnect")
+      }
+      return
+    }
+    const challenge = readChallenge(result)
+    if (!challenge) {
+      void settle(result.attemptID, phase.mode === "reconnect")
+      throw new Error("Kilo did not return a sign-in challenge.")
+    }
+    const pending = { ...phase, status: "pending", attemptID: result.attemptID, challenge } as const
+    setAuth(pending)
+    void poll(pending)
+  }
+
   const begin = (mode: DeviceMode) => {
     if (disposed) return
     cancelCurrent()
@@ -472,7 +513,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const phase = { status: "initiating", flow: ++generation, mode } as const
     setAuth(phase)
     void (async () => {
-      await connecting
+      await connecting?.done
       await cancelling
       await signingOut
       if (auth() !== phase) return
@@ -502,27 +543,24 @@ export function createProfile(v2: V2 = useV2()): Profile {
         methodID: method.id,
         ...(mode === "reconnect" ? { reconnect: true } : {}),
       })
-      connecting = request.then(
-        () => undefined,
-        () => undefined,
-      )
+      const owner = {
+        flow: phase.flow,
+        done: request.then(
+          () => undefined,
+          () => undefined,
+        ),
+      }
+      connecting = owner
       const { data: result } = await request
-      // The generated Promise client does not validate response fields at runtime.
-      if (typeof result?.attemptID !== "string" || !result.attemptID.trim())
-        throw new Error("Kilo did not name the sign-in attempt.")
-      if (auth() !== phase) {
-        void settle(result.attemptID)
+      if (connecting === owner) connecting = undefined
+      projectConnect(phase, result)
+    })().catch((error: unknown) => {
+      if (connecting?.flow === phase.flow) connecting = undefined
+      const currentPhase = auth()
+      if (currentPhase.status === "stopping-connect" && currentPhase.flow === phase.flow) {
+        setAuth({ ...currentPhase, status: "cancelled" })
         return
       }
-      const challenge = readChallenge(result)
-      if (!challenge) {
-        void settle(result.attemptID)
-        throw new Error("Kilo did not return a sign-in challenge.")
-      }
-      const pending = { ...phase, status: "pending", attemptID: result.attemptID, challenge } as const
-      setAuth(pending)
-      void poll(pending)
-    })().catch((error: unknown) => {
       if (auth() !== phase) return
       const seconds = throttleCause(error)
       if (seconds !== undefined) return fail(phase, { rateLimitedSeconds: seconds })
