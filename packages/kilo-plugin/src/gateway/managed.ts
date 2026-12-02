@@ -31,19 +31,21 @@ export interface ManagedAuthorization {
 }
 
 export type ManagedAccountStatus =
-  | { readonly state: "signed_out" }
+  | { readonly state: "signed_out"; readonly version?: null }
   | { readonly state: "pending" }
-  | { readonly state: "signed_in"; readonly displayName: string }
+  | { readonly state: "signed_in"; readonly displayName: string; readonly version?: string }
   | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
 export interface ManagedProfile {
   readonly email: string
   readonly name: string | null
+  readonly accountVersion?: string
 }
 
 export interface ManagedBalance {
   readonly balance: number | null
   readonly isDepleted: boolean
+  readonly accountVersion?: string
 }
 
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
@@ -265,8 +267,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       .register(KiloGatewayRpc.Definition, {
         authStatus: () =>
           Effect.gen(function* () {
-            const status = yield* readStatus
-            return authStatus(status, yield* legacyPresent)
+            const legacyAccount = yield* legacyPresent
+            return authStatus(yield* readStatus, legacyAccount)
           }),
         "auth.logout": (_input, context) =>
           Effect.tryPromise({
@@ -287,6 +289,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               organizations: [],
               hasPersonalAccount: true,
               organizationID: null,
+              ...(profile.accountVersion === undefined ? {} : { accountVersion: profile.accountVersion }),
             }
           }),
         balance: (_input, context) =>
@@ -297,7 +300,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             }).pipe(
               Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
             )
-            return { balance: balance.balance, isDepleted: balance.isDepleted }
+            return {
+              balance: balance.balance,
+              isDepleted: balance.isDepleted,
+              ...(balance.accountVersion === undefined ? {} : { accountVersion: balance.accountVersion }),
+            }
           }),
         kiloPass: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
