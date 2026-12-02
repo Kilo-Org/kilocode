@@ -1343,8 +1343,7 @@ export const dict = {
 
   "settings.display.preview.title": "Vista previa",
   "settings.display.presets.title": "Preajustes de visualización",
-  "settings.display.presets.description":
-    "Cambia las opciones de visualización siguientes, no los permisos. Guarda para aplicar.",
+  "settings.display.presets.description": "Cambia las opciones de visualización siguientes, no los permisos.",
   "settings.display.preview.model": "Modelo de ejemplo",
   "settings.display.preview.prompt": "Elimina los espacios sobrantes del saludo y comprueba las pruebas.",
   "settings.display.preview.reasoning":

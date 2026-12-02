@@ -1346,7 +1346,7 @@ export const dict = {
 
   "settings.display.preview.title": "Preview",
   "settings.display.presets.title": "Display presets",
-  "settings.display.presets.description": "Changes the display options below, not permissions. Save to apply.",
+  "settings.display.presets.description": "Changes the display options below, not permissions.",
   "settings.display.preview.model": "Sample model",
   "settings.display.preview.prompt": "Trim extra spaces from the greeting and check the tests.",
   "settings.display.preview.reasoning":

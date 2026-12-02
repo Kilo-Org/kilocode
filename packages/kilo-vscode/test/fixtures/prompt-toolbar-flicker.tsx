@@ -125,14 +125,15 @@ const workspace = (directory: string) =>
     },
   }) as never
 
-function Composer(props: { session: string }) {
+function Composer(props: { session: string; running?: boolean; questioning?: boolean }) {
   const autoApprove = createAutoApprove()
   const confinement = createSandbox({ session: () => props.session })
   return (
     <PromptInput
       session={props.session}
       draftKey={props.session}
-      running={false}
+      running={props.running === true}
+      questioning={props.questioning}
       disabled={false}
       onSend={async () => true}
       onStop={() => undefined}
@@ -307,5 +308,12 @@ assert.equal(
   "the first prompt uses the default read after the remount",
 )
 secondDraft.dispose()
+
+const question = isolate({ child: () => <Composer session="ses_question" running questioning /> })
+const input = question.root.querySelector<HTMLTextAreaElement>("textarea.prompt-input")!
+input.value = "Also handle division by zero."
+input.dispatchEvent(new Event("input", { bubbles: true }))
+assert.ok(question.root.querySelector('button[aria-label="Send"][data-icon="send"]:not(:disabled)'), "a question reply offers Send")
+question.dispose()
 
 await window.happyDOM.close()

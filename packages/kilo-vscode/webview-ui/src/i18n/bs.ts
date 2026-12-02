@@ -1327,7 +1327,7 @@ export const dict = {
 
   "settings.display.preview.title": "Pregled",
   "settings.display.presets.title": "Preseti prikaza",
-  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole. Sačuvajte da primijenite.",
+  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole.",
   "settings.display.preview.model": "Primjer modela",
   "settings.display.preview.prompt": "Uklonite dodatne razmake iz pozdrava i provjerite testove.",
   "settings.display.preview.reasoning":

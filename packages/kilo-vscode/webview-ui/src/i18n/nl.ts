@@ -1293,8 +1293,7 @@ export const dict = {
 
   "settings.display.preview.title": "Voorbeeld",
   "settings.display.presets.title": "Weergavepresets",
-  "settings.display.presets.description":
-    "Wijzigt de weergaveopties hieronder, niet de machtigingen. Sla op om toe te passen.",
+  "settings.display.presets.description": "Wijzigt de weergaveopties hieronder, niet de machtigingen.",
   "settings.display.preview.model": "Voorbeeldmodel",
   "settings.display.preview.prompt": "Verwijder overtollige spaties uit de begroeting en controleer de tests.",
   "settings.display.preview.reasoning":

@@ -1248,7 +1248,7 @@ export const dict = {
 
   "settings.display.preview.title": "预览",
   "settings.display.presets.title": "显示预设",
-  "settings.display.presets.description": "更改下方的显示选项，而非权限。保存后生效。",
+  "settings.display.presets.description": "更改下方的显示选项，而非权限。",
   "settings.display.preview.model": "示例模型",
   "settings.display.preview.prompt": "去除问候语中的多余空格，并检查测试。",
   "settings.display.preview.reasoning":

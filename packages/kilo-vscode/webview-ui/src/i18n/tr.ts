@@ -1281,8 +1281,7 @@ export const dict = {
 
   "settings.display.preview.title": "Önizleme",
   "settings.display.presets.title": "Görüntüleme ön ayarları",
-  "settings.display.presets.description":
-    "Aşağıdaki görüntüleme seçeneklerini değiştirir, izinleri değil. Uygulamak için kaydedin.",
+  "settings.display.presets.description": "Aşağıdaki görüntüleme seçeneklerini değiştirir, izinleri değil.",
   "settings.display.preview.model": "Örnek model",
   "settings.display.preview.prompt": "Selamlamadaki fazla boşlukları kaldırın ve testleri kontrol edin.",
   "settings.display.preview.reasoning":
