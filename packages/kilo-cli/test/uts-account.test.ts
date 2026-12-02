@@ -618,12 +618,12 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
     let statusChecks = 0
     using uts = Bun.serve({ hostname: "127.0.0.1", port: 8800, async fetch(request) {
       const path = new URL(request.url).pathname
-      proof(request)
       const form = new URLSearchParams(await request.text())
       if (path === "/device_authorization") {
         enrollments++
         return device()
       }
+      proof(request)
       if (path === "/token") {
         if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
         expect(form.get("refresh_token") === grant.refresh).toBe(true)
