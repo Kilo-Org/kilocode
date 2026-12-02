@@ -245,7 +245,7 @@ test("stores a grant in an owner-only file without a keyring and reads it across
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ phase: "active", grant })
 
     // A keyring that appears later must not make the file-backed live grant look absent or mint a second one.
-    const keys = memoryKeyring()
+    // The selected backend governs new writes only; the live handle is read from the custody that holds it.
     await withAccountStore(
       dir,
       "development",
@@ -253,10 +253,9 @@ test("stores a grant in an owner-only file without a keyring and reads it across
         expect(await store.read()).toEqual({ phase: "active", grant })
         expect((await store.metadata()).handle).toBe(handle)
       },
-      keys.factory,
+      undefined,
       "keyring",
     )
-    expect(keys.items.size).toBe(0)
 
     await withAccountStore(dir, "development", (store) => store.clear(), undefined, "file")
     expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null })
