@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url"
 
 const CONTAINER = fileURLToPath(new URL("./container.mjs", import.meta.url))
 
-test("the agent container mounts the workspace .github scripts read-only over the read-write mount", (t) => {
+test("the agent container mounts the workspace .github scripts and .git metadata read-only over the read-write mount", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ci-inference-container-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
 
   fs.mkdirSync(path.join(root, "workspace", ".github"), { recursive: true })
+  fs.mkdirSync(path.join(root, "workspace", ".git"), { recursive: true })
   const workspace = fs.realpathSync(path.join(root, "workspace"))
   const prefix = path.join(root, "npm-prefix")
   fs.mkdirSync(prefix)
@@ -46,9 +47,11 @@ test("the agent container mounts the workspace .github scripts read-only over th
 
   const argv = JSON.parse(fs.readFileSync(log, "utf8"))
   const rwMount = argv.indexOf(`${workspace}:${workspace}`)
-  const roMount = argv.indexOf(`${workspace}/.github:${workspace}/.github:ro`)
   assert.notEqual(rwMount, -1, "workspace is mounted read-write")
-  assert.notEqual(roMount, -1, "workspace .github is mounted read-only")
-  assert.ok(roMount > rwMount, "the read-only .github overlay is applied after the read-write workspace mount")
-  assert.equal(argv[roMount - 1], "--volume")
+  for (const dir of [".github", ".git"]) {
+    const roMount = argv.indexOf(`${workspace}/${dir}:${workspace}/${dir}:ro`)
+    assert.notEqual(roMount, -1, `workspace ${dir} is mounted read-only`)
+    assert.ok(roMount > rwMount, `the read-only ${dir} overlay is applied after the read-write workspace mount`)
+    assert.equal(argv[roMount - 1], "--volume")
+  }
 })

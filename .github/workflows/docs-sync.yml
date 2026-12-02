@@ -222,7 +222,7 @@ jobs:
       # packages/kilo-docs, won't include them in the docs PR.
       - name: Restore docs-sync scripts from the dispatched ref
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: git restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN git --no-replace-objects restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
 
       - name: Update docs (Kilo CLI, batched)
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
@@ -245,7 +245,7 @@ jobs:
       # id-token job executes the code it started with, not an edit-pass rewrite.
       - name: Restore docs-sync scripts after the edit pass
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: git restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN git --no-replace-objects restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
 
       - name: Verify docs build and tests
         id: verify

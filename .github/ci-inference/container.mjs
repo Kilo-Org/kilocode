@@ -36,9 +36,12 @@ const prefix = realpathSync(execFileSync("npm", ["prefix", "-g"], { encoding: "u
 const path = ["/ci-node/bin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
 const mounts = [
   "--volume", `${workspace}:${workspace}`,
-  // The agent's subprocesses share the runner UID: without this read-only
-  // overlay they could rewrite the workflow scripts later host steps run.
+  // The agent's subprocesses share the runner UID: without these read-only
+  // overlays they could rewrite the workflow scripts later host steps run,
+  // or plant git smudge filters/replace refs in the writable .git that a
+  // later host-side git restore would execute or honor.
   "--volume", `${workspace}/.github:${workspace}/.github:ro`,
+  "--volume", `${workspace}/.git:${workspace}/.git:ro`,
   "--volume", `${prefix}:/ci-node:ro`,
 ]
 const bun = spawnSync("sh", ["-c", "command -v bun"], { encoding: "utf8" })
