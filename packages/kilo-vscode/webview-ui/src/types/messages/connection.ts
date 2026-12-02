@@ -22,7 +22,14 @@ export interface ServerInfo {
 export type DeviceAuthState =
   | { status: "idle"; kind?: "reconnect" }
   | { status: "initiating"; kind?: "reconnect" }
-  | { status: "pending"; kind?: "reconnect"; code?: string; verificationUrl?: string; expiresIn?: number }
+  | {
+      status: "pending"
+      kind?: "reconnect"
+      attemptID?: string
+      code?: string
+      verificationUrl?: string
+      expiresIn?: number
+    }
   | { status: "success"; kind?: "reconnect" }
   | { status: "error"; kind?: "reconnect"; error?: string; retryAfterSeconds?: number }
   | { status: "cancelled"; kind?: "reconnect" }

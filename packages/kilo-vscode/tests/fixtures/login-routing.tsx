@@ -114,6 +114,10 @@ const Harness = () => {
           profileData={server.profileData()}
           profileStatus={server.profileStatus()}
           deviceAuth={server.deviceAuth()}
+          reconnectAvailable={server.reconnectAvailable()}
+          reconnectConfirm={server.reconnectConfirm()}
+          onReconnect={server.startReconnect}
+          onConfirmReconnect={server.confirmReconnect}
           onLogin={server.startLogin}
         />
       </section>
@@ -249,6 +253,12 @@ try {
   assert.equal(afterCancel.includes("expired or was revoked"), true)
 
   const managed = { name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 37 } }
+
+  // An eligible legacy account has no managed profile (the CLI answers 401), so Reconnect must render
+  // in the signed-out state too, not only over an existing profile.
+  await push({ type: "reconnectAvailability", available: true })
+  const eligible = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
+  assert.equal(eligible.includes("Reconnect Kilo"), true, "Signed-out eligible users must see Reconnect Kilo")
   for (const [body, status, retry, text] of [
     [managed, 429, 37, "Too many sign-in attempts. Try again in 37 seconds."],
     [

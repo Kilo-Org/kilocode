@@ -270,6 +270,28 @@ async function commitLogin(
 }
 
 /**
+ * Publish an account another flow just had the CLI commit (Reconnect Kilo's confirmed grant), through the
+ * same reconcile an ordinary commit uses: wait out any sign-out in flight, claim, dispose under that claim,
+ * then finish from a fresh profile read whose explicit account version is recorded only while the claim
+ * still owns the account. The caller's card keeps its own terminal message, so the shared finish runs with
+ * a sentinel attempt that never matches. Returns whether the account is signed in when the dust settles:
+ * published here, or already owned by a newer signed-in commit.
+ */
+export async function publishConfirmedAccount(ctx: AuthContext, client: KiloClient): Promise<boolean> {
+  await ctx.awaitSignOuts?.()
+  const generation = ctx.claimAccount?.() ?? ctx.accountGeneration?.() ?? 0
+  const signOutEpoch = ctx.signOutEpoch?.() ?? 0
+  const current = () => ctx.accountCurrent?.(generation) !== false
+  ctx.invalidateProviderUsage()
+  ctx.invalidateProviders()
+  await ctx.disposeGlobal(current)
+  const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
+  await finishCommit(ctx, client, 0, () => -1, generation, ctx.signOutSerial?.() ?? 0, signOutEpoch, current, profile)
+  const phase = ctx.accountPhase?.()
+  return phase === undefined || phase.kind === "signed-in"
+}
+
+/**
  * Settle a claimed commit after its final profile read. A sign-out that began while disposal or the read was
  * in flight gets its confirmed outcome first; a failed one is repaired by a fresh guarded read rather than
  * the snapshot from its superseded claim, while a completed one drops the publication entirely.

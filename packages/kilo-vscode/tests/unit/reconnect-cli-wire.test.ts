@@ -17,7 +17,7 @@ const PROJECTION = {
  * carries the projection), and the explicit confirm for a held grant. Cancel is
  * the exact-attempt DELETE.
  */
-function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: boolean } = {}) {
+function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: boolean; noAttempt?: boolean } = {}) {
   const requests: Recorded[] = []
   const callbackSeen = Promise.withResolvers<void>()
   const cancelSeen = Promise.withResolvers<void>()
@@ -31,7 +31,7 @@ function standin(options: { held?: boolean; mismatch?: boolean; holdCallback?: b
       requests.push({ method: request.method, pathname: url.pathname, query: url.searchParams, body })
       if (url.pathname === "/provider/kilo/oauth/authorize") {
         return Response.json({
-          attemptID: "attempt-1",
+          ...(options.noAttempt ? {} : { attemptID: "attempt-1" }),
           url: "https://example.test/device",
           method: "auto",
           instructions: "Open URL and enter code: ABCD-1234",
@@ -115,7 +115,7 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
       expect(committed).toHaveLength(0)
       expect(site.requests.some((request) => request.pathname === "/kilo/profile")).toBe(false)
 
-      await flow.confirm()
+      await flow.confirm("attempt-1")
 
       expect(site.requests.at(-2)?.pathname).toBe("/provider/kilo/oauth/confirm")
       expect(site.requests.at(-2)?.body).toEqual({ attemptID: "attempt-1" })
@@ -160,6 +160,23 @@ describe("Reconnect Kilo drives the managed CLI routes", () => {
       expect(committed).toHaveLength(0)
       expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthCancelled"])
       expect(site.requests.some((request) => request.pathname === "/kilo/profile")).toBe(false)
+    } finally {
+      site.server.stop(true)
+    }
+  })
+
+  test("an authorize answer without a managed attempt is refused before any callback", async () => {
+    const site = standin({ noAttempt: true })
+    try {
+      const { flow, posted, committed } = flowFor(site.server.url.origin)
+      await flow.start()
+
+      expect(site.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual([
+        "POST /provider/kilo/oauth/authorize",
+      ])
+      expect(committed).toHaveLength(0)
+      expect(types(posted)).toEqual(["deviceAuthFailed"])
+      expect(posted[0]).toMatchObject({ reason: "not_available_in_this_mode" })
     } finally {
       site.server.stop(true)
     }

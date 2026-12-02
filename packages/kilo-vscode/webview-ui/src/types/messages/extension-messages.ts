@@ -472,6 +472,7 @@ export interface OrganizationSwitchResultMessage {
 
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"
+  attemptID?: string
   code?: string
   verificationUrl: string
   expiresIn: number
@@ -499,8 +500,10 @@ export interface ReconnectAvailabilityMessage {
 
 export interface ReconnectConfirmRequiredMessage {
   type: "reconnectConfirmRequired"
+  attemptID: string
   account?: { email: string; name?: string }
   displayName?: string
+  error?: string
 }
 
 export interface DeviceAuthCancelledMessage {

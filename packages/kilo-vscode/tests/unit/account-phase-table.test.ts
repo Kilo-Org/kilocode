@@ -4,6 +4,9 @@ import {
   accountGeneration,
   accountPhase,
   awaitSignOutSettlement,
+  beginReconnect,
+  endReconnect,
+  nameReconnectAttempt,
   beginSignOut,
   claimAccount,
   completeSignOut,
@@ -20,6 +23,7 @@ import {
   handleLogin,
   handleLogout,
   handleRefreshProfile,
+  publishConfirmedAccount,
   sendProfile,
   type AuthContext,
 } from "../../src/kilo-provider/handlers/auth"
@@ -646,6 +650,62 @@ const rows: Row[] = [
       expect(profiles(site.posted)).toEqual([{ type: "profileData", data: email("next") }])
       expect(has(site.posted, "deviceAuthCancelled")).toBe(false)
       expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "reconnect phase: beginning names the phase and its attempt; ending supersedes its token",
+    async () => {
+      const token = beginReconnect()
+      expect(accountPhase()).toEqual({ kind: "reconnecting", generation: token })
+      nameReconnectAttempt(token, "attempt-1")
+      expect(accountPhase()).toEqual({ kind: "reconnecting", generation: token, attemptID: "attempt-1" })
+      endReconnect(token)
+      expect(accountCurrent(token)).toBe(false)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "reconnect publish: a failed sign-out during disposal is repaired through the shared reconcile",
+    async () => {
+      const site = surface()
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!)
+      await tick() // claimed; disposal held
+      const out = surface()
+      const logout = handleLogout(out.ctx)
+      out.remove.reject(new Error("offline"))
+      expect(await logout).toBe(false)
+      site.dispose.resolve(undefined)
+      await tick(6)
+      site.reads[0].resolve({ data: versioned("a", "grant-a") })
+      await tick(6)
+      expect(site.reads).toHaveLength(2) // the superseded snapshot is replaced by a fresh guarded read
+      site.reads[1].resolve({ data: versioned("a", "grant-a") })
+      expect(await publish).toBe(true)
+      expect(profiles(site.posted)).toEqual([{ type: "profileData", data: versioned("a", "grant-a") }])
+      expect(has(site.posted, "deviceAuthComplete")).toBe(false) // the reconnect card owns its terminal message
+      expect(cliAccountVersionIs("grant-a")).toBe(true)
+      expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "reconnect publish: a completed sign-out during disposal wins and nothing publishes",
+    async () => {
+      const site = surface()
+      const publish = publishConfirmedAccount(site.ctx, site.ctx.client!)
+      await tick() // claimed; disposal held
+      const out = surface()
+      const logout = handleLogout(out.ctx)
+      out.remove.resolve(true)
+      await tick(8)
+      out.dispose.resolve(undefined)
+      expect(await logout).toBe(true)
+      site.dispose.resolve(undefined)
+      await tick(6)
+      site.reads[0].resolve({ data: versioned("a", "grant-a") })
+      expect(await publish).toBe(false)
+      expect(profiles(site.posted)).toEqual([])
+      expect(cliAccountVersionIs("grant-a")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-out")
     },
   ],
 ]

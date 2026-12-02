@@ -34,9 +34,11 @@ interface ServerContextValue {
   /** The CLI verified no prior account; the view must ask the user to approve the account it shows. */
   reconnectAvailable: Accessor<boolean | undefined>
   requestReconnectAvailability: () => void
-  reconnectConfirm: Accessor<{ account?: { email: string; name?: string }; displayName?: string } | undefined>
+  reconnectConfirm: Accessor<
+    { attemptID: string; account?: { email: string; name?: string }; displayName?: string; error?: string } | undefined
+  >
   startReconnect: () => void
-  confirmReconnect: () => void
+  confirmReconnect: (attemptID: string) => void
   startLogin: () => void
   goToLogin: () => void
   vscodeLanguage: Accessor<string | undefined>
@@ -83,7 +85,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const [deviceAuth, setDeviceAuth] = createSignal<DeviceAuthState>(initialDeviceAuth)
   const [reconnectAvailable, setReconnectAvailable] = createSignal<boolean>()
   const [reconnectConfirm, setReconnectConfirm] = createSignal<
-    { account?: { email: string; name?: string }; displayName?: string } | undefined
+    { attemptID: string; account?: { email: string; name?: string }; displayName?: string; error?: string } | undefined
   >()
   const [vscodeLanguage, setVscodeLanguage] = createSignal<string | undefined>()
   const [languageOverride, setLanguageOverride] = createSignal<string | undefined>()
@@ -205,6 +207,7 @@ export const ServerProvider: ParentComponent = (props) => {
             verificationUrl: message.verificationUrl,
             expiresIn: message.expiresIn,
             kind: message.kind,
+            attemptID: message.attemptID,
           })
           break
 
@@ -220,16 +223,18 @@ export const ServerProvider: ParentComponent = (props) => {
           break
         }
 
-        case "deviceAuthFailed":
+        case "deviceAuthFailed": {
           setReconnectConfirm(undefined)
+          const kind = deviceAuth().kind
           nextFlow()
           if ("retryAfterSeconds" in message) {
-            setDeviceAuth({ status: "error", retryAfterSeconds: message.retryAfterSeconds })
+            setDeviceAuth({ status: "error", kind, retryAfterSeconds: message.retryAfterSeconds })
           } else {
             console.log("[Kilo New] Device auth failed:", message.error)
-            setDeviceAuth({ status: "error", error: message.error })
+            setDeviceAuth({ status: "error", kind, error: message.error })
           }
           break
+        }
 
         case "deviceAuthCancelled":
           console.log("[Kilo New] Device auth cancelled")
@@ -244,7 +249,12 @@ export const ServerProvider: ParentComponent = (props) => {
 
         case "reconnectConfirmRequired":
           // The CLI verified no prior identity and holds the grant; show that account for approval.
-          setReconnectConfirm({ account: message.account, displayName: message.displayName })
+          setReconnectConfirm({
+            attemptID: message.attemptID,
+            account: message.account,
+            displayName: message.displayName,
+            error: message.error,
+          })
           break
       }
     })
@@ -292,6 +302,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const startReconnect = () => {
     const status = deviceAuth().status
     if (status === "initiating" || status === "pending") return
+    nextFlow()
     setReconnectConfirm(undefined)
     setDeviceAuth({ status: "initiating", kind: "reconnect" })
     vscode.postMessage({ type: "reconnectKilo" })
@@ -299,10 +310,11 @@ export const ServerProvider: ParentComponent = (props) => {
 
   const requestReconnectAvailability = () => vscode.postMessage({ type: "requestReconnectAvailability" })
 
-  const confirmReconnect = () => {
+  const confirmReconnect = (attemptID: string) => {
+    nextFlow()
     setReconnectConfirm(undefined)
     setDeviceAuth({ status: "initiating", kind: "reconnect" })
-    vscode.postMessage({ type: "confirmReconnect" })
+    vscode.postMessage({ type: "confirmReconnect", attemptID })
   }
 
   const requestProviderUsage = () => {

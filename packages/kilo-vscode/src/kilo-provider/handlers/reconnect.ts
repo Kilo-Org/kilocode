@@ -61,10 +61,10 @@ export interface ReconnectCompletion {
   confirmationRequired: boolean
 }
 
-/** The challenge the CLI names for one enrollment attempt. */
+/** The challenge the CLI names for one enrollment attempt. An explicit reconnect always has an attempt. */
 export interface ReconnectChallenge {
-  /** The managed attempt to complete, confirm, or cancel. Legacy enrollments have none. */
-  attemptID?: string
+  /** The managed attempt to complete, confirm, or cancel. */
+  attemptID: string
   verificationUrl: string
   code?: string
   expiresIn: number
@@ -77,26 +77,44 @@ export interface ReconnectChallenge {
 export interface ReconnectTransport {
   start(): Promise<ReconnectChallenge>
   /** Resolve the callback to its projection; a legacy CLI answers `true`. */
-  complete(attemptID: string | undefined): Promise<unknown>
+  complete(attemptID: string): Promise<unknown>
   /** Approve the held grant for this exact attempt. */
   confirm(attemptID: string): Promise<void>
-  cancel(attemptID: string | undefined): Promise<void>
+  cancel(attemptID: string): Promise<void>
 }
 
 /** What the flow reports to the view and how it publishes a committed account. */
 export interface ReconnectHost {
   post(message: unknown): void
-  /** Publish the freshly committed account to every surface; false when a newer commit or sign-out superseded it. */
-  commit(): Promise<boolean>
+  /**
+   * Publish the freshly committed account through the shared account reconcile; true when the account is
+   * signed in when it settles (published here or already owned by a newer commit), false when a sign-out won.
+   */
+  commit(attemptID: string): Promise<boolean>
+}
+
+/**
+ * The account phase a reconnect flow runs inside: beginning a flow supersedes earlier publications, and
+ * only answers still current under its token may publish. The host supplies the shared account phase;
+ * tests may run on the local default with the same semantics.
+ */
+export interface ReconnectPhase {
+  begin(): number
+  current(token: number): boolean
+  named(token: number, attemptID: string): void
+  end(token: number): void
 }
 
 export interface ReconnectFlow {
   /** Start one reconnect. A previous flow is superseded; only the latest may publish. */
   start(): Promise<void>
-  /** Approve the account the CLI verified for the held attempt. */
-  confirm(): Promise<void>
-  /** End the exact attempt this flow named and silence every late answer. */
-  cancel(): void
+  /** Approve the account the CLI verified for exactly this attempt; a stale chooser confirms nothing. */
+  confirm(attemptID: string): Promise<void>
+  /**
+   * End the exact attempt named, or the current flow when none is named, and silence every late answer.
+   * A named attempt stale against the current flow cancels nothing.
+   */
+  cancel(attemptID?: string): void
   readonly busy: boolean
 }
 
@@ -204,32 +222,75 @@ export function reconnectRefusal(status: unknown): string | undefined {
 const MISMATCH =
   "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first."
 
-export function createReconnect(transport: ReconnectTransport, host: ReconnectHost): ReconnectFlow {
+/** Confirm outcomes after which the CLI no longer holds the attempt, so exact Retry would only repeat them. */
+const TERMINAL_CONFIRM: Partial<Record<ReconnectReason, true>> = {
+  account_mismatch: true,
+  cancelled: true,
+  expired: true,
+  invalid_request: true,
+}
+
+/** The phase semantics of the shared account generation, for a flow with no host phase supplied. */
+function localPhase(): ReconnectPhase {
   let generation = 0
+  let attemptID: string | undefined
+  return {
+    begin: () => ++generation,
+    current: (token) => token === generation,
+    named: (token, named) => {
+      if (token === generation) attemptID = named
+    },
+    end: (token) => {
+      if (token !== generation) return
+      attemptID = undefined
+      generation++
+    },
+  }
+}
+
+export function createReconnect(
+  transport: ReconnectTransport,
+  host: ReconnectHost,
+  phase: ReconnectPhase = localPhase(),
+): ReconnectFlow {
+  /** The phase token of the flow that may still settle, confirm, or cancel. */
+  let token = 0
   /** The attempt still able to settle or cancel. */
   let attemptID: string | undefined
+  /** The held account awaiting approval, kept so an ambiguous confirm can show its exact chooser again. */
+  let held: ReconnectCompletion | undefined
   let pending = false
 
-  const settle = async (mine: number) => {
-    const current = () => mine === generation
+  const settle = async (mine: number, exact: string) => {
+    const current = () => phase.current(mine)
+    let published: boolean
     try {
-      await host.commit()
+      published = await host.commit(exact)
     } catch (error) {
       if (!current()) return
-      attemptID = undefined
+      if (attemptID === exact) attemptID = undefined
+      held = undefined
+      phase.end(mine)
       host.post({ type: "deviceAuthFailed", error: getErrorMessage(error) || "Reconnect failed" })
       return
     }
-    attemptID = undefined
-    if (!current()) return
-    // The enrollment is over either way: terminate the local card. A superseded publication leaves the
-    // account to the surface that owns it now.
-    host.post({ type: "deviceAuthComplete" })
+    // A newer flow owns the card now: a settle that lands after it started must not wipe the attempt handle
+    // (or held account) of the flow that replaced this one. The flow's own successful claim also ends its
+    // phase token, so the phase alone cannot answer this; only a newer `token` can.
+    if (mine !== token) return
+    if (attemptID === exact) attemptID = undefined
+    held = undefined
+    // The enrollment is over either way: terminate the local card. A publication a sign-out superseded
+    // settles as cancelled; one that settled signed in leaves the account to whichever surface owns it.
+    host.post(published ? { type: "deviceAuthComplete" } : { type: "deviceAuthCancelled" })
   }
 
   async function run(): Promise<void> {
-    const mine = ++generation
-    const current = () => mine === generation
+    const mine = phase.begin()
+    token = mine
+    attemptID = undefined
+    held = undefined
+    const current = () => phase.current(mine)
     pending = true
     try {
       const challenge = await transport.start()
@@ -240,38 +301,50 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
         return
       }
       attemptID = challenge.attemptID
+      phase.named(mine, challenge.attemptID)
       host.post({
         type: "deviceAuthStarted",
         kind: "reconnect",
+        attemptID: challenge.attemptID,
         code: challenge.code,
         verificationUrl: challenge.verificationUrl,
         expiresIn: challenge.expiresIn,
       })
       const read = readCompletion(await transport.complete(challenge.attemptID))
       if (!current()) return
-      if (read.kind === "unreadable") {
+      if (read.kind !== "projection") {
+        // An explicit reconnect never falls back to ordinary sign-in: a legacy `true` or a malformed
+        // projection is a typed refusal, and the exact attempt is ended rather than published.
         attemptID = undefined
+        phase.end(mine)
+        await transport.cancel(challenge.attemptID).catch(() => undefined)
         host.post({
           type: "deviceAuthFailed",
-          error: "The Kilo CLI returned an incomplete reconnect confirmation. Update Kilo and try again.",
+          reason: "not_available_in_this_mode",
+          error:
+            read.kind === "legacy"
+              ? "This Kilo version cannot move an account to the new sign-in. Update Kilo and try again."
+              : "The Kilo CLI returned an incomplete reconnect confirmation. Update Kilo and try again.",
         })
         return
       }
-      const completion = read.kind === "projection" ? read.completion : undefined
-      if (completion?.confirmationRequired) {
+      if (read.completion.confirmationRequired) {
         // The CLI verified no prior identity and holds the fresh grant. The user
         // must approve the account it shows before anything is published.
+        held = read.completion
         host.post({
           type: "reconnectConfirmRequired",
-          account: completion.account,
-          displayName: completion.displayName,
+          attemptID: challenge.attemptID,
+          account: read.completion.account,
+          displayName: read.completion.displayName,
         })
         return
       }
-      await settle(mine)
+      await settle(mine, challenge.attemptID)
     } catch (error) {
       if (!current()) return
       attemptID = undefined
+      phase.end(mine)
       const reason = failureReason(error)
       if (reason === RECONNECT_ACCOUNT_MISMATCH) {
         host.post({ type: "deviceAuthFailed", reason, error: MISMATCH })
@@ -288,44 +361,64 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
         ...(reason ? { reason } : {}),
       })
     } finally {
-      if (mine === generation) pending = false
+      if (phase.current(mine)) pending = false
     }
   }
 
-  async function approve(): Promise<void> {
-    const exact = attemptID
-    if (exact === undefined) return
-    const mine = generation
-    const current = () => mine === generation
+  async function approve(exact: string): Promise<void> {
+    // A stale chooser confirms nothing: only the exact attempt this flow still holds may be approved.
+    if (exact !== attemptID) return
+    const mine = token
+    const current = () => phase.current(mine)
     pending = true
     try {
       await transport.confirm(exact)
       if (!current()) return
-      await settle(mine)
+      await settle(mine, exact)
     } catch (error) {
       if (!current()) return
-      attemptID = undefined
       const reason = failureReason(error)
       if (reason === RECONNECT_ACCOUNT_MISMATCH) {
+        attemptID = undefined
+        held = undefined
+        phase.end(mine)
         host.post({ type: "deviceAuthFailed", reason, error: MISMATCH })
         return
       }
+      if (reason !== undefined && TERMINAL_CONFIRM[reason]) {
+        attemptID = undefined
+        held = undefined
+        phase.end(mine)
+        host.post({
+          type: "deviceAuthFailed",
+          error: getErrorMessage(error) || "Reconnect failed",
+          reason,
+        })
+        return
+      }
+      // Ambiguous: the confirm may not have reached the CLI, which still holds the grant for this exact
+      // attempt. Keep the handle and show its chooser again so Retry confirms it and Cancel revokes it.
       host.post({
-        type: "deviceAuthFailed",
+        type: "reconnectConfirmRequired",
+        attemptID: exact,
+        account: held?.account,
+        displayName: held?.displayName,
         error: getErrorMessage(error) || "Reconnect failed",
-        ...(reason ? { reason } : {}),
       })
     } finally {
-      if (mine === generation) pending = false
+      if (phase.current(mine)) pending = false
     }
   }
 
-  function cancel(): void {
+  function cancel(named?: string): void {
+    // A named attempt stale against this flow cancels nothing and posts nothing.
+    if (named !== undefined && attemptID !== undefined && named !== attemptID) return
     // Supersede first, so a resolving start, callback, or confirm writes nothing.
-    generation++
+    phase.end(token)
     pending = false
     const exact = attemptID
     attemptID = undefined
+    held = undefined
     // Nothing to revoke before the CLI names an attempt; a resolving start cancels its own.
     if (exact !== undefined) void transport.cancel(exact).catch(() => undefined)
     host.post({ type: "deviceAuthCancelled" })
@@ -333,12 +426,19 @@ export function createReconnect(transport: ReconnectTransport, host: ReconnectHo
 
   return {
     start: () => run(),
-    confirm: () => approve(),
+    confirm: (attemptID) => approve(attemptID),
     cancel,
     get busy() {
       return pending
     },
   }
+}
+
+/** A typed refusal for a CLI that answered an explicit reconnect without naming a managed attempt. */
+function noAttempt() {
+  return new Error("This Kilo version cannot move an account to the new sign-in. Update Kilo and try again.", {
+    cause: { status: 409, body: { name: "BadRequest", data: { reason: "not_available_in_this_mode" } } },
+  })
 }
 
 /**
@@ -352,10 +452,13 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
         { providerID: "kilo", method: 0, directory: directory(), flow: "device", reconnect: true },
         { throwOnError: true },
       )
-      if (!data) throw new Error("The Kilo CLI did not return a sign-in challenge")
+      const attemptID = data && "attemptID" in data && typeof data.attemptID === "string" ? data.attemptID : undefined
+      // An explicit reconnect with no managed attempt is an ordinary enrollment in disguise: refuse it
+      // before any callback can select the legacy path.
+      if (!data || attemptID === undefined) throw noAttempt()
       const match = data.instructions?.match(/code:\s*(\S+)/i)
       return {
-        attemptID: "attemptID" in data && typeof data.attemptID === "string" ? data.attemptID : undefined,
+        attemptID,
         verificationUrl: data.url,
         code: match ? match[1] : undefined,
         expiresIn: 600,
@@ -363,7 +466,7 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
     },
     complete: async (attemptID) => {
       const { data } = await client.provider.oauth.callback(
-        { providerID: "kilo", method: 0, directory: directory(), ...(attemptID === undefined ? {} : { attemptID }) },
+        { providerID: "kilo", method: 0, directory: directory(), attemptID },
         { throwOnError: true },
       )
       return data
@@ -372,7 +475,6 @@ export function cliReconnect(client: KiloClient, directory: () => string): Recon
       await client.provider.oauth.confirmKilo({ directory: directory(), attemptID }, { throwOnError: true })
     },
     cancel: async (attemptID) => {
-      if (attemptID === undefined) return
       await client.provider.oauth
         .cancelKilo({ directory: directory(), attemptID }, { throwOnError: true })
         .catch((error: unknown) => console.warn("[Kilo New] managed reconnect cancel failed:", error))

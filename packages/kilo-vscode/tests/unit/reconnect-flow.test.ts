@@ -106,11 +106,13 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(site.posted[0]).toMatchObject({ kind: "reconnect", verificationUrl: "https://example.test" })
   })
 
-  test("a legacy boolean answer still publishes", async () => {
+  test("a legacy boolean answer is refused, never published as ordinary sign-in", async () => {
     const site = standin({ completion: true })
     await site.flow.start()
-    expect(site.committed).toHaveLength(1)
-    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+    expect(site.committed).toHaveLength(0)
+    expect(site.cancelled).toEqual(["attempt-1"])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
+    expect(site.posted[1]).toMatchObject({ reason: "not_available_in_this_mode" })
   })
 
   test("an unknown prior account shows the verified identity and publishes only after approval", async () => {
@@ -124,7 +126,7 @@ describe("Reconnect Kilo keeps the same account", () => {
       displayName: "Igor",
     })
 
-    await site.flow.confirm()
+    await site.flow.confirm("attempt-1")
 
     expect(site.confirmed).toEqual(["attempt-1"])
     expect(site.committed).toHaveLength(1)
@@ -149,7 +151,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     await site.flow.start()
 
     site.flow.cancel()
-    await site.flow.confirm()
+    await site.flow.confirm("attempt-1")
 
     expect(site.cancelled).toEqual(["attempt-1"])
     expect(site.confirmed).toEqual([])
@@ -186,7 +188,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(site.committed).toHaveLength(0)
   })
 
-  test("a superseded publication still terminates the local card", async () => {
+  test("a publication superseded by sign-out settles the card as cancelled, not complete", async () => {
     const posted: unknown[] = []
     let commits = 0
     const flow = createReconnect(
@@ -207,9 +209,87 @@ describe("Reconnect Kilo keeps the same account", () => {
     await flow.start()
 
     expect(commits).toBe(1)
-    expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthComplete"])
+    expect(types(posted)).toEqual(["deviceAuthStarted", "deviceAuthCancelled"])
   })
 
+  test("a stale chooser confirms nothing; only the exact held attempt approves", async () => {
+    const site = standin({ completion: HELD })
+    await site.flow.start()
+
+    await site.flow.confirm("attempt-other")
+    expect(site.confirmed).toEqual([])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired"])
+    expect(site.posted[1]).toMatchObject({ attemptID: "attempt-1" })
+
+    await site.flow.confirm("attempt-1")
+    expect(site.confirmed).toEqual(["attempt-1"])
+    expect(site.committed).toHaveLength(1)
+  })
+
+  test("an ambiguous confirm failure keeps the exact attempt for Retry and Cancel", async () => {
+    const site = standin({ completion: HELD, confirmError: new Error("connection reset") })
+    await site.flow.start()
+
+    await site.flow.confirm("attempt-1")
+
+    // The chooser returns for the same attempt, carrying the failure; the handle is not dropped.
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "reconnectConfirmRequired"])
+    expect(site.posted[2]).toMatchObject({ attemptID: "attempt-1", error: "connection reset" })
+    expect(site.committed).toHaveLength(0)
+
+    site.flow.cancel("attempt-1")
+    expect(site.cancelled).toEqual(["attempt-1"])
+  })
+
+  test("a terminal confirm failure drops the attempt instead of stranding its chooser", async () => {
+    const site = standin({ completion: HELD, confirmError: failure("AccountError", { reason: "expired" }) })
+    await site.flow.start()
+
+    await site.flow.confirm("attempt-1")
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthFailed"])
+
+    await site.flow.confirm("attempt-1")
+    expect(site.confirmed).toEqual(["attempt-1"]) // no second confirm reaches the CLI
+  })
+
+  test("a superseded settle does not wipe the replacing flow's attempt handle", async () => {
+    const posted: unknown[] = []
+    const confirmed: string[] = []
+    const commitGate = deferred<boolean>()
+    let starts = 0
+    let commits = 0
+    const flow = createReconnect(
+      {
+        start: async () => ({
+          attemptID: `attempt-${++starts}`,
+          verificationUrl: "https://example.test",
+          expiresIn: 600,
+        }),
+        complete: async () => HELD,
+        confirm: async (attemptID) => {
+          confirmed.push(attemptID)
+        },
+        cancel: async () => undefined,
+      },
+      {
+        post: (message) => posted.push(message),
+        commit: async () => {
+          commits++
+          return commits === 1 ? commitGate.promise : true
+        },
+      },
+    )
+    await flow.start()
+    const settling = flow.confirm("attempt-1")
+    while (commits < 1) await Promise.resolve() // A's commit is now held on the gate
+    await flow.start() // B supersedes A and names its own held attempt
+    commitGate.resolve(true)
+    await settling
+
+    await flow.confirm("attempt-2")
+    expect(confirmed).toEqual(["attempt-1", "attempt-2"])
+    expect(commits).toBe(2)
+  })
   test("a malformed confirmation is refused, never read as the legacy answer", async () => {
     const held = standin({ completion: { confirmationRequired: true, displayName: "Igor" } })
     await held.flow.start()

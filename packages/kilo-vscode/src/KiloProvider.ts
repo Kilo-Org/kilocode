@@ -20,6 +20,9 @@ import {
   accountPhase,
   awaitSignOutSettlement,
   beginSignOut,
+  beginReconnect,
+  endReconnect,
+  nameReconnectAttempt,
   claimAccount,
   completeSignOut,
   cliAccountVersion,
@@ -146,6 +149,7 @@ import {
   handleLogout,
   handleSetOrganization,
   handleRefreshProfile,
+  publishConfirmedAccount,
   sendProfile,
   type AuthContext,
 } from "./kilo-provider/handlers/auth"
@@ -1419,7 +1423,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       if (await this.handleProfileDataMessage(message)) return
       if (this.handleMigrationMessage(message)) return
       if (this.handleNotificationSettingsMessage(message)) return
-      if (ACCOUNT_ACTION_TYPES.has(message.type)) return this.handleAccountAction(message.type)
+      if (ACCOUNT_ACTION_TYPES.has(message.type))
+        return this.handleAccountAction(message.type, this.messageAttemptID(message))
       switch (message.type) {
         case "requestWorkspaceScope":
           this.sendWorkspaceScope()
@@ -5362,8 +5367,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   // Auth handlers extracted to kilo-provider/handlers/auth.ts
+  /** The exact reconnect attempt a webview message names, when it names one. */
+  private messageAttemptID(message: TypedWebviewMessage): string | undefined {
+    return "attemptID" in message && typeof message.attemptID === "string" ? message.attemptID : undefined
+  }
+
   /** The account actions, dispatched from the message router as one arm so it stays within the lint complexity budget. */
-  private async handleAccountAction(type: string): Promise<void> {
+  private async handleAccountAction(type: string, attemptID?: string): Promise<void> {
     switch (type) {
       case "login": {
         const attempt = ++this.loginAttempt
@@ -5374,13 +5384,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         return
       }
       case "cancelLogin":
-        this.cancelLogin()
+        this.cancelLogin(attemptID)
         return
       case "reconnectKilo":
         await this.startReconnect()
         return
       case "confirmReconnect":
-        await this.reconnectFlowFor()?.confirm()
+        // Confirm only the flow already running, for exactly the attempt its chooser displayed:
+        // never create a flow (or re-read the current client) to satisfy a stale chooser.
+        if (attemptID !== undefined) await this.reconnectFlow?.confirm(attemptID)
         return
       case "requestReconnectAvailability":
         void this.sendReconnectAvailability()
@@ -5389,11 +5401,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   /** Cancel the current sign-in card and queue its exact CLI attempt behind any cancellation still settling. */
-  private cancelLogin(): void {
+  private cancelLogin(attemptID?: string): void {
+    if (attemptID !== undefined) {
+      this.reconnectFlow?.cancel(attemptID)
+      return
+    }
     this.loginAttempt++
-    const attemptID = this.managedAttempt
+    const managed = this.managedAttempt
     this.managedAttempt = undefined
-    void this.cancelManagedLogin(attemptID)
+    void this.cancelManagedLogin(managed)
     if (this.reconnectFlow) this.reconnectFlow.cancel()
     else this.postMessage({ type: "deviceAuthCancelled" })
   }
@@ -5492,34 +5508,27 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.postMessage({ type: "deviceAuthFailed", error: refusal })
       return
     }
-    const flow = this.reconnectFlowFor()
+    const flow = this.reconnectFlowFor(client)
     if (flow) await flow.start()
   }
 
-  private reconnectFlowFor(): ReconnectFlow | undefined {
-    const client = this.client
-    if (!client) return undefined
+  private reconnectFlowFor(client: KiloClient): ReconnectFlow | undefined {
     if (!this.reconnectFlow || this.reconnectFlowClient !== client) {
       // A flow built against the previous CLI cannot settle this one: silence it before replacing it.
       this.reconnectFlow?.cancel()
       const host: ReconnectHost = {
         post: (message) => this.postMessage(message),
-        commit: async () => {
-          // Claim the account for this publication; a sign-out or a newer commit on any surface supersedes it.
-          const claimed = claimAccount()
-          const current = () => accountCurrent(claimed)
-          this.invalidateProviderUsage()
-          this.invalidateProviders()
-          await this.disposeGlobal(current)
-          const { data } = await client.kilo.profile(undefined, { throwOnError: true })
-          if (!current()) return false
-          this.postMessage({ type: "profileData", data })
-          return true
-        },
+        commit: () => publishConfirmedAccount(this.authCtx, client),
       }
       this.reconnectFlow = createReconnect(
         cliReconnect(client, () => this.getWorkspaceDirectory()),
         host,
+        {
+          begin: beginReconnect,
+          current: (token) => accountCurrent(token),
+          named: nameReconnectAttempt,
+          end: endReconnect,
+        },
       )
       this.reconnectFlowClient = client
     }
