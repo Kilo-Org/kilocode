@@ -675,9 +675,11 @@ class NewWorktreeDialogTest : BasePlatformTestCase() {
         edt {
             val base = combo()
             val form = base.parent
-            val content = prompt().parent
+            val input = prompt().parent
+            val content = input.parent
             content.size = content.preferredSize
             content.doLayout()
+            input.doLayout()
             form.parent.doLayout()
             form.doLayout()
             assertSame(form, section().parent.parent)
@@ -688,7 +690,8 @@ class NewWorktreeDialogTest : BasePlatformTestCase() {
             val top = javax.swing.SwingUtilities.convertPoint(branch, 0, 0, content).y
             val gap = base.y - (branch.y + branch.height)
             assertEquals(UiStyle.Gap.lg(), gap)
-            assertEquals(UiStyle.Gap.pad(), top - (prompt().y + prompt().height))
+            val bottom = javax.swing.SwingUtilities.convertPoint(prompt(), 0, prompt().height, content).y
+            assertEquals(UiStyle.Gap.pad(), top - bottom)
         }
     }
 
