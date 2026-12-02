@@ -1,6 +1,6 @@
 import { describe, expect, mock, setSystemTime, test } from "bun:test"
-import { Effect, Layer } from "effect"
-import { Auth } from "@/auth"
+import { Effect } from "effect"
+import type { PresenceCredential } from "@/kilocode/presence/credential"
 
 // Each KiloViewers.layer construction reads these env vars (post-refactor), so
 // setting them here controls presence wiring per test.
@@ -77,20 +77,18 @@ mock.module("@/kilocode/event-service/client", () => ({
   },
 }))
 
+let credential: () => Promise<PresenceCredential | undefined> = async () => ({
+  token: "tok",
+  owner: "acct-a",
+  isCurrent: () => true,
+})
+mock.module("@/kilocode/account/serve", () => ({
+  serveAccount: { presenceCredential: () => credential() },
+}))
+
 const { KiloViewers } = await import("@/kilocode/presence/service")
 
-const authLayer = Layer.succeed(
-  Auth.Service,
-  Auth.Service.of({
-    get: () => Effect.succeed({ type: "api", key: "tok" } as unknown as Auth.Info),
-    present: () => Effect.succeed(false),
-    all: () => Effect.succeed({} as never),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  }),
-)
-
-const layer = KiloViewers.layer.pipe(Layer.provide(authLayer))
+const layer = KiloViewers.layer
 
 const uid = "11111111-1111-4111-8111-111111111111"
 
@@ -218,30 +216,18 @@ describe("KiloViewers.Service viewer lifecycle", () => {
     attachedCalls.length = 0
     sequence.length = 0
     current = new FakeClient()
-    let authInfo = { type: "api", key: "tok1" } as unknown as Auth.Info
-    const mutableAuthLayer = Layer.succeed(
-      Auth.Service,
-      Auth.Service.of({
-        get: () => Effect.sync(() => authInfo),
-        present: () => Effect.succeed(false),
-        all: () => Effect.succeed({} as never),
-        set: () => Effect.void,
-        remove: () => Effect.void,
-      }),
-    )
+    credential = async () => ({ token: "tok1", owner: "acct-a", isCurrent: () => true })
     let first: FakeClient | undefined
     let second: FakeClient | undefined
-    await run(
-      (v) =>
-        Effect.gen(function* () {
-          yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
-          first = current
-          authInfo = { type: "wellknown", key: "wk", token: "tok2" } as unknown as Auth.Info
-          yield* v.invalidateAuth()
-          second = current
-          yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
-        }),
-      KiloViewers.layer.pipe(Layer.provide(mutableAuthLayer)),
+    await run((v) =>
+      Effect.gen(function* () {
+        yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
+        first = current
+        credential = async () => ({ token: "tok2", owner: "acct-b", isCurrent: () => true })
+        yield* v.invalidateAuth()
+        second = current
+        yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
+      }),
     )
     expect(first).toBeDefined()
     expect(second).toBeDefined()

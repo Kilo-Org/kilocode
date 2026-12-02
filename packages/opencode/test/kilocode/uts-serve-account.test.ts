@@ -19,7 +19,7 @@ function fixture(timeout?: number) {
   const issued = Promise.withResolvers<typeof grant>()
   const events: string[] = []
   const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false, fence: false }
-  const counts = { read: 0, status: 0, profile: 0, balance: 0 }
+  const counts = { read: 0, status: 0, profile: 0, balance: 0, events: 0 }
   const clock = { now: 0 }
   const storeState = {
     held: false,
@@ -77,6 +77,7 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async eventsCredential() { counts.events++; return "fixture-events-token" },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
@@ -107,6 +108,22 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   await account.logout()
   expect(events).toEqual(["enrolling", "device", "verifying", "active", "revoking", "revoke"])
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+})
+
+test("presence credential is minted only for a signed-in account", async () => {
+  const { account, issued, counts } = fixture()
+  expect(await account.presenceCredential()).toBeUndefined()
+  const challenge = await account.start("device")
+  const completed = account.complete(challenge.attemptID)
+  issued.resolve(grant)
+  await completed
+  const credential = await account.presenceCredential()
+  expect(credential).toMatchObject({ token: "fixture-events-token", isCurrent: expect.any(Function) })
+  expect(credential?.owner).toMatch(/^[0-9a-f]{64}$/)
+  expect(credential?.isCurrent()).toBe(true)
+  expect(counts.events).toBe(1)
+  await account.logout()
+  expect(await account.presenceCredential()).toBeUndefined()
 })
 
 test("enrollment waits for its own pending status store read", async () => {

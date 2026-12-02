@@ -14,9 +14,12 @@ const PROFILE_SCOPE = "kilo-api:profile.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+const EVENT_SCOPE = "event-service:events.subscribe"
+const EVENT_AUDIENCE = "event-service"
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
+const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -83,6 +86,12 @@ export class GatewayReauthorizationRequired extends AccountError {
   }
 }
 
+export class EventsReauthorizationRequired extends AccountError {
+  constructor() {
+    super("To share which sessions you are viewing, run `kilo account logout` and `kilo account login`.")
+  }
+}
+
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -107,19 +116,19 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, EVENT_SCOPE]),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]) })]),
+  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, EVENT_AUDIENCE]) })]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, EVENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, EVENT_SCOPE]),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -258,6 +267,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  eventsCredential: (grant: Grant, signal: AbortSignal) => Promise<string>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -270,7 +280,7 @@ export function client(
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
-  type Destination = "profile" | "balance" | "gateway"
+  type Destination = "profile" | "balance" | "gateway" | "events"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -466,12 +476,16 @@ export function client(
   }
 
   async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
-    const target = destination === "gateway" ? gatewayTarget : profileTarget
+    const target =
+      destination === "gateway" ? gatewayTarget : destination === "events" ? eventTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
+        }
+        if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new EventsReauthorizationRequired()
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -582,6 +596,10 @@ export function client(
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
+  async function eventsCredential(grant: Grant, signal: AbortSignal) {
+    return (await scopedToken(grant, "events", signal)).access
+  }
+
   async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
     const url = new URL(input)
     if (
@@ -621,7 +639,7 @@ export function client(
     return response
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, forget }
+  return { acquire, status, revoke, profile, balance, gateway, eventsCredential, forget }
 }
 
 export type Display = (

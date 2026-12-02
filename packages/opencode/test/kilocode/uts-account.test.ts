@@ -11,6 +11,7 @@ import { localAccount } from "../../src/kilocode/account/local"
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
+const eventScope = "event-service:events.subscribe"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -22,7 +23,8 @@ const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
 function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
-  const tokenScope = audience === "kilo-gateway" ? gatewayScope : scope
+  const tokenScope =
+    audience === "kilo-gateway" ? gatewayScope : audience === "event-service" ? eventScope : scope
   const claims = {
     iss: issuer,
     env: "development",
@@ -136,7 +138,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
-  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -180,7 +182,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -532,6 +534,27 @@ test("a stored profile-only grant gives a sign-out and sign-in remedy without se
     "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
   )
   expect(targets).toEqual([`${issuer}/token`])
+})
+
+test("presence mints only the event-service scope and reuses one token", async () => {
+  const mints: { scope: string | null; resource: string | null }[] = []
+  const answer = tokens(undefined, {}, "event-service")
+  const { access_token: access } = await answer.clone().json()
+  const oauth = client("development", transport(async (request) => {
+    const body = new URLSearchParams(await request.text())
+    mints.push({ scope: body.get("scope"), resource: body.get("resource") })
+    return answer.clone()
+  }))
+  expect(await oauth.eventsCredential(grant, signal)).toBe(access)
+  expect(await oauth.eventsCredential(grant, signal)).toBe(access)
+  expect(mints).toEqual([{ scope: eventScope, resource: "urn:kilo:service:event-service" }])
+})
+
+test("a grant without the event scope gives a sign-in remedy", async () => {
+  const oauth = client("development", transport(() => failure("invalid_scope")))
+  await expect(oauth.eventsCredential(grant, signal)).rejects.toThrow(
+    "run `kilo account logout` and `kilo account login`",
+  )
 })
 
 test.skipIf(process.platform !== "linux")("Gateway mint is shared across native account read leases", async () => {
