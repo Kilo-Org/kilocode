@@ -236,19 +236,20 @@ export function client(
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
+  const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = locations[env]
   type Destination = "profile" | "balance" | "gateway"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
-  let scoped: { grant: Grant; entries: Map<Destination, ScopedEntry> } | undefined
+  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
 
   function forget() {
-    const entries = scoped?.entries
-    scoped = undefined
-    if (!entries) return
-    for (const entry of entries.values()) if (entry.state === "minting") entry.cancel.abort()
-    entries.clear()
+    for (const { entries } of scoped.values()) {
+      for (const entry of entries.values()) if (entry.state === "minting") entry.cancel.abort()
+      entries.clear()
+    }
+    scoped.clear()
   }
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
@@ -257,8 +258,7 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
-      verbose: false,
-      tls: { rejectUnauthorized: true },
+      ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
     } satisfies BunFetchRequestInit)
@@ -432,11 +432,12 @@ export function client(
 
   async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal) {
     signal.throwIfAborted()
-    if (!scoped || scoped.grant.refresh !== grant.refresh || scoped.grant.key !== grant.key || scoped.grant.sub !== grant.sub) {
-      forget()
-      scoped = { grant, entries: new Map() }
+    let binding = scoped.get(grant.sid)
+    if (!binding || binding.grant.refresh !== grant.refresh || binding.grant.key !== grant.key || binding.grant.sub !== grant.sub) {
+      binding = { grant, entries: new Map() }
+      scoped.set(grant.sid, binding)
     }
-    const { entries } = scoped
+    const { entries } = binding
     const previous = entries.get(destination)
     if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
     let mint: Mint
@@ -475,12 +476,11 @@ export function client(
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
-      verbose: false,
-      tls: { rejectUnauthorized: true },
+      ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     } satisfies BunFetchRequestInit)
     if (!response.ok) {
-      const entries = scoped?.entries
+      const entries = scoped.get(grant.sid)?.entries
       const current = entries?.get(destination)
       if (current?.state === "ready" && current.token === token) entries?.delete(destination)
       const challenge = response.headers.get("WWW-Authenticate")
@@ -526,7 +526,7 @@ export function client(
     headers.delete("cookie")
     headers.set("Authorization", `Bearer ${token.access}`)
     const response = await request(url.href, {
-      ...init, headers, redirect: "error", signal, verbose: false, tls: { rejectUnauthorized: true },
+      ...init, headers, redirect: "error", signal, ...secureFetch,
     } satisfies BunFetchRequestInit)
     try {
       check()
@@ -535,7 +535,7 @@ export function client(
       throw error
     }
     if (response.status === 401 || response.status === 403) {
-      const entries = scoped?.entries
+      const entries = scoped.get(grant.sid)?.entries
       const current = entries?.get("gateway")
       if (current?.state === "ready" && current.token === token) entries?.delete("gateway")
     }

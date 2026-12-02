@@ -1,3 +1,4 @@
+// kilocode_change - new file
 import { client } from "../../src/kilocode/account/uts"
 import { randomBytes, randomUUID, generateKeyPairSync } from "node:crypto"
 import { join } from "node:path"

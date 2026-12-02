@@ -289,6 +289,7 @@ export function managedAccount(
       try {
         stamp = version()
         let snapshot = cached
+        if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
           cached = undefined
           if (refreshing?.owner !== owner || refreshing.version !== stamp) {
