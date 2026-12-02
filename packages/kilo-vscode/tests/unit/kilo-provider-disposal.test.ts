@@ -131,6 +131,7 @@ function createFixture(options?: {
   }
   const noop = () => () => undefined
   let activeClient = client
+  const enrollmentListeners = new Set<() => void>()
   const service = {
     connect: async () => {},
     getClient: () => activeClient,
@@ -153,6 +154,11 @@ function createFixture(options?: {
     onLanguageChanged: noop,
     onProfileChanged: noop,
     notifyProfileChanged: (message: unknown) => broadcasts.push(message),
+    onEnrollmentChanged: (listener: () => void) => {
+      enrollmentListeners.add(listener)
+      return () => enrollmentListeners.delete(listener)
+    },
+    notifyEnrollmentChanged: () => enrollmentListeners.forEach((listener) => listener()),
     onFavoritesChanged: noop,
     onModelSelectorExpandedChanged: noop,
     onClearPendingPrompts: noop,
@@ -268,7 +274,6 @@ describe("KiloProvider disposal reconciliation", () => {
       const stale = Promise.withResolvers<{ data: unknown }>()
       const deletion = Promise.withResolvers<void>()
       const deleteEntered = Promise.withResolvers<string>()
-      const refreshed = Promise.withResolvers<void>()
       const callbackEntered = Promise.withResolvers<void>()
       const callback = Promise.withResolvers<{ data: unknown }>()
       let statusCalls = 0
@@ -276,7 +281,6 @@ describe("KiloProvider disposal reconciliation", () => {
         authStatus: async () => {
           statusCalls++
           if (statusCalls === (flow === "ordinary" ? 1 : 2)) return stale.promise
-          if (statusCalls === (flow === "ordinary" ? 3 : 4)) refreshed.resolve()
           return eligible
         },
         cancel: ({ attemptID }) => {
@@ -289,6 +293,8 @@ describe("KiloProvider disposal reconciliation", () => {
         },
       })
       const viewer = createFixture({ service: owner.service })
+      await owner.internal.initializeConnection()
+      await viewer.internal.initializeConnection()
       const running = owner.internal.handleAccountAction(flow === "ordinary" ? "login" : "reconnectKilo")
       await callbackEntered.promise
       const inFlight = viewer.internal.sendReconnectAvailability()
@@ -305,7 +311,6 @@ describe("KiloProvider disposal reconciliation", () => {
 
       deletion.resolve()
       await reopening
-      await refreshed.promise
       expect(viewer.messages.at(-1)).toEqual({ type: "reconnectAvailability", available: true })
       await until(() => owner.messages.at(-1)?.available === true)
       callback.resolve({ data: true })
@@ -825,11 +830,12 @@ describe("KiloProvider disposal reconciliation", () => {
     }
   })
 
-  it("refreshes Reconnect when the DELETE ACK comes after the wait expired", async () => {
+  it("refreshes Reconnect on every mounted surface after a late DELETE ACK", async () => {
     const deletion = Promise.withResolvers<void>()
     const callback = Promise.withResolvers<{ data: unknown }>()
     const callbackEntered = Promise.withResolvers<void>()
     let statusReads = 0
+    let acknowledged = false
     const fixture = createFixture({
       callback: () => {
         callbackEntered.resolve()
@@ -838,9 +844,12 @@ describe("KiloProvider disposal reconciliation", () => {
       cancel: () => deletion.promise,
       authStatus: async () => {
         statusReads++
-        return { data: { legacyAccount: true, uts: { state: statusReads === 1 ? "pending" : "signed_out" } } }
+        return { data: { legacyAccount: true, uts: { state: acknowledged ? "signed_out" : "pending" } } }
       },
     })
+    const viewer = createFixture({ service: fixture.service })
+    await fixture.internal.initializeConnection()
+    await viewer.internal.initializeConnection()
     const first = fixture.internal.handleAccountAction("login")
     await callbackEntered.promise
     const schedule = globalThis.setTimeout
@@ -849,19 +858,96 @@ describe("KiloProvider disposal reconciliation", () => {
     )
     try {
       fixture.internal.cancelLogin()
-      await until(() => statusReads === 1)
-      expect(fixture.messages).toContainEqual({ type: "reconnectAvailability", available: false })
-      expect(fixture.messages).not.toContainEqual({ type: "reconnectAvailability", available: true })
+      await until(() => statusReads >= 2)
+      for (const surface of [fixture, viewer]) {
+        expect(surface.messages).toContainEqual({ type: "reconnectAvailability", available: false })
+        expect(surface.messages).not.toContainEqual({ type: "reconnectAvailability", available: true })
+      }
 
+      acknowledged = true
       deletion.resolve()
       await until(() => fixture.messages.some((message) => message.available === true))
-      expect(statusReads).toBe(2)
+      await until(() => viewer.messages.some((message) => message.available === true))
     } finally {
       deadline.mockRestore()
       deletion.resolve()
       callback.resolve({ data: true })
       await first
     }
+  })
+
+  it.each(["acknowledged", "grace expired"])("bounds a stalled Sign In status read when %s", async (outcome) => {
+    const deletion = Promise.withResolvers<void>()
+    const originalCallback = Promise.withResolvers<{ data: unknown }>()
+    const retryCallback = Promise.withResolvers<{ data: unknown }>()
+    const firstCallback = Promise.withResolvers<void>()
+    const statusRead = Promise.withResolvers<void>()
+    const heldStatus = Promise.withResolvers<{ data: unknown }>()
+    let authorizations = 0
+    const fixture = createFixture({
+      cancel: () => deletion.promise,
+      authStatus: () => {
+        statusRead.resolve()
+        return heldStatus.promise
+      },
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        if (authorizations !== 1) return retryCallback.promise
+        firstCallback.resolve()
+        return originalCallback.promise
+      },
+    })
+    const first = fixture.internal.handleAccountAction("login")
+    await firstCallback.promise
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay) =>
+      schedule(callback, delay === 10_000 || (delay === 20_000 && outcome === "grace expired") ? 0 : delay),
+    )
+    fixture.internal.cancelLogin()
+    const retry = fixture.internal.handleAccountAction("login")
+    try {
+      await statusRead.promise
+      expect(authorizations).toBe(1)
+      if (outcome === "acknowledged") {
+        deletion.resolve()
+        await until(() => authorizations === 2)
+      } else {
+        await until(() => fixture.messages.some((message) => message.type === "deviceAuthFailed"))
+        expect(authorizations).toBe(1)
+      }
+    } finally {
+      deadline.mockRestore()
+      deletion.resolve()
+      originalCallback.resolve({ data: true })
+      retryCallback.resolve({ data: true })
+      heldStatus.resolve({ data: { legacyAccount: true, uts: { state: "pending" } } })
+      await Promise.all([first, retry])
+    }
+  })
+
+  it("starts a second reconnect after the idle CLI retains an issuer outage", async () => {
+    let authorizations = 0
+    const fixture = createFixture({
+      authStatus: async () => ({
+        data: {
+          legacyAccount: true,
+          uts: authorizations ? { state: "failed", reason: "unavailable", version: null } : { state: "signed_out" },
+        },
+      }),
+      authorize: async () => {
+        if (++authorizations === 1) throw new Error("Issuer HTTP 503")
+        return { data: { attemptID: "after-outage", url: "http://localhost/device" } }
+      },
+      callback: async () => ({
+        data: { displayName: "Recovered", account: { email: "fixture@example.test" }, confirmationRequired: true },
+      }),
+    })
+    await fixture.internal.handleAccountAction("reconnectKilo")
+    expect(fixture.messages).toContainEqual(expect.objectContaining({ type: "deviceAuthFailed" }))
+    await fixture.internal.handleAccountAction("reconnectKilo")
+    expect(fixture.messages).toContainEqual(
+      expect.objectContaining({ type: "reconnectConfirmRequired", attemptID: "after-outage" }),
+    )
   })
 
   it("recovers an automatic commit when the initial callback reply misses the device deadline", async () => {

@@ -14,7 +14,7 @@ writeFileSync(
     "#!/bin/sh",
     `printf '%s\\n' "\${KILO_CLI_TOKEN_ISSUER}" "\${KILO_CLI_MANAGED_ACCOUNT_WIRE}" > "${stamp}"`,
     'echo "kilo server listening on http://127.0.0.1:43210"',
-    "exec sleep 30",
+    "exec /bin/sleep 30",
     "",
   ].join("\n"),
   { mode: 0o700 },
@@ -24,8 +24,19 @@ Object.defineProperty(vscode.workspace, "workspaceFolders", {
   configurable: true,
   value: [{ uri: { fsPath: root } }],
 })
-process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+const mode = process.argv[2]
+process.env.PATH = join(root, "bin")
+delete process.env.XDG_RUNTIME_DIR
+delete process.env.DBUS_SESSION_BUS_ADDRESS
 delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
+delete process.env.KILO_CLI_TOKEN_ISSUER
+if (mode !== "no-bus") process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/synthetic/session-bus"
+if (mode !== "no-tools") {
+  for (const command of ["gdbus", "secret-tool"]) {
+    writeFileSync(join(root, "bin", command), "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+  }
+}
+if (mode === "no-bus" || mode === "no-tools") process.env.KILO_CLI_TOKEN_ISSUER = "uts"
 const manager = new ServerManager({
   extensionPath: root,
   extensionUri: vscode.Uri.file(root),
@@ -37,7 +48,8 @@ const manager = new ServerManager({
 try {
   const server = await manager.getServer()
   assert.equal(server.port, 43210)
-  assert.equal(readFileSync(stamp, "utf8"), "uts\n1\n")
+  const managed = process.platform === "linux" && mode === "supported"
+  assert.equal(readFileSync(stamp, "utf8"), `${managed ? "uts" : "legacy"}\n1\n`)
 } finally {
   manager.dispose()
   rmSync(root, { recursive: true, force: true })

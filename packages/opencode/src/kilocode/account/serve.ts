@@ -256,6 +256,9 @@ export function managedAccount(
     const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
+      if (!local.record && settled?.state === "failed" && settled.reason === "unavailable") {
+        return { state: { ...settled, version: null } }
+      }
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }

@@ -483,10 +483,15 @@ function withGlobalSpeechToTextMessage(message: unknown): unknown {
 }
 
 const MANAGED_CANCEL_ACK_MS = 10_000
+const ENROLLMENT_STATUS_MS = 20_000
 const ENROLLMENT_IN_PROGRESS = "A Kilo account operation is in progress. Try again when it settles."
 
 // Shared by every surface, even when the service replaces its SDK client without restarting the CLI.
-type ManagedCancellation = { gate: Promise<void>; phase: "waiting" | "unconfirmed" | "settled" }
+type ManagedCancellation = {
+  gate: Promise<void>
+  settled: AbortController
+  phase: "waiting" | "unconfirmed" | "settled"
+}
 const managedCancellations = new WeakMap<KiloConnectionService, ManagedCancellation>()
 
 type EnrollmentOwner = { token: number; client: KiloClient; directory: string }
@@ -623,6 +628,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private unsubscribeAcknowledged: (() => void) | null = null
   private unsubscribeLanguageChange: (() => void) | null = null
   private unsubscribeProfileChange: (() => void) | null = null
+  private unsubscribeEnrollmentChange: (() => void) | null = null
   private unsubscribeFavoritesChange: (() => void) | null = null
   private unsubscribeModelSelectorExpanded: (() => void) | null = null
   private unsubscribeClearPendingPrompts: (() => void) | null = null
@@ -2142,6 +2148,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.unsubscribeNotificationDismiss?.()
     this.unsubscribeLanguageChange?.()
     this.unsubscribeProfileChange?.()
+    this.unsubscribeEnrollmentChange?.()
     this.unsubscribeFavoritesChange?.()
     this.unsubscribeModelSelectorExpanded?.()
     this.unsubscribeClearPendingPrompts?.()
@@ -2272,6 +2279,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       // Subscribe to profile change broadcast from other KiloProvider instances
       this.unsubscribeProfileChange = this.connectionService.onProfileChanged((msg) => {
         this.postMessage(msg)
+      })
+      this.unsubscribeEnrollmentChange = this.connectionService.onEnrollmentChanged(() => {
+        if (this.isWebviewReady) void this.sendReconnectAvailability()
       })
 
       // Subscribe to favorites change broadcast from other KiloProvider instances
@@ -5449,7 +5459,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.enrollment = { kind: "idle" }
     if (enrollment.kind === "reconnect") enrollment.flow.cancel()
     if (enrollment.kind === "login" && enrollment.attemptID !== undefined) {
-      void this.cancelManagedLogin(enrollment.owner, enrollment.attemptID).then(() => this.sendReconnectAvailability())
+      void this.cancelManagedLogin(enrollment.owner, enrollment.attemptID)
     }
   }
 
@@ -5542,7 +5552,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private cancelManagedLogin(owner: EnrollmentOwner, attemptID: string): Promise<void> {
     const previous = managedCancellations.get(this.connectionService)
     const { promise: gate, resolve } = Promise.withResolvers<void>()
-    const cancellation: ManagedCancellation = { gate, phase: "waiting" }
+    const cancellation: ManagedCancellation = { gate, settled: new AbortController(), phase: "waiting" }
     managedCancellations.set(this.connectionService, cancellation)
     void this.finishManagedCancellation(owner, attemptID, cancellation, previous?.gate).finally(resolve)
     return gate
@@ -5558,13 +5568,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const { promise: deadline, resolve } = Promise.withResolvers<void>()
     const timer = setTimeout(resolve, MANAGED_CANCEL_ACK_MS)
     const answer = client.provider.oauth.cancelKilo({ directory, attemptID }, { throwOnError: true }).then(
-      () => {
-        const late = cancellation.phase === "unconfirmed"
-        cancellation.phase = "settled"
-        if (late && managedCancellations.get(this.connectionService) === cancellation) {
-          void this.sendReconnectAvailability()
-        }
-      },
+      () => this.settleManagedCancellation(cancellation),
       () => undefined,
     )
     await Promise.race([answer, deadline])
@@ -5572,6 +5576,37 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     if (cancellation.phase === "settled") return
     cancellation.phase = "unconfirmed"
     console.warn("[Kilo New] KiloProvider: managed sign-in cancel was not acknowledged")
+    if (managedCancellations.get(this.connectionService) === cancellation) {
+      this.connectionService.notifyEnrollmentChanged()
+    }
+  }
+
+  private settleManagedCancellation(cancellation: ManagedCancellation): void {
+    if (cancellation.phase === "settled") return
+    cancellation.phase = "settled"
+    cancellation.settled.abort()
+    if (managedCancellations.get(this.connectionService) === cancellation) {
+      this.connectionService.notifyEnrollmentChanged()
+    }
+  }
+
+  private async readEnrollmentStatus(client: KiloClient, settled?: AbortSignal): Promise<unknown> {
+    const deadline = new AbortController()
+    const timer = setTimeout(() => deadline.abort(), ENROLLMENT_STATUS_MS)
+    const signal = settled === undefined ? deadline.signal : AbortSignal.any([deadline.signal, settled])
+    const { promise: stopped, resolve } = Promise.withResolvers<undefined>()
+    const stop = () => resolve(undefined)
+    signal.addEventListener("abort", stop, { once: true })
+    try {
+      const answer = client.kilo.authStatus(undefined, { throwOnError: true, signal }).then(
+        ({ data }) => data,
+        () => undefined,
+      )
+      return await Promise.race([answer, stopped])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", stop)
+    }
   }
 
   /** Cancellation or a lost callback may race a commit. Recover CLI truth, not the retired reply. */
@@ -5603,15 +5638,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     while (current() && sameCancellation()) {
       const phase = cancellation?.phase
       if (!readStatus && phase !== "unconfirmed") return { kind: "ready", status: undefined }
-      const { data: status } = await client.kilo.authStatus(undefined, { throwOnError: true }).catch(() => ({
-        data: undefined,
-      }))
+      const status = await this.readEnrollmentStatus(
+        client,
+        cancellation?.phase === "unconfirmed" ? cancellation.settled.signal : undefined,
+      )
       if (!current() || !sameCancellation()) break
       // An ACK or another reader proved settlement during this read. Do not publish the older snapshot.
       if (phase !== cancellation?.phase) continue
       if (cancellation?.phase === "unconfirmed") {
         if (!managedEnrollmentSettled(status)) return { kind: "blocked" }
-        cancellation.phase = "settled"
+        this.settleManagedCancellation(cancellation)
       }
       return { kind: "ready", status }
     }
@@ -6981,6 +7017,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.unsubscribeNotificationDismiss?.()
     this.unsubscribeLanguageChange?.()
     this.unsubscribeProfileChange?.()
+    this.unsubscribeEnrollmentChange?.()
     this.unsubscribeFavoritesChange?.()
     this.unsubscribeModelSelectorExpanded?.()
     this.unsubscribeClearPendingPrompts?.()

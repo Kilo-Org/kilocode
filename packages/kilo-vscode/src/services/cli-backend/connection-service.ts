@@ -107,6 +107,7 @@ export class KiloConnectionService {
   private readonly completions = new Map<string, { id: string; event?: EventSessionTurnClose }>()
   private readonly languageChangeListeners: Set<LanguageChangeListener> = new Set()
   private readonly profileChangeListeners: Set<ProfileChangeListener> = new Set()
+  private readonly enrollmentChangeListeners = new Set<() => void>()
   private readonly favoritesChangeListeners: Set<FavoritesChangeListener> = new Set()
   private readonly modelSelectorExpandedListeners: Set<ModelSelectorExpandedListener> = new Set()
   private readonly clearPendingPromptsListeners: Set<ClearPendingPromptsListener> = new Set()
@@ -602,6 +603,17 @@ export class KiloConnectionService {
     for (const listener of this.profileChangeListeners) {
       listener(msg)
     }
+  }
+
+  onEnrollmentChanged(listener: () => void): () => void {
+    this.enrollmentChangeListeners.add(listener)
+    return () => {
+      this.enrollmentChangeListeners.delete(listener)
+    }
+  }
+
+  notifyEnrollmentChanged(): void {
+    for (const listener of this.enrollmentChangeListeners) listener()
   }
 
   /**

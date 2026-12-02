@@ -38,6 +38,33 @@ export function resolveManagedServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessE
   }
 }
 
+function linuxAccountIssuer(env: NodeJS.ProcessEnv, cwd: string): "uts" | "legacy" {
+  if (process.platform !== "linux") return "legacy"
+  if (!env.DBUS_SESSION_BUS_ADDRESS) {
+    const runtime = env.XDG_RUNTIME_DIR
+    if (!runtime || !path.isAbsolute(runtime)) return "legacy"
+    try {
+      if (!fs.statSync(path.join(runtime, "bus")).isSocket()) return "legacy"
+    } catch {
+      return "legacy"
+    }
+  }
+  const dirs = (env.PATH ?? "/usr/bin:/bin").split(path.delimiter)
+  for (const command of ["gdbus", "secret-tool"]) {
+    const found = dirs.some((dir) => {
+      const file = path.resolve(cwd, dir, command)
+      try {
+        fs.accessSync(file, fs.constants.X_OK)
+        return fs.statSync(file).isFile()
+      } catch {
+        return false
+      }
+    })
+    if (!found) return "legacy"
+  }
+  return "uts"
+}
+
 export function resolveClaudeMigrationEnv(env: NodeJS.ProcessEnv, enabled: boolean): string {
   return env.KILO_EXPERIMENTAL_CLAUDE_MIGRATION ?? String(enabled)
 }
@@ -167,6 +194,7 @@ export class ServerManager {
           ...bwrapEnv,
           ...extraEnv,
           KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+          KILO_CLI_TOKEN_ISSUER: linuxAccountIssuer(extraEnv ? { ...process.env, ...extraEnv } : process.env, spawnCwd),
           KILO_TELEMETRY_HOST_DISABLED: vscode.env.isTelemetryEnabled ? "0" : "1",
           KILO_EXPERIMENTAL_CLAUDE_MIGRATION: claudeMigration,
         },

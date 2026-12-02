@@ -211,7 +211,7 @@ function retryAfter(error: unknown): number | undefined {
 /** An authoritative status that proves enrollment and cancellation are no longer in flight. */
 export function managedEnrollmentSettled(status: unknown): boolean {
   if (!record(status) || !record(status.uts)) return false
-  const { state, reason } = status.uts
+  const { state, reason, version } = status.uts
   if (state === "signed_in" || state === "signed_out") return true
   if (state !== "failed") return false
   // An unavailable read (including the CLI's fallback) or a concurrent operation proves nothing.
@@ -222,6 +222,7 @@ export function managedEnrollmentSettled(status: unknown): boolean {
     reason === "inactive" ||
     reason === "account_mismatch" ||
     reason === "invalid_request" ||
+    (reason === "unavailable" && version === null) ||
     reason === "rate_limited"
   )
 }

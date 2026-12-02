@@ -162,17 +162,20 @@ function isType(message: unknown, type: string): boolean {
   return typeof message === "object" && message !== null && "type" in message && message.type === type
 }
 
-describe("the managed CLI spawn advertises the host wire capability", () => {
-  test.skipIf(process.platform === "win32")("the real child receives the selector and the wire version", () => {
-    const child = Bun.spawnSync(
-      [
-        process.execPath,
-        "--preload",
-        fileURLToPath(new URL("../setup/vscode-mock.ts", import.meta.url)),
-        fileURLToPath(new URL("../fixtures/uts-host-spawn.ts", import.meta.url)),
-      ],
-      { stdout: "pipe", stderr: "pipe", timeout: 4_000 },
-    )
-    expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
-  })
+describe("the VS Code backend selects the account issuer", () => {
+  for (const mode of ["supported", "no-bus", "no-tools"]) {
+    test.skipIf(process.platform === "win32")(`the real launcher chooses the correct issuer with ${mode}`, () => {
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          "--preload",
+          fileURLToPath(new URL("../setup/vscode-mock.ts", import.meta.url)),
+          fileURLToPath(new URL("../fixtures/uts-host-spawn.ts", import.meta.url)),
+          mode,
+        ],
+        { stdout: "pipe", stderr: "pipe", timeout: 4_000 },
+      )
+      expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
+    })
+  }
 })
