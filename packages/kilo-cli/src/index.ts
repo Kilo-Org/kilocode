@@ -8,19 +8,19 @@ import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 export { ensurePluginRuntime }
 
 // Load the account implementation only in opt-in mode; static imports would evaluate it on legacy startup.
-// `KILO_CLI_TOKEN_ISSUER=uts` turns on the personal account commands; `serve` uses the managed Gateway wiring only when
-// the matched host capability `KILO_CLI_MANAGED_ACCOUNT_WIRE=1` is also present, so an old host stays legacy at startup.
-// Every other app mode refuses the selector rather than starting the legacy Gateway.
-const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-if (issuer !== undefined && issuer !== "legacy") {
-  if (issuer !== "uts") {
-    console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
-    process.exit(1)
-  }
-  if (process.argv[2] !== "serve") {
-    const [{ runAccount }, { KiloBinary }] = await Promise.all([import("./account"), import("./binary")])
-    process.exit(await runAccount(process.argv.slice(2), KiloBinary))
-  }
+// The issuer defaults to the Kilo-managed account; only the `account` verb is resolved here. Every other
+// invocation starts the ordinary CLI, whose managed behavior follows the grant-aware account mode: `serve` keeps
+// the legacy Gateway until a managed grant exists, and only the matched host capability
+// `KILO_CLI_MANAGED_ACCOUNT_WIRE=1` selects the managed contract an old host cannot consume.
+const issuer = process.env.KILO_CLI_TOKEN_ISSUER ?? "uts"
+if (issuer !== "uts" && issuer !== "legacy") {
+  console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
+  process.exit(1)
+}
+if (issuer === "uts" && process.argv[2] === "account") {
+  // Deferred: an ordinary CLI start must not load the account store, keyring, or issuer client.
+  const [{ runAccount }, { KiloBinary }] = await Promise.all([import("./account"), import("./binary")])
+  process.exit(await runAccount(process.argv.slice(2), KiloBinary))
 }
 
 // The session database file, before a server reads it. After ./preload, so the upstream modules it loads go through

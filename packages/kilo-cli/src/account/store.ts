@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, lstatSync } from "node:fs"
 import { lstat, mkdir, open } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -43,6 +43,20 @@ type Keyring = {
   clear(signal?: AbortSignal): Promise<boolean>
 }
 type KeyringFactory = (env: Environment, handle: string) => Keyring
+
+/**
+ * The published account handle, read synchronously so the startup account mode can tell a moved session from one
+ * that still has only its legacy credential. A missing, unreadable or non-private store is no grant.
+ */
+export function accountRecordVersion(dir: string, env: Environment): string | null {
+  const file = join(dir, env + ".keyring.sqlite")
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (!stat) return null
+  if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) return null
+  using metadata = new Database(file, { readonly: true })
+  const { handle, revoking } = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
+  return handle && revoking ? `revoking:${handle}` : handle
+}
 
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch((error: unknown) => {

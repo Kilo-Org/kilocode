@@ -11,7 +11,8 @@ function accountDirectory() {
 }
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
-  if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
+  const issuer = process.env.KILO_CLI_TOKEN_ISSUER ?? "uts"
+  if (issuer !== "uts") {
     console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
     return 1
   }
