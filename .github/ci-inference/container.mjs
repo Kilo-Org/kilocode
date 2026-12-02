@@ -75,6 +75,7 @@ if (profile === "docs" || verifyDocs) {
   if (!verifyDocs) {
     // Checks can generate files in the sandbox. Only pages, navigation and
     // the batch summaries need to persist in the caller's checkout.
+    mounts.push("--tmpfs", `${source}/lib:uid=${uid},gid=${gid},mode=0700`)
     bind(`${doc}/pages`)
     bind(`${doc}/lib/nav`)
     bind("docs-sync-out/agent")
@@ -87,7 +88,7 @@ if (profile === "docs" || verifyDocs) {
   }
   command = [
     "bash", "-ceu", `set -o pipefail
-tar -C /ci-docs-src ${excludes.join(" ")} -cf - . | tar -xf - -C ${doc}
+tar -C /ci-docs-src ${excludes.join(" ")} -cf - . | tar --no-overwrite-dir -xf - -C ${doc}
 exec "$@"`, "docs-sandbox",
     ...(verifyDocs
       ? ["bash", "-ceu", "bun run --filter @kilocode/kilo-docs build && bun run --filter @kilocode/kilo-docs test"]
