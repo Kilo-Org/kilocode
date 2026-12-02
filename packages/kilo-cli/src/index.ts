@@ -8,15 +8,16 @@ import { probeSecretService } from "./account/keyring"
 
 export { ensurePluginRuntime }
 
-if (
-  !process.env.KILO_CLI_TOKEN_ISSUER &&
-  process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" &&
-  process.platform === "linux" &&
-  process.argv[2] === "serve"
-) {
-  // An existing grant stays authoritative even if the Linux keyring is temporarily locked or unavailable.
-  const { managedAccount } = await import("./managed-mode")
-  process.env.KILO_CLI_TOKEN_ISSUER = (managedAccount(true) || (await probeSecretService())) ? "uts" : "legacy"
+if (process.argv[2] === "serve") {
+  const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
+  if (capable) {
+    // Only the Linux server owns the Secret Service account store; an existing grant stays authoritative.
+    const { managedAccount } = await import("./managed-mode")
+    const managed = managedAccount(true) || (await probeSecretService())
+    process.env.KILO_CLI_TOKEN_ISSUER = managed ? "uts" : "legacy"
+  } else {
+    process.env.KILO_CLI_TOKEN_ISSUER = "legacy"
+  }
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer && issuer !== "legacy") {

@@ -48,6 +48,7 @@ import { GatewayCoalesce } from "./coalesce.js"
 import { GatewayOptions } from "./options.js"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
+import * as GatewayPrivacy from "./privacy"
 import { KiloSessionSync } from "../session-sync"
 import { ManagedAccount, readManagedStatus, registerManagedMethods } from "./managed"
 
@@ -675,7 +676,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         },
         models: [
           ...catalog.models
-            .filter((item) => !policy.hide_prompt_training_models || item.mayTrainOnYourPrompts !== true)
+            .filter((item) => GatewayPrivacy.visible(item, policy.hide_prompt_training_models))
             .map((item) => toModelInfo(item, baseURL, mergedHeaders, Boolean(catalog.account))),
           // Kilo image models are registered only when image generation is enabled: the upstream image tool turns
           // itself on whenever an image model exists, so registering them by default would add the tool definition to
@@ -686,7 +687,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               (item) =>
                 imageGeneration &&
                 !catalog.models.some((chat) => chat.id === item.id) &&
-                (!policy.hide_prompt_training_models || item.mayTrainOnYourPrompts !== true),
+                GatewayPrivacy.visible(item, policy.hide_prompt_training_models),
             )
             .map((item) => toImageModelInfo(item, baseURL, mergedHeaders)),
         ],
@@ -708,8 +709,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         return
       }
       if (
-        !policy.hide_prompt_training_models ||
-        !catalog.models.some((model) => model.id === catalog.defaultModelID && model.mayTrainOnYourPrompts === true)
+        GatewayPrivacy.dataCollection(policy.hide_prompt_training_models) !== "deny" ||
+        !catalog.models.some((model) => model.id === catalog.defaultModelID && !GatewayPrivacy.visible(model, policy.hide_prompt_training_models))
       )
         return
       const allowed = chat().find((model) => model.enabled !== false && model.status === "active")
@@ -819,13 +820,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       (event) =>
         Effect.gen(function* () {
           const current = yield* KiloConfigPolicy.get(config)
-          const dataCollection =
-            current.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny"
-              ? ("deny" as const)
-              : process.env.KILO_DATA_COLLECTION === "allow"
-                ? ("allow" as const)
-                : undefined
-          event.request = yield* Effect.promise(() => KiloRequests.rewriteRequest(event.request, { dataCollection }))
+          event.request = yield* GatewayPrivacy.rewrite(event.request, current.hide_prompt_training_models)
         }),
       { providerID: id },
     )
