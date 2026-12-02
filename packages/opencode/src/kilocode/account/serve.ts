@@ -129,6 +129,20 @@ export function managedAccount(
     signal.throwIfAborted()
   }
 
+  async function coordinateStoreRead<T>(open: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    while (storeReadReleased) {
+      if (signal) await waitForStoreRead(storeReadReleased, signal)
+      else await storeReadReleased
+    }
+    signal?.throwIfAborted()
+    const reading = open()
+    const clear = () => {
+      storeReadReleased = undefined
+    }
+    storeReadReleased = reading.then(clear, clear)
+    return reading
+  }
+
   function retryRemaining(retryNotBefore: number) {
     return Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil((retryNotBefore - now()) / 1000))
   }
@@ -261,18 +275,14 @@ export function managedAccount(
 
   async function load(owner: Extract<FlowState, { phase: "idle" }>): Promise<Snapshot | AccountRead> {
     const signal = AbortSignal.timeout(40_000)
-    while (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-    if (owner !== state) throw staleRead
-    const reading = run(async (store, oauth) => ({
-      record: await store.read(signal),
-      version: store.version(),
-      oauth,
-    }))
-    const clear = () => {
-      storeReadReleased = undefined
-    }
-    storeReadReleased = reading.then(clear, clear)
-    const local = await reading
+    const local = await coordinateStoreRead(() => {
+      if (owner !== state) throw staleRead
+      return run(async (store, oauth) => ({
+        record: await store.read(signal),
+        version: store.version(),
+        oauth,
+      }))
+    }, signal)
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
@@ -467,15 +477,17 @@ export function managedAccount(
   function captureSessionIngestOwner() {
     const snapshot = ingestAccountSnapshot()
     if (!snapshot) return
-    return async () => {
-      if (!snapshot.isCurrent()) return
-      return run(async (store) => {
-        if (store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
-        const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
-        if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent()) return
-        return ingestOwnerId(snapshot.env, record.grant.sub)
+    return () =>
+      coordinateStoreRead(async () => {
+        if (!snapshot.isCurrent()) return
+        return run(async (store) => {
+          if (store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
+          const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
+          if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
+            return
+          return ingestOwnerId(snapshot.env, record.grant.sub)
+        })
       })
-    }
   }
 
   async function sessionIngestCredential(expectedOwner: string) {

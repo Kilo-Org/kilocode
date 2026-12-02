@@ -1,11 +1,23 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { managedAccount } from "../../src/kilocode/account/serve"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { SessionProjector } from "@opencode-ai/core/session/projector"
+import { Effect, Fiber, Layer } from "effect"
+import { Auth } from "../../src/auth"
+import { Config } from "../../src/config/config"
+import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
+import { Session } from "../../src/session/session"
+import { Storage } from "../../src/storage/storage"
+import { TestConfig } from "../fixture/config"
+import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
 
@@ -174,6 +186,72 @@ test("owner capture refuses a replacement account during the local store read", 
   released.resolve()
   expect(await pending).toBeUndefined()
 })
+
+const sessionTest = testEffect(Layer.mergeAll(AppNodeBuilder.build(CrossSpawnSpawner.node), AppNodeBuilder.build(Auth.node)))
+const sessionLayer = AppNodeBuilder.build(LayerNode.group([Session.node, SessionProjector.node, Storage.node]), [
+  [Config.node, TestConfig.layer({})],
+])
+
+for (const replacement of [false, true]) {
+  sessionTest.instance(
+    replacement
+      ? "session creation leaves its owner unbound if the account changes while waiting for the keyring"
+      : "session creation retains its owner while an ordinary keyring read is paused",
+    () => {
+      const { account, store, storeState } = fixture()
+      storeState.record = { phase: "active", grant }
+      storeState.version = randomUUID()
+      storeState.subject = grant.sub
+      const readingKeyring = Promise.withResolvers<void>()
+      const releaseKeyring = Promise.withResolvers<void>()
+      const captureStarted = Promise.withResolvers<void>()
+      const readStore = store.read
+      store.read = async () => {
+        readingKeyring.resolve()
+        await releaseKeyring.promise
+        return readStore()
+      }
+      const capture = spyOn(serveAccount, "captureSessionIngestOwner").mockImplementation(() => {
+        const owner = account.captureSessionIngestOwner()
+        return () => {
+          captureStarted.resolve()
+          return owner?.() ?? Promise.resolve(undefined)
+        }
+      })
+      return Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const storage = yield* Storage.Service
+        const reading = account.read()
+        yield* Effect.promise(() => readingKeyring.promise)
+        const creating = yield* Effect.forkChild(sessions.create({}))
+        yield* Effect.promise(() => captureStarted.promise)
+        if (replacement) {
+          const otherGrant = { ...grant, sub: "replacement-subject" }
+          storeState.record = { phase: "active", grant: otherGrant }
+          storeState.subject = otherGrant.sub
+          storeState.version = randomUUID()
+        }
+        releaseKeyring.resolve()
+        const session = yield* Fiber.join(creating)
+        yield* Effect.promise(() => reading)
+        const boundOwner = yield* readIngestOwner(storage, session.id)
+        if (replacement) {
+          expect(boundOwner).toBeUndefined()
+        } else {
+          const currentOwner = yield* Effect.promise(async () => await account.captureSessionIngestOwner()?.())
+          expect(currentOwner).toBeDefined()
+          expect(boundOwner).toBe(currentOwner)
+        }
+      }).pipe(
+        Effect.provide(sessionLayer),
+        Effect.ensuring(Effect.sync(() => {
+          releaseKeyring.resolve()
+          capture.mockRestore()
+        })),
+      )
+    },
+  )
+}
 
 test("refuses concurrent enrollment and correlates authorize, callback, and cancellation", async () => {
   const { account, issued, events } = fixture()
