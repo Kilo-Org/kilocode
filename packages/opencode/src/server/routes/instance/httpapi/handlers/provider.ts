@@ -36,6 +36,12 @@ import {
 // kilocode_change end
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
+function warnLegacyCleanup() {
+  console.warn(
+    "The Kilo personal account is active, but an old Kilo credential could not be removed; the next account operation retries it.",
+  )
+}
+
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
   return self.pipe(
     Effect.mapError((error) => {
@@ -247,9 +253,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
               }),
           ),
         )
-        // A held reconnect has not published; only a verified publish may remove the legacy row.
+        // A held reconnect has not published; only a verified publish may remove the legacy row. The grant is
+        // already committed here, so a leftover credential is reported for a later retry, never as a failure.
         const published = completed === undefined || !completed.confirmationRequired
-        if (published) yield* Effect.sync(() => removeLegacyKiloAuth())
+        if (published) yield* Effect.sync(() => removeLegacyKiloAuth() || warnLegacyCleanup())
         // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
         return completed ?? true
       }
@@ -288,7 +295,8 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const projection = yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
-      yield* Effect.sync(() => removeLegacyKiloAuth())
+      // The attempt is published: a cleanup failure must not turn a committed confirmation into an error.
+      yield* Effect.sync(() => removeLegacyKiloAuth() || warnLegacyCleanup())
       return projection
     })
     // kilocode_change end

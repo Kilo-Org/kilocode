@@ -144,6 +144,7 @@ export async function withAccountStore<T>(
       metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
     }
     let factory = native
+    let chosenBackend: AccountBackend | undefined
     if (select) {
       const row = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
       // Pre-upgrade handles were written to the native store; never infer that from a probe.
@@ -154,24 +155,36 @@ export async function withAccountStore<T>(
       }
       const chosen = await select(saved)
       factory = chosen.factory
-      if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
+      // A read of an empty store must not pin custody: a keyring that exists now may be gone at first sign-in.
+      // Choose the backend when a new enrollment writes its record, and keep an existing record's backend exactly.
+      if (row.handle) {
+        if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
+      } else if (row.backend === null) chosenBackend = chosen.name
     }
-    return await fn(credentialStore(metadata, env, factory))
+    return await fn(credentialStore(metadata, env, factory, chosenBackend))
   } finally {
     lock.run("ROLLBACK")
   }
 }
 
-function credentialStore(metadata: Database, env: Environment, native: typeof keyring): AccountStore {
+function credentialStore(
+  metadata: Database,
+  env: Environment,
+  native: typeof keyring,
+  chosenBackend?: AccountBackend,
+): AccountStore {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   let verified: string | undefined
+  let pendingBackend = chosenBackend
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
-  // the id of one account beside the handle of another.
-  const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
+  // the id of one account beside the handle of another. A new enrollment persists the custody it chose with its first
+  // record, so a later restart resolves the same backend without probing.
+  const publish = metadata.transaction((next: string | null, verified: string | undefined, backend?: AccountBackend) => {
     const { handle: previous } = Metadata.parse(pointer.get())
     if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
     metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+    if (backend !== undefined) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [backend])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
   })
@@ -248,7 +261,8 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
         throw new AccountError("Kilo account publish requires a verified subject", "store_unavailable")
       }
       verified = undefined
-      const previous = publish(handle, subject)
+      const previous = publish(handle, subject, pendingBackend)
+      pendingBackend = undefined
       // Keep the preceding verifying grant so logout can still revoke if the published item disappears.
       if (record.phase === "active") return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.

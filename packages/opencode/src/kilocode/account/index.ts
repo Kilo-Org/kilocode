@@ -41,7 +41,27 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
       if (action === "login") {
         const reconnect = legacyKiloPresent()
-        const prior = store.verifiedSubject()
+        if (reconnect) {
+          const current = await store.read(signal)
+          if (current?.phase === "active") {
+            // An earlier reconnect committed the managed account but could not retire the old credential. That
+            // cleanup is all that remains, so retry it here instead of refusing the already-signed-in login.
+            if (!removeLegacyKiloAuth()) {
+              console.error(
+                "The Kilo personal account is active, but the old Kilo credential could not be removed. " +
+                  "Run `" +
+                  binary +
+                  " account login` again to retry.",
+              )
+              return 1
+            }
+            console.log("Signed in to the Kilo personal account")
+            return 0
+          }
+        }
+        // Only a reconnect compares identities; an ordinary standalone sign-in publishes the account the user
+        // just authenticated, including after a sign-out that switched accounts.
+        const prior = reconnect ? store.verifiedSubject() : null
         if (reconnect) console.log("Legacy Kilo account found; reconnecting through the managed sign-in")
         await enroll(
           store,
@@ -56,26 +76,44 @@ export async function runAccount(args: string[], binary: string): Promise<number
           async (grant) => {
             const validated = await oauth.profile(grant, signal)
             // The hosted rule: publish only a subject this store already verified, or one the user approves.
-            if (prior !== null && grant.sub !== prior)
-              throw new AccountError(
-                "That Kilo account does not match the account saved on this device. Sign out first to switch accounts.",
-                "account_mismatch",
-              )
-            if (prior === null) {
-              if (!process.stdin.isTTY) throw new AccountError("Approve the Kilo account in an interactive terminal", "cancelled")
-              const prompt = createInterface({ input: process.stdin, output: process.stderr })
-              try {
-                const answer = await prompt.question("Reconnect as " + validated.profile.email + "? [y/N] ")
-                if (!/^y(es)?$/i.test(answer.trim())) throw new AccountError("Kilo reconnect was cancelled", "cancelled")
-              } finally {
-                prompt.close()
+            if (reconnect) {
+              if (prior !== null && grant.sub !== prior)
+                throw new AccountError(
+                  "That Kilo account does not match the account saved on this device. Sign out first to switch accounts.",
+                  "account_mismatch",
+                )
+              if (prior === null) {
+                if (!process.stdin.isTTY)
+                  throw new AccountError("Approve the Kilo account in an interactive terminal", "cancelled")
+                const prompt = createInterface({ input: process.stdin, output: process.stderr })
+                // A terminal Ctrl+C is delivered to readline, not the process, so it aborts the enrollment itself.
+                // The question's signal then rejects and the shared cancellation cleanup releases the held grant.
+                prompt.on("SIGINT", abort)
+                try {
+                  const answer = await prompt.question("Reconnect as " + validated.profile.email + "? [y/N] ", {
+                    signal,
+                  })
+                  if (!/^y(es)?$/i.test(answer.trim()))
+                    throw new AccountError("Kilo reconnect was cancelled", "cancelled")
+                } finally {
+                  prompt.off("SIGINT", abort)
+                  prompt.close()
+                }
               }
             }
             return { result: validated.profile.email, subject: grant.sub }
           },
           true,
         )
-        if (reconnect) removeLegacyKiloAuth()
+        if (reconnect && !removeLegacyKiloAuth()) {
+          // The grant is already committed: report the leftover credential separately so the command can retry it.
+          console.error(
+            "The Kilo personal account is active, but the old Kilo credential could not be removed. " +
+              "Run `" +
+              binary +
+              " account login` again to retry.",
+          )
+        }
         console.log(reconnect ? "Reconnected the Kilo personal account" : "Signed in to the Kilo personal account")
         return 0
       }

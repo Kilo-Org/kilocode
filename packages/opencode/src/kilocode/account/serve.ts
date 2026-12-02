@@ -8,6 +8,7 @@ import {
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
+import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
@@ -264,6 +265,9 @@ export function managedAccount(
       return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
+    // A committed managed account makes any leftover legacy credential obsolete. A publish may have failed to
+    // remove a read-only file, so a later status read retries that cleanup rather than leaving it stranded.
+    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { grant } = local.record
     const { oauth } = local
     const check = () => {

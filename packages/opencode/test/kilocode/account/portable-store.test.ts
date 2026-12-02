@@ -399,3 +399,49 @@ test("a saved native handle survives a keyring outage without being re-stamped",
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test("a signed-out read does not pin custody before the first grant", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-custody-"))
+  const vault = new Map<string, string>()
+  const native = nativeCredentials(() => backend(vault))
+  const selected: Array<"native" | "file" | null> = []
+  const select = async (saved: "native" | "file" | null) => {
+    selected.push(saved)
+    return { name: "native" as const, factory: native }
+  }
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect(await store.read()).toBeUndefined()
+        expect(store.backend()).toBeNull()
+      },
+      undefined,
+      select,
+    )
+    // The empty read must not have persisted a backend: the first enrollment chooses and records it with its record.
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write(enrolling)
+        expect(store.backend()).toBe("native")
+      },
+      undefined,
+      select,
+    )
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect((await store.read())?.phase).toBe("enrolling")
+      },
+      undefined,
+      select,
+    )
+    expect(selected).toEqual([null, null, "native"])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

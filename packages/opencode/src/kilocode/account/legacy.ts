@@ -40,26 +40,43 @@ export function legacyKiloPresent() {
   )
 }
 
-/** Remove only the exact persisted auth rows after a verified managed publish; injected content is untouched. */
-export function removeLegacyKiloAuth() {
-  const auth = read(authFile())
-  if (!auth) return
-  let changed = false
-  for (const key of ["kilo", "kilo/"]) {
-    if (!Object.hasOwn(auth, key)) continue
-    delete auth[key]
-    changed = true
+/**
+ * Remove only the exact persisted auth rows after a verified managed publish; injected content is untouched. The two
+ * sources are independent: a missing or unwritable auth file must not keep the old CLI config token alive. Returns
+ * whether every attempted removal was written, so a caller that already committed the grant can report and retry the
+ * cleanup separately instead of failing the signing operation.
+ */
+export function removeLegacyKiloAuth(): boolean {
+  let complete = true
+  try {
+    const auth = read(authFile())
+    if (auth) {
+      let changed = false
+      for (const key of ["kilo", "kilo/"]) {
+        if (!Object.hasOwn(auth, key)) continue
+        delete auth[key]
+        changed = true
+      }
+      if (changed) writeFileSync(authFile(), JSON.stringify(auth), { mode: 0o600 })
+    }
+  } catch {
+    complete = false
   }
-  if (changed) writeFileSync(authFile(), JSON.stringify(auth), { mode: 0o600 })
-  const oldFile = join(homedir(), ".kilocode", "cli", "config.json")
-  const old = read(oldFile)
-  const providers = old?.providers
-  if (!old || !Array.isArray(providers)) return
-  let retired = false
-  for (const item of providers) {
-    if (typeof item !== "object" || item === null || !("kilocodeToken" in item)) continue
-    delete item.kilocodeToken
-    retired = true
+  try {
+    const oldFile = join(homedir(), ".kilocode", "cli", "config.json")
+    const old = read(oldFile)
+    const providers = old?.providers
+    if (old && Array.isArray(providers)) {
+      let retired = false
+      for (const item of providers) {
+        if (typeof item !== "object" || item === null || !("kilocodeToken" in item)) continue
+        delete item.kilocodeToken
+        retired = true
+      }
+      if (retired) writeFileSync(oldFile, JSON.stringify(old), { mode: 0o600 })
+    }
+  } catch {
+    complete = false
   }
-  if (retired) writeFileSync(oldFile, JSON.stringify(old), { mode: 0o600 })
+  return complete
 }
