@@ -660,6 +660,7 @@ export const dict = {
   "profile.expired": "Термін дії входу в Kilo минув або вхід було відкликано. Увійдіть знову, щоб продовжити.",
   "profile.unavailable": "Не вдалося завантажити ваш профіль Kilo. Можливо, Kilo зараз недоступний.",
   "profile.stale": "Не вдалося оновити ваш профіль. Показано останні завантажені дані.",
+  "profile.rateLimited": "Забагато спроб входу. Час до наступної спроби: {{seconds}} секунд.",
   "profile.action.login": "Увійти через Kilo Code",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Оновити баланс",
@@ -1267,8 +1268,7 @@ export const dict = {
 
   "settings.display.preview.title": "Попередній перегляд",
   "settings.display.presets.title": "Пресети відображення",
-  "settings.display.presets.description":
-    "Змінює параметри відображення нижче, а не дозволи. Збережіть, щоб застосувати.",
+  "settings.display.presets.description": "Змінює параметри відображення нижче, а не дозволи.",
   "settings.display.preview.model": "Приклад моделі",
   "settings.display.preview.prompt": "Приберіть зайві пробіли з привітання та перевірте тести.",
   "settings.display.preview.reasoning":

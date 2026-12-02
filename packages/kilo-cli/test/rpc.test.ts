@@ -216,6 +216,46 @@ test(
 const v1Login = (access: string) =>
   JSON.stringify({ kilo: { type: "oauth", access, refresh: access, expires: 4_102_444_800_000, accountId: "first" } })
 
+test(
+  "the device login profile is available before its model catalog finishes loading",
+  boot({}, async (gateway, backend) => {
+    backend.state.pending = 0
+    backend.state.profile = {
+      user: { email: "profile@example.test" },
+      organizations: [{ id: "first", name: "First", role: "member" }],
+      hasPersonalAccount: true,
+    }
+    const catalog = Promise.withResolvers<void>()
+    backend.state.modelsPending = catalog.promise
+    try {
+      const input = { ...gateway.options, integrationID: "kilo" }
+      const attempt = await gateway.client.integration.oauth.connect({ ...input, methodID: "device" })
+      const status = await eventually(
+        () => gateway.client.integration.oauth.status({ ...input, attemptID: attempt.data.attemptID }),
+        (result) => result.data.status !== "pending",
+        "device authorization settles",
+      )
+      expect(status.data.status).toBe("complete")
+      await until(
+        () => backend.requests.some((request) =>
+          request.path === "/api/gateway/v1/models" && request.authorization === "Bearer fixture-token",
+        ),
+        "the signed-in model catalog is loading",
+      )
+      expect(await gateway.rpc.authStatus({}, gateway.options)).toMatchObject({ authenticated: false })
+      expect(await gateway.rpc.profile({}, gateway.options)).toMatchObject({
+        email: "profile@example.test",
+        hasPersonalAccount: true,
+        organizationID: null,
+        organizations: [{ id: "first" }],
+      })
+    } finally {
+      catalog.resolve()
+    }
+  }),
+  30_000,
+)
+
 for (const hasPersonalAccount of [true, false])
   test(`a new store keeps the team of an imported Kilo v1 login (Personal: ${hasPersonalAccount})`, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kilo-v1-import-"))

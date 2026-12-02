@@ -3,7 +3,7 @@
 import { dict } from "@kilocode/kilo-i18n/en"
 import type { Plugin } from "@opencode/plugin/tui"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
-import { createEffect, createRoot, createSignal, on, onCleanup, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { usePromptRef } from "../context/prompt"
 import { useTheme } from "../context/theme"
 import { SplitBorder } from "../ui/border"
@@ -146,8 +146,7 @@ export function recap(context: Plugin.Context) {
     dismiss: (sessionID, location) => rpc.dismiss({ sessionID }, location),
   })
 
-  let readDraft: (() => string) | undefined
-  const hasDraft = () => (readDraft?.().trim().length ?? 0) > 0
+  let composerEmpty: (() => boolean) | undefined
 
   const activeSession = () => {
     const route = context.ui.router.current()
@@ -157,7 +156,7 @@ export function recap(context: Plugin.Context) {
 
   const tracker = createAwayTracker({
     onReturn: (sessionID, awayMs) => {
-      if (hasDraft()) return
+      if (!composerEmpty?.()) return
       void store.check(sessionID, awayMs)
     },
   })
@@ -178,28 +177,35 @@ export function recap(context: Plugin.Context) {
     if (id) void store.load(id)
   })
 
-  const disposeRoot = createRoot((dispose) => {
-    createEffect(
-      on(activeSession, (id) => {
-        if (id) void store.load(id)
-        tracker.setSession(id)
-      }),
-    )
-    return dispose
-  })
-
   context.ui.slot({
     append: "session.composer.top",
     render(props) {
       const promptRef = usePromptRef()
-      createEffect(() => {
-        readDraft = () => promptRef.current?.current.text ?? ""
-        onCleanup(() => {
-          readDraft = undefined
+      const empty = () => promptRef.observe()?.current.text.trim() === ""
+      const [mounted, setMounted] = createSignal(false)
+      onMount(() => {
+        const id = props.sessionID
+        if (id === DUMMY_SESSION) return
+        composerEmpty = empty
+        // The sibling Prompt restores its stashed text in onMount, after this slot mounts.
+        queueMicrotask(() => {
+          if (composerEmpty !== empty || id !== activeSession()) return
+          setMounted(true)
+          void store.load(id)
+          tracker.setSession(id)
         })
       })
+      onCleanup(() => {
+        if (composerEmpty !== empty) return
+        composerEmpty = undefined
+        tracker.setSession(undefined)
+      })
+      const card = () => {
+        const state = store.get(props.sessionID)
+        return state?.source === "auto" && !(mounted() && empty()) ? undefined : state
+      }
       return (
-        <Show when={store.get(props.sessionID)}>
+        <Show when={card()}>
           {(state) => <RecapCard state={state()} onDismiss={() => void store.dismiss(props.sessionID)} />}
         </Show>
       )
@@ -233,7 +239,6 @@ export function recap(context: Plugin.Context) {
   })
 
   return () => {
-    disposeRoot()
     offEvent()
     offConnected()
     context.renderer.off("blur", onBlur)

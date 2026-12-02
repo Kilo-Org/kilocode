@@ -720,6 +720,7 @@ export const dict = {
   "profile.expired": "Votre connexion à Kilo a expiré ou a été révoquée. Reconnectez-vous pour continuer.",
   "profile.unavailable": "Impossible de charger votre profil Kilo. Kilo est peut-être injoignable pour le moment.",
   "profile.stale": "Impossible d'actualiser votre profil. Affichage des dernières informations chargées.",
+  "profile.rateLimited": "Trop de tentatives de connexion. Réessayez dans {{seconds}} secondes.",
   "profile.action.login": "Se connecter avec Kilo Code",
   "profile.balance.title": "Solde",
   "profile.balance.refresh": "Actualiser le solde",
@@ -1343,8 +1344,7 @@ export const dict = {
 
   "settings.display.preview.title": "Aperçu",
   "settings.display.presets.title": "Préréglages d'affichage",
-  "settings.display.presets.description":
-    "Modifie les options d'affichage ci-dessous, pas les autorisations. Enregistrez pour appliquer.",
+  "settings.display.presets.description": "Modifie les options d'affichage ci-dessous, pas les autorisations.",
   "settings.display.preview.model": "Modèle d'exemple",
   "settings.display.preview.prompt": "Supprimez les espaces superflus dans la salutation et vérifiez les tests.",
   "settings.display.preview.reasoning":

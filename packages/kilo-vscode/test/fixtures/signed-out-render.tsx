@@ -41,6 +41,9 @@ const { LanguageProvider } = await import("../../webview-ui/src/context/language
 const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
 const { ErrorCard } = await import("../../webview-ui/src/v2/assistant")
 const { ProfilePanel } = await import("../../webview-ui/src/v2/SettingsApp")
+const { createProfile } = await import("../../webview-ui/src/v2/profile")
+const { decodeThrottle, oauthFetch, ManagedConnectThrottle } = await import("../../webview-ui/src/v2/oauth")
+const { OpenCode } = await import("@opencode/client")
 const { default: DeviceAuthCard } = await import("../../webview-ui/src/components/profile/DeviceAuthCard")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { post } = await import("../../webview-ui/src/utils/webview-message")
@@ -150,7 +153,13 @@ const REJECTED_BODY = JSON.stringify({
 {
   posted.length = 0
   const [data, setData] = createSignal<unknown>({
-    profile: { email: "stale@example.com", name: "Stale User", organizations: [], hasPersonalAccount: true, organizationID: null },
+    profile: {
+      email: "stale@example.com",
+      name: "Stale User",
+      organizations: [],
+      hasPersonalAccount: true,
+      organizationID: null,
+    },
     balance: null,
     kiloPass: null,
   })
@@ -206,6 +215,259 @@ const REJECTED_BODY = JSON.stringify({
   assert.equal(logins, 1)
   assert.equal(auth().status, "initiating")
   assert.equal(root.textContent?.includes("stale@example.com"), false)
+
+  dispose()
+  root.remove()
+}
+
+// 5. Bounded managed 429: the interval is clamped and rendered through the localized copy.
+{
+  // The marker is required; Retry-After is only its fallback and an untyped 429 stays generic.
+  assert.equal(decodeThrottle(429, null, JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 })), 17)
+  assert.equal(decodeThrottle(429, "17", JSON.stringify({ error: "rate_limited" })), 17)
+  assert.equal(decodeThrottle(429, null, JSON.stringify({ error: "rate_limited" })), 60)
+  assert.equal(decodeThrottle(429, "17", JSON.stringify({ error: "other" })), undefined)
+  assert.equal(decodeThrottle(400, "17", JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 })), undefined)
+  assert.equal(decodeThrottle(429, "17", ""), undefined)
+
+  // Real generated envelope and declared errors are untouched; only a typed 429 raises the private cause.
+  {
+    let next = () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            location: { directory: "/d" },
+            data: {
+              attemptID: "a1",
+              url: "https://example.test/device",
+              instructions: "Open URL and enter code: ABCD-1234",
+              mode: "auto",
+              time: { created: 1, expires: 600000 },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+    const client = OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: oauthFetch(() => next()) })
+    const call = () =>
+      client.integration.oauth.connect({ integrationID: "kilo", location: { directory: "/d" }, methodID: "m" })
+    const ok = await call()
+    assert.equal(ok.data.attemptID, "a1")
+    assert.equal(ok.location.directory, "/d")
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ message: "bad" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+    await assert.rejects(call(), /bad/)
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 }), {
+          status: 429,
+          headers: { "retry-after": "17" },
+        }),
+      )
+    const throttled = await call().catch((error) => error)
+    assert.equal(throttled.cause instanceof ManagedConnectThrottle, true)
+    assert.equal(throttled.cause.seconds, 17)
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "other" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "17" },
+        }),
+      )
+    const generic = await call().catch((error) => error)
+    assert.equal(generic instanceof ManagedConnectThrottle, false)
+    assert.match(String(generic.message), /UnexpectedStatus: 429/)
+
+    next = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17, padding: "界".repeat(1400) }), {
+          status: 429,
+          headers: { "retry-after": "17" },
+        }),
+      )
+    await assert.rejects(call(), /UnexpectedStatus: 429/)
+
+    next = () =>
+      Promise.resolve(new Response(JSON.stringify({ error: "rate_limited", retryAfterSeconds: 17 }), { status: 429 }))
+    await assert.rejects(
+      client.integration.oauth.connect({ integrationID: "other", location: { directory: "/d" }, methodID: "m" }),
+      /UnexpectedStatus: 429/,
+    )
+  }
+
+  const fakeProfile = {
+    data: () => null,
+    status: () => undefined,
+    auth: () => ({ status: "error", error: "", rateLimitedSeconds: 42 }),
+    refresh: () => undefined,
+    usage: () => undefined,
+    usageLoading: () => false,
+    usageError: () => undefined,
+    requestUsage: () => undefined,
+    refreshUsage: () => undefined,
+    login: () => undefined,
+    cancel: () => undefined,
+    logout: () => undefined,
+    setOrganization: () => undefined,
+  }
+  const root = document.createElement("div")
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <VSCodeProvider>
+        <LanguageProvider>
+          <DialogProvider>
+            <V2Scope value={{ open: () => undefined } as never}>
+              <ProfilePanel profile={fakeProfile as never} />
+            </V2Scope>
+          </DialogProvider>
+        </LanguageProvider>
+      </VSCodeProvider>
+    ),
+    root,
+  )
+  assert.ok(
+    root.textContent?.includes("Too many sign-in attempts. Try again in 42 seconds."),
+    `expected bounded 429 copy, got: ${root.textContent}`,
+  )
+  dispose()
+  root.remove()
+}
+
+// 6. Cancel both before and after connect returns; the active device card must offer Retry.
+{
+  const gate = Promise.withResolvers<{
+    data: { attemptID: string; url: string; instructions: string; time: { expires: number } }
+  }>()
+  let connect = gate.promise
+  const polling = Promise.withResolvers<void>()
+  const pollResult = Promise.withResolvers<{ data: { status: string } }>()
+  const cancels: unknown[] = []
+  let polls = 0
+  let profile: ReturnType<typeof createProfile> | undefined
+  const v2fake = {
+    directory: "/d",
+    report: () => undefined,
+    api: {
+      rpc: () => ({
+        authStatus: async () => ({
+          authenticated: false,
+          organizationID: null,
+          server: "",
+          uts: { state: "signed_out" },
+        }),
+        refresh: async () => ({}),
+        get: async () => ({}),
+      }),
+      integration: {
+        oauth: {
+          connect: () => connect,
+          cancel: async (args: unknown) => {
+            cancels.push(args)
+          },
+          status: () => {
+            polls++
+            polling.resolve()
+            return pollResult.promise
+          },
+        },
+      },
+      credential: { remove: async () => undefined },
+    },
+    data: {
+      location: {
+        integration: {
+          sync: async () => undefined,
+          list: () => [{ id: "kilo", methods: [{ id: "method-1", type: "oauth" }] }],
+        },
+      },
+      report: () => undefined,
+      on: () => () => undefined,
+    },
+  }
+  const Probe = () => {
+    const account = createProfile()
+    profile = account
+    return (
+      <DeviceAuthCard
+        status={account.auth().status}
+        code={account.auth().code}
+        verificationUrl={account.auth().verificationUrl}
+        expiresIn={account.auth().expiresIn}
+        onCancel={account.cancel}
+        onRetry={account.login}
+      />
+    )
+  }
+  const root = document.createElement("div")
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <VSCodeProvider>
+        <LanguageProvider>
+          <DialogProvider>
+            <V2Scope value={v2fake as never}>
+              <Probe />
+            </V2Scope>
+          </DialogProvider>
+        </LanguageProvider>
+      </VSCodeProvider>
+    ),
+    root,
+  )
+  await window.happyDOM.waitUntilComplete()
+  assert.ok(profile)
+  profile.login()
+  await window.happyDOM.waitUntilComplete()
+  profile.cancel()
+  gate.resolve({
+    data: {
+      attemptID: "attempt-late",
+      url: "https://example.test/device",
+      instructions: "Open URL and enter code: ABCD-1234",
+      time: { expires: Date.now() + 600000 },
+    },
+  })
+  await window.happyDOM.waitUntilComplete()
+
+  assert.deepEqual(cancels, [{ integrationID: "kilo", attemptID: "attempt-late", location: { directory: "/d" } }])
+  assert.equal(profile.auth().status, "cancelled")
+  assert.equal(polls, 0, "a superseded connect must not start polling")
+
+  connect = Promise.resolve({
+    data: {
+      attemptID: "attempt-active",
+      url: "https://example.test/device",
+      instructions: "Open URL and enter code: ABCD-1234",
+      time: { expires: Date.now() + 600000 },
+    },
+  })
+  profile.login()
+  await polling.promise
+  assert.equal(profile.auth().status, "pending")
+  const button = (label: string) =>
+    [...root.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === label)
+  const cancel = button("Cancel")
+  assert.ok(cancel, "the active device card shows Cancel")
+  assert.equal(button("Try Again"), undefined)
+  cancel.click()
+  assert.equal(profile.auth().status, "cancelled", "cancel must replace the active waiting card")
+  assert.ok(root.textContent?.includes("Login cancelled"))
+  const retry = button("Try Again")
+  assert.ok(retry && !retry.disabled, "the cancelled card offers a retry")
+  assert.deepEqual(cancels[1], { integrationID: "kilo", attemptID: "attempt-active", location: { directory: "/d" } })
+  pollResult.resolve({ data: { status: "complete" } })
+  await Promise.resolve()
+  assert.equal(profile.auth().status, "cancelled", "late poll completion cannot reopen the cancelled attempt")
+  assert.equal(polls, 1)
 
   dispose()
   root.remove()

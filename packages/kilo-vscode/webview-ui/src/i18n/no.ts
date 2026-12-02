@@ -670,6 +670,7 @@ export const dict = {
   "profile.expired": "Kilo-påloggingen din har utløpt eller blitt tilbakekalt. Logg på igjen for å fortsette.",
   "profile.unavailable": "Kunne ikke laste inn Kilo-profilen din. Kilo er kanskje ikke tilgjengelig akkurat nå.",
   "profile.stale": "Kunne ikke oppdatere profilen din. Viser de sist innlastede opplysningene.",
+  "profile.rateLimited": "For mange påloggingsforsøk. Prøv igjen om {{seconds}} sekunder.",
   "profile.action.login": "Logg inn med Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Oppdater saldo",
@@ -1311,7 +1312,7 @@ export const dict = {
 
   "settings.display.preview.title": "Forhåndsvisning",
   "settings.display.presets.title": "Visningsforhåndsinnstillinger",
-  "settings.display.presets.description": "Endrer visningsalternativene nedenfor, ikke tillatelser. Lagre for å bruke.",
+  "settings.display.presets.description": "Endrer visningsalternativene nedenfor, ikke tillatelser.",
   "settings.display.preview.model": "Eksempelmodell",
   "settings.display.preview.prompt": "Fjern overflødige mellomrom fra hilsenen, og kontroller testene.",
   "settings.display.preview.reasoning":

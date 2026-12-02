@@ -9,7 +9,13 @@ import { optional } from "../schema.js"
 // `@opencode/schema/kilocode/gateway`, never from Core or the plugin.
 // Standard Schemas, so the promise client of the TUI accepts the contract too.
 const portable = Schema.toStandardSchemaV1
-const Failure = { unauthorized: portable(Schema.Undefined), failed: portable(Schema.Undefined) }
+// `not_available_in_this_mode` is the typed refusal of a method that the managed (UTS) account mode does not serve.
+// The shared map keeps every method's error union additive for existing clients.
+const Failure = {
+  unauthorized: portable(Schema.Undefined),
+  failed: portable(Schema.Undefined),
+  not_available_in_this_mode: portable(Schema.Undefined),
+}
 const OrganizationID = Schema.NullOr(Schema.String)
 
 export const Profile = Schema.Struct({
@@ -21,9 +27,30 @@ export const Profile = Schema.Struct({
   hasPersonalAccount: Schema.Boolean,
   /** The team that requests use now. `null` is the personal account. */
   organizationID: OrganizationID,
+  /** Equality token for the managed grant used for this response; omitted if unavailable. */
+  accountVersion: optional(Schema.String),
 })
 
 export type Profile = typeof Profile.Type
+
+// The account mode served by the CLI's opt-in token issuer (`KILO_CLI_TOKEN_ISSUER=uts`): the sign-in lives in the
+// Linux Secret Service grant store, so it is not a Gateway credential. Additive: a client that ignores `uts` still
+// reads `authenticated`, and the top-level fields keep their old shape (no organization, a placeholder `server`).
+// A rate limit's retry hint is a bounded positive integer of seconds; the adapter also clamps a controller value.
+const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 }))
+
+export const ManagedAuthStatus = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("signed_out"), version: optional(Schema.Null) }),
+  Schema.Struct({ state: Schema.Literal("pending") }),
+  Schema.Struct({ state: Schema.Literal("signed_in"), displayName: Schema.String, version: optional(Schema.String) }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    reason: Schema.String,
+    retryAfterSeconds: optional(RetryAfterSeconds),
+  }),
+])
+
+export type ManagedAuthStatus = typeof ManagedAuthStatus.Type
 
 export const AuthStatus = Schema.Struct({
   authenticated: Schema.Boolean,
@@ -32,6 +59,10 @@ export const AuthStatus = Schema.Struct({
   identity: Schema.optional(Schema.String),
   /** Credential method when the active token comes from a stored credential (`oauth`, `key`, or `external`). */
   method: optional(Schema.Literals(["oauth", "key", "external"])),
+  /** The managed sign-in of the opt-in token issuer; absent in the legacy Gateway account mode. */
+  uts: optional(ManagedAuthStatus),
+  // kilocode_change(managed-account) - presence-only: an existing Kilo legacy credential row, never its value
+  legacyAccount: optional(Schema.Boolean),
 })
 
 export type AuthStatus = typeof AuthStatus.Type
@@ -39,6 +70,8 @@ export type AuthStatus = typeof AuthStatus.Type
 export const Balance = Schema.Struct({
   balance: Schema.NullOr(Schema.Number),
   isDepleted: Schema.optional(Schema.Boolean),
+  /** Equality token for the managed grant used for this response; omitted if unavailable. */
+  accountVersion: optional(Schema.String),
 })
 
 export type Balance = typeof Balance.Type
@@ -323,6 +356,14 @@ export const Definition = Rpc.define({
     authStatus: {
       input: portable(Schema.Struct({})),
       output: portable(AuthStatus),
+      errors: Failure,
+    },
+    // The managed account mode owns the grant in the OS credential store, so the generic credential removal of the
+    // host cannot sign it out. Clients in that mode call this method instead (path
+    // `POST /api/rpc/kilocode.gateway/auth.logout`). Legacy gateway handlers leave it out of their registration.
+    "auth.logout": {
+      input: portable(Schema.Struct({})),
+      output: portable(Schema.Struct({})),
       errors: Failure,
     },
     profile: {

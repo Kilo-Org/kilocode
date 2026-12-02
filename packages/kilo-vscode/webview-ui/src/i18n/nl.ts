@@ -661,6 +661,7 @@ export const dict = {
   "profile.expired": "Je Kilo-aanmelding is verlopen of ingetrokken. Meld je opnieuw aan om door te gaan.",
   "profile.unavailable": "Je Kilo-profiel kon niet worden geladen. Kilo is mogelijk tijdelijk onbereikbaar.",
   "profile.stale": "Je profiel kon niet worden vernieuwd. De laatst geladen gegevens worden getoond.",
+  "profile.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{seconds}} seconden opnieuw.",
   "profile.action.login": "Inloggen met Kilo Code",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Saldo vernieuwen",
@@ -1277,8 +1278,7 @@ export const dict = {
 
   "settings.display.preview.title": "Voorbeeld",
   "settings.display.presets.title": "Weergavepresets",
-  "settings.display.presets.description":
-    "Wijzigt de weergaveopties hieronder, niet de machtigingen. Sla op om toe te passen.",
+  "settings.display.presets.description": "Wijzigt de weergaveopties hieronder, niet de machtigingen.",
   "settings.display.preview.model": "Voorbeeldmodel",
   "settings.display.preview.prompt": "Verwijder overtollige spaties uit de begroeting en controleer de tests.",
   "settings.display.preview.reasoning":

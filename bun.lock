@@ -498,6 +498,7 @@
         "@pierre/diffs": "1.2.10",
         "@thisbeyond/solid-dnd": "0.7.5",
         "diff": "catalog:",
+        "effect": "catalog:",
         "friendly-words": "1.3.1",
         "fuzzysort": "catalog:",
         "ghostty-web": "https://codeload.github.com/anomalyco/ghostty-web/tar.gz/6eae54491912ca1404578f5b9371a51cf9101977",

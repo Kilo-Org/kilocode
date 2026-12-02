@@ -1,0 +1,209 @@
+import { Database } from "bun:sqlite"
+import { randomUUID } from "node:crypto"
+import { constants } from "node:fs"
+import { lstat, mkdir, open } from "node:fs/promises"
+import { join } from "node:path"
+import { z } from "zod"
+import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
+import { keyring } from "./keyring"
+
+const Record = z.discriminatedUnion("phase", [
+  z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
+  z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
+  z.strictObject({ phase: z.literal("active"), grant: Grant }),
+  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken }),
+])
+type Record = z.infer<typeof Record>
+const Handle = z.string().uuid()
+const Metadata = z.object({
+  handle: Handle.nullable(),
+  revoking: z.literal([0, 1]).default(0),
+  verified_sub: z.string().min(1).nullable().default(null),
+})
+const Retired = z.array(z.object({ handle: Handle }))
+// `accountId` is the subject of the last grant this store published as active. The publisher is the verified
+// profile exchange in managed.ts, so a reconnect can only compare against an identity the issuer already confirmed.
+export type AccountMetadata = { handle: string | null; revoking: boolean; accountId: string | null }
+
+async function protect(file: string) {
+  const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
+  try {
+    const stat = await fd.stat()
+    if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+      throw new AccountError("Kilo account store is not private")
+    }
+  } finally {
+    await fd.close()
+  }
+}
+
+type Keyring = {
+  read(signal?: AbortSignal): Promise<string | undefined>
+  write(value: string, signal?: AbortSignal): Promise<void>
+  clear(signal?: AbortSignal): Promise<boolean>
+}
+type KeyringFactory = (env: Environment, handle: string) => Keyring
+
+export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
+  const stat = await lstat(dir).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+    throw error
+  })
+  if (!stat) return { handle: null, revoking: false, accountId: null }
+  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+    throw new AccountError("Kilo account directory is not private")
+  }
+  const file = join(dir, env + ".keyring.sqlite")
+  let descriptor
+  try {
+    descriptor = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false, accountId: null }
+    throw error
+  }
+  try {
+    const info = await descriptor.stat()
+    if (!info.isFile() || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
+      throw new AccountError("Kilo account store is not private")
+    }
+  } finally {
+    await descriptor.close()
+  }
+  using metadata = new Database(file, { readonly: true })
+  metadata.run("PRAGMA busy_timeout = 1000")
+  const row = metadata.query("SELECT * FROM account WHERE id = 1").get()
+  const parsed = Metadata.parse(row)
+  return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
+}
+
+export async function withAccountStore<T>(
+  dir: string,
+  env: Environment,
+  fn: (store: ReturnType<typeof credentialStore>) => Promise<T>,
+  keys: KeyringFactory = keyring,
+) {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const stat = await lstat(dir)
+  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+    throw new AccountError("Kilo account directory is not private")
+  }
+  const lockPath = join(dir, env + ".lock.sqlite")
+  await protect(lockPath)
+  using lock = new Database(lockPath)
+  try {
+    lock.run("BEGIN IMMEDIATE")
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
+      throw new AccountError("Another Kilo account operation is running")
+    }
+    throw error
+  }
+  try {
+    // Keep the lifetime lock separate from metadata so pointer commits never release it.
+    const metadataPath = join(dir, env + ".keyring.sqlite")
+    await protect(metadataPath)
+    using metadata = new Database(metadataPath)
+    metadata.exec("PRAGMA synchronous = EXTRA")
+    metadata.exec(
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
+        "INSERT OR IGNORE INTO account (id) VALUES (1);",
+    )
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
+    }
+    return await fn(credentialStore(metadata, env, keys))
+  } finally {
+    lock.run("ROLLBACK")
+  }
+}
+
+function credentialStore(metadata: Database, env: Environment, keys: KeyringFactory) {
+  const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
+  // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
+  // the id of one account beside the handle of another.
+  const publish = metadata.transaction((next: string | null, verified: string | undefined) => {
+    const { handle: previous } = Metadata.parse(pointer.get())
+    if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
+    if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+    if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
+    return previous
+  })
+
+  async function cleanup(handle: string, confirmed: boolean, signal?: AbortSignal) {
+    const removed = await keys(env, handle).clear(signal)
+    if (removed || confirmed) metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
+    else metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), handle])
+  }
+
+  async function cleanupUncertain(signal?: AbortSignal) {
+    const [first] = Retired.parse(
+      metadata.query("SELECT handle FROM retired WHERE confirmed = 0 ORDER BY checked LIMIT 1").all(),
+    )
+    if (first)
+      await cleanup(first.handle, false, signal).catch(() => {
+        metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), first.handle])
+      })
+  }
+
+  return {
+    async metadata(): Promise<AccountMetadata> {
+      const parsed = Metadata.parse(pointer.get())
+      return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
+    },
+    async fenceRevocation() {
+      if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes)
+        throw new AccountError("Kilo account credential is missing")
+    },
+    async read(signal?: AbortSignal) {
+      const parsed = Metadata.parse(pointer.get())
+      if (!parsed.handle) return undefined
+      const raw = await keys(env, parsed.handle).read(signal)
+      if (raw === undefined) return undefined
+      const record = Record.safeParse(JSON.parse(raw))
+      if (!record.success) throw new AccountError("Invalid Kilo account credential record")
+      if (parsed.revoking === 1 && (record.data.phase === "verifying" || record.data.phase === "active"))
+        return { phase: "revoking" as const, refresh: record.data.grant.refresh }
+      return record.data
+    },
+    async write(record: Record, signal?: AbortSignal) {
+      signal?.throwIfAborted()
+      const handle = randomUUID()
+      // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
+      metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 0)", [handle])
+      await keys(env, handle).write(JSON.stringify(record), signal)
+      signal?.throwIfAborted()
+      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined)
+      // No asynchronous cleanup after committing an active pointer; the older handle is retired until logout.
+      if (record.phase === "active") return handle
+      // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
+      if (previous) await cleanup(previous, true, signal).catch(() => undefined)
+      await cleanupUncertain(signal).catch(() => undefined)
+      return handle
+    },
+    async clear(signal?: AbortSignal) {
+      signal?.throwIfAborted()
+      const { handle: live } = Metadata.parse(pointer.get())
+      if (live) {
+        // Keep the live pointer until the keyring deletion is confirmed, so a failed removal
+        // leaves the grant-bearing record readable and logout can resume.
+        await keys(env, live).clear(signal)
+        signal?.throwIfAborted()
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
+        metadata.run("DELETE FROM retired WHERE handle = ?", [live])
+      } else {
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
+      }
+      const retired = Retired.parse(metadata.query("SELECT handle FROM retired WHERE confirmed = 1 LIMIT 8").all())
+      for (const { handle } of retired) await cleanup(handle, true, signal)
+      if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 LIMIT 1").get()) {
+        throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")
+      }
+      await cleanupUncertain(signal)
+    },
+  }
+}

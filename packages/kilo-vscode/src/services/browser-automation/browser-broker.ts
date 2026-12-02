@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { Socket } from "node:net"
 import { URL } from "node:url"
-import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, LaunchOptions, Page } from "playwright-core"
+import type { Browser, BrowserContext, CDPSession, LaunchOptions, Page } from "playwright-core"
 import { BrowserCaptureExtension } from "./browser-capture-ext"
 import { BrowserDevtools } from "./browser-devtools"
 import { capture as element, locate } from "./browser-element"
@@ -21,8 +21,10 @@ import {
   TIMEOUT,
   unreachable,
   writeJson,
+  type BrowserContextFactory,
 } from "./browser-page"
 export { BrowserLaunchError, diagnostic } from "./browser-page"
+export type { BrowserContextFactory } from "./browser-page"
 import { parse } from "./browser-policy"
 import type {
   BrowserCursor,
@@ -102,14 +104,6 @@ export interface BrowserBrokerOptions {
   ) => Promise<Pick<BrowserNetwork, "authorize" | "close" | "active">>
 }
 
-export interface BrowserContextFactory {
-  debugging?: number
-  newContext(options: BrowserContextOptions): Promise<BrowserContext>
-  close(): Promise<void>
-  isConnected?(): boolean
-  on?(event: "disconnected", listener: () => void): unknown
-}
-
 export interface BrowserOwner {
   resolve: (route: BrowserRoute) => BrowserRoute | undefined
   approve?: (route: BrowserRoute, url: URL) => Promise<boolean>
@@ -136,6 +130,7 @@ interface Entry {
   dead?: boolean
   unreachable?: boolean
   history?: Promise<CDPSession | undefined>
+  identity?: CDPSession
   validated?: { browserId: string; navigation: number }
 }
 
@@ -535,7 +530,7 @@ export class BrowserBroker {
     const browser = await this.ensureBrowser()
     this.available()
     const workerPort = this.debugging
-    const { context, page, proxy, failure } = await openBrowserPage(browser, url, {
+    const { context, page, proxy, failure, identity } = await openBrowserPage(browser, url, {
       colorScheme: this.scheme(),
       proxyWorker: url.protocol === "https:" && !!this.debugging,
       proxies: this.proxies,
@@ -550,6 +545,7 @@ export class BrowserBroker {
       page,
       proxy,
       workerPort,
+      identity,
       waiting: new Set(),
       committed: 0,
       local: url.protocol === "http:",
@@ -759,6 +755,7 @@ export class BrowserBroker {
     void entry.history
       ?.then((session) => session?.detach())
       .catch((error: unknown) => this.opts.log("Browser history session close failed", error))
+    void entry.identity?.detach().catch((error: unknown) => this.opts.log("Browser identity session close failed", error))
     const stream = entry.stream?.close().catch((error: unknown) => this.opts.log("Browser stream close failed", error))
     const network = entry.network
       ?.close()

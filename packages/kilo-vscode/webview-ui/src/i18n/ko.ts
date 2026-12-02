@@ -662,6 +662,7 @@ export const dict = {
   "profile.expired": "Kilo 로그인이 만료되었거나 취소되었습니다. 계속하려면 다시 로그인하세요.",
   "profile.unavailable": "Kilo 프로필을 불러올 수 없습니다. 지금은 Kilo에 연결할 수 없을 수 있습니다.",
   "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
+  "profile.rateLimited": "로그인 시도가 너무 많습니다. {{seconds}}초 후에 다시 시도해 주세요.",
   "profile.action.login": "Kilo Code로 로그인",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
@@ -1291,7 +1292,7 @@ export const dict = {
 
   "settings.display.preview.title": "미리보기",
   "settings.display.presets.title": "표시 프리셋",
-  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다. 적용하려면 저장하세요.",
+  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다.",
   "settings.display.preview.model": "샘플 모델",
   "settings.display.preview.prompt": "인사말에서 여분의 공백을 제거하고 테스트를 확인하세요.",
   "settings.display.preview.reasoning":
