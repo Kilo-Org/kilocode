@@ -8,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.BufferedSource
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Base64
@@ -17,7 +18,10 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class KiloBackendHttpClientsTest {
@@ -177,6 +181,87 @@ class KiloBackendHttpClientsTest {
             assertEquals(0, KiloBackendHttpClients.trackedCalls(client))
         } finally {
             KiloBackendHttpClients.shutdown(client)
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a source requested after close is not open`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("0123456789abcdef"))
+        server.start()
+        val client = KiloBackendHttpClients.api("secret")
+        try {
+            val body = client.newCall(Request.Builder().url(server.url("/data")).build()).execute().body!!
+            body.close()
+            val source = body.source()
+            assertFalse(source.isOpen, "a source installed after close must be closed too")
+            assertFails { source.readUtf8() }
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a source obtained while or after close is closed`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("0123456789abcdef"))
+        server.start()
+        val client = KiloBackendHttpClients.api("secret")
+        try {
+            val body = client.newCall(Request.Builder().url(server.url("/data")).build()).execute().body!!
+            val obtained = mutableListOf<BufferedSource>()
+            val closer = thread(isDaemon = true) { body.close() }
+            repeat(50) { obtained += body.source() }
+            closer.join(5_000)
+            obtained += body.source()
+            assertTrue(
+                obtained.all { !it.isOpen },
+                "no source obtained during or after close may stay open",
+            )
+            obtained.forEach { assertFails { it.readUtf8() } }
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a source requested after close is the same closed buffer`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("0123456789abcdef"))
+        server.start()
+        val client = KiloBackendHttpClients.api("secret")
+        try {
+            val body = client.newCall(Request.Builder().url(server.url("/data")).build()).execute().body!!
+            val first = body.source()
+            assertEquals("01", first.readUtf8(2))
+            body.close()
+            val second = body.source()
+            assertSame(first, second, "close() and source() must share one buffer, not install a fresh open one")
+            assertFalse(second.isOpen)
+            assertFails { second.readUtf8() }
+        } finally {
+            KiloBackendHttpClients.shutdown(client)
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `shutdown closes a partially read body`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("0123456789abcdef"))
+        server.start()
+        val client = KiloBackendHttpClients.api("secret")
+        try {
+            val body = client.newCall(Request.Builder().url(server.url("/data")).build()).execute().body!!
+            val source = body.source()
+            assertEquals("01", source.readUtf8(2))
+            KiloBackendHttpClients.shutdown(client)
+            assertFalse(source.isOpen, "shutdown must close the buffered source, not only its delegate")
+            assertFails { source.readUtf8() }
+        } finally {
             server.shutdown()
         }
     }

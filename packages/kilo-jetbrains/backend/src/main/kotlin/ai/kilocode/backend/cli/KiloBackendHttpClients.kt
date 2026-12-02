@@ -80,60 +80,85 @@ object KiloBackendHttpClients {
                 untrack(call, null)
                 return response
             }
-            val tracked = object : ResponseBody() {
-                private val sourceLock = Any()
-                private var source: BufferedSource? = null
-
-                override fun contentType() = body.contentType()
-                override fun contentLength() = body.contentLength()
-
-                // One buffer per body, like a plain ResponseBody: peekBody() and a later
-                // string() must read through the same buffer, or bytes held there are lost.
-                override fun source(): BufferedSource = synchronized(sourceLock) {
-                    source ?: trackingSource(call, body).also { source = it }
-                }
-
-                override fun close() {
-                    try {
-                        synchronized(sourceLock) { source }?.let { runCatching { it.close() } }
-                        body.close()
-                    } finally {
-                        untrack(call, body)
-                    }
+            val tracked = TrackedBody(call, body)
+            // Register under the registry lock, but close outside it: close() takes
+            // sourceLock and then the registry lock again, so the reverse order here
+            // would deadlock against a concurrent close().
+            val registered = synchronized(lock) {
+                if (closed) false else {
+                    bodies += tracked
+                    true
                 }
             }
-            synchronized(lock) {
-                // Shutdown may have taken ownership while the headers were in flight.
-                if (closed) {
-                    runCatching { tracked.close() }
-                    throw IOException("shut down")
-                }
-                bodies += body
+            if (!registered) {
+                runCatching { tracked.close() }
+                throw IOException("shut down")
             }
             return response.newBuilder().body(tracked).build()
         }
 
         /**
-         * Body readers close and exhaust the delegated source, not this wrapper, so a
-         * body read through [ResponseBody.string] would otherwise stay tracked together
-         * with the call that holds its client. Release on close or end of stream.
+         * One tracked response body. [source] is built once and [closed] is the single
+         * state that close() and source() both check, so a source() racing close() can
+         * never install a readable buffer. [shutdown] closes this wrapper, not only the
+         * delegate, so buffered bytes are unreadable once the client is shut down.
          */
-        private fun trackingSource(call: Call, body: ResponseBody): BufferedSource =
-            object : ForwardingSource(body.source()) {
-                override fun read(sink: Buffer, byteCount: Long): Long {
-                    val read = super.read(sink, byteCount)
-                    if (read == -1L) untrack(call, body)
-                    return read
-                }
+        private inner class TrackedBody(
+            private val call: Call,
+            private val delegate: ResponseBody,
+        ) : ResponseBody() {
+            private val sourceLock = Any()
+            private var source: BufferedSource? = null
+            private var closed = false
 
-                override fun close() {
-                    try {
-                        super.close()
-                    } finally {
-                        untrack(call, body)
-                    }
+            override fun contentType() = delegate.contentType()
+            override fun contentLength() = delegate.contentLength()
+
+            // One buffer per body, like a plain ResponseBody: peekBody() and a later
+            // string() must read through the same buffer, or bytes held there are lost.
+            override fun source(): BufferedSource = synchronized(sourceLock) {
+                source ?: trackingSource().also {
+                    if (closed) runCatching { it.close() }
+                    source = it
                 }
-            }.buffer()
+            }
+
+            override fun close() {
+                synchronized(sourceLock) {
+                    if (closed) return
+                    closed = true
+                    val current = source ?: trackingSource().also { source = it }
+                    runCatching { current.close() }
+                }
+                try {
+                    delegate.close()
+                } finally {
+                    untrack(call, this)
+                }
+            }
+
+            /**
+             * Body readers close and exhaust the delegated source, not this wrapper, so a
+             * body read through [ResponseBody.string] would otherwise stay tracked together
+             * with the call that holds its client. Release on close or end of stream.
+             */
+            private fun trackingSource(): BufferedSource =
+                object : ForwardingSource(delegate.source()) {
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        val read = super.read(sink, byteCount)
+                        if (read == -1L) untrack(call, this@TrackedBody)
+                        return read
+                    }
+
+                    override fun close() {
+                        try {
+                            super.close()
+                        } finally {
+                            untrack(call, this@TrackedBody)
+                        }
+                    }
+                }.buffer()
+        }
 
         fun trackedCount(): Int = synchronized(lock) { calls.size + bodies.size }
 
