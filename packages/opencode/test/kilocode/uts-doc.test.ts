@@ -44,7 +44,10 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   expect(old.paths[authStatus]).not.toHaveProperty([...schema, "legacyAccount"])
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "legacyAccount", "type"], "boolean")
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf"])
-  expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 1, "properties", "version", "type"], "string")
+  expect(uts.paths[authStatus]).toHaveProperty(
+    [...schema, "uts", "anyOf", 1, "properties", "version", "type"],
+    "string",
+  )
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 2, "properties", "version", "type"], "null")
   expect(uts.paths[profile]).toHaveProperty([...schema, "accountVersion", "anyOf"])
   expect(uts.paths[authStatus]).not.toHaveProperty(
@@ -105,4 +108,44 @@ test("serve's legacy account document leaves the full SDK spec intact", async ()
   )
   expect(old.components.schemas.KiloManagedAccountError).toBeUndefined()
   expect(uts.components.schemas.KiloManagedAccountError).toHaveProperty(["properties", "error", "enum"])
+}, 20_000)
+
+test("the SDK spec documents contextual account reads and organization refusals", async () => {
+  const spec = await Server.openapi()
+  const schema = ["responses", "200", "content", media, "schema", "properties"]
+  const context = "#/components/schemas/KiloClientContext"
+  const denial = "#/components/schemas/KiloWorkDenied"
+  for (const path of [authStatus, profile]) {
+    const operation = spec.paths[path]?.get
+    expect(operation?.parameters).toContainEqual(
+      expect.objectContaining({
+        name: "refresh",
+        in: "query",
+        required: false,
+        schema: { anyOf: [{ type: "boolean" }, { type: "string", enum: ["true", "false"] }] },
+      }),
+    )
+    expect(operation).toHaveProperty([...schema, "clientContext", "$ref"], context)
+    expect(operation).toHaveProperty([...schema, "workDenied", "$ref"], denial)
+  }
+  const available = spec.components.schemas.KiloClientContext
+  expect(available).toHaveProperty(
+    "anyOf",
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({ lockedOrganizationId: { type: "null" } }),
+      }),
+    ]),
+  )
+  const operation = spec.paths["/kilo/organization"]?.post
+  expect(operation).toHaveProperty("operationId", "kilo.organization.set")
+  expect(operation).toHaveProperty(["responses", "200", "content", media, "schema", "type"], "boolean")
+  expect(operation).toHaveProperty(
+    ["responses", "409", "content", media, "schema", "$ref"],
+    "#/components/schemas/KiloAccountContextError",
+  )
+  expect(operation).toHaveProperty(
+    ["requestBody", "content", media, "schema", "properties", "organizationId", "anyOf"],
+    expect.arrayContaining([{ type: "null" }]),
+  )
 }, 20_000)

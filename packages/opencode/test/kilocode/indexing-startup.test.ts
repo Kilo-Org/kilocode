@@ -18,6 +18,7 @@ import { provideTestInstance, withTestInstance } from "../fixture/fixture"
 import { Server } from "../../src/server/server"
 import * as Log from "@opencode-ai/core/util/log"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { profilePath, profile } from "./fixture/client-context"
 
 Log.init({ print: false })
 
@@ -87,16 +88,17 @@ const error = new Error("test indexing initialization failed")
 const org = "98c54d82-db50-4f27-9dae-c420c19f6056"
 const policy = `/api/organizations/${org}/policy/permission`
 
-function organization(token: string) {
+function account(token: string, managed = false) {
   const requests: [string, string | null][] = []
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      const pathname = new URL(request.url).pathname
-      requests.push([pathname, request.headers.get("authorization")])
-      if (pathname === "/api/profile") return Response.json({ user: { id: "test/indexing" } })
-      if (pathname === policy) {
+      const url = new URL(request.url)
+      const path = url.pathname + url.search
+      requests.push([url.pathname === policy ? policy : path, request.headers.get("authorization")])
+      if (path === profilePath) return profile("test/indexing", managed ? [{ id: org, managed }] : [])
+      if (managed && url.pathname === policy) {
         return Response.json(
           {
             schema_version: 1,
@@ -112,9 +114,11 @@ function organization(token: string) {
       return new Response(null, { status: 404 })
     },
   })
-  const env = { KILO_API_URL: server.url.origin, KILO_API_KEY: token, KILO_ORG_ID: org, KILO_AUTH_CONTENT: "{}" }
-  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
+  const env = { KILO_API_URL: server.url.origin, KILO_API_KEY: token, KILO_AUTH_CONTENT: "{}" }
+  const previous = Object.fromEntries([...Object.keys(env), "KILO_ORG_ID"].map((key) => [key, process.env[key]]))
   Object.assign(process.env, env)
+  if (managed) process.env.KILO_ORG_ID = org
+  else delete process.env.KILO_ORG_ID
   return {
     origin: server.url.origin,
     requests,
@@ -126,6 +130,17 @@ function organization(token: string) {
       }
     },
   }
+}
+
+function embeddings(respond: (url: URL) => Response) {
+  global.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.pathname.endsWith("/embedding-models")) return respond(url)
+      return fetch(input, init)
+    },
+    { preconnect: fetch.preconnect },
+  )
 }
 
 function inline(directory: string, root: string, hooks: IndexingWorker.Hooks): IndexingWorker.Driver {
@@ -200,25 +215,22 @@ describe("indexing model catalog", () => {
     })
     process.env["KILO_CONFIG_DIR"] = tmp.extra.global
     const calls: string[] = []
-    globalThis.fetch = (async (input) => {
-      calls.push(String(input))
-      return new Response(
-        JSON.stringify({
-          defaultModel: "provider/model",
-          models: [{ id: "provider/model", name: "Provider Model", dimension: 1024, scoreThreshold: 0.4 }],
-          aliases: {},
-        }),
-      )
-    }) as typeof fetch
+    embeddings((url) => {
+      calls.push(url.href)
+      return Response.json({
+        defaultModel: "provider/model",
+        models: [{ id: "provider/model", name: "Provider Model", dimension: 1024, scoreThreshold: 0.4 }],
+        aliases: {},
+      })
+    })
 
     const response = await Server.Default().app.request("/indexing/models", {
       headers: { "x-kilo-directory": tmp.extra.project },
     })
 
-    const catalogs = calls.filter((url) => url.includes("embedding-models"))
     expect(response.status).toBe(200)
-    expect(catalogs).toHaveLength(1)
-    expect(catalogs[0]).not.toContain("127.0.0.1:4567")
+    expect(calls).toHaveLength(1)
+    expect(calls.at(0)).not.toContain("127.0.0.1:4567")
   })
 })
 
@@ -649,18 +661,15 @@ describe("indexing startup degradation", () => {
   })
 
   test("does not validate the indexing model when indexing is disabled", async () => {
-    global.fetch = (() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            defaultModel: "mistralai/mistral-embed-2312",
-            models: [
-              { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-            ],
-            aliases: {},
-          }),
-        ),
-      )) as unknown as typeof global.fetch
+    embeddings(() =>
+      Response.json({
+        defaultModel: "mistralai/mistral-embed-2312",
+        models: [
+          { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+        ],
+        aliases: {},
+      }),
+    )
     const logger = Log.create({ service: "kilocode-indexing" })
     const warn = spyOn(logger, "warn")
     const key = process.env.KILO_API_KEY
@@ -846,20 +855,15 @@ describe("indexing startup degradation", () => {
   }, 15_000)
 
   test("enriches Kilo provider config from env auth", async () => {
-    using api = organization("kilo-token")
-    global.fetch = Object.assign(
-      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        const url = new URL(input instanceof Request ? input.url : input)
-        if (!url.pathname.endsWith("/embedding-models")) return fetch(input, init)
-        return Response.json({
-          defaultModel: "mistralai/mistral-embed-2312",
-          models: [
-            { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-          ],
-          aliases: {},
-        })
-      },
-      { preconnect: fetch.preconnect },
+    using api = account("kilo-token", true)
+    embeddings(() =>
+      Response.json({
+        defaultModel: "mistralai/mistral-embed-2312",
+        models: [
+          { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+        ],
+        aliases: {},
+      }),
     )
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
 
@@ -881,7 +885,7 @@ describe("indexing startup degradation", () => {
             searchMinScore: 0.35,
           })
           expect(api.requests).toEqual([
-            ["/api/profile", "Bearer kilo-token"],
+            [profilePath, "Bearer kilo-token"],
             [policy, "Bearer kilo-token"],
           ])
         },
@@ -892,7 +896,7 @@ describe("indexing startup degradation", () => {
   })
 
   test("blocks locally supplied embedding credentials before worker dispatch", async () => {
-    using api = organization("kilo-byok-token")
+    using api = account("kilo-byok-token", true)
     IndexingWorker.override()
     await using tmp = await tmpdir({
       config: {
@@ -919,7 +923,7 @@ describe("indexing startup degradation", () => {
           message: expect.stringContaining("This organization does not allow locally supplied inference credentials."),
         })
         expect(api.requests).toEqual([
-          ["/api/profile", "Bearer kilo-byok-token"],
+          [profilePath, "Bearer kilo-byok-token"],
           [policy, "Bearer kilo-byok-token"],
         ])
       },
@@ -927,25 +931,21 @@ describe("indexing startup degradation", () => {
   }, 15_000)
 
   test("reports an error for an unsupported explicit Kilo model instead of falling back", async () => {
-    global.fetch = (() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            defaultModel: "mistralai/mistral-embed-2312",
-            models: [
-              { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-            ],
-            aliases: {},
-          }),
-        ),
-      )) as unknown as typeof global.fetch
+    using api = account("kilo-token")
+    embeddings(() =>
+      Response.json({
+        defaultModel: "mistralai/mistral-embed-2312",
+        models: [
+          { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+        ],
+        aliases: {},
+      }),
+    )
     const logger = Log.create({ service: "kilocode-indexing" })
     const warn = spyOn(logger, "warn")
-    const key = process.env.KILO_API_KEY
 
     await using tmp = await tmpdir({ git: true, config: staleKilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -963,32 +963,28 @@ describe("indexing startup degradation", () => {
           expect(err).toBeDefined()
           expect(IndexingModelError.isInstance(err)).toBe(true)
           expect(err.data.model).toBe("custom/model")
+          expect(api.requests).toEqual([[profilePath, "Bearer kilo-token"]])
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
       warn.mockRestore()
     }
   })
 
   test("passes a valid explicit Kilo model through without error", async () => {
-    global.fetch = (() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            defaultModel: "mistralai/mistral-embed-2312",
-            models: [
-              { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-            ],
-            aliases: {},
-          }),
-        ),
-      )) as unknown as typeof global.fetch
+    using api = account("kilo-token")
+    embeddings(() =>
+      Response.json({
+        defaultModel: "mistralai/mistral-embed-2312",
+        models: [
+          { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+        ],
+        aliases: {},
+      }),
+    )
     const logger = Log.create({ service: "kilocode-indexing" })
     const warn = spyOn(logger, "warn")
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
 
     const config: Partial<Config.Info> = {
       ...staleKilo,
@@ -996,7 +992,6 @@ describe("indexing startup degradation", () => {
     }
     await using tmp = await tmpdir({ git: true, config })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1013,37 +1008,33 @@ describe("indexing startup degradation", () => {
           const modelErr = warn.mock.calls.find((call) => IndexingModelError.isInstance(call[1]?.err))?.[1]?.err
           expect(modelErr).toBeUndefined()
           expect((await KiloIndexing.current()).state).not.toBe("Error")
+          expect(api.requests).toEqual([[profilePath, "Bearer kilo-token"]])
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
       init.mockRestore()
       warn.mockRestore()
     }
   })
 
   test("uses hosted dimensions for supported Kilo models", async () => {
-    global.fetch = (() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            defaultModel: "mistralai/mistral-embed-2312",
-            models: [
-              { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
-              {
-                id: "openai/text-embedding-3-small",
-                name: "OpenAI Text Embedding 3 Small",
-                dimension: 1536,
-                scoreThreshold: 0.4,
-              },
-            ],
-            aliases: {},
-          }),
-        ),
-      )) as unknown as typeof global.fetch
+    using api = account("kilo-token")
+    embeddings(() =>
+      Response.json({
+        defaultModel: "mistralai/mistral-embed-2312",
+        models: [
+          { id: "mistralai/mistral-embed-2312", name: "Mistral Embed 2312", dimension: 1024, scoreThreshold: 0.35 },
+          {
+            id: "openai/text-embedding-3-small",
+            name: "OpenAI Text Embedding 3 Small",
+            dimension: 1536,
+            scoreThreshold: 0.4,
+          },
+        ],
+        aliases: {},
+      }),
+    )
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
     const config: Partial<Config.Info> = {
       ...staleKilo,
       indexing: {
@@ -1055,7 +1046,6 @@ describe("indexing startup degradation", () => {
 
     await using tmp = await tmpdir({ git: true, config })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1068,23 +1058,21 @@ describe("indexing startup degradation", () => {
             modelId: "openai/text-embedding-3-small",
             modelDimension: 1536,
           })
+          expect(api.requests).toEqual([[profilePath, "Bearer kilo-token"]])
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
       init.mockRestore()
     }
   })
 
   test("leaves Kilo model metadata unset when the hosted catalog is unavailable", async () => {
-    global.fetch = (() => Promise.resolve(new Response(undefined, { status: 500 }))) as unknown as typeof global.fetch
+    using api = account("kilo-token")
+    embeddings(() => new Response(null, { status: 500 }))
     const init = spyOn(CodeIndexManager.prototype, "initialize").mockResolvedValue({ requiresRestart: false })
-    const key = process.env.KILO_API_KEY
 
     await using tmp = await tmpdir({ git: true, config: staleKilo })
     process.env["KILO_CONFIG_DIR"] = tmp.path
-    process.env.KILO_API_KEY = "kilo-token"
 
     try {
       await provideTestInstance({
@@ -1098,11 +1086,10 @@ describe("indexing startup degradation", () => {
             modelDimension: undefined,
             searchMinScore: undefined,
           })
+          expect(api.requests).toEqual([[profilePath, "Bearer kilo-token"]])
         },
       })
     } finally {
-      if (key === undefined) delete process.env.KILO_API_KEY
-      else process.env.KILO_API_KEY = key
       init.mockRestore()
     }
   })

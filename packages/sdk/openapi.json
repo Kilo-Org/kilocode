@@ -7496,6 +7496,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
+                }
+              }
+            }
           }
         },
         "description": "Create and send a new message to a session, streaming the AI response.",
@@ -8343,6 +8353,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
+                }
+              }
+            }
           }
         },
         "description": "Generate a concise summary of the session using AI compaction to preserve key information.",
@@ -8435,6 +8455,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
                 }
               }
             }
@@ -8634,6 +8664,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
+                }
+              }
+            }
           }
         },
         "description": "Send a new command to a session for execution by the AI assistant.",
@@ -8796,11 +8836,18 @@
             }
           },
           "409": {
-            "description": "SessionBusyError",
+            "description": "SessionBusyError | KiloAccountContextError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionBusyError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionBusyError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/KiloAccountContextError"
+                    }
+                  ]
                 }
               }
             }
@@ -13873,6 +13920,22 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -13994,6 +14057,12 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "clientContext": {
+                      "$ref": "#/components/schemas/KiloClientContext"
+                    },
+                    "workDenied": {
+                      "$ref": "#/components/schemas/KiloWorkDenied"
                     }
                   },
                   "required": ["profile", "balance", "kiloPass", "currentOrgId"],
@@ -14069,6 +14138,22 @@
             "in": "query",
             "schema": {
               "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
             },
             "required": false
           }
@@ -14177,6 +14262,12 @@
                     },
                     "legacyAccount": {
                       "type": "boolean"
+                    },
+                    "clientContext": {
+                      "$ref": "#/components/schemas/KiloClientContext"
+                    },
+                    "workDenied": {
+                      "$ref": "#/components/schemas/KiloWorkDenied"
                     }
                   },
                   "required": ["authenticated"],
@@ -14204,7 +14295,7 @@
             }
           }
         },
-        "description": "Check whether a locally stored Kilo credential can authenticate Gateway requests",
+        "description": "Report the effective Kilo credential and account context used for Gateway requests",
         "summary": "Get Kilo authentication status",
         "x-codeSamples": [
           {
@@ -14481,6 +14572,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
+                }
+              }
+            }
           }
         },
         "description": "Proxy a Fill-in-the-Middle completion request to the Kilo Gateway",
@@ -14589,6 +14690,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
                 }
               }
             }
@@ -14982,6 +15093,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/KiloAccountUnavailable"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
                 }
               }
             }
@@ -15529,6 +15650,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
                 }
               }
             }
@@ -27246,11 +27377,18 @@
             }
           },
           "409": {
-            "description": "ConflictError",
+            "description": "ConflictError | KiloAccountContextError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/KiloAccountContextError"
+                    }
+                  ]
                 }
               }
             }
@@ -43751,6 +43889,200 @@
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
         "additionalProperties": false
       },
+      "KiloAccountReason": {
+        "type": "string",
+        "enum": [
+          "context_unavailable",
+          "context_invalid",
+          "credential_rejected",
+          "locked_elsewhere",
+          "lock_conflict",
+          "organization_locked",
+          "locked_organization_access_blocked",
+          "personal_account_disabled",
+          "organization_unknown",
+          "organization_access_blocked",
+          "credential_scope_mismatch",
+          "context_changed",
+          "policy_unavailable",
+          "policy_unauthorized",
+          "policy_invalid",
+          "policy_update_required",
+          "session_scope_changed",
+          "session_scope_unknown",
+          "execution_unavailable"
+        ]
+      },
+      "KiloClientContext": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["available"]
+              },
+              "organizations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "managed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["id", "managed"],
+                  "additionalProperties": false
+                }
+              },
+              "hasPersonalAccount": {
+                "type": "boolean"
+              },
+              "lockedOrganizationId": {
+                "type": "null"
+              }
+            },
+            "required": ["status", "organizations", "hasPersonalAccount", "lockedOrganizationId"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["available"]
+              },
+              "organizations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "managed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["id", "managed"],
+                  "additionalProperties": false
+                }
+              },
+              "hasPersonalAccount": {
+                "type": "boolean"
+              },
+              "lockedOrganizationId": {
+                "type": "string"
+              },
+              "lockedOrganization": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": ["available", "access_blocked"]
+                  }
+                },
+                "required": ["name", "status"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["status", "organizations", "hasPersonalAccount", "lockedOrganizationId", "lockedOrganization"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["locked_elsewhere"]
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["locked_elsewhere"]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason", "message"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["conflict"]
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["lock_conflict"]
+              },
+              "message": {
+                "type": "string"
+              },
+              "organizations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["status", "reason", "message"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["unavailable"]
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["context_unavailable", "context_invalid", "credential_rejected"]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason", "message"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "KiloAccountContextError": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/KiloAccountReason"
+          },
+          "message": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/KiloClientContext"
+          }
+        },
+        "required": ["reason", "message"],
+        "additionalProperties": false
+      },
       "TextPartInput": {
         "type": "object",
         "properties": {
@@ -45250,6 +45582,22 @@
           }
         },
         "required": ["_tag", "message"],
+        "additionalProperties": false
+      },
+      "KiloWorkDenied": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/KiloAccountReason"
+          },
+          "message": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/KiloClientContext"
+          }
+        },
+        "required": ["reason", "message"],
         "additionalProperties": false
       },
       "effect_HttpApiError_Unauthorized": {

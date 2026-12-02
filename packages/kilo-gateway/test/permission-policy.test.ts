@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
+import { brotliCompressSync } from "node:zlib"
 import { match } from "../../core/src/util/wildcard"
 import {
   createPolicyClient,
@@ -201,6 +202,28 @@ describe("member policy schema and evaluator", () => {
 })
 
 describe("member policy fetch and cache", () => {
+  test("accepts Brotli-encoded vendor JSON and reuses its exact strong validator", async () => {
+    let clock = 1_000
+    const hits: Array<string | null> = []
+    using server = serve((req) => {
+      expect(req.headers.get("accept-encoding")).toContain("br")
+      const validator = req.headers.get("if-none-match")
+      hits.push(validator)
+      if (validator !== null) return notModified(tag)
+      return new Response(new Uint8Array(brotliCompressSync(JSON.stringify(layered))), {
+        headers: { etag: tag, "content-encoding": "br", "content-type": "application/vnd.kilo.permission-policy+json" },
+      })
+    })
+    const client = createPolicyClient({ now: () => clock })
+    expect(await client.get(server.scope)).toMatchObject({ status: "ok", entry: { etag: tag, policy: layered } })
+    clock += layered.max_age_seconds * 1000
+    expect(await client.get(server.scope)).toMatchObject({
+      status: "ok",
+      entry: { etag: tag, policy: layered, validatedAt: clock },
+    })
+    expect(hits).toEqual([null, tag])
+  })
+
   test("reuses fresh disk entries after restart and renews only the exact opaque validator on 304", async () => {
     const seen: Array<string | null> = []
     using http = serve((req) => {

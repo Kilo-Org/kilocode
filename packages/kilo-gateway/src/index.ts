@@ -35,6 +35,13 @@ export {
   getKiloDefaultModel,
   promptOrganizationSelection,
 } from "./api/profile.js"
+export {
+  resolveClientContext,
+  invalidateClientContext,
+  type ClientContextReason,
+  type ClientContextResult,
+  type ClientContextState,
+} from "./api/client-context.js"
 export { fetchKiloPassState } from "./api/kilo-pass.js"
 export {
   fetchKiloModels,

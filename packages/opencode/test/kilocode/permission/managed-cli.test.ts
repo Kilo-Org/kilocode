@@ -9,6 +9,7 @@ import producer from "../../../../kilo-gateway/test/fixtures/permission-policy-v
 import { cliIt, testModelID, type CliFixture } from "../../lib/cli-process"
 import { pollWithTimeout } from "../../lib/effect"
 import { testProviderConfig } from "../../lib/test-provider"
+import { profilePath, profile } from "../fixture/client-context"
 
 const windows = process.platform === "win32"
 const bash = windows ? (Shell.gitbash() ?? "bash") : "/bin/bash"
@@ -31,7 +32,6 @@ const revision = producer.layered.revision
 const etag = producer.conditional.etag
 const token = "managed-permission-cli-fixture"
 const route = `/api/organizations/${organization}/policy/permission`
-const profile = "/api/profile"
 const bear = `Bearer ${token}`
 const timeout = 90_000
 
@@ -76,8 +76,9 @@ const cloud = Effect.fn(function* (layers: Layer[], age = producer.enabled_empty
         port: 0,
         fetch(req) {
           const url = new URL(req.url)
-          const pathname = url.pathname
-          if (req.method !== "GET" || (pathname !== profile && pathname !== route)) {
+          const account = url.pathname + url.search === profilePath
+          const pathname = account ? profilePath : url.pathname
+          if (req.method !== "GET" || (!account && pathname !== route)) {
             return new Response(null, { status: 404 })
           }
           const authorization = req.headers.get("authorization")
@@ -93,7 +94,7 @@ const cloud = Effect.fn(function* (layers: Layer[], age = producer.enabled_empty
                   : 200
           hits.push({ pathname, os: selected, authorization, conditional, status })
           if (status >= 400) return new Response(null, { status })
-          if (pathname === profile) return Response.json({ user: { id: "oauth/permission-cli-member" } })
+          if (account) return profile("oauth/permission-cli-member", [{ id: organization, managed: true }])
           const headers = { etag: current.etag }
           if (status === 304) return new Response(null, { status, headers })
           return Response.json(current.body, { headers })
@@ -105,7 +106,13 @@ const cloud = Effect.fn(function* (layers: Layer[], age = producer.enabled_empty
   return {
     url: server.url.origin,
     verify() {
-      expect(hits).toContainEqual({ pathname: profile, os: null, authorization: bear, conditional: null, status: 200 })
+      expect(hits).toContainEqual({
+        pathname: profilePath,
+        os: null,
+        authorization: bear,
+        conditional: null,
+        status: 200,
+      })
       expect(hits).toContainEqual({ pathname: route, os, authorization: bear, conditional: null, status: 200 })
     },
     refresh(layers: Layer[], flags?: Flags) {

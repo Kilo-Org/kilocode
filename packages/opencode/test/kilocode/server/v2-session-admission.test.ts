@@ -1,0 +1,167 @@
+import { Database as Sqlite } from "bun:sqlite"
+import { expect } from "bun:test"
+import { ConfigProvider, Effect, Layer, Schema } from "effect"
+import { chmod, mkdir } from "node:fs/promises"
+import path from "node:path"
+import { Database } from "@opencode-ai/core/database/database"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { SessionInput } from "@opencode-ai/core/session/input"
+import { SessionMessage } from "@opencode-ai/core/session/message"
+import { Session } from "@/session/session"
+import { SessionID } from "@/session/schema"
+import { TestInstance, tmpdirScoped } from "../../fixture/fixture"
+import { testEffect } from "../../lib/effect"
+import { httpApiLayer, requestInDirectory } from "../../server/httpapi-layer"
+
+const it = testEffect(
+  Layer.mergeAll(httpApiLayer, LayerNode.compile(LayerNode.group([Database.node, Session.node]))).pipe(
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KILO_SERVER_PASSWORD: "" }))),
+  ),
+)
+
+const env = (values: Record<string, string | undefined>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]))
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      return previous
+    }),
+    (previous) =>
+      Effect.sync(() => {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
+      }),
+  )
+
+const setup = Effect.gen(function* () {
+  yield* env({
+    KILO_API_KEY: undefined,
+    KILO_ORG_ID: undefined,
+    KILO_AUTH_CONTENT: "{}",
+    KILO_CLI_TOKEN_ISSUER: undefined,
+    KILO_CLI_MANAGED_ACCOUNT_WIRE: undefined,
+  })
+  const instance = yield* TestInstance
+  const create = yield* requestInDirectory("/api/session", instance.directory, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  })
+  expect(create.status).toBe(200)
+  const body = yield* Schema.decodeUnknownEffect(Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }))(
+    yield* create.json,
+  )
+  const id = SessionID.make(body.data.id)
+  const prompt = (key: string, resume?: boolean, session = id) =>
+    requestInDirectory(`/api/session/${session}/prompt`, instance.directory, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: SessionMessage.ID.make(key), prompt: { text: "hello" }, resume }),
+    })
+  const input = (key: string) => Database.Service.use(({ db }) => SessionInput.find(db, SessionMessage.ID.make(key)))
+  return { id, prompt, input }
+})
+
+it.instance("preserves signed-out enqueue and refuses a new or resumed prompt with a Kilo account", () =>
+  Effect.gen(function* () {
+    const org = "3b359483-18de-4a46-adcf-ae11a609810c"
+    const calls: string[] = []
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch(request) {
+            const url = new URL(request.url)
+            calls.push(url.pathname)
+            if (url.pathname !== "/api/profile") return new Response(null, { status: 404 })
+            if (request.headers.get("authorization") === "Bearer v2-lock-fixture") {
+              return Response.json({
+                user: { id: "oauth/v2-lock-fixture" },
+                hasPersonalAccount: false,
+                clientContext: { status: "locked_elsewhere" },
+              })
+            }
+            expect(request.headers.get("authorization")).toBe("Bearer v2-fixture")
+            return Response.json({
+              user: { id: "oauth/v2-fixture", email: "fixture@example.test" },
+              hasPersonalAccount: true,
+              clientContext: {
+                status: "available",
+                lockedOrganizationId: null,
+                organizations: [{ id: org, managed: false }],
+              },
+            })
+          },
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    )
+    const test = yield* setup
+    yield* env({ KILO_API_URL: server.url.origin })
+    const queued = yield* test.prompt("msg_v2_signedout", false)
+    expect(queued.status).toBe(200)
+    const sessions = yield* Session.Service
+    const historical = yield* sessions.create({ title: "account history" })
+    const deferred = yield* test.prompt("msg_v2_deferred", false, historical.id)
+    expect(deferred.status).toBe(200)
+
+    process.env.KILO_API_KEY = "v2-fixture"
+    const resumed = yield* test.prompt("msg_v2_signedout", true)
+    const blocked = yield* test.prompt("msg_v2_blocked", false)
+    for (const response of [resumed, blocked]) {
+      expect(response.status).toBe(409)
+      expect(yield* response.json).toMatchObject({ reason: "execution_unavailable" })
+    }
+    expect((yield* test.input("msg_v2_signedout"))?.promotedSeq).toBeUndefined()
+    expect(yield* test.input("msg_v2_blocked")).toBeUndefined()
+
+    process.env.KILO_API_KEY = "v2-lock-fixture"
+    const locked = yield* test.prompt("msg_v2_locked")
+    expect(locked.status).toBe(409)
+    expect(yield* locked.json).toMatchObject({ reason: "locked_elsewhere" })
+    expect(yield* test.input("msg_v2_locked")).toBeUndefined()
+
+    // Reusing the V1 history pin closes the signed-out path to account-owned sessions.
+    process.env.KILO_API_KEY = "v2-fixture"
+    yield* sessions.admit(historical.id)
+    delete process.env.KILO_API_KEY
+    const history = yield* test.prompt("msg_v2_history", true, historical.id)
+    expect(history.status).toBe(409)
+    expect(yield* history.json).toMatchObject({ reason: "session_scope_changed" })
+    expect(yield* test.input("msg_v2_history")).toBeUndefined()
+    expect(calls.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(calls)).toEqual(new Set(["/api/profile"]))
+  }),
+)
+
+it.instance("refuses delegated account work without minting a bearer", () =>
+  Effect.gen(function* () {
+    const test = yield* setup
+    const tmp = yield* tmpdirScoped()
+    const dir = path.join(tmp, "kilo-uts")
+    const file = path.join(dir, "development.keyring.sqlite")
+    yield* Effect.promise(async () => {
+      await mkdir(dir, { mode: 0o700 })
+      using db = new Sqlite(file)
+      await chmod(file, 0o600)
+      db.exec("CREATE TABLE account (id INTEGER PRIMARY KEY, handle TEXT, revoking INTEGER)")
+      db.run("INSERT INTO account VALUES (1, ?, 0)", ["596b9169-8d7a-479c-9768-e73b922d3851"])
+    })
+    yield* env({
+      KILO_CLI_TOKEN_ISSUER: "uts",
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+      KILO_CLI_UTS_ENVIRONMENT: "development",
+      XDG_DATA_HOME: tmp,
+    })
+    const response = yield* test.prompt("msg_v2_delegated", true)
+    expect(response.status).toBe(409)
+    expect(yield* response.json).toMatchObject({ reason: "execution_unavailable" })
+    expect(yield* test.input("msg_v2_delegated")).toBeUndefined()
+  }),
+)

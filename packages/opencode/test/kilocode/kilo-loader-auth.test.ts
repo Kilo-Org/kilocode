@@ -16,6 +16,7 @@ import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 import { provideInstance, testInstanceStoreLayer } from "../fixture/fixture"
 import fixtures from "../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
+import { profilePath, profile } from "./fixture/client-context"
 
 const input = {
   id: "kilo",
@@ -138,22 +139,27 @@ const it = testEffect(testInstanceStoreLayer)
 const org = fixtures.disabled.organization_id
 const other = "fa973648-1258-4037-907a-d99830df96b8"
 
-const serve = Effect.acquireRelease(
-  Effect.sync(() =>
-    Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request) {
-        const url = new URL(request.url)
-        if (url.pathname === "/api/profile") return Response.json({ user: { id: "oauth/member" } })
-        if (url.pathname === `/api/organizations/${org}/policy/permission`)
-          return Response.json(fixtures.disabled, { headers: { etag: '"test"' } })
-        return new Response(null, { status: 404 })
-      },
+function serve(personal = false) {
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      const hits: (string | null)[] = []
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const url = new URL(request.url)
+          if (url.pathname + url.search === profilePath) {
+            hits.push(request.headers.get("authorization"))
+            return profile("oauth/member", personal ? [] : [{ id: org, managed: false }])
+          }
+          return new Response(null, { status: 404 })
+        },
+      })
+      return { url: server.url, hits, stop: () => server.stop(true) }
     }),
-  ),
-  (server) => Effect.promise(() => server.stop(true)),
-)
+    (server) => Effect.promise(() => server.stop()),
+  )
+}
 
 function environment(values: Record<string, string | undefined>) {
   return Effect.acquireRelease(
@@ -209,7 +215,7 @@ for (const context of ["config", "oauth", "env", "url"] as const) {
   for (const outcome of ["empty", "unauthorized", "network", "throw"] as const) {
     it.live(`keeps ${context} Org ${outcome} catalogs unavailable without public fallback or detached refresh`, () =>
       Effect.gen(function* () {
-        const server = yield* serve
+        const server = yield* serve()
         yield* environment({
           KILO_API_URL: server.url.origin,
           KILO_AI_GATEWAY_URL: undefined,
@@ -249,6 +255,7 @@ for (const context of ["config", "oauth", "env", "url"] as const) {
             expect((yield* models.get()).kilo.models).toEqual({})
             expect(calls).toHaveLength(outcome === "throw" ? 2 : 1)
             expect(calls.at(0)?.kilocodeOrganizationId).toBe(org)
+            expect(server.hits).toEqual([context === "env" ? "Bearer env-token" : "Bearer test-token"])
           }),
         ).pipe(Effect.provide(layer({ config, info, fetch })), provideInstance(process.cwd()))
       }),
@@ -285,7 +292,7 @@ for (const scenario of [
 ]) {
   it.live(`wrapper and cache use the same ${scenario.name} organization and credentials`, () =>
     Effect.gen(function* () {
-      const server = yield* serve
+      const server = yield* serve()
       yield* environment({
         KILO_API_URL: server.url.origin,
         KILO_AI_GATEWAY_URL: undefined,
@@ -340,7 +347,7 @@ for (const scenario of [
 
 it.live("does not serve a warm or public catalog after an Org-scoped URL conflicts with the selected Org", () =>
   Effect.gen(function* () {
-    const server = yield* serve
+    const server = yield* serve()
     yield* environment({
       KILO_API_URL: server.url.origin,
       KILO_AI_GATEWAY_URL: undefined,
@@ -358,7 +365,8 @@ it.live("does not serve a warm or public catalog after an Org-scoped URL conflic
         expect((yield* models.get()).kilo.models).toEqual({})
         options.baseURL = url + org
         expect(Object.keys((yield* models.get()).kilo.models)).toEqual(["allowed"])
-        expect(calls).toHaveLength(2)
+        expect(calls).toHaveLength(1)
+        expect(server.hits).toEqual(["Bearer env-token"])
       }),
     ).pipe(
       Effect.provide(
@@ -379,21 +387,19 @@ it.live("does not serve a warm or public catalog after an Org-scoped URL conflic
 
 it.live("preserves Personal public snapshot fallback", () =>
   Effect.gen(function* () {
-    const env = process.env.KILO_ORG_ID
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        delete process.env.KILO_ORG_ID
-      }),
-      () =>
-        Effect.sync(() => {
-          if (env !== undefined) process.env.KILO_ORG_ID = env
-        }),
-    )
+    const server = yield* serve(true)
+    yield* environment({
+      KILO_API_URL: server.url.origin,
+      KILO_AI_GATEWAY_URL: undefined,
+      KILO_API_KEY: "personal-token",
+      KILO_ORG_ID: undefined,
+    })
     const providers = yield* ModelsDev.Service.use((models) => models.get()).pipe(
       Effect.provide(layer({ fetch: () => Effect.succeed({ models: {} }) })),
       provideInstance(process.cwd()),
     )
     expect(providers.kilo.models).toEqual(input.models)
+    expect(server.hits).toEqual(["Bearer personal-token"])
   }),
 )
 

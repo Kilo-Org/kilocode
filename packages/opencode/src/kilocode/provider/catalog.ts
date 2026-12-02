@@ -1,7 +1,7 @@
 import type { Auth } from "@/auth"
 import { fetchDefaultModel, getKiloUrlFromToken, KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
-import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
+import { parseServiceOrigin, resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
 
 type Options = { kilocodeOrganizationId?: string; baseURL?: string; apiKey?: string; kilocodeToken?: string }
 
@@ -20,13 +20,47 @@ function scoped(url: string) {
     ?.at(1)
 }
 
+// An unverified claim can constrain selection, but only Cloud can authorize it.
+export function signed(bearer?: string): unknown {
+  const parts = bearer?.split(".")
+  const body = parts?.at(1)
+  if (parts?.length !== 3 || !body || body.length > 24_000 || !/^[\w-]+$/.test(body)) return undefined
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(body, "base64url").toString("utf8"))
+    return typeof claims === "object" && claims !== null && "organizationId" in claims
+      ? claims.organizationId
+      : undefined
+  } catch {
+    // Opaque credentials have no local scope hint; Cloud validates their actual scope.
+    return undefined
+  }
+}
+
+export function loopbackGateway(url: URL) {
+  const value = process.env.KILO_AI_GATEWAY_URL
+  if (!value) return false
+  const base = URL.parse(value)
+  if (!base || base.username || base.password || base.search || base.hash || base.origin !== url.origin) return false
+  if (!base.pathname.startsWith("/api/")) return false
+  try {
+    if (parseServiceOrigin(`http://${base.host}`, { allowHttpLoopback: true }) !== `http://${base.host}`) return false
+  } catch {
+    return false
+  }
+  const prefix = base.pathname.replace(/\/+$/, "")
+  return url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
+}
+
 export function organization(options: Options | undefined, info: Auth.Info | undefined) {
   if (usesManagedKiloAccount()) return undefined
+  const bearer = token(options, info)
+  const claim = signed(bearer)
   return (
     process.env.KILO_ORG_ID ||
     (info?.type === "oauth" ? info.accountId : undefined) ||
     options?.kilocodeOrganizationId ||
-    scoped(getKiloUrlFromToken(options?.baseURL ?? "", token(options, info) ?? ""))
+    scoped(getKiloUrlFromToken(options?.baseURL ?? "", bearer ?? "")) ||
+    (typeof claim === "string" ? claim.toLowerCase() : undefined)
   )
 }
 

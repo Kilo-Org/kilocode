@@ -11,6 +11,7 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { afterEach, expect, test } from "bun:test"
 import { Effect, Layer, Schema, Scope } from "effect"
 import { disposeAllInstances, provideInstance, tmpdir } from "../../fixture/fixture"
+import { profilePath, profile } from "../fixture/client-context"
 
 const org = "3b359483-18de-4a46-adcf-ae11a609810c"
 const other = "fa973648-1258-4037-907a-d99830df96b8"
@@ -68,7 +69,11 @@ test("uses the stored organization, keeps neutral and personal sessions visible,
       const path = url.pathname
       const bearer = request.headers.get("authorization")
       paths.push(path)
-      if (path === "/api/profile") return Response.json({ user: { id: bearer } })
+      if (path + url.search === profilePath)
+        return profile(`oauth/${bearer?.slice(7)}`, [
+          { id: org, managed: true },
+          { id: other, managed: true },
+        ])
       if (bearer === "Bearer denied") return new Response(null, { status: 403 })
       if (path === "/api/trpc/cliSessionsV2.get") {
         const input = Schema.decodeUnknownSync(Schema.Struct({ session_id: Schema.String }))(

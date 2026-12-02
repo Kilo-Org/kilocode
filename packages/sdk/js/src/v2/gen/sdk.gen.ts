@@ -7393,6 +7393,7 @@ export class Kilo extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
+      refresh?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -7403,6 +7404,7 @@ export class Kilo extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "refresh" },
           ],
         },
       ],
@@ -7417,12 +7419,13 @@ export class Kilo extends HeyApiClient {
   /**
    * Get Kilo authentication status
    *
-   * Check whether a locally stored Kilo credential can authenticate Gateway requests
+   * Report the effective Kilo credential and account context used for Gateway requests
    */
   public authStatus<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      refresh?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -7433,6 +7436,7 @@ export class Kilo extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "refresh" },
           ],
         },
       ],

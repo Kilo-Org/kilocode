@@ -2,6 +2,7 @@ import { Cause, Effect, Scope } from "effect"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { KiloSessionContinuation } from "@/kilocode/session/continuation"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { KiloSessionRetention } from "@/kilocode/session/retention"
 import { Suggestion } from "@/kilocode/suggestion"
 import { Permission } from "@/permission"
@@ -186,6 +187,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       }
       const messages = yield* mapStorageNotFound(sessions.messages({ sessionID: id }))
       if (KiloSessionContinuation.target(messages) !== ctx.payload.messageID) return yield* blocked
+      yield* sessions.admit(id)
       yield* prompt
         .loop({
           sessionID: id,
@@ -197,9 +199,12 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
             if (Cause.hasInterruptsOnly(cause)) return Effect.void
             return Effect.gen(function* () {
               yield* Effect.logError("session resume failed", { sessionID: id, cause })
+              const error = Cause.squash(cause)
               yield* events.publish(Session.Event.Error, {
                 sessionID: id,
-                error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
+                error: new NamedError.Unknown({
+                  message: error instanceof AccountContextError ? error.message : Cause.pretty(cause),
+                }).toObject(),
               })
             })
           }),

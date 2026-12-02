@@ -243,7 +243,10 @@ export function createPolicyClient(opts: Options = {}) {
           return { status: "ok", entry: prior }
         }
       }
-      const headers = new Headers({ authorization: `Bearer ${token}` })
+      const headers = new Headers({
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.kilo.permission-policy+json, application/json",
+      })
       if (prior) headers.set("if-none-match", prior.etag)
       const response = await fetcher(url, {
         method: "GET",

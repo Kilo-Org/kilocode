@@ -10,12 +10,14 @@ import {
   type LLMRequest,
 } from "@opencode-ai/llm"
 import * as OpenAIChat from "@opencode-ai/llm/protocols/openai-chat"
+import { Credential } from "@opencode-ai/core/credential" // kilocode_change
 import { Database } from "@opencode-ai/core/database/database"
 import { makeLocationNode } from "@opencode-ai/core/effect/app-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode-ai/core/effect/app-node-platform"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { EventV2 } from "@opencode-ai/core/event"
+import * as SessionAdmission from "@opencode-ai/core/kilocode/session-admission" // kilocode_change
 import { PermissionV2 } from "@opencode-ai/core/permission"
 import { EventTable } from "@opencode-ai/core/event/sql"
 import { Project } from "@opencode-ai/core/project"
@@ -55,7 +57,7 @@ import { ReferenceGuidance } from "@opencode-ai/core/reference/guidance"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { Location } from "@opencode-ai/core/location"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Ref, Schema, Stream } from "effect" // kilocode_change
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 
@@ -276,6 +278,7 @@ const it = testEffect(
     ]),
     [
       [LayerNodePlatform.llmClient, client],
+      [Credential.node, Credential.layer], // kilocode_change - no host auth import
       [PermissionV2.node, permission],
       [SessionRunnerModel.node, models],
       [SystemContextRegistry.node, systemContext],
@@ -629,6 +632,56 @@ describe("SessionRunnerLLM", () => {
       ])
     }),
   )
+
+  // kilocode_change start - V2 runner must recheck queued work before transport
+  it.effect("rechecks billing admission after model resolution and never streams newly blocked work", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const sessions = yield* SessionV2.Service
+      const runner = yield* SessionRunner.Service
+      const pending = yield* sessions.prompt({ sessionID, prompt: Prompt.make({ text: "deferred" }), resume: false })
+      const org = yield* Ref.make(false)
+      const checks: (boolean | undefined)[] = []
+      requests.length = 0
+      modelResolveHook = Ref.set(org, true)
+
+      const error = yield* runner.run({ sessionID, force: false }).pipe(
+        Effect.provideService(SessionAdmission.Current, (_session, reserve) =>
+          Effect.gen(function* () {
+            checks.push(reserve)
+            if (yield* Ref.get(org)) yield* SessionAdmission.unavailable()
+          }),
+        ),
+        Effect.flip,
+      )
+      expect(error).toMatchObject({ reason: "execution_unavailable" })
+      expect(checks).toEqual([true, undefined, undefined])
+      expect(requests).toHaveLength(0)
+      expect((yield* sessions.messages({ sessionID })).map((message) => message.id)).toEqual([pending.id])
+    }),
+  )
+
+  it.effect("does not stream a direct route to a Kilo origin under an aliased provider", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const sessions = yield* SessionV2.Service
+      const runner = yield* SessionRunner.Service
+      yield* sessions.prompt({ sessionID, prompt: Prompt.make({ text: "deferred" }), resume: false })
+      requests.length = 0
+      currentModel = Model.make({
+        id: "alias",
+        provider: "alias",
+        route: OpenAIChat.route.with({
+          endpoint: { ...OpenAIChat.route.endpoint, baseURL: "https://ai-gateway.kilo.ai/api/v1" },
+        }),
+      })
+
+      const error = yield* runner.run({ sessionID, force: false }).pipe(Effect.flip)
+      expect(error).toMatchObject({ reason: "execution_unavailable" })
+      expect(requests).toHaveLength(0)
+    }),
+  )
+  // kilocode_change end
 
   it.effect("streams one request with registry definitions from chronological V2 user history", () =>
     Effect.gen(function* () {

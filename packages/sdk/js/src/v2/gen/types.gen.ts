@@ -3802,6 +3802,76 @@ export type Session7 = {
   }
 }
 
+export type KiloAccountReason =
+  | "context_unavailable"
+  | "context_invalid"
+  | "credential_rejected"
+  | "locked_elsewhere"
+  | "lock_conflict"
+  | "organization_locked"
+  | "locked_organization_access_blocked"
+  | "personal_account_disabled"
+  | "organization_unknown"
+  | "organization_access_blocked"
+  | "credential_scope_mismatch"
+  | "context_changed"
+  | "policy_unavailable"
+  | "policy_unauthorized"
+  | "policy_invalid"
+  | "policy_update_required"
+  | "session_scope_changed"
+  | "session_scope_unknown"
+  | "execution_unavailable"
+
+export type KiloClientContext =
+  | {
+      status: "available"
+      organizations: Array<{
+        id: string
+        managed: boolean
+      }>
+      hasPersonalAccount: boolean
+      lockedOrganizationId: null
+    }
+  | {
+      status: "available"
+      organizations: Array<{
+        id: string
+        managed: boolean
+      }>
+      hasPersonalAccount: boolean
+      lockedOrganizationId: string
+      lockedOrganization: {
+        name: string
+        status: "available" | "access_blocked"
+      }
+    }
+  | {
+      status: "locked_elsewhere"
+      reason: "locked_elsewhere"
+      message: string
+    }
+  | {
+      status: "conflict"
+      reason: "lock_conflict"
+      message: string
+      organizations?: Array<{
+        id: string
+        name: string
+      }>
+    }
+  | {
+      status: "unavailable"
+      reason: "context_unavailable" | "context_invalid" | "credential_rejected"
+      message: string
+    }
+
+export type KiloAccountContextError = {
+  reason: KiloAccountReason
+  message: string
+  context?: KiloClientContext
+}
+
 export type TextPartInput = {
   id?: string
   type: "text"
@@ -4275,6 +4345,12 @@ export type ConflictError = {
   _tag: "ConflictError"
   message: string
   resource?: string
+}
+
+export type KiloWorkDenied = {
+  reason: KiloAccountReason
+  message: string
+  context?: KiloClientContext
 }
 
 export type EffectHttpApiErrorUnauthorized = {
@@ -14945,6 +15021,10 @@ export type SessionPromptErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionPromptError = SessionPromptErrors[keyof SessionPromptErrors]
@@ -15248,6 +15328,10 @@ export type SessionSummarizeErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionSummarizeError = SessionSummarizeErrors[keyof SessionSummarizeErrors]
@@ -15306,6 +15390,10 @@ export type SessionPromptAsyncErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionPromptAsyncError = SessionPromptAsyncErrors[keyof SessionPromptAsyncErrors]
@@ -15356,6 +15444,10 @@ export type SessionCommandErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionCommandError = SessionCommandErrors[keyof SessionCommandErrors]
@@ -15402,9 +15494,9 @@ export type SessionShellErrors = {
    */
   404: NotFoundError
   /**
-   * SessionBusyError
+   * SessionBusyError | KiloAccountContextError
    */
-  409: SessionBusyError
+  409: SessionBusyError | KiloAccountContextError
 }
 
 export type SessionShellError = SessionShellErrors[keyof SessionShellErrors]
@@ -17460,6 +17552,7 @@ export type KiloProfileData = {
   query?: {
     directory?: string
     workspace?: string
+    refresh?: boolean | "true" | "false"
   }
   url: "/kilo/profile"
 }
@@ -17508,6 +17601,8 @@ export type KiloProfileResponses = {
     } | null
     currentOrgId: string | null
     accountVersion?: string | null
+    clientContext?: KiloClientContext
+    workDenied?: KiloWorkDenied
   }
 }
 
@@ -17519,6 +17614,7 @@ export type KiloAuthStatusData = {
   query?: {
     directory?: string
     workspace?: string
+    refresh?: boolean | "true" | "false"
   }
   url: "/kilo/auth-status"
 }
@@ -17574,6 +17670,8 @@ export type KiloAuthStatusResponses = {
           version?: null
         }
     legacyAccount?: boolean
+    clientContext?: KiloClientContext
+    workDenied?: KiloWorkDenied
   }
 }
 
@@ -17663,6 +17761,10 @@ export type KiloFimErrors = {
    * KiloAccountUnavailable
    */
   403: KiloAccountUnavailable
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KiloFimError = KiloFimErrors[keyof KiloFimErrors]
@@ -17716,6 +17818,10 @@ export type KiloAudioTranscriptionsErrors = {
    * KiloAccountUnavailable
    */
   403: KiloAccountUnavailable
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KiloAudioTranscriptionsError = KiloAudioTranscriptionsErrors[keyof KiloAudioTranscriptionsErrors]
@@ -17867,6 +17973,10 @@ export type KiloOrganizationSetErrors = {
    * KiloAccountUnavailable
    */
   403: KiloAccountUnavailable
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KiloOrganizationSetError = KiloOrganizationSetErrors[keyof KiloOrganizationSetErrors]
@@ -18061,6 +18171,10 @@ export type KilocodeResumeSessionErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KilocodeResumeSessionError = KilocodeResumeSessionErrors[keyof KilocodeResumeSessionErrors]
@@ -22616,9 +22730,9 @@ export type V2SessionPromptErrors = {
    */
   404: SessionNotFoundError
   /**
-   * ConflictError
+   * ConflictError | KiloAccountContextError
    */
-  409: ConflictError
+  409: ConflictError | KiloAccountContextError
 }
 
 export type V2SessionPromptError = V2SessionPromptErrors[keyof V2SessionPromptErrors]

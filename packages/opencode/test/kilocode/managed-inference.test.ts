@@ -16,10 +16,12 @@ import fixtures from "../../../kilo-gateway/test/fixtures/permission-policy-v1.j
 import { TestConfig } from "../fixture/config"
 import { TestInstance, testInstanceStoreLayer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { profilePath, profile } from "./fixture/client-context"
 
 const it = testEffect(testInstanceStoreLayer)
 const org = fixtures.byok_clear.before.body.organization_id
 const other = "fa973648-1258-4037-907a-d99830df96b8"
+const enrollment = [{ id: org, managed: true }]
 const choice = ModelV2.ID.make("team/model")
 const prompt = [{ role: "user", content: [{ type: "text", text: "test" }] }] satisfies Parameters<
   LanguageModelV3["doGenerate"]
@@ -85,13 +87,13 @@ it.instance(
       const state = { snapshot: fixtures.byok_clear.after, queries: [] as Array<string | null> }
       const calls: Array<{ path: string; authorization: string | null }> = []
       const server = yield* serve((request) => {
-        const path = new URL(request.url).pathname
-        if (path === "/api/profile") return Response.json({ user: { id: "oauth/member" } })
-        if (path === `/api/organizations/${org}/policy/permission`) {
+        const url = new URL(request.url)
+        if (url.pathname + url.search === profilePath) return profile("oauth/member", enrollment)
+        if (url.pathname === `/api/organizations/${org}/policy/permission`) {
           state.queries.push(request.headers.get("if-none-match"))
           return Response.json(state.snapshot.body, { headers: { etag: state.snapshot.etag } })
         }
-        calls.push({ path, authorization: request.headers.get("authorization") })
+        calls.push({ path: url.pathname, authorization: request.headers.get("authorization") })
         return reply()
       })
       yield* environment({
@@ -177,7 +179,9 @@ it.instance(
       const server = yield* serve((request) => {
         const url = new URL(request.url)
         const bearer = request.headers.get("authorization")
-        if (url.pathname === "/api/profile") return Response.json({ user: { id: `oauth/${bearer}` } })
+        if (url.pathname + url.search === profilePath) {
+          return profile(`oauth/${bearer?.slice(7)}`, [...enrollment, { id: other, managed: true }])
+        }
         if (url.pathname.endsWith("/policy/permission")) {
           const organization_id = url.pathname.includes(org) ? org : other
           return Response.json(
@@ -270,8 +274,9 @@ it.instance(
     Effect.gen(function* () {
       const calls: string[] = []
       const server = yield* serve((request) => {
-        const path = new URL(request.url).pathname
-        if (path === "/api/profile") return Response.json({ user: { id: "oauth/member" } })
+        const url = new URL(request.url)
+        const path = url.pathname
+        if (path + url.search === profilePath) return profile("oauth/member", enrollment)
         if (path === `/api/organizations/${org}/policy/permission`)
           return Response.json(fixtures.byok_clear.before.body, { headers: { etag: fixtures.byok_clear.before.etag } })
         calls.push(path)
@@ -329,8 +334,9 @@ it.instance(
   () =>
     Effect.gen(function* () {
       const server = yield* serve((request) => {
-        const path = new URL(request.url).pathname
-        if (path === "/api/profile") return Response.json({ user: { id: "oauth/member" } })
+        const url = new URL(request.url)
+        const path = url.pathname
+        if (path + url.search === profilePath) return profile("oauth/member", enrollment)
         if (path === `/api/organizations/${org}/policy/permission`)
           return Response.json(fixtures.byok_clear.before.body, { headers: { etag: fixtures.byok_clear.before.etag } })
         return new Response(null, { status: 404 })
@@ -363,7 +369,12 @@ it.instance(
         Server.Default().app.request("/kilo/fim", {
           method: "POST",
           headers: { "x-kilo-directory": instance.directory, "content-type": "application/json" },
-          body: JSON.stringify({ provider: "mistral", model: "codestral-2508", prefix: "const result = ", suffix: "\n" }),
+          body: JSON.stringify({
+            provider: "mistral",
+            model: "codestral-2508",
+            prefix: "const result = ",
+            suffix: "\n",
+          }),
         }),
       )
       expect(response.status).toBe(403)

@@ -14,6 +14,7 @@ import { http, route } from "../../server/httpapi-exercise/dsl"
 import { exerciseDatabasePath } from "../../server/httpapi-exercise/environment"
 import type { Scenario, ScenarioContext } from "../../server/httpapi-exercise/types"
 import { anacondaDesktopScenarios } from "../anaconda-desktop/httpapi-exercise-scenarios"
+import { profilePath, profile } from "../fixture/client-context"
 
 function directory(ctx: ScenarioContext) {
   if (!ctx.directory) throw new Error("scenario needs a project directory")
@@ -136,8 +137,10 @@ function managedApproval(ctx: ScenarioContext) {
           port: 0,
           fetch(req) {
             if (req.headers.get("authorization") !== `Bearer ${token}`) return new Response(null, { status: 401 })
-            const pathname = new URL(req.url).pathname
-            if (pathname === "/api/profile") return Response.json({ user: { id: "oauth/httpapi-managed-permission" } })
+            const url = new URL(req.url)
+            const pathname = url.pathname
+            if (pathname + url.search === profilePath)
+              return profile("oauth/httpapi-managed-permission", [{ id: org, managed: true }])
             if (pathname === `/api/v1/organizations/${org}/models`) return Response.json({ data: [] })
             if (pathname !== `/api/organizations/${org}/policy/permission`) return new Response(null, { status: 404 })
             return Response.json(

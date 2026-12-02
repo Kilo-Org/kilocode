@@ -8,9 +8,12 @@ import {
   WorkspaceRoutingQueryFields,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
+import { QueryBoolean } from "@/server/routes/instance/httpapi/groups/query"
 import { AccountState, AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
+import { AccountContextError, ClientContext, WorkDenied } from "@/kilocode/permission/account-context-wire"
 
 const root = "/kilo"
+const ContextQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, refresh: Schema.optional(QueryBoolean) })
 
 export const Organization = Schema.Struct({
   id: Schema.String,
@@ -43,6 +46,8 @@ export const ProfileWithBalance = Schema.Struct({
   kiloPass: Schema.NullOr(KiloPassState),
   currentOrgId: Schema.NullOr(Schema.String),
   accountVersion: Schema.optional(Schema.NullOr(Schema.String)),
+  clientContext: Schema.optional(ClientContext),
+  workDenied: Schema.optional(WorkDenied),
 })
 
 export const AuthStatus = Schema.Struct({
@@ -51,6 +56,8 @@ export const AuthStatus = Schema.Struct({
   organizationId: Schema.optional(Schema.String),
   uts: Schema.optional(AccountState),
   legacyAccount: Schema.optional(Schema.Boolean), // kilocode_change - Kilo auth entry presence only
+  clientContext: Schema.optional(ClientContext),
+  workDenied: Schema.optional(WorkDenied),
 })
 
 export const NotificationAction = Schema.Struct({
@@ -227,7 +234,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
     HttpApiGroup.make("kilo")
       .add(
         HttpApiEndpoint.get("profile", KiloGatewayPaths.profile, {
-          query: WorkspaceRoutingQuery,
+          query: ContextQuery,
           success: described(ProfileWithBalance, "Profile data"),
           error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, ManagedAccountApiError, AccountUnavailable],
         }).annotateMerge(
@@ -238,14 +245,14 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           }),
         ),
         HttpApiEndpoint.get("authStatus", KiloGatewayPaths.authStatus, {
-          query: WorkspaceRoutingQuery,
+          query: ContextQuery,
           success: described(AuthStatus, "Kilo authentication status"),
           error: HttpApiError.BadRequest,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.authStatus",
             summary: "Get Kilo authentication status",
-            description: "Check whether a locally stored Kilo credential can authenticate Gateway requests",
+            description: "Report the effective Kilo credential and account context used for Gateway requests",
           }),
         ),
         HttpApiEndpoint.get("modes", KiloGatewayPaths.modes, {
@@ -263,7 +270,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: FimBody,
           success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/event-stream" })),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable, AccountContextError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.fim",
@@ -275,7 +282,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: AudioTranscriptionsBody,
           success: described(TranscriptionResponse, "Transcription response"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable, AccountContextError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.audio.transcriptions",
@@ -320,7 +327,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: OrganizationBody,
           success: described(Schema.Boolean, "Organization updated successfully"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
+          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable, AccountContextError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.organization.set",

@@ -10,13 +10,13 @@ import * as Log from "@opencode-ai/core/util/log"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
 import { resetDatabase } from "../../fixture/db"
 import { testEffectShared } from "../../lib/effect"
+import { profilePath, profile } from "../fixture/client-context"
 
 const it = testEffectShared(Layer.merge(AppNodeBuilder.build(ModelCache.node), AppNodeBuilder.build(Auth.node)))
 
 void Log.init({ print: false })
 
 const org = fixtures.disabled.organization_id
-const policy = `/api/organizations/${org}/policy/permission`
 const defaults = `/api/organizations/${org}/defaults`
 const catalog = `/api/gateway/v1/organizations/${org}/models`
 const response = {
@@ -81,12 +81,12 @@ for (const scenario of [
             hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
-              const path = new URL(request.url).pathname
+              const url = new URL(request.url)
+              const path = url.pathname + url.search
               paths.push(path)
               if (request.headers.get("authorization") !== "Bearer test-token")
                 return new Response(null, { status: 401 })
-              if (path === "/api/profile") return Response.json({ user: { id: "oauth/prompt-filter" } })
-              if (path === policy) return Response.json(fixtures.disabled, { headers: { etag: '"prompt-filter"' } })
+              if (path === profilePath) return profile("oauth/prompt-filter", [{ id: org, managed: false }])
               if (path === defaults) {
                 if (scenario === "default-error") return new Response(null, { status: 500 })
                 if (scenario === "default-redirect") return Response.redirect(new URL("/api/defaults", request.url))
@@ -183,10 +183,17 @@ for (const scenario of [
       )
       const all = yield* request("/provider", tmp.path)
       const connected = yield* request("/config/providers", tmp.path)
-      expect(yield* request("/kilo/auth-status", tmp.path)).toEqual({
+      expect(yield* request("/kilo/auth-status", tmp.path)).toMatchObject({
         authenticated: true,
         type: "oauth",
-        ...(bound ? {} : { organizationId: org }),
+        organizationId: org,
+        clientContext: {
+          status: "available",
+          lockedOrganizationId: null,
+          hasPersonalAccount: true,
+          organizations: [{ id: org, managed: false }],
+        },
+        ...(scenario === "conflicting-org" ? { workDenied: { reason: "credential_scope_mismatch" } } : {}),
       })
       const unavailable = [
         "empty",
@@ -205,8 +212,8 @@ for (const scenario of [
       expect(all.connected).toContain("external")
       expect(paths).toEqual(
         scenario === "conflicting-org"
-          ? []
-          : ["/api/profile", policy, catalog, ...(unavailable ? [] : [defaults, defaults])],
+          ? [profilePath]
+          : [profilePath, catalog, ...(unavailable ? [] : [defaults, defaults])],
       )
       if (scenario === "valid") {
         const auth = yield* Auth.Service
@@ -230,7 +237,7 @@ for (const scenario of [
               expect(failed.failures).toEqual([{ providerID: "kilo", kind: "unauthenticated" }])
               expect(failed.default).toEqual({ external: "independent" })
               expect(configured.default).toEqual(failed.default)
-              expect(paths).toEqual(["/api/profile", policy, catalog, defaults, defaults])
+              expect(paths).toEqual([profilePath, catalog, defaults, defaults])
             }),
           (spy) => Effect.sync(() => spy.mockRestore()),
         )
@@ -241,7 +248,7 @@ for (const scenario of [
         expect(recovered.default.kilo).toBe("test/z-last")
         expect(configured.default.kilo).toBe(recovered.default.kilo)
         expect(recovered.failed).toEqual([])
-        expect(paths).toEqual(["/api/profile", policy, catalog, defaults, defaults, catalog, defaults, defaults])
+        expect(paths).toEqual([profilePath, catalog, defaults, defaults, profilePath, defaults, defaults])
       }
     }),
   )
@@ -280,8 +287,11 @@ it.live(
       Effect.sync(() =>
         Bun.serve({
           port: 0,
-          fetch() {
-            return Response.json(response)
+          fetch(request) {
+            const url = new URL(request.url)
+            if (url.pathname + url.search === profilePath) return profile("oauth/prompt-filter-personal")
+            if (url.pathname === "/api/openrouter/models") return Response.json(response)
+            return new Response(null, { status: 404 })
           },
         }),
       ),
@@ -302,15 +312,25 @@ it.live(
       ),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
     )
-    const key = process.env.KILO_API_KEY
+    const env = {
+      KILO_API_URL: process.env.KILO_API_URL,
+      KILO_API_KEY: process.env.KILO_API_KEY,
+      KILO_ORG_ID: process.env.KILO_ORG_ID,
+      KILO_AUTH_CONTENT: process.env.KILO_AUTH_CONTENT,
+    }
     yield* Effect.acquireRelease(
       Effect.sync(() => {
+        process.env.KILO_API_URL = baseURL
         process.env.KILO_API_KEY = "test-key"
+        delete process.env.KILO_ORG_ID
+        process.env.KILO_AUTH_CONTENT = "{}"
       }),
       () =>
         Effect.sync(() => {
-          if (key === undefined) delete process.env.KILO_API_KEY
-          else process.env.KILO_API_KEY = key
+          for (const [key, value] of Object.entries(env)) {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+          }
         }),
     )
 

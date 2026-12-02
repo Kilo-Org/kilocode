@@ -20,6 +20,7 @@ import { Provider } from "../../src/provider/provider"
 import { TestConfig } from "../fixture/config"
 import { provideInstance, testInstanceStoreLayer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { profilePath, profile } from "./fixture/client-context"
 
 type Options = Parameters<ModelCache.KiloModels["fetch"]>[0]
 const org = fixtures.disabled.organization_id
@@ -68,12 +69,11 @@ it.effect("refreshes initialized provider state after a prolonged outage and rep
           hostname: "127.0.0.1",
           port: 0,
           fetch(request) {
-            const path = new URL(request.url).pathname
+            const url = new URL(request.url)
+            const path = url.pathname + url.search
             paths.push(path)
             if (request.headers.get("authorization") !== "Bearer org-token") return new Response(null, { status: 401 })
-            if (path === "/api/profile") return Response.json({ user: { id: "oauth/catalog-recovery" } })
-            if (path === `/api/organizations/${org}/policy/permission`)
-              return Response.json(fixtures.disabled, { headers: { etag: '"catalog-recovery"' } })
+            if (path === profilePath) return profile("oauth/catalog-recovery", [{ id: org, managed: false }])
             return new Response(null, { status: 404 })
           },
         }),
@@ -134,7 +134,7 @@ it.effect("refreshes initialized provider state after a prolonged outage and rep
           baseURL: `${server.url.origin}/api/gateway/v1/organizations/${org}`,
           memberOnly: true,
         })
-        expect(paths).toEqual(["/api/profile", `/api/organizations/${org}/policy/permission`])
+        expect(paths).toEqual([profilePath])
         expect(yield* Ref.get(notifications)).toBe(0)
         // Continue beyond the former six-retry cutoff without another caller or hourly refresh.
         for (const delay of [30, 60, 120, 240, 300, 300, 300, 300]) {

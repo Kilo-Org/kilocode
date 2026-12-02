@@ -1,3 +1,5 @@
+import { QueryBooleanOpenApi } from "@/server/routes/instance/httpapi/groups/query"
+
 type Schema = {
   $ref?: string
   additionalProperties?: Schema | boolean
@@ -140,6 +142,13 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   if (profile?.kiloPass) profile.kiloPass = nullable(profile.kiloPass)
   if (profile?.currentOrgId) profile.currentOrgId = nullable(profile.currentOrgId)
   if (profile?.accountVersion) profile.accountVersion = nullable(profile.accountVersion)
+
+  for (const path of ["/kilo/profile", "/kilo/auth-status"]) {
+    const refresh = spec.paths?.[path]?.get?.parameters?.find(
+      (param) => param.in === "query" && param.name === "refresh",
+    )
+    if (refresh) refresh.schema = QueryBooleanOpenApi
+  }
 
   const sessions = json("/kilo/cloud-sessions")?.schema?.properties
   const session = sessions?.cliSessions?.items?.properties

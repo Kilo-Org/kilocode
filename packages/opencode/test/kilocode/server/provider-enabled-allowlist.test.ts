@@ -9,6 +9,7 @@ import { Server } from "../../../src/server/server"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
 import { resetDatabase } from "../../fixture/db"
 import { testEffectShared } from "../../lib/effect"
+import { profilePath, profile } from "../fixture/client-context"
 
 const it = testEffectShared(Layer.merge(AppNodeBuilder.build(ModelCache.node), AppNodeBuilder.build(Auth.node)))
 const org = fixtures.disabled.organization_id
@@ -54,11 +55,12 @@ const stagedAuth = Effect.fnUntraced(function* () {
         hostname: "127.0.0.1",
         port: 0,
         fetch(request) {
-          const path = new URL(request.url).pathname
+          const url = new URL(request.url)
+          const path = url.pathname + url.search
           paths.push(path)
           if (request.headers.get("authorization") !== "Bearer staged-token") return new Response(null, { status: 401 })
-          if (path === "/api/profile") return Response.json({ user: { id: "oauth/staged" } })
-          if (path === policy) return Response.json(fixtures.disabled, { headers: { etag: '"staged"' } })
+          if (path === profilePath) return profile("oauth/staged", [{ id: org, managed: true }])
+          if (url.pathname === policy) return new Response(null, { status: 503 })
           if (path === catalog)
             return Response.json({ data: [{ id: "member/smoke", name: "Smoke", context_length: 32000 }] })
           return new Response(null, { status: 404 })
@@ -144,7 +146,7 @@ it.live("excludes Kilo while staged Kilo auth exists", () =>
   }),
 )
 
-it.live("still loads enabled Kilo with staged Kilo auth", () =>
+it.live("loads enabled Kilo with staged Kilo auth without consulting permission policy", () =>
   Effect.gen(function* () {
     const paths = yield* stagedAuth()
     yield* ModelCache.Service.use((cache) => cache.clear("kilo"))
@@ -162,7 +164,7 @@ it.live("still loads enabled Kilo with staged Kilo auth", () =>
     expect(connected.text).toContain("member/smoke")
     expect(all.text).not.toContain("configured-only")
     expect(connected.text).not.toContain("configured-only")
-    expect(paths.filter((path) => !path.endsWith("/defaults"))).toEqual(["/api/profile", policy, catalog])
+    expect(paths.filter((path) => !path.endsWith("/defaults"))).toEqual([profilePath, catalog])
   }),
 )
 

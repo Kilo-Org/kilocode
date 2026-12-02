@@ -4,6 +4,7 @@ import { Effect, Fiber } from "effect"
 import { Permission } from "@/permission"
 import { SessionID } from "@/session/schema"
 import { pollWithTimeout, testEffect } from "../../lib/effect"
+import { profilePath, profile } from "../fixture/client-context"
 
 const it = testEffect(AppNodeBuilder.build(Permission.node))
 const org = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
@@ -22,21 +23,14 @@ it.instance(
             fetch(request) {
               if (request.headers.get("authorization") !== "Bearer test-permission-member")
                 return new Response(null, { status: 401 })
-              const path = new URL(request.url).pathname
-              if (path === "/api/profile") return Response.json({ user: { id: "test/permission-member" } })
-              if (path === `/api/organizations/${other}/policy/permission`) {
-                return Response.json(
-                  {
-                    schema_version: 1,
-                    organization_id: other,
-                    managed: false,
-                    revision: 0,
-                    max_age_seconds: 300,
-                    policy: {},
-                  },
-                  { headers: { ETag: '"disabled-organization"' } },
-                )
-              }
+              const url = new URL(request.url)
+              const path = url.pathname
+              if (path + url.search === profilePath)
+                return profile("test/permission-member", [
+                  { id: org, managed: true },
+                  { id: other, managed: false },
+                  { id: restricted, managed: true },
+                ])
               if (path === `/api/organizations/${restricted}/policy/permission`) {
                 return Response.json(
                   {

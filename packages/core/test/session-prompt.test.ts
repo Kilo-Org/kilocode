@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { Credential } from "@opencode-ai/core/credential" // kilocode_change
 import { DateTime, Effect, Fiber, Layer, Stream } from "effect"
 import { eq } from "drizzle-orm"
 import { Database } from "@opencode-ai/core/database/database"
@@ -45,7 +46,12 @@ const execution = Layer.succeed(
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, EventV2.node, SessionProjector.node, SessionStore.node, SessionV2.node]),
-    [[SessionExecution.node, execution]],
+    // kilocode_change start - no host auth import
+    [
+      [SessionExecution.node, execution],
+      [Credential.node, Credential.layer],
+    ],
+    // kilocode_change end
   ),
 )
 const sessionID = SessionV2.ID.make("ses_prompt_test")
@@ -309,7 +315,7 @@ describe("SessionV2.prompt", () => {
         })
         .pipe(Effect.flip)
 
-      expect(failure._tag).toBe("Session.PromptConflictError")
+      expect(failure).toBeInstanceOf(SessionV2.PromptConflictError) // kilocode_change - admission can also fail
       expect(yield* session.messages({ sessionID })).toHaveLength(0)
       expect(yield* admittedCount).toBe(1)
     }),
@@ -336,7 +342,7 @@ describe("SessionV2.prompt", () => {
         })
         .pipe(Effect.flip)
 
-      expect(failure._tag).toBe("Session.PromptConflictError")
+      expect(failure).toBeInstanceOf(SessionV2.PromptConflictError) // kilocode_change - admission can also fail
     }),
   )
 
