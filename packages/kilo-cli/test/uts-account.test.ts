@@ -616,35 +616,44 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
     if (!compiledBinary) throw new Error("Expected a compiled test binary")
     let enrollments = 0
     let statusChecks = 0
-    using uts = Bun.serve({ hostname: "127.0.0.1", port: 8800, async fetch(request) {
-      const path = new URL(request.url).pathname
-      const form = new URLSearchParams(await request.text())
-      if (path === "/device_authorization") {
-        enrollments++
-        return device()
-      }
-      proof(request)
-      if (path === "/token") {
-        if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
-        expect(form.get("refresh_token") === grant.refresh).toBe(true)
-        return tokens()
-      }
-      if (path === "/introspect") {
-        statusChecks++
-        expect(form.get("token") === grant.refresh).toBe(true)
-        return Response.json({
-          active: true, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token",
-          scope: scope + " kilo-gateway:inference", sub, sid, exp: Math.floor(Date.now() / 1000) + 600,
-        })
-      }
-      return new Response(null, { status: 404 })
-    } })
-    using profile = Bun.serve({ hostname: "127.0.0.1", port: 3000, fetch(request) {
-      expect(new URL(request.url).pathname).toBe("/api/profile")
-      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
-    } })
     const home = await mkdtemp(join(tmpdir(), "kilo-compiled-account-"))
+    const servers: Bun.Server<undefined>[] = []
     try {
+      servers.push(Bun.serve({
+        hostname: "127.0.0.1",
+        port: 8800,
+        async fetch(request) {
+          const path = new URL(request.url).pathname
+          const form = new URLSearchParams(await request.text())
+          if (path === "/device_authorization") {
+            enrollments++
+            return device()
+          }
+          proof(request)
+          if (path === "/token") {
+            if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
+            expect(form.get("refresh_token") === grant.refresh).toBe(true)
+            return tokens()
+          }
+          if (path === "/introspect") {
+            statusChecks++
+            expect(form.get("token") === grant.refresh).toBe(true)
+            return Response.json({
+              active: true, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token",
+              scope: scope + " kilo-gateway:inference", sub, sid, exp: Math.floor(Date.now() / 1000) + 600,
+            })
+          }
+          return new Response(null, { status: 404 })
+        },
+      }))
+      servers.push(Bun.serve({
+        hostname: "127.0.0.1",
+        port: 3000,
+        fetch(request) {
+          expect(new URL(request.url).pathname).toBe("/api/profile")
+          return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+        },
+      }))
       const env = {
         HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"),
         XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"), XDG_RUNTIME_DIR: join(home, "no-dbus"),
@@ -674,6 +683,7 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
       expect(await readdir(records)).toEqual([live])
       expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
     } finally {
+      for (const server of servers) server.stop(true)
       await rm(home, { recursive: true, force: true })
     }
   },
