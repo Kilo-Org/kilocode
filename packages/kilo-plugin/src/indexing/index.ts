@@ -108,7 +108,6 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
           }),
         config: () =>
           Effect.gen(function* () {
-            const effective = yield* indexing()
             return {
               global: yield* files.read("global").pipe(Effect.orElseSucceed(() => ({}))),
               project: yield* files.read("project").pipe(Effect.orElseSucceed(() => ({}))),

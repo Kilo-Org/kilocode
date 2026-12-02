@@ -32,9 +32,9 @@ function exchange(
 /** The middleware for one Kilo generation path; undefined for every other provider. */
 export function middleware(input: Transport.PrepareInput & { location: Transport.Ref }): HttpMiddleware | undefined {
   if (input.ref.providerID !== "kilo") return undefined
-  const sender = Transport.lookup(input.location, input.ref.providerID)
   return (request, handler) =>
     Effect.gen(function* () {
+      const sender = Transport.lookup(input.location, input.ref.providerID)
       if (!sender) return yield* Effect.fail(new Error("The Kilo managed account sender is unavailable."))
       const web = yield* HttpClientRequest.toWeb(request)
       return yield* exchange(sender, input, web, handler)

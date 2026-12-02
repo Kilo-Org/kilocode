@@ -41,21 +41,23 @@ export type Prepare = (input: PrepareInput, request: Request) => Effect.Effect<O
 // registrations in order and remove exactly the one that closes, so closing the newer instance restores the older
 // sender instead of leaving the Location with none. The key carries the workspace, so two worktrees at one directory
 // never share a sender.
-const senders = new Map<string, Prepare[]>()
+type Registration = { prepare: Prepare; discover?: Effect.Effect<void> }
+const senders = new Map<string, Registration[]>()
 
 function key(location: Ref) {
   return JSON.stringify([location.directory, location.workspaceID ?? null])
 }
 
-export function register(location: Ref, prepare: Prepare): () => void {
+export function register(location: Ref, prepare: Prepare, discover?: Effect.Effect<void>): () => void {
   const id = key(location)
   const list = senders.get(id) ?? []
-  list.push(prepare)
+  const registration = { prepare, discover }
+  list.push(registration)
   senders.set(id, list)
   return () => {
     const current = senders.get(id)
     if (!current) return
-    const index = current.indexOf(prepare)
+    const index = current.indexOf(registration)
     if (index !== -1) current.splice(index, 1)
     if (current.length === 0) senders.delete(id)
   }
@@ -63,5 +65,9 @@ export function register(location: Ref, prepare: Prepare): () => void {
 
 export function lookup(location: Ref, providerID: string): Prepare | undefined {
   if (providerID !== "kilo") return undefined
-  return senders.get(key(location))?.at(-1)
+  return senders.get(key(location))?.at(-1)?.prepare
+}
+
+export function discover(location: Ref): Effect.Effect<void> | undefined {
+  return senders.get(key(location))?.at(-1)?.discover
 }

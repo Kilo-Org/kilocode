@@ -758,35 +758,29 @@ function OAuthAuto(props: {
         if (status.status === "confirm") {
           settled = true
           const confirmation = status.confirmation
+          const attempt = {
+            integrationID: props.integration.id,
+            attemptID: props.attempt.attemptID,
+            location: locationQuery(props.location),
+          }
+          const account = confirmation.name ? confirmation.name + " (" + confirmation.email + ")" : confirmation.email
+          let confirming = false
           dialog.replace(() => (
             <DialogConfirm
               title="Reconnect to Kilo"
-              message={`Confirm ${confirmation.name ?? confirmation.email} (${confirmation.email}) to reconnect this account.`}
+              message={"Confirm " + account + " to reconnect this account."}
               label={{ confirm: "Reconnect", cancel: "Cancel" }}
               onConfirm={() => {
+                confirming = true
                 void client.api.integration.oauth
-                  .confirm({
-                    integrationID: props.integration.id,
-                    attemptID: props.attempt.attemptID,
-                    accept: true,
-                    location: locationQuery(props.location),
-                  })
+                  .confirm({ ...attempt, accept: true })
                   .then(() => connected(props.integration, props.location, data, dialog, toast, props.onConnected))
-                  .catch((cause) => {
-                    toast.show({ variant: "error", message: errorMessage(cause) })
-                    dialog.clear()
-                  })
-              }}
-              onCancel={() => {
-                void client.api.integration.oauth.cancel({
-                  integrationID: props.integration.id,
-                  attemptID: props.attempt.attemptID,
-                  location: locationQuery(props.location),
-                })
-                dialog.clear()
+                  .catch((cause) => toast.show({ variant: "error", message: errorMessage(cause) }))
               }}
             />
-          ))
+          ), () => {
+            if (!confirming) void client.api.integration.oauth.cancel(attempt).catch(toast.error)
+          })
           return
         }
         settled = true

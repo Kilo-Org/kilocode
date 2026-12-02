@@ -115,7 +115,7 @@ export function transformBody(
 
 export interface Rewritten {
   readonly headers: Headers
-  readonly body?: Uint8Array
+  readonly body?: Uint8Array<ArrayBuffer>
 }
 
 // Rewrites an outgoing Web `Request` for the Kilo Gateway:

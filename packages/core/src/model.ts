@@ -8,6 +8,7 @@ import { State } from "./state.js"
 import { Location } from "./location.js"
 import { freeze } from "immer"
 import { AISDKNative } from "./aisdk-native.js"
+import * as ManagedGatewayTransport from "./kilocode/managed-gateway-transport.js"
 
 export const ID = Model.ID
 export type ID = typeof ID.Type
@@ -254,6 +255,7 @@ const layer = Layer.effect(
         return cached
       }
     })
+    const discover = Effect.suspend(() => ManagedGatewayTransport.discover(location) ?? Effect.void)
     const prepare = providers.snapshot().pipe(
       Effect.tap((current) =>
         Effect.sync(() => {
@@ -289,7 +291,8 @@ const layer = Layer.effect(
       ),
       all: Effect.fn("Model.all")(() => read().pipe(Effect.map((value) => value.all))),
       available: Effect.fn("Model.available")((types?: readonly Model.Type[]) =>
-        read().pipe(
+        discover.pipe(
+          Effect.andThen(read()),
           Effect.map((value) =>
             types === undefined || types.length === 0
               ? value.available
@@ -300,6 +303,7 @@ const layer = Layer.effect(
         ),
       ),
       default: Effect.fn("Model.default")(function* () {
+        yield* discover
         const value = yield* read()
         const requested = value.data.defaultModel
         const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)

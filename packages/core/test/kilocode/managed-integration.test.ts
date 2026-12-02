@@ -90,7 +90,7 @@ describe("managed integration", () => {
       yield* db.run("INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated) VALUES ('cred_fixture_corrupt', 'kilo', 'legacy', '{}', 1, 0, 0)").pipe(Effect.orDie)
       const listed = yield* integrations.list()
       expect(listed.find((item) => item.id === managed)?.connections).toEqual([])
-      expect(listed.find((item) => item.id === ordinary)?.connections).toContainEqual(expect.objectContaining({ credentialID: stored.id }))
+      expect(listed.find((item) => item.id === ordinary)?.connections).toContainEqual(expect.objectContaining({ id: stored.id, type: "credential" }))
     }),
   )
 

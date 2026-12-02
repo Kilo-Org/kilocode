@@ -301,6 +301,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       return result
     })
 
+    const discover = yield* Effect.cachedWithTTL(refreshCatalog().pipe(Effect.asVoid), "1 second")
+
     yield* ctx.provider.transform((editor) => {
       const models =
         catalog && "models" in catalog
@@ -364,11 +366,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               : Effect.void,
         }
       }),
+      discover,
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
-    // Generic model discovery reads the published provider snapshot and cannot start a fetch itself, so a cold
-    // failure (or a sign-in that landed from another process during startup) retries a bounded number of times,
-    // coalesced with every other reader through `pending`.
+    // Warm the picker at startup; later discovery rechecks the account even when startup found no grant.
     const loadWithRetry = Effect.gen(function* () {
       for (let attempt = 0; attempt < 6; attempt++) {
         const current = yield* refreshCatalog()
@@ -395,8 +396,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         })
         // D312: only a verified active publish lets the exact persisted legacy row go. Cancel, failure and an
         // unconfirmed hold leave it untouched; the cleanup itself is idempotent.
-        const cleanupLegacy = account.cleanupLegacyAccount ?? Effect.void
-        const published = () => cleanupLegacy.pipe(Effect.ignore, Effect.andThen(refreshCatalog()))
+        const published = (account.cleanupLegacyAccount ?? Effect.void).pipe(
+          Effect.catchCause(() => Effect.logWarning("Could not remove the legacy Kilo account row")),
+          Effect.andThen(refreshCatalog()),
+        )
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
         // away without completing (a canceled attempt, a disposed Location, a refused completion).
         let closed = false
@@ -418,7 +421,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           }).pipe(
             Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
               if (result.confirmationRequired !== true)
-                return published().pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
+                return published.pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
               const { confirm } = attempt
               if (!reconnect || !result.account || !confirm)
                 return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
@@ -429,7 +432,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 ...(result.account.name === null ? {} : { name: result.account.name }),
                 confirm: () =>
                   Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
-                    Effect.tap(() => published()),
+                    Effect.tap(() => published),
                     Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
                   ),
               })

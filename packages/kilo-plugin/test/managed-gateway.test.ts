@@ -4,6 +4,7 @@ import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { Model as ModelService } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { Rpc } from "@opencode/core/rpc"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -42,6 +43,7 @@ function fixture() {
   const state = {
     status: 200,
     version: "version-one",
+    signedIn: true,
     requests: 0,
     reauthorize: false,
     payload: undefined as unknown[] | undefined,
@@ -73,7 +75,9 @@ function fixture() {
     yield* KiloManagedGatewayPlugin.effect(host).pipe(
       Effect.provideService(ManagedAccount, {
         gatewayBase: () => baseURL,
-        status: async () => ({ state: "signed_in", displayName: "Fixture", version: state.version }),
+        status: async () => state.signedIn
+          ? { state: "signed_in", displayName: "Fixture", version: state.version }
+          : { state: "signed_out" },
         authorize: unexpected,
         reconnect: unexpected,
         profile: unexpected,
@@ -302,10 +306,31 @@ it.live("returns an empty chat catalog, not a schema failure, for a valid non-to
   Effect.acquireUseRelease(
     Effect.sync(fixture),
     (site) => Effect.gen(function* () {
-      site.state.payload = [{ ...storeFixture, supported_parameters: [] }]
+      site.state.payload = [{ ...storeFixture, supported_parameters: ["temperature"] }]
       const { rpc } = yield* site.start
       expect(yield* rpc["catalog.status"]({})).toEqual({ failure: null })
       expect(yield* rpc.models({})).toEqual([])
+    }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("ordinary model discovery picks up a grant published by another process", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) => Effect.gen(function* () {
+      site.state.signedIn = false
+      yield* site.start
+      const models = yield* ModelService.Service
+      expect((yield* models.available()).some((model) => model.providerID === "kilo")).toBe(false)
+      expect(site.state.requests).toBe(0)
+      site.state.signedIn = true
+      const read = models.available().pipe(
+        Effect.filterOrFail((rows) => rows.some((model) => model.id === storeFixture.id), () => "catalog loading"),
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 35 }),
+      )
+      yield* Effect.all([read, read], { concurrency: 2 })
+      expect(site.state.requests).toBe(1)
     }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
