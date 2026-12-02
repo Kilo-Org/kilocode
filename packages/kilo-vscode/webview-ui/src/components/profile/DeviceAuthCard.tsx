@@ -15,7 +15,8 @@ interface DeviceAuthCardProps {
   reconnect: boolean
   code?: string
   verificationUrl?: string
-  expiresIn?: number
+  /** Absolute expiry (epoch ms) of the attempt; the card derives the remaining time whenever it mounts. */
+  expires?: number
   error?: string
   onCancel: () => void
   onRetry: () => void
@@ -57,7 +58,9 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
   const v2 = useV2()
   const language = useLanguage()
   const dialog = useDialog()
-  const [timeRemaining, setTimeRemaining] = createSignal(props.expiresIn ?? 600)
+  const remaining = () =>
+    props.expires === undefined ? 600 : Math.max(0, Math.round((props.expires - Date.now()) / 1000))
+  const [timeRemaining, setTimeRemaining] = createSignal(remaining())
   const [qrDataUrl, setQrDataUrl] = createSignal("")
 
   // Countdown timer
@@ -65,10 +68,8 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
     if (props.status !== "pending") {
       return
     }
-    setTimeRemaining(props.expiresIn ?? 600)
-    const interval = setInterval(() => {
-      setTimeRemaining((prev) => Math.max(0, prev - 1))
-    }, 1000)
+    setTimeRemaining(remaining())
+    const interval = setInterval(() => setTimeRemaining(remaining()), 1000)
     onCleanup(() => clearInterval(interval))
   })
 

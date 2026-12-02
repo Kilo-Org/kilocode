@@ -22,7 +22,7 @@ const EXACT_SETTLEMENT_TIMEOUT = 10_000
 type DeviceMode = "login" | "reconnect"
 type DeviceFlow = { flow: number; mode: DeviceMode }
 type ConnectResult = { attemptID: string; url: string; instructions: string; time: { expires: number } }
-type Challenge = { code?: string; verificationUrl: string; expiresIn: number }
+type Challenge = { code?: string; verificationUrl: string; expires: number }
 type Held = DeviceFlow & { attemptID: string; confirmation: Integration.ManagedConfirmation }
 type HeldPhase = Held & { status: "held"; retry?: "confirm" | "status" }
 export type ReconnectSettlement = DeviceFlow & {
@@ -505,7 +505,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (auth() !== checking) return
       if (result.status === "complete") return complete(phase)
       if (result.status === "pending") {
-        // A live attempt resumes its own device card and poll, with the challenge it was created with.
+        // A live attempt resumes its own device card, and polls on the normal schedule rather than at settle speed.
         if (!phase.challenge) return setAuth({ ...phase, step: "ready" })
         const resumed = {
           status: "pending",
@@ -515,7 +515,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
           challenge: phase.challenge,
         } as const
         setAuth(resumed)
-        return void poll(resumed)
+        timer = setTimeout(() => void poll(resumed), POLL)
+        return
       }
       if (result.status === "confirm") {
         if (hold(phase, result.confirmation)) return
@@ -832,7 +833,7 @@ function readChallenge(result: {
   return {
     code: fromURL ?? result.instructions.match(/code:\s*(\S+)/i)?.[1],
     verificationUrl: result.url,
-    expiresIn: Math.max(0, Math.round((result.time.expires - Date.now()) / 1000)),
+    expires: result.time.expires,
   }
 }
 

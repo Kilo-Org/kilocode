@@ -771,14 +771,61 @@ describe("guided v2 reconnect", () => {
 
       site.statuses.set("attempt-1", { status: "pending", time })
       const reads = site.statusReads()
-      profile.checkSettlement(recovered)
-      await flush()
-      expect(profile.auth()).toMatchObject({
-        status: "pending",
-        attemptID: "attempt-1",
-        challenge: { code: "ABCD-1234" },
-      })
-      expect(site.statusReads()).toBeGreaterThan(reads)
+      const pollTimers: Array<() => void> = []
+      const originalTimeout = globalThis.setTimeout
+      // Replace only the store's one-second poll, so the resumed attempt can be advanced deterministically.
+      globalThis.setTimeout = ((fn: () => void, delay?: number) => {
+        if (delay !== 1_000) return originalTimeout(fn, delay)
+        pollTimers.push(fn)
+        return originalTimeout(() => undefined, 0)
+      }) as typeof setTimeout
+      try {
+        profile.checkSettlement(recovered)
+        await flush()
+        expect(profile.auth()).toMatchObject({
+          status: "pending",
+          attemptID: "attempt-1",
+          challenge: { code: "ABCD-1234" },
+        })
+        // The exact read that recovered the attempt, then a normal poll one second later.
+        expect(site.statusReads()).toBe(reads + 1)
+        expect(pollTimers).toHaveLength(1)
+        for (const fire of pollTimers.splice(0)) fire()
+        await flush()
+        expect(site.statusReads()).toBe(reads + 2)
+      } finally {
+        globalThis.setTimeout = originalTimeout
+      }
+    }))
+
+  it("keeps an attempt's absolute deadline through a transient recovery", () =>
+    run(async (profile, site) => {
+      const opened = Date.now()
+      let elapsed = 0
+      const now = spyOn(Date, "now").mockImplementation(() => opened + elapsed)
+      try {
+        site.account.legacy = true
+        site.statuses.set("attempt-1", new TypeError("connection lost"))
+        profile.refresh()
+        await flush()
+        profile.reconnect(profile.offer()!)
+        await flush()
+        const recovered = profile.auth()
+        if (recovered.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${recovered.status}`)
+        const deadline = recovered.challenge?.expires
+        expect(deadline).toBe(opened + 600_000)
+
+        elapsed = 300_000
+        site.statuses.set("attempt-1", { status: "pending", time })
+        profile.checkSettlement(recovered)
+        await flush()
+        const resumed = profile.auth()
+        if (resumed.status !== "pending") throw new Error(`Expected the pending card, got ${resumed.status}`)
+        // The card derives the remaining time from this absolute deadline, not a fresh full interval.
+        expect(resumed.challenge.expires).toBe(deadline)
+      } finally {
+        now.mockRestore()
+      }
     }))
 
   for (const outcome of ["failed", "missing"] as const) {

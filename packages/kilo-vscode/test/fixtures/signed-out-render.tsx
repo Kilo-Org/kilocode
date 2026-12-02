@@ -153,6 +153,38 @@ const REJECTED_BODY = JSON.stringify({
   root.remove()
 }
 
+// 3b. DeviceAuthCard: a resumed attempt shows the time left against its absolute deadline, not a fresh interval.
+{
+  const root = document.createElement("div")
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <VSCodeProvider>
+        <LanguageProvider>
+          <DialogProvider>
+            <V2Scope value={{ open: () => undefined } as never}>
+              <DeviceAuthCard
+                status="pending"
+                reconnect={false}
+                code="ABCD-1234"
+                verificationUrl="https://app.kilo.ai/device?code=ABCD-1234"
+                expires={Date.now() + 300_000}
+                onCancel={() => undefined}
+                onRetry={() => undefined}
+              />
+            </V2Scope>
+          </DialogProvider>
+        </LanguageProvider>
+      </VSCodeProvider>
+    ),
+    root,
+  )
+  assert.ok(root.textContent?.includes("(5:00)"), `expected the remaining 5:00, got: ${root.textContent}`)
+  assert.equal(root.textContent?.includes("10:00"), false)
+  dispose()
+  root.remove()
+}
+
 // 4. ProfilePanel: sends profileReady on mount and starts login (showing DeviceAuthCard even if stale profile data exists) when profileLogin arrives.
 {
   posted.length = 0

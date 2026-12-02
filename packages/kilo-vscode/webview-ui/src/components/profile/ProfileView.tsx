@@ -305,7 +305,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       reconnect={phase.mode === "reconnect"}
                       code={challenge?.code}
                       verificationUrl={challenge?.verificationUrl}
-                      expiresIn={challenge?.expiresIn}
+                      expires={challenge?.expires}
                       error={error || undefined}
                       onCancel={() =>
                         props.profile.cancel(phase.flow, "attemptID" in phase ? phase.attemptID : undefined)
