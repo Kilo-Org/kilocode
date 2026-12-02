@@ -736,6 +736,11 @@ describe("guided v2 reconnect", () => {
         profile.setVisible(false)
         site.account.managed = undefined
         Object.assign(site.account, { signedIn: true, version: "external" })
+        // A callback left over from the hidden window must not read the account.
+        const beforeShow = site.authReads()
+        for (const fire of offerTimers.splice(0)) fire()
+        await flush()
+        expect(site.authReads()).toBe(beforeShow)
         profile.setVisible(true)
         await flush()
         expect(profile.offer()).toBeUndefined()
