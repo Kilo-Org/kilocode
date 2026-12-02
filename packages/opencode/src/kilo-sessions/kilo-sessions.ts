@@ -771,7 +771,7 @@ export namespace KiloSessions {
       const reported = session.metadata?.orgId
       if (typeof reported === "string" && isUuid(reported)) orgId = reported
       else if (reported == null) {
-        orgId = await getOrgId(sessionId, session)
+        orgId = await getOrgId(sessionId, session, "current")
           .then((org) => org ?? null)
           .catch(() => undefined)
       }
@@ -2040,7 +2040,11 @@ export namespace KiloSessions {
     return meta(sessionId, info)
   }
 
-  async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
+  async function getOrgId(
+    sessionId?: string,
+    info?: Session.Info | null,
+    authRead: "cached" | "current" = "cached",
+  ): Promise<Uuid | undefined> {
     if (usesManagedKiloAccount()) return undefined
     // Per-session org from metadata (remote create_session) wins over process-global env/auth.
     const fromMeta = await resolveSessionOrg(sessionId, info)
@@ -2049,11 +2053,12 @@ export namespace KiloSessions {
     const env = process.env["KILO_ORG_ID"]
     if (isUuid(env)) return env
 
-    return withInFlightCache(orgKey, ttlMs, async () => {
+    const readAuthOrg = async () => {
       const auth = await runtime.runPromise((svc) => svc.get("kilo"))
       if (auth?.type === "oauth" && isUuid(auth.accountId)) return auth.accountId
       return undefined
-    })
+    }
+    return authRead === "current" ? readAuthOrg() : withInFlightCache(orgKey, ttlMs, readAuthOrg)
   }
 
   async function resolveSessionOrg(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {

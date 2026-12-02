@@ -219,16 +219,14 @@ it.instance("a live edit sends the diff with the session's organization provenan
     const instance = yield* TestInstance
     const kilo = yield* KiloSessions.Service
     const sessions = yield* Session.Service
+    const auth = yield* Auth.Service
     yield* kilo.init()
 
-    for (const orgId of [null, ORG_META]) {
-      const session = yield* sessions.create(orgId === null ? {} : { metadata: { orgId } })
-      yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
-      const file = `${orgId === null ? "personal" : "organization"}.ts`
+    function* assertDiff(sessionID: SessionID, file: string, orgId: string | null) {
       const diff = [{ file, additions: 1, deletions: 0, patch: "+export {}" }]
       GlobalBus.emit("event", {
         directory: instance.directory,
-        payload: { id: crypto.randomUUID(), type: Session.Event.Diff.type, properties: { sessionID: session.id, diff } },
+        payload: { id: crypto.randomUUID(), type: Session.Event.Diff.type, properties: { sessionID, diff } },
       })
       const observed = yield* pollWithTimeout(
         Effect.sync(() =>
@@ -244,6 +242,29 @@ it.instance("a live edit sends the diff with the session's organization provenan
       )
       expect(observed).toEqual({ type: "session_diff", data: diff, orgId })
     }
+
+    yield* Effect.gen(function* () {
+      yield* auth.remove("kilo")
+      const personal = yield* sessions.create({})
+      yield* Effect.promise(() => KiloSessions.bootstrap(personal.id))
+      yield* assertDiff(personal.id, "personal.ts", null)
+
+      // The ordinary metadata reader can still have a cached personal affiliation.
+      const cached = yield* Effect.promise(() => KiloSessions._metaForTests(personal.id, personal))
+      expect(cached.orgId).toBeUndefined()
+      yield* auth.set("kilo", {
+        type: "oauth",
+        access: "fixture-access",
+        refresh: "fixture-refresh",
+        expires: Date.now() + 60_000,
+        accountId: ORG_AUTH,
+      })
+      yield* assertDiff(personal.id, "after-account-switch.ts", ORG_AUTH)
+
+      const organization = yield* sessions.create({ metadata: { orgId: ORG_META } })
+      yield* Effect.promise(() => KiloSessions.bootstrap(organization.id))
+      yield* assertDiff(organization.id, "organization.ts", ORG_META)
+    }).pipe(Effect.ensuring(auth.remove("kilo").pipe(Effect.orDie)))
   }).pipe(Effect.provide(layer()))
 })
 // kilocode_change end
