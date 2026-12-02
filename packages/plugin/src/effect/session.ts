@@ -7,6 +7,7 @@ import type { Session } from "@opencode/schema/session"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { SessionError } from "@opencode/schema/session-error"
 import type { SessionMessage } from "@opencode/schema/session-message"
+import type { Tool } from "@opencode/schema/tool" // kilocode_change(sandbox) seam - snapshot registration type
 import type { Automation } from "@opencode/schema/automation" // kilocode_change(flows) seam - due automation hook payload
 import type { TokenUsage } from "@opencode/schema/token-usage"
 import type { JsonSchema, Types } from "effect"
@@ -229,6 +230,14 @@ export interface SessionHooks {
   readonly fork: { readonly sessionID: Session.ID }
   readonly prompt: SessionPrompt
   readonly context: SessionContext
+  // kilocode_change start - sandbox seam: adjust visibility and direct placement before creating the session's tool snapshot
+  readonly "experimental.tool.snapshot": {
+    readonly sessionID: Session.ID
+    readonly tools: readonly (Tool.Info & { readonly id: string })[]
+    readonly hidden: Set<string>
+    readonly direct: Set<string>
+  }
+  // kilocode_change end
   readonly compaction: SessionCompaction
   readonly generate: SessionGenerate
   readonly title: SessionTitle

@@ -41,6 +41,7 @@ import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
+import { Shell } from "@opencode/core/shell"
 import { ToolOutput } from "@opencode/core/tool-output"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { IntegrationID } from "@opencode/schema/integration-id"
@@ -277,6 +278,7 @@ export const overrides: LayerNode.Replacements = [
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
   // kilo_port(sandbox:b09868b61af4)
   Environment.node.replace(Environment.node.mapLayer(KiloSandbox.environment)),
+  Shell.daemonNode.replace(Shell.daemonNode.mapLayer(KiloSandbox.shellDaemon)),
   UtilPlatform.httpClient.replace(
     UtilPlatform.httpClient.mapLayer((layer) => networkHttpLayer.pipe(Layer.provide(layer))),
   ),

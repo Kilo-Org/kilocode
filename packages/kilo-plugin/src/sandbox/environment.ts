@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto"
 import { dirname } from "node:path"
-import { batchMutations, decorateFileSystem, enabled, ensureDirectory, prepareCommand } from "@kilocode/sandbox"
+import { batchMutations, decorateFileSystem, enabled, ensureDirectory, prepare, prepareCommand } from "@kilocode/sandbox"
 import { Environment } from "@opencode/core/environment/index"
-import { Context, Effect, FileSystem, Layer, PlatformError, Redacted } from "effect"
+import { PersistentPty } from "@opencode/core/persistent-pty"
+import { Context, Effect, FileSystem, Layer, Option, PlatformError, Redacted } from "effect"
 import { ChildProcess } from "effect/process"
 import { make } from "effect/process/ChildProcessSpawner"
 
 /**
- * The environment variable that ties a shell command to the sandboxed tool call that started it. Shell commands spawn
- * on a fiber of the Shell service, not on the tool call's fiber, so the sandbox profile cannot reach the spawn
- * through the fiber context. The `shell` `create.before` hook runs on the tool call's fiber: it registers that
- * fiber's context under a one-time token, and the spawner prepares the command with it.
+ * Ties a shell launch to the sandboxed tool call that started it. The local spawner runs on a separate fiber, so
+ * the `shell` `create.before` hook captures the tool call's context in a one-time token. Both launch paths consume
+ * the token and remove it from the child's environment.
  */
 export const marker = "KILO_SANDBOX_LAUNCH"
 
@@ -25,6 +25,12 @@ export const register = Effect.gen(function* () {
 
 export function release(token: string) {
   launches.delete(token)
+}
+
+function take(token: string) {
+  const context = launches.get(token)
+  release(token)
+  return context
 }
 
 function environment(options: ChildProcess.CommandOptions) {
@@ -48,7 +54,7 @@ function denied(command: string, description: string) {
   })
 }
 
-function prepare(command: ChildProcess.Command) {
+function prepareSpawn(command: ChildProcess.Command) {
   return Effect.gen(function* () {
     if (command._tag !== "StandardCommand") {
       if (yield* enabled) return yield* Effect.fail(denied("pipeline", "Sandbox cannot confine a piped command"))
@@ -57,8 +63,7 @@ function prepare(command: ChildProcess.Command) {
     const env = environment(command.options)
     const token = env?.[marker]
     if (token === undefined) return yield* prepareCommand(command, command.options.cwd, env)
-    const context = launches.get(token)
-    launches.delete(token)
+    const context = take(token)
     if (!context) return yield* Effect.fail(denied(command.command, "Unknown sandbox launch"))
     const { [marker]: _, ...rest } = env ?? {}
     return yield* prepareCommand(
@@ -77,9 +82,57 @@ function failed(path: string) {
 
 /** A spawner that prepares every command in the current fiber's sandbox profile before the base spawner runs it. */
 export function confine(base: Pick<Environment.Interface["spawner"], "spawn">) {
-  return make((command) => prepare(command).pipe(Effect.flatMap((next) => base.spawn(next))))
+  return make((command) => prepareSpawn(command).pipe(Effect.flatMap((next) => base.spawn(next))))
 }
 
+function decorateDaemon(base: PersistentPty.Interface): PersistentPty.Interface {
+  return {
+    ...base,
+    createPipe: Effect.fnUntraced(function* (input) {
+      const { [marker]: token, ...env } = input.env
+      if (token === undefined) {
+        if (yield* enabled) return yield* new PersistentPty.RequestError({ message: "Missing sandbox launch" })
+        return yield* base.createPipe(input)
+      }
+      const context = take(token)
+      if (!context) return yield* new PersistentPty.RequestError({ message: "Unknown sandbox launch" })
+      const launch = yield* prepare({
+        command: input.program,
+        args: input.args,
+        cwd: input.cwd,
+        environment: env,
+      }).pipe(
+        Effect.provideContext(context),
+        Effect.mapError((error) => new PersistentPty.RequestError({ message: error.message })),
+      )
+      return yield* base
+        .createPipe({
+          ...input,
+          program: launch.command,
+          args: launch.args,
+          cwd: launch.cwd ?? input.cwd,
+          env: Object.fromEntries(
+            Object.entries(launch.environment ?? {}).filter((entry): entry is [string, string] => entry[1] !== undefined),
+          ),
+        })
+        .pipe(
+          // An unavailable daemon did not accept the request; Shell falls back to the local, confining spawner.
+          Effect.tapErrorTag("PersistentPty.UnavailableError", () => Effect.sync(() => launches.set(token, context))),
+        )
+    }, Effect.scoped),
+  }
+}
+
+/** Use the already-configured process daemon so its startup options and handoff remain intact. */
+export const shellDaemon = <A, E, R>(base: Layer.Layer<A, E, R>) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      // Shell.daemonNode supplies PersistentPty; mapLayer hides the types of its declared dependencies.
+      const pty = yield* Effect.serviceOption(PersistentPty.Service)
+      if (Option.isNone(pty)) return yield* Effect.die(new Error("Shell daemon requires the persistent PTY service"))
+      return base.pipe(Layer.provide(Layer.succeed(PersistentPty.Service, decorateDaemon(pty.value))))
+    }),
+  )
 
 function decorate(base: Environment.Interface): Environment.Interface {
   const spawner = confine(base.spawner)

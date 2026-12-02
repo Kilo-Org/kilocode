@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 189,
-    "markedLines": 4052,
+    "files": 190,
+    "markedLines": 4076,
     "unmarkedLines": 853,
     "deletedFiles": 0
   },
@@ -281,7 +281,11 @@
     },
     "packages/core/src/tool.ts": {
       "rung": 3,
-      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The registry's list split and its inventory are private to this service, and no plugin hook observes or changes them. Without the option the native and Code Mode sets are exactly upstream's."
+      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged."
+    },
+    "packages/core/src/session/context.ts": {
+      "rung": 3,
+      "seam": "Pass the session ID into the tool snapshot so the generic snapshot hook can apply that session's policy before the instruction catalog is rendered. The existing request hook runs too late, and the host cannot provide a per-session ID to the location-scoped registry."
     },
     "packages/core/src/codemode/tool.ts": {
       "rung": 3,
@@ -517,7 +521,7 @@
     },
     "packages/plugin/src/effect/session.ts": {
       "rung": 3,
-      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. Both are generic type-only hooks with no Kilo values."
+      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. These are generic type-only hooks with no Kilo values."
     },
     "packages/core/src/session/model-request.ts": {
       "rung": 3,
