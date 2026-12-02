@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { seedManagedAccount } from "../fixture/uts-store"
 
+import { secretServiceTools } from "../fixture/uts-process"
 const entry = join(import.meta.dir, "../../src/index.ts")
 const compiled = process.env.KILO_MANAGED_ACCOUNT_TEST_BINARY
 const baseline = process.env.KILO_MANAGED_ACCOUNT_TEST_BASE_BINARY
@@ -25,7 +26,9 @@ async function listening(stdout: ReadableStream<Uint8Array>) {
 
 function cli(root: string, args: string[], env: Record<string, string>, binary = compiled) {
   const cmd = binary ? [binary, ...args] : [process.execPath, "--conditions=browser", entry, ...args]
-  return Bun.spawn(cmd, {
+  const tools = env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && env.DBUS_SESSION_BUS_ADDRESS === undefined
+    ? secretServiceTools() : undefined
+  const child = Bun.spawn(cmd, {
     cwd: root,
     env: {
       PATH: process.env.PATH,
@@ -40,11 +43,14 @@ function cli(root: string, args: string[], env: Record<string, string>, binary =
       KILO_DISABLE_DEFAULT_PLUGINS: "true",
       KILO_DISABLE_MODELS_FETCH: "1",
       KILO_TELEMETRY_LEVEL: "off",
+      ...tools?.env,
       ...env,
     },
     stdout: "pipe",
     stderr: "pipe",
   })
+  if (tools) void child.exited.then(tools.dispose)
+  return child
 }
 
 function serve(root: string, env: Record<string, string>, binary?: string) {
@@ -87,6 +93,7 @@ linux("selects the issuer in the CLI with only trusted Secret Service helpers an
       const child = serve(workspace, {
         PATH: `.:${workspace}:${trust}:/usr/bin:/bin`,
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
+        KILO_CLI_TOKEN_ISSUER: available ? "legacy" : "uts",
         KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
         KILO_BROWSER_BROKER_TOKEN: "synthetic-marker",
         KILO_SERVER_PASSWORD: password,
@@ -162,7 +169,7 @@ async function hostCompatibility() {
   const modes: { label: string; issuer?: string; capability?: string; managed?: true; binary?: string }[] = [
     ...(baseline ? [{ label: "pre-PR default", binary: baseline }] : []),
     { label: "default" },
-    { label: "explicit legacy", issuer: "legacy", capability: "1" },
+    { label: "matched host with inherited legacy", issuer: "legacy", capability: "1", managed: true },
     { label: "old host", issuer: "uts" },
     { label: "non-matching capability", issuer: "uts", capability: "true" },
     { label: "matched host", issuer: "uts", capability: "1", managed: true },

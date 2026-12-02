@@ -76,6 +76,7 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    forget() {},
   }
   const create = () => managedAccount(async (run) => {
     if (faults.locked || storeState.held) throw new AccountError("private lock location", "account_busy")

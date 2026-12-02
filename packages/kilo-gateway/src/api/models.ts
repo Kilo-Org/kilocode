@@ -259,16 +259,12 @@ async function fetchRawKiloModels(options?: {
 }
 
 async function fetchManagedModels({ baseURL, fetch }: ManagedCatalog) {
-  try {
-    return await readModels(
-      await fetch(`${baseURL}/models`, {
-        headers: getDefaultHeaders(),
-        signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
-      }),
-    )
-  } catch {
-    return { error: { kind: "network" as const } }
-  }
+  return readModels(
+    await fetch(`${baseURL}/models`, {
+      headers: getDefaultHeaders(),
+      signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
+    }),
+  )
 }
 
 async function readModels(
