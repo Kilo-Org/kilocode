@@ -4,6 +4,7 @@ import { wire } from "../src/chat"
 import { profile } from "../src/profile-panel"
 import type { ToHost, ToWebview } from "../src/protocol"
 import type { Manager } from "../src/server"
+import { transport } from "../webview-ui/src/v2/transport"
 
 const window = vscode.window as unknown as Record<string, unknown>
 const commands = vscode.commands as unknown as Record<string, unknown>
@@ -95,6 +96,67 @@ describe("profile panel auto-login", () => {
   })
 
   const create = () => profile({ context, server: {} as Manager, directory: "/tmp/project" })
+
+  it("releases the panel's exact reconnect when closed with its recovery GET in flight", async () => {
+    const recovery = Promise.withResolvers<void>()
+    const unblock = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<{ path: string; authorized: boolean }>()
+    const connectPath = "/api/integration/kilo/connect/oauth"
+    const attemptPath = `${connectPath}/con_owned?directory=%2Ftmp%2Fproject`
+    const authorization = "Basic synthetic-panel-proof"
+    let deletes = 0
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url)
+        if (request.method === "POST" && url.pathname === connectPath)
+          return Response.json({ data: { attemptID: "con_owned" } })
+        if (request.method === "GET") {
+          recovery.resolve()
+          await unblock.promise
+          return Response.json({ data: { status: "confirm" } })
+        }
+        if (request.method !== "DELETE") return new Response(null, { status: 405 })
+        if (++deletes === 1) return new Response(null, { status: 503 })
+        released.resolve({ path: url.pathname + url.search, authorized: request.headers.get("authorization") === authorization })
+        return new Response(null, { status: 204 })
+      },
+    })
+    const manager = { get: async () => ({ url: server.url.origin, authorization }) } as Manager
+    const owner = profile({ context, server: manager, directory: "/tmp/project" })
+    owner.open()
+    const panel = state.created[0]
+    const web = transport(panel.receive)
+    panel.webview.postMessage = async (message) => {
+      queueMicrotask(() => web.receive(message))
+      return true
+    }
+    const abort = new AbortController()
+    try {
+      const origin = "http://kilo.invalid"
+      const attempt = origin + attemptPath
+      const connected = await web.fetch(`${origin}${connectPath}?directory=%2Ftmp%2Fproject`, {
+        method: "POST",
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+      expect(await connected.json()).toEqual({ data: { attemptID: "con_owned" } })
+      expect((await web.fetch(attempt, { method: "DELETE" })).status).toBe(503)
+      const checking = web.fetch(attempt, { signal: abort.signal }).catch(() => undefined)
+      const deadline = Promise.withResolvers<never>()
+      AbortSignal.timeout(3_000).addEventListener("abort", () => deadline.reject(new Error("Panel close did not release its attempt")), { once: true })
+      await Promise.race([recovery.promise, deadline.promise])
+      panel.dispose()
+      expect(await Promise.race([released.promise, deadline.promise])).toEqual({ path: attemptPath, authorized: true })
+      abort.abort()
+      await checking
+    } finally {
+      unblock.resolve()
+      abort.abort()
+      panel.dispose()
+      owner.dispose()
+    }
+  })
 
   it("opens fresh panel with login: true and starts login once profileReady arrives", () => {
     const panel = create()

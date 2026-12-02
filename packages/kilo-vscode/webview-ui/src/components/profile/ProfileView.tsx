@@ -47,7 +47,7 @@ function ReconnectSettlementCard(props: { profile: Profile; phase: ReconnectSett
       <Show when={props.phase.step === "ready" || props.phase.step === "cleanup"}>
         <Show when={!expired() || cleanup()}>
           <Button variant="secondary" onClick={() => props.profile.checkSettlement(props.phase)}>
-            {language.t("profile.reconnect.checkStatus")}
+            {language.t(cleanup() ? "profile.reconnect.checkRetry" : "profile.reconnect.checkStatus")}
           </Button>
         </Show>
         <Show

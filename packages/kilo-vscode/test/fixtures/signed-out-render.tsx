@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
+import type { ReconnectSettlement } from "../../webview-ui/src/v2/profile"
 
 const window = new Window({ url: "http://localhost" })
 Object.defineProperty(window, "origin", { configurable: true, value: "http://localhost" })
@@ -314,10 +315,13 @@ const REJECTED_BODY = JSON.stringify({
     )
   }
 
+  const [auth, setAuth] = createSignal<
+    ReconnectSettlement | { status: "error"; mode: "login"; flow: number; rateLimitedSeconds: number }
+  >({ status: "error", mode: "login", flow: 1, rateLimitedSeconds: 42 })
   const fakeProfile = {
     data: () => null,
     status: () => undefined,
-    auth: () => ({ status: "error", mode: "login", flow: 1, rateLimitedSeconds: 42 }),
+    auth,
     refresh: () => undefined,
     usage: () => undefined,
     usageLoading: () => false,
@@ -350,6 +354,14 @@ const REJECTED_BODY = JSON.stringify({
     root.textContent?.includes("Too many sign-in attempts. Try again in 42 seconds."),
     `expected bounded 429 copy, got: ${root.textContent}`,
   )
+  const labels = () => Array.from(root.querySelectorAll("button"), (button) => button.textContent?.trim())
+  const settlement = { status: "settling", mode: "reconnect", flow: 1, attemptID: "con_owned", reason: "stop" } as const
+  setAuth({ ...settlement, step: "ready" })
+  assert.ok(labels().includes("Check status"))
+  assert.ok(!labels().includes("Check if I can retry"))
+  setAuth({ ...settlement, step: "cleanup" })
+  assert.ok(labels().includes("Check if I can retry"))
+  assert.ok(!labels().includes("Check status"))
   dispose()
   root.remove()
 }

@@ -5,6 +5,17 @@ import type { Request, ToHost, ToWebview } from "./protocol"
 export type Target = { url: string; authorization: string }
 
 const WEB = ["http:", "https:"]
+const KILO_CONNECT = "/api/integration/kilo/connect/oauth"
+
+function guidedReconnect(message: Request, path: string) {
+  if (path !== KILO_CONNECT || message.method !== "POST" || message.body === undefined) return false
+  try {
+    const body: unknown = JSON.parse(message.body)
+    return typeof body === "object" && body !== null && "reconnect" in body && body.reconnect === true
+  } catch {
+    return false
+  }
+}
 
 export function bridge(input: {
   target: () => Promise<Target>
@@ -13,9 +24,48 @@ export function bridge(input: {
   fetch?: typeof globalThis.fetch
   route?: (target: Target, url: URL) => Promise<Target>
   response?: (url: URL, response: Response) => Promise<Response>
+  releaseProfileReconnect?: boolean
 }) {
   const requests = new Map<number, AbortController>()
   const run = input.fetch ?? globalThis.fetch
+  let reconnect: Target | undefined
+  let disposed = false
+
+  const release = (attempt: Target) => {
+    // The panel's requests are about to be aborted. This exact DELETE belongs to the host instead.
+    void run(attempt.url, {
+      method: "DELETE",
+      headers: { authorization: attempt.authorization },
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    }).then((response) => response.body?.cancel()).catch(() => undefined)
+  }
+
+  const trackReconnect = (message: Request, request: URL, response: Response, authorization: string) => {
+    if (!response.ok) return
+    if (guidedReconnect(message, request.pathname)) {
+      return response
+        .clone()
+        .json()
+        .catch(() => undefined)
+        .then((body: { data?: { attemptID?: unknown } } | undefined) => {
+          const id = body?.data?.attemptID
+          if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) return
+          const exact = new URL(request)
+          exact.pathname += `/${id}`
+          const owned = { url: exact.href, authorization }
+          if (disposed) release(owned)
+          else reconnect = owned
+        })
+    }
+    if (!reconnect) return
+    if (message.method === "DELETE" && request.href === reconnect.url) reconnect = undefined
+    else if (message.method === "POST" && request.pathname.endsWith("/confirm")) {
+      const exact = new URL(reconnect.url)
+      exact.pathname += "/confirm"
+      if (request.href === exact.href) reconnect = undefined
+    }
+  }
 
   const send = async (message: Request) => {
     const abort = new AbortController()
@@ -38,6 +88,9 @@ export function bridge(input: {
         body: message.body,
         signal: abort.signal,
       })
+      const tracking = input.releaseProfileReconnect && trackReconnect(message, request, result, routed.authorization)
+      if (tracking) await tracking
+      if (abort.signal.aborted) return
       const response = (await input.response?.(url, result)) ?? result
       input.post({
         type: "response",
@@ -67,6 +120,9 @@ export function bridge(input: {
         input.open?.(message.url, message.external === true)
     },
     dispose() {
+      disposed = true
+      if (reconnect) release(reconnect)
+      reconnect = undefined
       requests.forEach((abort) => abort.abort())
       requests.clear()
     },

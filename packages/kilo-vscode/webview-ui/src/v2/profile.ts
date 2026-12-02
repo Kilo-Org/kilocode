@@ -187,7 +187,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const action = accountAction(data(), current, held, profileStatus())
     held = action === "hold"
     updateOffer(current)
-    if (action !== "refresh" && action !== "clear") return
+    if (action !== "refresh" && action !== "clear") {
+      // A certified sign-out can invalidate a candidate even when the panel already shows no account.
+      if (refreshing === readGeneration && current.uts?.state === "signed_out" && current.uts.version === null)
+        ++readGeneration
+      return
+    }
     if (current.uts) setData(null)
     loadUsage(true)
     return refresh()

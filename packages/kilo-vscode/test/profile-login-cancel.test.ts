@@ -396,6 +396,31 @@ describe("guided v2 reconnect", () => {
       }))
   }
 
+  it("does not publish an in-flight account after a newer signed-out observation while already showing no account", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.status()).toBeUndefined()
+      const delayed = site.authReads() + 3
+      const release = site.deferAuthRead(delayed)
+      Object.assign(site.account, { signedIn: true, version: "candidate" })
+      site.event()
+      await flush()
+      expect(site.authReads()).toBe(delayed)
+      expect(profile.data()).toBeNull()
+      site.account.signedIn = false
+      site.event()
+      await flush()
+      expect(site.authReads()).toBeGreaterThan(delayed)
+      expect(profile.offer()).toBeDefined()
+      release()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.offer()).toBeDefined()
+    }))
+
   it("keeps a manual balance refresh valid across same-version catalog activity", () =>
     run(async (profile, site) => {
       Object.assign(site.account, { legacy: true, signedIn: true, version: "same", balance: 17 })
