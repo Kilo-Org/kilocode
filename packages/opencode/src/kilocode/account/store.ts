@@ -146,6 +146,8 @@ export async function withAccountStore<T>(
     }
     if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT")
+      // The shipping base wrote every retired handle to native custody before rows recorded their backend.
+      metadata.run("UPDATE retired SET backend = 'native' WHERE backend IS NULL")
     }
     let factory = native
     let backendName: AccountBackend | null = null

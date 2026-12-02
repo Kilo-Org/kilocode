@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { chmod, link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
@@ -487,7 +488,9 @@ test("signing out clears the custody tag so the next enrollment probes again", a
 })
 
 test("a retired handle is cleaned through the backend that wrote it", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-retired-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-retired-"))
+  // The Windows store provisions its owner-only ACL only for a leaf it creates, so the store is a child directory.
+  const dir = join(root, "store")
   const nativeVault = new Map<string, string>()
   let lateHandle = ""
   const native = nativeCredentials(() =>
@@ -532,6 +535,58 @@ test("a retired handle is cleaned through the backend that wrote it", async () =
     expect(nativeVault.has(lateHandle)).toBe(false)
     expect(selected).toEqual([null, "native"])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("an upgrade retires an untagged legacy handle through native custody", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-upgrade-"))
+  const dir = join(root, "store")
+  const handle = randomUUID()
+  const vaults = { native: new Map<string, string>(), file: new Map<string, string>() }
+  vaults.native.set(handle, JSON.stringify(enrolling))
+  const custody = (vault: Map<string, string>) => (_env: string, name: string) => ({
+    async read() {
+      return vault.get(name)
+    },
+    async write(value: string) {
+      vault.set(name, value)
+    },
+    async clear() {
+      return vault.delete(name)
+    },
+  })
+  try {
+    await mkdir(dir, { mode: 0o700 })
+    await chmod(dir, 0o700)
+    const metadata = join(dir, "development.keyring.sqlite")
+    const db = new Database(metadata)
+    // The shipping base's schema: no backend column on either table, so the retired handle carries no tag.
+    db.exec(
+      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+        "CREATE TABLE retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
+        "INSERT INTO account (id) VALUES (1);",
+    )
+    db.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [handle])
+    db.close()
+    await chmod(metadata, 0o600)
+    // The upgrade has no keyring and selects file custody; the untagged row was written to native.
+    const selected: Array<"native" | "file" | null> = []
+    await withAccountStore(
+      dir,
+      "development",
+      (store) => store.clear(),
+      undefined,
+      async (saved) => {
+        selected.push(saved)
+        return saved === "native"
+          ? { name: "native" as const, factory: custody(vaults.native) }
+          : { name: "file" as const, factory: custody(vaults.file) }
+      },
+    )
+    expect(vaults.native.has(handle)).toBe(false)
+    expect(selected).toEqual([null, "native"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
