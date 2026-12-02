@@ -416,6 +416,7 @@ linux(
             return false
           },
         }),
+        "file",
       )
       child = serve(root, {
         PATH: root + ":" + process.env.PATH,
