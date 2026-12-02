@@ -45,6 +45,8 @@ export interface Interface {
   readonly all: () => Effect.Effect<Info[]>
   /** Returns stored credentials belonging to one integration. */
   readonly list: (integrationID: Integration.ID) => Effect.Effect<Info[]>
+  /** Existence only: whether one integration has a stored credential; never reads its value. */ // kilocode_change(managed-account)
+  readonly present?: (integrationID: Integration.ID) => Effect.Effect<boolean> // kilocode_change(managed-account)
   /** Returns one stored credential by ID. */
   readonly get: (id: ID) => Effect.Effect<Info | undefined>
   /**
@@ -197,6 +199,18 @@ const layer = Layer.effect(
       ),
       all: () => rows(),
       list: Effect.fn("Credential.list")((integrationID) => rows(eq(CredentialTable.integration_id, integrationID))),
+      // kilocode_change start - managed-account: existence-only projection on the same live database
+      present: Effect.fn("Credential.present")(function* (integrationID) {
+        const row = yield* db
+          .select({ id: CredentialTable.id })
+          .from(CredentialTable)
+          .where(eq(CredentialTable.integration_id, integrationID))
+          .limit(1)
+          .get()
+          .pipe(Effect.orDie)
+        return row !== undefined
+      }),
+      // kilocode_change end
       get: Effect.fn("Credential.get")(function* (id) {
         const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
         return row ? stored(row) : undefined

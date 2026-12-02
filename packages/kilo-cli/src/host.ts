@@ -21,6 +21,7 @@ import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
+import { Credential } from "@opencode/core/credential"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Flag } from "@opencode/core/flag"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -44,6 +45,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { ToolOutput } from "@opencode/core/tool-output"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
+import { IntegrationID } from "@opencode/schema/integration-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Npm } from "@opencode/util/npm"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
@@ -143,8 +145,10 @@ const pluginLayer = Layer.unwrap(
             { phase },
           )
         if (controller) {
-          yield* Effect.forEach(KiloManagedPlugins, (plugin) => registerManaged(plugin, controller))
-          yield* Effect.forEach(KiloManagedPostPlugins, (plugin) => registerManaged(plugin, controller, "post"))
+          const credentials = yield* Credential.Service
+          const account = { ...controller, legacyAccountPresent: credentials.present?.(IntegrationID.make("kilo")) }
+          yield* Effect.forEach(KiloManagedPlugins, (plugin) => registerManaged(plugin, account))
+          yield* Effect.forEach(KiloManagedPostPlugins, (plugin) => registerManaged(plugin, account, "post"))
         } else {
           yield* Effect.forEach(KiloPlugins, (plugin) => register(plugin))
           yield* Effect.forEach(KiloPostPlugins, (plugin) => register(plugin, "post"))
@@ -162,6 +166,7 @@ const plugins = makeGlobalNode({
     FSUtil.node,
     Global.node,
     Npm.node,
+    Credential.node,
     Automation.node,
     SessionSync.node,
     Remote.node,
