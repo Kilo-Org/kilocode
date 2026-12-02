@@ -16,7 +16,7 @@ import { EventV2 } from "@opencode-ai/core/event"
 import { SessionV2 } from "@opencode-ai/core/session"
 import { SessionExecution } from "@opencode-ai/core/session/execution"
 
-import { NotFoundError, Storage } from "@/storage/storage" // kilocode_change - retire auxiliary revert metadata on removal
+import { NotFoundError } from "@/storage/storage" // kilocode_change - retire auxiliary revert metadata on removal
 import { eq, and, gte, isNull, desc, like, sql, inArray, lt, or } from "drizzle-orm"
 import type { SQL } from "drizzle-orm"
 import { PartTable, SessionTable } from "@opencode-ai/core/session/sql"
