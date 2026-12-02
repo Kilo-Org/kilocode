@@ -68,21 +68,29 @@ test.skipIf(process.platform !== "linux")("serve keeps legacy Kilo chat working 
   })
   let child: Bun.Subprocess<"pipe", "pipe", "ignore"> | undefined
   try {
+    const directory = join(root, "workspace")
+    await mkdir(directory)
+    await writeFile(join(root, "secret-tool"), "#!/bin/sh\nexit 1\n", { mode: 0o700 })
+    await writeFile(
+      join(root, "gdbus"),
+      "#!/bin/sh\nprintf \"(objectpath '/org/freedesktop/secrets/collection/test',)\\n\"\n",
+      { mode: 0o700 },
+    )
     const data = join(root, "data")
     await mkdir(join(data, "kilo2"), { recursive: true })
     await writeFile(join(data, "kilo2", "auth.json"), JSON.stringify({ kilo: { type: "api", key: legacy } }), { mode: 0o600 })
     const binary = process.env.KILO_MANAGED_ACCOUNT_TEST_BINARY
     const entry = binary ? [binary] : [process.execPath, join(import.meta.dir, "../src/index.ts")]
     child = Bun.spawn([...entry, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
-      cwd: root,
+      cwd: directory,
       env: {
-        PATH: process.env.PATH,
+        PATH: `${root}:${process.env.PATH}`,
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
         HOME: root,
         XDG_DATA_HOME: data,
         XDG_CONFIG_HOME: join(root, "config"),
         XDG_CACHE_HOME: join(root, "cache"),
         XDG_STATE_HOME: join(root, "state"),
-        KILO_CLI_TOKEN_ISSUER: "uts",
         KILO_CLI_UTS_ENVIRONMENT: "development",
         KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
         KILO_SERVER_PASSWORD: password,
@@ -99,7 +107,7 @@ test.skipIf(process.platform !== "linux")("serve keeps legacy Kilo chat working 
       baseUrl: await listening(child.stdout),
       headers: { authorization: `Basic ${btoa(`opencode:${password}`)}` },
     })
-    const location = { directory: root }
+    const location = { directory }
     const rpc = client.rpc(KiloGatewayRpc.Definition)
     const auth = await eventually(() => rpc.authStatus({}, { location }), (result) => result.authenticated)
     expect(auth).toMatchObject({ legacyAccount: true, uts: { state: "signed_out", version: null } })
