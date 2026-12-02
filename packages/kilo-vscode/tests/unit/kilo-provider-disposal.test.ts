@@ -1174,52 +1174,53 @@ async function drain(rounds = 6) {
 
 describe("enrollment gate across a transport reconnect", () => {
   it("keeps the settlement gate while the same CLI's transport reconnects", async () => {
-    const callback = Promise.withResolvers<{ data: unknown }>()
-    const callbackEntered = Promise.withResolvers<void>()
+    const authorize = Promise.withResolvers<{ data: unknown }>()
     let authorizations = 0
-    let settled = false
     let statusReads = 0
+    let settled = false
     const owner = createFixture({
-      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
-      callback: () => {
-        callbackEntered.resolve()
-        return callback.promise
+      authorize: () => {
+        authorizations++
+        return authorize.promise
       },
+      callback: async () => ({ data: true }),
       authStatus: async () => {
         statusReads++
         return { data: { uts: { state: settled ? "signed_out" : "pending" } } }
       },
     })
     await owner.internal.initializeConnection()
-    const first = owner.internal.handleAccountAction("login")
-    await callbackEntered.promise
     // The poll that gates a replacement runs on the process's own short delay; keep the test off the wall clock.
     const schedule = globalThis.setTimeout
     const poll = spyOn(globalThis, "setTimeout").mockImplementation((handle, delay) =>
       schedule(handle, delay === 250 ? 0 : delay),
     )
     try {
+      const first = owner.internal.handleAccountAction("login")
+      await until(() => authorizations === 1)
+      // Cancel before the CLI names the attempt: only the settlement poll can prove the CLI is idle again.
       owner.internal.cancelLogin()
-      callback.resolve({ data: true })
+      authorize.resolve({ data: { attemptID: "attempt-1", url: "http://localhost/device" } })
       await first
       await until(() => statusReads >= 1)
       // The SDK transport drops out while ServerManager keeps the same live CLI process.
       owner.replaceClient(null)
       await drain()
+      // The transport returns, but the CLI still reports the enrollment unsettled: the gate must keep holding.
+      owner.replaceClient(owner.client)
       const next = createFixture({ service: owner.service })
       await next.internal.initializeConnection()
       const retry = next.internal.handleAccountAction("login")
       await drain()
       expect(authorizations).toBe(1)
-      // The transport returns: the same gate resumes its status checks and only then releases the replacement.
-      owner.replaceClient(owner.client)
+      // Only authoritative settlement releases the replacement.
       settled = true
       await until(() => authorizations === 2)
       await retry
     } finally {
       poll.mockRestore()
       owner.replaceClient(owner.client)
-      callback.resolve({ data: true })
+      authorize.resolve({ data: { attemptID: "attempt-1", url: "http://localhost/device" } })
     }
   })
 
