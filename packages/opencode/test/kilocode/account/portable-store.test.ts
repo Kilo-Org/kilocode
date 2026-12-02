@@ -102,12 +102,22 @@ for (const platform of ["macOS", "Windows"] as const) {
 
   test(platform + " missing native store is reported as the legacy sign-in signal", async () => {
     const dir = await mkdtemp(join(tmpdir(), "kilo-uts-missing-"))
-    const native = nativeCredentials(() => {
-      throw new Error("no system credential store")
-    })
+    const vault = new Map<string, string>()
     try {
+      await withAccountStore(
+        dir,
+        "development",
+        (store) => store.write(enrolling),
+        nativeCredentials(() => backend(vault)),
+      )
+      const missing = nativeCredentials(() => {
+        throw new Error("no system credential store")
+      })
       await expect(
-        withAccountStore(dir, "development", (store) => store.read(), native),
+        withAccountStore(dir, "development", (store) => store.read(), missing),
+      ).rejects.toMatchObject({ reason: "store_unavailable" })
+      await expect(
+        withAccountStore(dir, "development", (store) => store.write({ phase: "verifying", grant }), missing),
       ).rejects.toMatchObject({ reason: "store_unavailable" })
     } finally {
       await rm(dir, { recursive: true, force: true })
