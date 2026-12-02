@@ -98,7 +98,7 @@ const pluginLayer = Layer.unwrap(
       : undefined
     return Layer.effectDiscard(
       Effect.gen(function* () {
-        const sdk = yield* SdkPlugins.Service
+        const { configure } = yield* SdkPlugins.Host
         const services = Context.pick(
           Bus.Service,
           FSUtil.Service,
@@ -140,7 +140,7 @@ const pluginLayer = Layer.unwrap(
         const legacy = KiloPlugins.map((plugin) => bind(plugin))
         const legacyPost = KiloPostPlugins.map((plugin) => bind(plugin, "post"))
         if (!controller) {
-          yield* sdk.configure([...legacy, ...legacyPost])
+          yield* configure([...legacy, ...legacyPost])
           return
         }
 
@@ -152,7 +152,7 @@ const pluginLayer = Layer.unwrap(
           const ownsGateway = managedAccount()
           if (ownsGateway === currentMode) return Effect.void
           currentMode = ownsGateway
-          return sdk.configure(ownsGateway ? managedPlugins : legacyPlugins)
+          return configure(ownsGateway ? managedPlugins : legacyPlugins)
         })
         const legacyBridge = bindAccount(KiloGatewayPlugin, {
           ...controller,

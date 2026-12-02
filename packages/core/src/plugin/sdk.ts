@@ -20,31 +20,40 @@ export const Updated = Bus.ephemeral({ type: "sdk.plugin.updated", schema: {} })
  */
 // kilocode_change start - replace a host-owned plugin group as a single generation
 export type Registration = { readonly plugin: Plugin; readonly phase?: "post" }
+export class Host extends Context.Service<Host, {
+  readonly configure: (plugins: readonly Registration[]) => Effect.Effect<void>
+}>()("@opencode/SdkPlugins/Host") {}
 // kilocode_change end
 
 export interface Interface {
   readonly register: (plugin: Plugin, options?: { readonly phase?: "post" }) => Effect.Effect<void> // kilocode_change(agent) seam - optional phase
-  readonly configure: (plugins: readonly Registration[]) => Effect.Effect<void> // kilocode_change - replace the host plugin group
   readonly all: (phase?: "post") => readonly Generation[] // kilocode_change(agent) seam - no phase: before the internal post plugins
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SdkPlugins") {}
 
-export const layer = Layer.effect(
-  Service,
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const plugins = new Map<string, Generation>()
     const phases = new Map<string, "post" | undefined>() // kilocode_change(agent) seam - phase per plugin ID
     let host = new Map<string, { generation: Generation; phase?: "post" }>() // kilocode_change
     let revision = 0
-    return Service.of({
+    const service = Service.of({
       register: (plugin, options /* kilocode_change(agent) seam - optional phase */) =>
         Effect.sync(() => {
           plugins.set(plugin.id, { ...plugin, revision: String(++revision), source: { type: "sdk" } })
           phases.set(plugin.id, options?.phase) // kilocode_change(agent) seam - remember the phase
         }).pipe(Effect.andThen(bus.publish(Updated, {}, { global: true })), Effect.asVoid),
       // kilocode_change start
+      all: (phase) => [
+        ...[...host.values()].filter((item) => item.phase === phase && !plugins.has(item.generation.id)).map((item) => item.generation),
+        ...[...plugins.values()].filter((plugin) => phases.get(plugin.id) === phase),
+      ],
+      // kilocode_change end
+    })
+    // kilocode_change start
+    const group = Host.of({
       configure: (next) =>
         Effect.sync(() => {
           const previous = host
@@ -56,14 +65,9 @@ export const layer = Layer.effect(
             return [plugin.id, { generation, phase }]
           }))
         }).pipe(Effect.andThen(bus.publish(Updated, {}, { global: true })), Effect.asVoid),
-      // kilocode_change end
-      // kilocode_change start
-      all: (phase) => [
-        ...[...host.values()].filter((item) => item.phase === phase).map((item) => item.generation),
-        ...[...plugins.values()].filter((plugin) => phases.get(plugin.id) === phase),
-      ],
-      // kilocode_change end
     })
+    return Context.make(Service, service).pipe(Context.add(Host, group))
+    // kilocode_change end
   }),
 )
 

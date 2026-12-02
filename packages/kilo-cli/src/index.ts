@@ -14,7 +14,9 @@ if (
   process.platform === "linux" &&
   process.argv[2] === "serve"
 ) {
-  process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
+  // An existing grant stays authoritative even if the Linux keyring is temporarily locked or unavailable.
+  const { managedAccount } = await import("./managed-mode")
+  process.env.KILO_CLI_TOKEN_ISSUER = (managedAccount(true) || (await probeSecretService())) ? "uts" : "legacy"
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer && issuer !== "legacy") {

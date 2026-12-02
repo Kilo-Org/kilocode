@@ -29,5 +29,5 @@ export function makeCredential(credentials: Credential.Interface) {
 
 /** Wraps an RPC that can still enter so managed mode refuses it with the existing typed failure. */
 export function refuse<A, E, R>(run: () => Effect.Effect<A, E, R>) {
-  return Effect.suspend(() => (managedAccount() ? Effect.fail(syncFailure) : run()))
+  return Effect.suspend<A, E | typeof syncFailure, R>(() => (managedAccount() ? Effect.fail(syncFailure) : run()))
 }

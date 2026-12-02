@@ -7,8 +7,8 @@ export function selectsManagedAccount() {
   return process.env.KILO_CLI_TOKEN_ISSUER === "uts" && process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1"
 }
 
-export function managedAccount() {
-  if (!selectsManagedAccount()) return false
+export function managedAccount(selected = selectsManagedAccount()) {
+  if (!selected) return false
   try {
     const xdg = process.env.XDG_DATA_HOME
     const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
