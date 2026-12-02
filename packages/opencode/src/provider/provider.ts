@@ -2093,7 +2093,12 @@ const layer = Layer.effect(
       // kilocode_change start
       if (model.providerID === "kilo" && usesManagedKiloAccount()) {
         const cfg = yield* config.get()
-        return UtsGateway.languageModel(model, cfg.hide_prompt_training_models === true)
+        // kilocode_change start - managed inference keeps the configured request deadline
+        return UtsGateway.languageModel(model, cfg.hide_prompt_training_models === true, {
+          ...(cfg.provider?.kilo?.options ?? {}),
+          ...model.options,
+        })
+        // kilocode_change end
       }
       // kilocode_change end
       const s = yield* InstanceState.get(state)

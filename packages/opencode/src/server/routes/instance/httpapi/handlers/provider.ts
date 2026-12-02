@@ -36,11 +36,13 @@ import {
 // kilocode_change end
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
+// kilocode_change start
 function warnLegacyCleanup() {
   console.warn(
     "The Kilo personal account is active, but an old Kilo credential could not be removed; the next account operation retries it.",
   )
 }
+// kilocode_change end
 
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
   return self.pipe(
