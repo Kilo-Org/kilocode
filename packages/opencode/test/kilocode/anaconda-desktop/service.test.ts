@@ -68,6 +68,7 @@ it.live("sync atomically replaces the standard auth record and invalidates provi
       Auth.Service,
       Auth.Service.of({
         get: (id) => Ref.get(records).pipe(Effect.map((items) => items[id])),
+        present: () => Effect.succeed(false),
         all: () => Ref.get(records),
         set: (id, value) => Ref.update(records, (items) => ({ ...items, [id]: value })),
         remove: (id) =>
@@ -121,6 +122,7 @@ it.live("sync requires acknowledgement for limited tool support", () =>
     })
     const auth = Layer.mock(Auth.Service)({
       get: () => Effect.succeed(undefined),
+      present: () => Effect.succeed(false),
       set: () => Ref.update(writes, (count) => count + 1),
     })
     const cache = Layer.mock(ModelCache.Service)({ clear: () => Effect.void })

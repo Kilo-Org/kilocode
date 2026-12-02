@@ -676,6 +676,7 @@ export const dict = {
   "deviceAuth.status.waiting": "กำลังรอการอนุญาต...",
   "deviceAuth.status.success": "เข้าสู่ระบบสำเร็จ!",
   "deviceAuth.status.failed": "เข้าสู่ระบบล้มเหลว",
+  "deviceAuth.error.rateLimited": "พยายามเข้าสู่ระบบหลายครั้งเกินไป ลองอีกครั้งใน {{delay}}",
   "deviceAuth.error.detailsTitle": "รายละเอียดข้อผิดพลาดการเข้าสู่ระบบ",
   "deviceAuth.status.cancelled": "ยกเลิกการเข้าสู่ระบบ",
   "deviceAuth.action.tryAgain": "ลองอีกครั้ง",
@@ -810,6 +811,8 @@ export const dict = {
 
   "dialog.model.noProviders": "ไม่มีผู้ให้บริการ",
   "dialog.model.unavailable": "ไม่สามารถใช้โมเดล Kilo ได้",
+  "dialog.model.selectedUnavailable":
+    "ไม่สามารถใช้ {{model}} ({{provider}}) ได้ โปรดเชื่อมต่อผู้ให้บริการอีกครั้งหรือเลือกโมเดลอื่น",
   "dialog.model.loadFailed": "ไม่สามารถโหลดผู้ให้บริการสำหรับโปรเจกต์นี้ได้",
 
   "prompt.placeholder.connecting": "กำลังเชื่อมต่อกับเซิร์ฟเวอร์...",

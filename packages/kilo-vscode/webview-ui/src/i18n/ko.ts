@@ -639,6 +639,7 @@ export const dict = {
   "deviceAuth.status.waiting": "인증 대기 중...",
   "deviceAuth.status.success": "로그인 성공!",
   "deviceAuth.status.failed": "로그인 실패",
+  "deviceAuth.error.rateLimited": "로그인 시도가 너무 많습니다. {{delay}} 후에 다시 시도해 주세요.",
   "deviceAuth.error.detailsTitle": "로그인 오류 상세 정보",
   "deviceAuth.status.cancelled": "로그인 취소됨",
   "deviceAuth.action.tryAgain": "다시 시도",
@@ -814,6 +815,8 @@ export const dict = {
 
   "dialog.model.noProviders": "공급자 없음",
   "dialog.model.unavailable": "Kilo 모델을 사용할 수 없음",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) 모델을 사용할 수 없습니다. 공급자에 다시 연결하거나 다른 모델을 선택하세요.",
   "dialog.model.loadFailed": "이 프로젝트의 공급자를 불러올 수 없습니다.",
 
   "prompt.placeholder.connecting": "서버에 연결 중...",

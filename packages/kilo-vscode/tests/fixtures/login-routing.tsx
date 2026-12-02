@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
 import type { AssistantMessage } from "@kilocode/sdk/v2"
+import { createKiloClient } from "@kilocode/sdk/v2/client"
+import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 import type { ExtensionMessage, ProfileData, WebviewMessage } from "../../webview-ui/src/types/messages"
 
 const window = new Window({ url: "https://kilo.test" })
@@ -245,6 +247,48 @@ try {
   const afterCancel = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
   assert.equal(afterCancel.includes("ABCD-1234"), false)
   assert.equal(afterCancel.includes("expired or was revoked"), true)
+
+  const managed = { name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 37 } }
+  for (const [body, status, retry, text] of [
+    [managed, 429, 37, "Too many sign-in attempts. Try again in 37 seconds."],
+    [
+      { ...managed, data: { ...managed.data, retryAfterSeconds: 1 } },
+      429,
+      1,
+      "Too many sign-in attempts. Try again in 1 second.",
+    ],
+    [{ ...managed, data: { ...managed.data, retryAfterSeconds: 601 } }, 429, 37, "BadRequest"],
+    [managed, 400, 37, "BadRequest"],
+    [{ message: "Legacy sign-in refusal" }, 429, 37, "Legacy sign-in refusal"],
+  ] as const) {
+    const calls: string[] = []
+    using cli = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        calls.push(`${request.method} ${new URL(request.url).pathname}`)
+        return Response.json(body, { status, headers: { "Retry-After": String(retry) } })
+      },
+    })
+    const unexpected = () => assert.fail("authorization refusal must stop before post-login work")
+    const auth: AuthContext = {
+      client: createKiloClient({ baseUrl: cli.url.origin }),
+      postMessage: (message) => post(message, window),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: unexpected,
+      invalidateProviderUsage: unexpected,
+      invalidateProviders: unexpected,
+      fetchAndSendProviders: unexpected,
+      fetchAndSendAgents: unexpected,
+      fetchAndSendSpeechToTextModels: unexpected,
+    }
+    ctx.startLogin()
+    await handleLogin(auth, 1, () => 1)
+    await settle()
+    assert.deepEqual(calls, ["POST /provider/kilo/oauth/authorize"])
+    assert.equal(ctx.deviceAuth().status, "error")
+    assert.equal(root.querySelector('[data-testid="profile"] p')?.textContent, text)
+  }
 } finally {
   dispose()
   root.remove()

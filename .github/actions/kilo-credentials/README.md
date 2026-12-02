@@ -2,17 +2,32 @@
 
 Reads the job's secret bundle from Kilo STS and sets each requested secret as a step output.
 
-**Callers.** Seven jobs read an STS bundle. Each takes only the keys in its `secrets:` input.
+**Callers.** Seventeen jobs read an STS bundle. Each action call requests only the keys in its
+`secrets:` input. That input limits what the action requests, not what STS serves: STS returns the
+whole bundle of the policy that matches the job. `publish-jetbrains.yml` and
+`publish-jetbrains-bundled.yml` share the policy `ci-kilocode-release-jetbrains`, so the `bundle`
+job, which requests only the signing key, chain and password, can also obtain the Marketplace
+token until that policy is split per workflow.
 
 | Workflow | Job | Workload and environment | Use |
 |---|---|---|---|
 | `.github/workflows/nix-hashes.yml` | `update-hashes` | `ci-kilocode-app-key`, `automation` | Pushes the updated `nix/hashes.json` to `main`; reads the bundle only when that file changed |
 | `.github/workflows/nix-hashes.yml` | `sts-check` | `ci-kilocode-app-key`, `automation` | Manual check (`gh workflow run nix-hashes.yml -f sts_check=true` on `main`) that mints an app token with metadata read only |
 | `.github/workflows/prepare-jetbrains-release.yml` | `prepare` | `ci-kilocode-app-key`, `automation` | Creates the JetBrains release tag, branch and pull request; installs no packages, so the release script imports none |
+| `.github/workflows/docs-sync.yml` | `publish` | `ci-kilocode-app-key`, `automation` | After `handoff.mjs check` accepts the agent job's handoff, pushes the docs branches and opens or updates the docs surface pull requests and their markers with a kilocode app token (contents and pull requests write), and ranks cloud reviewers with an optional `Kilo-Org/cloud` token (metadata read); reads the bundle only when the handoff has a docs commit or a marker; installs no packages, runs only `.github/docs-sync/handoff.mjs` and `upsert-pr.mjs` on Node |
 | `.github/workflows/kilo-v2.yml` (branch `v2`) | `progress-commit` | `ci-kilocode-app-key-v2`, `automation` | Commits the v2 progress update on `v2` (app key) |
 | `.github/workflows/publish.yml` | `release-push` | `ci-kilocode-release`, `release-keys` | Checks the release commit that the `release-commit` job bundled (see [Release commit check](#release-commit-check)), writes the release commit from the checked tree and pushes it to `main` with its tag (app key); installs no packages, runs only `script/kilocode/release-push.ts` on Bun |
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key) and the Homebrew formula in `Kilo-Org/homebrew-tap` (app key) after a stable release; installs no packages, runs only `script/kilocode/package-managers.ts` on Node |
 | `.github/workflows/publish.yml` | `jetbrains-pin` | `ci-kilocode-release`, `release-keys` | Opens or updates the JetBrains CLI pin bump pull request after a release (app key); installs no packages, runs only `.kilo/skills/release-jetbrains/script/set-pin.ts` on Bun |
+| `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
+| `.github/workflows/publish-jetbrains-bundled.yml` | `bundle` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds and signs the bundled JetBrains plugin for the GitHub Release (signing key, chain and password); runs only on `workflow_dispatch` from `main` |
+| `.github/workflows/security-findings-notify.yml` | `list-findings` | `ci-kilocode-scan-notify`, `automation` | Mints an app token with `secret_scanning_alerts: read` on `kilocode` for the secret scanning alerts call (app key); runs only `gh` and `jq` |
+| `.github/workflows/security-findings-notify.yml` | `notify` (one leg per finding) | `ci-kilocode-scan-notify`, `automation` | Posts the finding to Slack (security alerts webhook); a leg reads the bundle only when it posts |
+| `.github/workflows/outdated-kilo-deps.yml` | `report` | `ci-kilocode-notify`, `automation` | Posts the outdated Kilo dependencies to Slack (security alerts webhook); reads the bundle only when there is something to post |
+| `.github/workflows/stale-alerts-report.yml` | `report` | `ci-kilocode-notify`, `automation` | Posts the Dependabot alerts that look stale to Slack (security alerts webhook); reads the bundle only when there is something to post |
+| `.github/workflows/stale-bot-pr-notify.yml` | `notify` | `ci-kilocode-notify`, `automation` | Posts the bot pull requests that need attention to Slack (security alerts webhook); reads the bundle only when there is something to post |
+| `.github/workflows/v2-upstream-release-notify.yml` | `notify` | `ci-kilocode-notify`, `automation` | Posts an upstream v2 release that `v2` lacks to Slack (v2 sync webhook); runs only when the post was not made yet. The `check` job runs the tooling of `v2`, looks up the cache marker and holds no credential |
+| `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Mints an app token with `members: read` for the private member check (app key) and posts the queue to Slack (community triage bot token and webhook) |
 
 The Kilo Maintainer app id comes from the repository variable `KILO_MAINTAINER_APP_ID` (the app id
 is public). No workflow reads the app key from the GitHub secret `KILO_MAINTAINER_APP_SECRET` any
@@ -189,6 +204,11 @@ jobs:
   `ci-kilocode-release` bundle, but a compromised package there could publish to those registries
   and read any STS bundle whose policy names `release`. Moving the installs out of that job is a
   separate change.
+- Known limit, unchanged by the move to STS: the `publish` job of `publish-jetbrains.yml` and the
+  `bundle` job of `publish-jetbrains-bundled.yml` still run `bun install` and the Gradle build that
+  signs the plugin, in the same job as the JetBrains keys, as they did with repository secrets.
+  Both use the credential action from the dispatched `main` commit, not from the release commit
+  they build. Moving the installs out of those jobs is a separate change.
 - Its workflow is never callable with `workflow_call`. The OIDC token of a reusable workflow carries
   that workflow's `job_workflow_ref`, so any workflow allowed to call it would receive its bundle.
 - `secrets:` lists every key the job reads.

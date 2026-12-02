@@ -91,6 +91,7 @@ export async function fetchKiloModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
+  memberOnly?: boolean
 }): Promise<KiloModelsResult> {
   const raw = await fetchRawKiloModels(options)
   if (raw.error) return { models: {}, error: raw.error }
@@ -207,11 +208,13 @@ async function fetchRawKiloModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
+  memberOnly?: boolean
 }): Promise<
   { data: OpenRouterModel[]; error?: undefined } | { data?: undefined; error: NonNullable<KiloModelsResult["error"]> }
 > {
   const token = options?.kilocodeToken
   const organizationId = options?.kilocodeOrganizationId
+  if (options?.memberOnly && (!token || !organizationId || !options.baseURL)) return { error: { kind: "schema" } }
 
   // Construct base URL
   const defaultBaseURL = organizationId
@@ -221,12 +224,13 @@ async function fetchRawKiloModels(options?: {
   const baseURL = options?.baseURL ?? defaultBaseURL
 
   // Transform URL with token if available
-  const finalBaseURL = token ? getKiloUrlFromToken(baseURL, token) : baseURL
+  const finalBaseURL = token && !options?.memberOnly ? getKiloUrlFromToken(baseURL, token) : baseURL
 
   // Construct models endpoint
   const modelsURL = `${finalBaseURL}/models`
 
   const response = await fetch(modelsURL, {
+    ...(options?.memberOnly ? { redirect: "error" as const } : {}),
     headers: {
       ...getDefaultHeaders(),
       ...buildKiloHeaders(undefined, { kilocodeOrganizationId: organizationId }),

@@ -4,6 +4,7 @@ import ai.kilocode.client.testing.TestLog
 import ai.kilocode.rpc.KiloHostedRpcApi
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
 import ai.kilocode.rpc.dto.HostedRepositoryDto
@@ -12,6 +13,8 @@ import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
@@ -59,6 +62,95 @@ class KiloHostedServiceTest {
     @AfterTest
     fun tearDown() {
         cs.cancel()
+    }
+
+    @Test
+    fun `selected create retries the same draft and rejects a changed account or organization`() = runBlocking {
+        val account = ProfileDto(email = "test@example.com", currentOrgId = "org_one")
+        val app = KiloAppService(cs, null)
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = account)
+        val creates = mutableListOf<HostedCreateWorkspaceDto>()
+        val pages = mutableListOf<HostedWorkspaceRepositoryRequestDto>()
+        val page = HostedWorkspaceRepositoryPageDto(integrationID = "pin", nextPage = 3)
+        val failure = HostedFailureDto("creation_in_progress", "Try again", retryable = true)
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto) =
+                page.also { pages += request }
+
+            override suspend fun createWorkspace(request: HostedCreateWorkspaceDto) =
+                HostedMutationResultDto(failure = failure).also { creates += request }
+        }
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog())
+        val query = HostedWorkspaceRepositoryRequestDto(account.email, "org_one", "owner/primary", "pin", 2)
+        val draft = HostedCreateWorkspaceDto(
+            repository = HostedRepositoryDto("github", repo = "owner/primary", branch = "test"),
+            prompt = "Keep the exact draft",
+            agent = HostedAgentDto("build", "kilo/model"),
+            operationKey = "op-one",
+            messageID = "msg_one",
+            organizationID = query.organizationID,
+            additionalRepositoryIDs = listOf(7L, 15L),
+            integrationID = query.integrationID,
+            account = query.account,
+        )
+
+        assertSame(page, service.repositories(query))
+        assertSame(failure, service.create(draft).failure)
+        assertSame(failure, service.create(draft).failure)
+        for (profile in listOf(account.copy(currentOrgId = "org_two"), account.copy(email = "other@example.com"))) {
+            app._state.value = app.state.value.copy(profile = profile)
+            assertEquals("scope_changed", service.repositories(query).failure?.code)
+            assertEquals("scope_changed", service.create(draft).failure?.code)
+        }
+        assertEquals(listOf(query), pages)
+        assertEquals(listOf(draft, draft), creates)
+    }
+
+    @Test
+    fun `Cloud creation requires a project remote in both scopes`() = runBlocking {
+        val remote = "https://github.com/owner/current"
+        for (org in listOf(null, "org")) {
+            val app = KiloAppService(cs, null)
+            app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = ProfileDto("test@example.com", currentOrgId = org))
+            val service = KiloHostedService(CoroutineScope(cs.coroutineContext + Dispatchers.Unconfined), FakeRpc(), app,
+                gate = { true }, log = TestLog(), repo = { dir -> remote.takeIf { dir == "/project" } })
+
+            assertFalse(service.canCreateWorkspace())
+            service.refresh("/project")
+            withTimeout(WAIT) { service.state.first { !it.loading && it.repositoryUrl == remote } }
+            assertTrue(service.canCreateWorkspace())
+
+            service.refresh("/no-remote")
+            withTimeout(WAIT) { service.state.first { !it.loading && it.repositoryUrl == null } }
+            assertFalse(service.canCreateWorkspace())
+        }
+    }
+
+    @Test
+    fun `workspace discovery follows the cursor with the project repository filter in both scopes`() = runBlocking {
+        val profile = ProfileDto("test@example.com")
+        val app = KiloAppService(cs, null)
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
+        val remote = "https://github.com/owner/current"
+        val personal = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "personal"), repositoryUrl = remote)
+        val org = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "org"), repositoryUrl = remote)
+        val pages = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?): HostedWorkspaceListDto {
+                assertEquals(remote, repositoryUrl)
+                val active = if (app.state.value.profile?.currentOrgId == null) personal else org
+                pages += active.ref.workspaceID to cursor
+                return if (cursor == null) HostedWorkspaceListDto(cursor = "next") else HostedWorkspaceListDto(listOf(active))
+            }
+        }
+        val service = KiloHostedService(CoroutineScope(cs.coroutineContext + Dispatchers.Unconfined), rpc, app,
+            gate = { true }, log = TestLog(), repo = { remote })
+        service.refresh("/project")
+        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(personal) } }
+
+        app._state.value = app.state.value.copy(profile = profile.copy(currentOrgId = "org"))
+        withTimeout(WAIT) { service.state.first { !it.loading && it.items == listOf(org) } }
+        assertEquals(listOf("personal" to null, "personal" to "next", "org" to null, "org" to "next"), pages.toList())
     }
 
     @Test
