@@ -65,7 +65,9 @@ async function managedIndexingCredential(version: string): Promise<EmbeddingCred
       )
         throw new Error(signIn)
     }
-    throw new Error("Kilo could not authorize codebase indexing. Try again, and run `kilo auth login` if it keeps failing.")
+    throw new Error(
+      "Kilo could not authorize codebase indexing. Try again, and run `kilo auth login` if it keeps failing.",
+    )
   }
 }
 
