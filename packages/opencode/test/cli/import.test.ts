@@ -6,10 +6,11 @@ import {
   bootstrapImportedSessionIngest,
   ingestBootstrapWarning,
   shouldAttachShareAuthHeaders,
-  storeImportedSession,
+  storeImportedSession, // kilocode_change
   type ShareData,
 } from "../../src/cli/cmd/import"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+// kilocode_change start
 import { Effect, Layer, PlatformError } from "effect"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
@@ -24,6 +25,7 @@ import { Storage } from "@/storage/storage"
 import { eq } from "drizzle-orm"
 import path from "path"
 import { tmpdir } from "../fixture/fixture"
+// kilocode_change end
 
 test("formats import file errors", () => {
   expect(
@@ -153,6 +155,7 @@ test("bootstrapImportedSessionIngest warns and continues on failure", async () =
   expect(warnings[0]).toContain("boom")
 })
 
+// kilocode_change start
 test("archive import cannot move a local session or append to it by reusing its ID", async () => {
   await using tmp = await tmpdir()
   await Effect.runPromise(
@@ -218,3 +221,4 @@ test("archive import cannot move a local session or append to it by reusing its 
     ),
   )
 })
+// kilocode_change end
