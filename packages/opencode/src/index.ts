@@ -42,7 +42,7 @@ const args = hideBin(process.argv)
 
 // kilocode_change start - standalone account commands do not require the serve wire capability
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-if (issuer !== undefined && issuer !== "legacy") {
+if (issuer && issuer !== "legacy") {
   // Resolve the subcommand with the same parser contract as yargs so global options before `serve`
   // (for example `--print-logs`, `--log-level INFO`, or `--pure=false`) still select the server.
   const serverOrInfo =
