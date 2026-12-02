@@ -249,9 +249,6 @@ it.instance("a live edit sends the diff with the session's organization provenan
       yield* Effect.promise(() => KiloSessions.bootstrap(personal.id))
       yield* assertDiff(personal.id, "personal.ts", null)
 
-      // The ordinary metadata reader can still have a cached personal affiliation.
-      const cached = yield* Effect.promise(() => KiloSessions._metaForTests(personal.id, personal))
-      expect(cached.orgId).toBeUndefined()
       yield* auth.set("kilo", {
         type: "oauth",
         access: "fixture-access",
@@ -259,7 +256,11 @@ it.instance("a live edit sends the diff with the session's organization provenan
         expires: Date.now() + 60_000,
         accountId: ORG_AUTH,
       })
-      yield* assertDiff(personal.id, "after-account-switch.ts", ORG_AUTH)
+      // Warm the legacy cache before the account switches back to personal.
+      const cached = yield* Effect.promise(() => KiloSessions._metaForTests(personal.id, personal))
+      expect(cached.orgId).toBe(ORG_AUTH)
+      yield* auth.remove("kilo")
+      yield* assertDiff(personal.id, "after-account-switch.ts", null)
 
       const organization = yield* sessions.create({ metadata: { orgId: ORG_META } })
       yield* Effect.promise(() => KiloSessions.bootstrap(organization.id))
