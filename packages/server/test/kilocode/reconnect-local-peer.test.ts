@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import { Integration } from "@opencode/core/integration"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
-import { Deferred, Effect, Layer, type Scope } from "effect"
+import { Deferred, Effect, Layer, Schedule, type Scope } from "effect"
 import { request, type OutgoingHttpHeaders } from "node:http"
 import { networkInterfaces } from "node:os"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
@@ -260,8 +260,18 @@ it.live("cancel uses the held Kilo attempt's owner after its OAuth registration 
       send({ peer: "127.0.0.1", port, path: `${path}${suffix}${query}`, method, headers: { origin }, payload })
     const local = `http://127.0.0.1:${port}`
     const foreign = "http://fixture.invalid"
-    const ready = yield* send({ peer: "127.0.0.1", port, path: `/api/provider${query}`, method: "GET", headers: {} })
-    expect(ready.status, ready.body).toBe(200)
+    // A catalog read can return before the location's OAuth method has been registered.
+    yield* send({ peer: "127.0.0.1", port, path: `/api/plugin${query}`, method: "GET", headers: {} }).pipe(
+      Effect.repeat({
+        until: (response) => {
+          expect(response.status, response.body).toBe(200)
+          const plugins: { id: string; state: { status: string } }[] = JSON.parse(response.body).data
+          return plugins.some((plugin) => plugin.id === "reconnect-replacement-fixture" && plugin.state.status === "active")
+        },
+        schedule: Schedule.spaced("25 millis"),
+      }),
+      Effect.timeout("5 seconds"),
+    )
 
     const connected = yield* http("POST", "", local, { methodID: method.id, reconnect: true })
     expect(connected.status, connected.body).toBe(200)
