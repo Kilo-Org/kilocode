@@ -30,13 +30,19 @@ cleanup() {
   rm -rf -- "$temp"
 }
 
+finish() {
+  local status=$1
+  cleanup || status=1
+  exit "$status"
+}
+
 if [[ ${1:-} == cleanup ]]; then
   cleanup
   exit
 fi
 
 mkdir -m 700 "$temp"
-trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
+trap 'finish "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
