@@ -29,8 +29,13 @@ export function fileCredentials(dir: string): (env: string, handle: string) => N
     const file = join(dir, env + "." + handle + ".cred")
 
     async function privateFile(path: string) {
-      const stat = await lstat(path, { throwIfNoEntry: false })
-      if (!stat) return false
+      let stat
+      try {
+        stat = await lstat(path)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
+        throw error
+      }
       if (
         !stat.isFile() ||
         stat.isSymbolicLink() ||

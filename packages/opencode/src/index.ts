@@ -37,6 +37,9 @@ import {
   waitForLazyCommands,
 } from "@/kilocode/cli/lazy-commands"
 // kilocode_change end
+
+const args = hideBin(process.argv)
+
 // kilocode_change start - standing account commands resolve by verb, never by an issuer or wire selector
 const command = () =>
   Parser.detailed(args, {

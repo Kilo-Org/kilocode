@@ -240,7 +240,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         )
         // A held reconnect has not published; only a verified publish may remove the legacy row.
         const published = completed === undefined || !completed.confirmationRequired
-        if (published && access.removePersisted) yield* access.removePersisted("kilo")
+        if (published && access.removePersisted) yield* access.removePersisted("kilo").pipe(Effect.ignore)
         // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
         return completed ?? true
       }
@@ -279,7 +279,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const projection = yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
-      if (access.removePersisted) yield* access.removePersisted("kilo")
+      if (access.removePersisted) yield* access.removePersisted("kilo").pipe(Effect.ignore)
       return projection
     })
     // kilocode_change end
