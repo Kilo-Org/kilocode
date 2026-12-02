@@ -11,6 +11,7 @@ import { localAccount } from "../../src/kilocode/account/local"
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
+const policyScope = "kilo-api:permission-policy.read"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -22,7 +23,7 @@ const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
 function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
-  const tokenScope = audience === "kilo-gateway" ? gatewayScope : scope
+  const tokenScope = extra.scope ?? (audience === "kilo-gateway" ? gatewayScope : scope)
   const claims = {
     iss: issuer,
     env: "development",
@@ -159,6 +160,64 @@ test("validates callback origin and state, then retries an explicit issuer outag
   expect(ids.size).toBe(2)
   expect(waits).toEqual([3000])
 })
+
+test.each(["match", "wrong-organization", "wrong-subject"] as const)(
+  "browser organization selection validates the issued binding: %s",
+  async (binding) => {
+    const org = randomUUID()
+    const policySid = randomUUID()
+    const policyRefresh = refreshOf(policySid)
+    let challenge: URL | undefined
+    let revocations = 0
+    const oauth = client("development", transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      if (request.url === issuer + "/revoke") {
+        expect(form.get("token") === policyRefresh).toBe(true)
+        revocations++
+        return new Response(null, { status: 200 })
+      }
+      expect(request.url).toBe(issuer + "/token")
+      expect(form.get("scope")).toBe(policyScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+      const signed = proof(request)
+      expect(signed.jkt).toBe(challenge?.searchParams.get("dpop_jkt") ?? "")
+      if (form.get("grant_type") === "refresh_token") {
+        expect(form.get("refresh_token") === policyRefresh).toBe(true)
+        return tokens(undefined, { scope: policyScope, org, sid: policySid })
+      }
+      expect(form.get("grant_type")).toBe("authorization_code")
+      const verifier = form.get("code_verifier") ?? ""
+      expect(createHash("sha256").update(verifier).digest("base64url")).toBe(challenge?.searchParams.get("code_challenge") ?? "")
+      return tokens(policyRefresh, {
+        scope: policyScope,
+        org: binding === "wrong-organization" ? randomUUID() : org,
+        sub: binding === "wrong-subject" ? "other-subject" : sub,
+        sid: policySid,
+      })
+    }))
+
+    const selected = oauth.acquirePolicy(org, grant, () => {}, async (url) => {
+      challenge = new URL(url)
+      expect(challenge.searchParams.get("scope")).toBe(policyScope)
+      expect(challenge.searchParams.get("org")).toBe(org)
+      const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
+      callback.searchParams.set("code", "approved_code")
+      callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
+      callback.searchParams.set("iss", issuer)
+      expect((await fetch(callback)).status).toBe(200)
+    }, signal)
+    if (binding !== "match") {
+      await expect(selected).rejects.toThrow()
+      expect(revocations).toBe(1)
+      return
+    }
+    const policy = await selected
+    expect(policy.org).toBe(org)
+    expect(policy.sid).toBe(policySid)
+    expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
+    expect(revocations).toBe(0)
+  },
+)
 
 test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
   const requests: string[] = []

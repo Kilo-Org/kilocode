@@ -102,12 +102,39 @@ export async function enroll<T>(
   }
 }
 
+export async function selectPolicyOrganization(
+  store: AccountStore,
+  oauth: AccountClient,
+  org: string,
+  display: Display,
+  open: (url: string) => Promise<unknown>,
+  signal: AbortSignal,
+) {
+  const record = await store.read(signal)
+  if (record?.phase !== "active" || !(await oauth.status(record.grant, signal))) {
+    throw new AccountError("Sign in to your Kilo account before selecting an organization")
+  }
+  const policy = await oauth.acquirePolicy(org, record.grant, display, open, signal)
+  try {
+    if (record.policy) {
+      await oauth.revoke(record.policy.refresh, signal)
+      oauth.forget(record.policy.sid)
+    }
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy }, signal)
+  } catch (error) {
+    await oauth.revoke(policy.refresh, AbortSignal.timeout(10_000))
+    throw error
+  }
+}
+
 async function revokeGrant(
   store: AccountStore,
   oauth: AccountClient,
   refresh: string,
   signal: AbortSignal,
   durable: boolean,
+  policyRefresh?: string,
 ) {
   let persistence: { cause: unknown } | undefined
   try {
@@ -118,6 +145,7 @@ async function revokeGrant(
     persistence = { cause }
   }
   try {
+    if (policyRefresh) await oauth.revoke(policyRefresh, signal)
     await oauth.revoke(refresh, signal)
   } catch {
     if (persistence) throw new AccountError("Kilo could not persist the pending revocation", "store_unavailable")
@@ -146,9 +174,17 @@ export async function revokeAccount(
   }
   if (record && record.phase !== "enrolling") {
     try {
-      await revokeGrant(store, oauth, record.phase === "revoking" ? record.refresh : record.grant.refresh, signal, true)
+      await revokeGrant(
+        store,
+        oauth,
+        record.phase === "revoking" ? record.refresh : record.grant.refresh,
+        signal,
+        true,
+        record.phase === "active" || record.phase === "revoking" ? record.policy?.refresh : undefined,
+      )
     } finally {
       oauth.forget(record.phase === "revoking" ? undefined : record.grant.sid)
+      if (record.phase === "active" && record.policy) oauth.forget(record.policy.sid)
     }
   } else {
     await store.clear(signal)

@@ -4,15 +4,15 @@ import { constants, lstatSync } from "node:fs"
 import { lstat, mkdir, open } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
+import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
 import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({ phase: z.literal("active"), grant: Grant }),
-  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken }),
+  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
+  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
 ])
 type Record = z.infer<typeof Record>
 /** A credential record as stored for one Kilo account; consumers use this instead of an inferred helper type. */
@@ -270,7 +270,11 @@ function credentialStore(
         )
       }
       if (revoking && (record.phase === "verifying" || record.phase === "active")) {
-        return { phase: "revoking", refresh: record.grant.refresh }
+        return {
+          phase: "revoking",
+          refresh: record.grant.refresh,
+          ...(record.phase === "active" && record.policy && { policy: record.policy }),
+        }
       }
       return record
     },
@@ -291,7 +295,7 @@ function credentialStore(
       const previous = publish(handle, subject, pendingBackend)
       pendingBackend = undefined
       // Keep the preceding verifying grant so logout can still revoke if the published item disappears.
-      if (record.phase === "active") return
+      if (record.phase === "active" && !record.policy) return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)

@@ -68,6 +68,8 @@ function fixture(timeout?: number) {
         : { kind: "browser", url: "http://localhost:8800/authorize" })
       return issued.promise
     },
+    async acquirePolicy() { throw new Error("unexpected organization authorization") },
+    async policy() { throw new Error("unexpected policy call") },
     async revoke(value) {
       expect(value).toBe(refresh)
       events.push("revoke")

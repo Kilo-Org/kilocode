@@ -1,12 +1,14 @@
 import { loginFlow, openAccountBrowser } from "./browser"
 import { createInterface } from "node:readline/promises"
+import { z } from "zod"
 import { AccountError } from "./uts"
-import { enroll, localAccount, revokeAccount } from "./local"
+import { enroll, localAccount, revokeAccount, selectPolicyOrganization } from "./local"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | status | profile | logout"
+  const usage = "Usage: " + binary + " account login [--device] | select-organization <id> | status | profile | logout"
+  const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
     return 0
@@ -14,9 +16,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
   if (
     command !== "account" ||
     !action ||
-    !["login", "status", "profile", "logout"].includes(action) ||
+    !["login", "select-organization", "status", "profile", "logout"].includes(action) ||
     rest.length ||
-    (option !== undefined && (action !== "login" || option !== "--device"))
+    (action === "select-organization" ? !org : option !== undefined && (action !== "login" || option !== "--device"))
   ) {
     console.error(usage)
     return 1
@@ -28,6 +30,18 @@ export async function runAccount(args: string[], binary: string): Promise<number
   try {
     const { signal } = cancel
     return await localAccount(async (store, oauth) => {
+      if (org) {
+        await selectPolicyOrganization(
+          store,
+          oauth,
+          org,
+          () => console.log("Complete organization selection in your browser."),
+          openAccountBrowser,
+          signal,
+        )
+        console.log("Selected Kilo organization " + org)
+        return 0
+      }
       if (action === "logout") {
         const result = await revokeAccount(store, oauth, signal)
         if (result === "local_reset") {
