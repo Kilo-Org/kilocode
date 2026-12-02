@@ -429,7 +429,10 @@ export function managedAccount(
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        await run((store, oauth) => revokeAccount(store, oauth, signal))
+        await run((store, oauth) => {
+          oauth.forget()
+          return revokeAccount(store, oauth, signal)
+        })
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
       } catch (error) {
         const failure = accountFailure(error)

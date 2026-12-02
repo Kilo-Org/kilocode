@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { AccountError, client, environment, type AccountClient, type Display, type Grant } from "./uts"
+import { AccountError, client, environment, type AccountClient, type Display, type Environment, type Grant } from "./uts"
 import { accountStoreOwnsGateway, accountStoreVersion, withAccountStore, type AccountStore } from "./store"
 
 export type LocalAccount = <T>(run: (store: AccountStore, oauth: AccountClient) => Promise<T>) => Promise<T>
@@ -16,9 +16,13 @@ function accountLocation() {
   return { dir, env }
 }
 
+let active: { dir: string; env: Environment; oauth: AccountClient } | undefined
+
 export const localAccount: LocalAccount = (run) => {
   const { dir, env } = accountLocation()
-  return withAccountStore(dir, env, (store) => run(store, client(env)))
+  if (active?.dir !== dir || active.env !== env) active = { dir, env, oauth: client(env) }
+  const { oauth } = active
+  return withAccountStore(dir, env, (store) => run(store, oauth))
 }
 
 export function localAccountVersion() {

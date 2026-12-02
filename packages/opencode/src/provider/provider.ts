@@ -1789,6 +1789,11 @@ const layer = Layer.effect(
           for (const [modelID, model] of Object.entries(provider.models)) {
             model.api.id = model.api.id ?? model.id ?? modelID
             // kilocode_change start - do not let a config model or cached personal fallback widen a member catalog
+            if (providerID === "kilo" && member.status === "managed" && model.mayTrainOnYourPrompts === true &&
+                (cfg.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny")) {
+              delete provider.models[modelID]
+              continue
+            }
             if (providerID === "kilo" && member.status === "managed") UtsGateway.recordModel(model, member.stamp)
             if (providerID === "kilo" && member.status !== "personal" && member.status !== "managed") {
               if (member.status !== "member" || !Object.hasOwn(member.models, model.api.id)) {
@@ -1856,6 +1861,7 @@ const layer = Layer.effect(
       const member = yield* modelsDevSvc.member()
       if (
         member.status !== cached.member.status ||
+        (member.status === "unavailable" && cached.member.status === "unavailable" && member.message !== cached.member.message) ||
         ((member.status === "member" || member.status === "managed") &&
           (cached.member.status === "member" || cached.member.status === "managed") &&
           (member.stamp !== cached.member.stamp || member.models !== cached.member.models))
@@ -2060,11 +2066,13 @@ const layer = Layer.effect(
         const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0 // kilocode_change
         // kilocode_change start
         const catalogError =
-          empty && providerID === "kilo"
-            ? s.member.status === "unavailable"
-              ? "The organization model catalog is unavailable."
-              : failure(yield* modelsDevSvc.getFailure(providerID))
-            : undefined
+          providerID !== "kilo" ? undefined : s.member.status === "unavailable" && s.member.message !== undefined
+            ? s.member.message
+            : empty
+              ? s.member.status === "unavailable"
+                ? "The organization model catalog is unavailable."
+                : failure(yield* modelsDevSvc.getFailure(providerID))
+              : undefined
         return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty, catalogError })
         // kilocode_change end
       }
