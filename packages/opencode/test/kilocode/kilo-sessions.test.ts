@@ -32,6 +32,19 @@ import { TestInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/f
 import { RemoteProtocol } from "../../src/kilo-sessions/remote-protocol"
 import { MessageV2 } from "../../src/session/message-v2"
 
+// kilocode_change - /remote mints a live-connect token from the managed Kilo account. These
+// tests fake the relay socket, so the credential comes from a fixed token instead of the
+// machine's real account store.
+const liveCredential = { token: "uts-live-token" }
+void mock.module("@/kilocode/account/serve", () => ({
+  serveAccount: {
+    liveConnectCredential: async () => ({
+      token: liveCredential.token,
+      expiresAt: Date.now() + 600_000,
+    }),
+  },
+}))
+
 const it = testEffect(AppNodeBuilder.build(CrossSpawnSpawner.node))
 const multi = testEffect(Layer.merge(AppNodeBuilder.build(CrossSpawnSpawner.node), testInstanceStoreLayer))
 

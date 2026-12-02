@@ -21,6 +21,7 @@ import type * as SDK from "@kilocode/sdk/v2"
 import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
+import { AccountError } from "@/kilocode/account/uts" // kilocode_change
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { Instance } from "@/kilocode/instance"
@@ -1119,6 +1120,28 @@ export namespace KiloSessions {
     setInstanceAdvertisement(buildInstanceAdvertisement(Instance.directory))
   }
 
+  // kilocode_change - one actionable message per relay sign-in outcome. A retryable failure names
+  // the retry; a refusal names the sign-in command that fixes it.
+  function remoteCredentialError(error: unknown) {
+    if (error instanceof AccountError) {
+      if (error.reason === "inactive" || error.reason === "reconnect_required") {
+        return new Error(
+          "Unable to enable remote: reconnect your Kilo account. Run `kilo account logout`, then `kilo account login`.",
+        )
+      }
+      if (error.reason === "rate_limited" && error.retryAfterSeconds !== undefined) {
+        return new Error(
+          "Unable to enable remote: Kilo is rate-limiting sign-in; retry in " + error.retryAfterSeconds + "s.",
+        )
+      }
+      return new Error("Unable to enable remote: " + error.message)
+    }
+    if (error instanceof Error && (error.name === "TimeoutError" || error instanceof TypeError)) {
+      return new Error("Unable to enable remote: could not reach Kilo. Check the connection and try again.")
+    }
+    return new Error("Unable to enable remote: could not reach Kilo. Try again.")
+  }
+
   export async function enableRemote() {
     // ingestDisabled must not advertise. Every other successful entry — including
     // already-connected and coalescing early returns — must ensure advertisement
@@ -1130,20 +1153,19 @@ export namespace KiloSessions {
     const seq = ++remoteSeq
     void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: false })
     enabling = (async () => {
-      const token = await kilocodeToken()
-      if (!token) {
-        throw new Error("Unable to enable remote: no Kilo credentials found. Run `kilo auth login`.")
+      // kilocode_change - the relay socket sends a UTS token scoped to exactly this operation,
+      // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
+      const { serveAccount } = await import("@/kilocode/account/serve")
+      const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
+      const base = managedSessionIngestBase(environment())
+      if (!base) throw new Error("Unable to enable remote: remote access is unavailable in staging.")
+      const credential = await serveAccount.liveConnectCredential().catch((error) => {
+        throw remoteCredentialError(error)
+      })
+      if (!credential) {
+        throw new Error("Unable to enable remote: sign in to Kilo. Run `kilo account login`.")
       }
-
-      const valid = await authValid(token)
-      if (valid === false) {
-        throw new Error("Unable to enable remote: invalid or expired Kilo credentials. Run `kilo auth login`.")
-      }
-      if (valid === undefined) throw new Error("Unable to enable remote: failed to verify Kilo credentials.")
-
-      const url = (process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai")
-        .replace(/^https:\/\//, "wss://")
-        .replace(/^http:\/\//, "ws://")
+      const url = base.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://")
 
       const [{ RemoteWS }, { RemoteSender }] = await Promise.all([
         import("@/kilo-sessions/remote-ws"),
@@ -1280,7 +1302,8 @@ export namespace KiloSessions {
 
       const conn = RemoteWS.connect({
         url,
-        getToken: kilocodeToken,
+        // Re-mint on every reconnect attempt: a relay token lives ten minutes.
+        getToken: async () => (await serveAccount.liveConnectCredential())?.token,
         withContext: (fn) => provide({ directory, fn }),
         getSessions,
         log,

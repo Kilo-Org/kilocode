@@ -434,6 +434,18 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
+  /**
+   * A relay-socket token (`session-ingest:live.connect`) for the signed-in account, or undefined
+   * when none is. It comes from the same lease as every other managed request, so a logout or an
+   * account switch ends the next mint.
+   */
+  async function liveConnectCredential() {
+    const { state: status } = await read()
+    const lease = cached?.lease
+    if (status.state !== "signed_in" || !lease) return undefined
+    return lease.oauth.liveConnectCredential(lease.grant, AbortSignal.timeout(25_000))
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
@@ -474,6 +486,7 @@ export function managedAccount(
     },
     read,
     gateway,
+    liveConnectCredential,
     complete,
     confirm,
     cancelEnrollment,

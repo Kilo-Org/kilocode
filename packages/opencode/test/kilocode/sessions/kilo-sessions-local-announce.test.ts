@@ -35,6 +35,19 @@ import { pollWithTimeout, testEffect } from "../../lib/effect"
 
 const { KiloSessions } = await import("../../../src/kilo-sessions/kilo-sessions")
 
+// kilocode_change - /remote mints a live-connect token from the managed Kilo account. The relay
+// socket is faked here, so the credential comes from a fixed token, and `gate` parks the mint
+// where tests need enableRemote in flight.
+const liveCredential: { gate?: Promise<void>; token: string } = { token: "uts-live-token" }
+void mock.module("@/kilocode/account/serve", () => ({
+  serveAccount: {
+    liveConnectCredential: async () => {
+      if (liveCredential.gate) await liveCredential.gate
+      return { token: liveCredential.token, expiresAt: Date.now() + 600_000 }
+    },
+  },
+}))
+
 const it = testEffect(AppNodeBuilder.build(CrossSpawnSpawner.node))
 
 // Mirrors the KiloSessions layer wiring used by test/kilocode/kilo-sessions.test.ts:
@@ -65,9 +78,8 @@ describe("KiloSessions locally started session announce", () => {
   // attachedState announce/detach fences pass. Tests override it to inject
   // relay failures.
   let heartbeatImpl: (opts?: Beat) => Promise<void>
-  // When set, /api/user responses block on this promise so a test can hold
+  // When set, the live-connect mint blocks on this promise so a test can hold
   // enableRemote in flight (the bootstrap auto-enable race).
-  let userGate: Promise<void> | undefined
 
   const ENV_KEYS = ["KILO_API_KEY", "KILO_SESSION_INGEST_URL", "KILO_DISABLE_SESSION_INGEST"] as const
   const envSnap = new Map<string, string | undefined>()
@@ -89,7 +101,7 @@ describe("KiloSessions locally started session announce", () => {
   beforeEach(() => {
     beats = []
     heartbeatImpl = async () => {}
-    userGate = undefined
+    liveCredential.gate = undefined
     snapEnv()
     process.env["KILO_API_KEY"] = token
     // Point every accidental ingest flush at a closed local port. The
@@ -125,12 +137,7 @@ describe("KiloSessions locally started session announce", () => {
     )
 
     globalThis.fetch = mock(async (input) => {
-      const url = String(input)
-      if (url.endsWith("/api/user")) {
-        if (userGate) await userGate
-        return new Response(null, { status: 200 })
-      }
-      throw new Error(`unexpected fetch in test: ${url}`)
+      throw new Error(`unexpected fetch in test: ${String(input)}`)
     }) as unknown as typeof fetch
   })
 
@@ -267,11 +274,11 @@ describe("KiloSessions locally started session announce", () => {
         yield* kilo.init()
 
         let release: () => void = () => {}
-        userGate = new Promise<void>((resolve) => {
+        liveCredential.gate = new Promise<void>((resolve) => {
           release = resolve
         })
 
-        // enableRemote() reaches authValid() and parks there; `remote` is
+        // enableRemote() reaches the credential mint and parks there; `remote` is
         // still undefined while `enabling` is in flight. Fork the
         // ASL-wrapped enable so the main fiber can interleave the turn while
         // the enable is parked.
@@ -309,11 +316,11 @@ describe("KiloSessions locally started session announce", () => {
         yield* kilo.init()
 
         let release: () => void = () => {}
-        userGate = new Promise<void>((resolve) => {
+        liveCredential.gate = new Promise<void>((resolve) => {
           release = resolve
         })
 
-        // Park enableRemote() in authValid(); `remote` stays undefined while
+        // Park enableRemote() in the credential mint; `remote` stays undefined while
         // `enabling` is in flight, so the announce awaits the enable.
         const enableFiber = yield* enable(instance.directory).pipe(Effect.forkScoped)
         yield* pollWithTimeout(

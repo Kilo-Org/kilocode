@@ -14,20 +14,25 @@ const PROFILE_SCOPE = "kilo-api:profile.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+const LIVE_SCOPE = "session-ingest:live.connect"
+const LIVE_AUDIENCE = "session-ingest"
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${LIVE_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
+const liveTarget = { scope: LIVE_SCOPE, audience: LIVE_AUDIENCE }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
     issuer: "https://uts.kiloapps.io",
     profile: "https://app.kilo.ai/api/profile",
     gateway: "https://ai-gateway.kilo.ai/api/v1",
+    ingest: "https://ingest.kilosessions.ai",
   },
   staging: {
     issuer: "https://uts-staging.kiloapps.io",
     profile: "https://staging-app.kilo.ai/api/profile",
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
+    ingest: undefined,
   },
 } as const
 
@@ -48,6 +53,7 @@ function development(source: Record<string, string | undefined> = process.env) {
     issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
     profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
     gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+    ingest: "http://localhost:8821",
   }
 }
 
@@ -67,6 +73,10 @@ export function managedGatewayBase(env: Environment): string {
   return location(env).gateway
 }
 
+export function managedSessionIngestBase(env: Environment): string | undefined {
+  return location(env).ingest
+}
+
 export class AccountError extends Error {
   constructor(
     message: string,
@@ -80,6 +90,15 @@ export class AccountError extends Error {
 export class GatewayReauthorizationRequired extends AccountError {
   constructor() {
     super("Sign out of Kilo and sign in again to authorize Kilo Gateway.")
+  }
+}
+
+export class LiveConnectReauthorizationRequired extends AccountError {
+  constructor() {
+    super(
+      "To reconnect remote access, run `kilo account logout` and `kilo account login`.",
+      "reconnect_required",
+    )
   }
 }
 
@@ -107,19 +126,21 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE]),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]) })]),
+  issued_tokens: z.tuple([
+    Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, LIVE_AUDIENCE]) }),
+  ]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, LIVE_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE]),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -258,6 +279,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -270,7 +292,7 @@ export function client(
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
-  type Destination = "profile" | "balance" | "gateway"
+  type Destination = "profile" | "balance" | "gateway" | "live"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -466,12 +488,15 @@ export function client(
   }
 
   async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
-    const target = destination === "gateway" ? gatewayTarget : profileTarget
+    const target = destination === "gateway" ? gatewayTarget : destination === "live" ? liveTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
+        }
+        if (destination === "live" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new LiveConnectReauthorizationRequired()
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -621,7 +646,17 @@ export function client(
     return response
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, forget }
+  /**
+   * A token for the CLI relay socket (`session-ingest:live.connect`). The socket sends it as the
+   * `/api/user/cli` query bearer; the receiver verifies the scope and the grant's `sid`.
+   */
+  async function liveConnectCredential(grant: Grant, signal: AbortSignal) {
+    if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
+    const token = await scopedToken(grant, "live", signal)
+    return { token: token.access, expiresAt: token.expiresAt }
+  }
+
+  return { acquire, status, revoke, profile, balance, gateway, liveConnectCredential, forget }
 }
 
 export type Display = (
