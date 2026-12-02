@@ -51,4 +51,15 @@ export function removeLegacyKiloAuth() {
     changed = true
   }
   if (changed) writeFileSync(authFile(), JSON.stringify(auth), { mode: 0o600 })
+  const oldFile = join(homedir(), ".kilocode", "cli", "config.json")
+  const old = read(oldFile)
+  const providers = old?.providers
+  if (!old || !Array.isArray(providers)) return
+  let retired = false
+  for (const item of providers) {
+    if (typeof item !== "object" || item === null || !("kilocodeToken" in item)) continue
+    delete item.kilocodeToken
+    retired = true
+  }
+  if (retired) writeFileSync(oldFile, JSON.stringify(old), { mode: 0o600 })
 }

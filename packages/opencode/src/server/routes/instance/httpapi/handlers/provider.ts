@@ -21,7 +21,7 @@ import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocod
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
-import { legacyKiloPresent } from "@/kilocode/account/legacy" // kilocode_change
+import { legacyKiloPresent, removeLegacyKiloAuth } from "@/kilocode/account/legacy" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
@@ -181,7 +181,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        if (payload.reconnect === true && !(yield* access.present("kilo").pipe(Effect.orElseSucceed(() => false)))) {
+        if (payload.reconnect === true && !legacyKiloPresent()) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
         // A legacy-only account must move through Reconnect; ordinary enrollment would skip its identity check.
@@ -249,7 +249,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         )
         // A held reconnect has not published; only a verified publish may remove the legacy row.
         const published = completed === undefined || !completed.confirmationRequired
-        if (published && access.removePersisted) yield* access.removePersisted("kilo").pipe(Effect.ignore)
+        if (published) yield* Effect.sync(() => removeLegacyKiloAuth())
         // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
         return completed ?? true
       }
@@ -288,7 +288,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const projection = yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
-      if (access.removePersisted) yield* access.removePersisted("kilo").pipe(Effect.ignore)
+      yield* Effect.sync(() => removeLegacyKiloAuth())
       return projection
     })
     // kilocode_change end
