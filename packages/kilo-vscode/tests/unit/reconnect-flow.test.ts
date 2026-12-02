@@ -391,6 +391,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     const posted: unknown[] = []
     const confirmed: string[] = []
     const commitGate = deferred<boolean>()
+    const commitEntered = deferred<void>()
     let starts = 0
     let commits = 0
     const approved = new Set<string>()
@@ -413,13 +414,14 @@ describe("Reconnect Kilo keeps the same account", () => {
         post: (message) => posted.push(message),
         commit: async () => {
           commits++
+          commitEntered.resolve()
           return (await (commits === 1 ? commitGate.promise : true)) ? "published" : "cancelled"
         },
       },
     )
     await flow.start()
     const settling = flow.confirm("attempt-1")
-    while (commits < 1) await Promise.resolve() // A's commit is now held on the gate
+    await commitEntered.promise
     await flow.start() // B supersedes A and names its own held attempt
     commitGate.resolve(true)
     await settling
@@ -427,7 +429,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     await flow.confirm("attempt-2")
     expect(confirmed).toEqual(["attempt-1", "attempt-2"])
     expect(commits).toBe(2)
-  })
+  }, 3_000)
   test("a malformed confirmation is refused, never read as the legacy answer", async () => {
     const held = standin({ completion: { confirmationRequired: true, displayName: "Igor" } })
     await held.flow.start()
