@@ -979,7 +979,7 @@ export namespace KiloSessions {
             knownTitles.set(sessionID, session.title)
             try {
               await ingest.sync(sessionID, [
-                await metadataItem(session, await readAccountSnapshot(session.directory)),
+                await metadataItem(session, await readAccountSnapshot(session.directory, sessionOverride(session), "meta")),
                 { type: "session", data: transport(session) },
               ])
             } catch (error) {
@@ -1067,7 +1067,9 @@ export namespace KiloSessions {
           })
           watch(Session.Event.Diff, async ({ properties: { sessionID, diff } }) => {
             const session = await Effect.runPromise(sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined)))
-            const snapshot = session ? await readAccountSnapshot(session.directory) : undefined
+            const snapshot = session
+              ? await readAccountSnapshot(session.directory, sessionOverride(session), "diff")
+              : undefined
             return ingest.sync(sessionID, [await diffItem(sessionID, diff, session, snapshot)])
           })
           watch(Session.Event.TurnOpen, (evt) => {
@@ -2020,7 +2022,8 @@ export namespace KiloSessions {
         ])
       }),
     )
-    const scope = await readAccountSnapshot(session.directory)
+    const override = sessionOverride(session)
+    const scope = await readAccountSnapshot(session.directory, override, "diff")
     const diff = await diffItem(sessionId, local, session, scope)
     const messages = await AppRuntime.runPromise(MessageV2.stream(SessionID.make(sessionId)))
     messages.reverse()
@@ -2144,6 +2147,15 @@ export namespace KiloSessions {
   /** Test seam: meta() without preloaded info (Session.get failure → env/auth fallback). */
   export async function _metaForTests(sessionId?: string, info?: Session.Info | null) {
     return meta(sessionId, info, await getOrgId(sessionId, info))
+  }
+
+  /** Test seam: the dispatch-time account snapshot, with an optional switch after config resolution. */
+  export async function _accountSnapshotForTests(
+    directory: string,
+    override?: string,
+    afterConfig?: () => Promise<void>,
+  ) {
+    return readAccountSnapshot(directory, override, "diff", afterConfig)
   }
 
   async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
