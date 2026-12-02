@@ -125,14 +125,20 @@ export async function runAccount(args: string[], binary: string): Promise<number
             await store.clear()
             throw error
           })
+        let verifying = false
         try {
+          await store.write({ phase: "verifying", grant })
+          verifying = true
+          await oauth.profile(grant, signal)
           signal.throwIfAborted()
           await store.write({ phase: "active", grant }, signal)
         } catch (error) {
+          if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
             await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
             await store.clear()
           } catch {
+            if (!verifying) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
             console.error("Kilo could not finish revoking the unsaved grant; revoke the device from your account.")
           }
           throw error

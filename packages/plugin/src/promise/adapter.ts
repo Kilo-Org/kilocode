@@ -408,6 +408,12 @@ export function fromPromise(plugin: Plugin) {
                 IntegrationEndpoints["integration.oauth.complete"],
                 host.integration.oauth.complete,
               ),
+              // kilocode_change start - managed-account: expose the confirm endpoint to promise plugins
+              confirm: adaptApiMethod(
+                IntegrationEndpoints["integration.oauth.confirm"],
+                host.integration.oauth.confirm,
+              ),
+              // kilocode_change end
               cancel: adaptApiMethod(IntegrationEndpoints["integration.oauth.cancel"], host.integration.oauth.cancel),
             },
             command: {
