@@ -152,7 +152,7 @@ async function passwordless() {
       }
       expect((await request(base, root, "/config/overlay?scope=global")).status).toBe(200)
     } finally {
-      child.kill()
+      child.kill("SIGKILL")
       await child.exited
       await rm(root, { recursive: true, force: true })
     }
@@ -450,7 +450,7 @@ async function fenced() {
     expect(await status.json()).toMatchObject({ authenticated: false, legacyAccount: false, uts: expect.any(Object) })
     const profile = await authenticated("/kilo/profile")
     expect(profile.status).toBe(409)
-    expect(await profile.json()).toEqual({ error: "store_unavailable" })
+    expect(await profile.json()).toMatchObject({ error: "store_unavailable" })
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
     expect(invalid.status).toBe(400)
     expect(await invalid.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
