@@ -46,11 +46,12 @@ export interface SignInViewHost {
 }
 
 /**
- * Wait for the webview and backend before revealing the sign-in view, so a
- * deep link that arrives during a cold launch is not dropped.
+ * Reveal the sign-in view as soon as the webview handshake completes; the
+ * backend settles separately so a slow remote profile read cannot drop the
+ * deep link.
  */
 export async function showSignInWhenReady(host: SignInViewHost): Promise<void> {
   await host.waitForWebview()
-  await host.waitForBackend()
   host.showSignInView()
+  await host.waitForBackend()
 }

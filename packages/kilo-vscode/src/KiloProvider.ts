@@ -1433,6 +1433,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         case "webviewReady":
           console.log("[Kilo New] KiloProvider: ✅ webviewReady received")
           this.isWebviewReady = true
+          this.readyResolvers.splice(0).forEach((r) => r())
           for (const event of this.connectionService.getPendingCompletions()) {
             this.postMessage(mapSSEEventToWebviewMessage(event, event.properties.sessionID))
           }
@@ -1442,7 +1443,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           await this.syncWebviewState("webviewReady")
           this.flushPendingReviewComments()
           this.recoverPendingPrompts()
-          this.readyResolvers.splice(0).forEach((r) => r())
           break
         case "sendMessage": {
           await this.sendWebviewMessage(message as SendWebviewMessage)

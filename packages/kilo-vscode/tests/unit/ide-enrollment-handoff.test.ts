@@ -62,7 +62,7 @@ describe("IDE enrollment handoff", () => {
     expect(called).toBe(false)
   })
 
-  it("shows the sign-in view only after the webview and backend are ready", async () => {
+  it("shows the sign-in view at the webview handshake while the backend settles", async () => {
     const webview = deferred()
     const backend = deferred()
     const shown: string[] = []
@@ -85,7 +85,7 @@ describe("IDE enrollment handoff", () => {
     webview.resolve()
     await Promise.resolve()
     await Promise.resolve()
-    expect(shown).toEqual([])
+    expect(shown).toEqual(["signInView"])
 
     backend.resolve()
     await coldStart
