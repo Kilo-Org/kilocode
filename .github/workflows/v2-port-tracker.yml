@@ -138,12 +138,22 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      - name: Stage trusted tools
+        run: |
+          set -o pipefail
+          umask 077
+          tools="$RUNNER_TEMP/v2-port-tools"
+          mkdir "$tools"
+          git archive "$GITHUB_SHA" .github/ci-inference .github/docs-sync .github/v2-port \
+            | tar --extract --directory="$tools"
+          echo "CI_INFERENCE_TOOLS=$tools" >> "$GITHUB_ENV"
+
       - name: Decide whether the PR qualifies
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ matrix.pr }}
-        run: node .github/v2-port/gate.mjs
+        run: node "$CI_INFERENCE_TOOLS/.github/v2-port/gate.mjs"
 
       - name: Install Kilo CLI
         if: steps.gate.outputs.qualifies == 'true'
@@ -164,6 +174,7 @@ jobs:
         env:
           KILO_API_KEY: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_API_KEY || '' }}
           KILO_ORG_ID: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_ORG_ID || '' }}
+          CI_INFERENCE_MOUNTS: tracker
           KILO_CONFIG_CONTENT: |
             {
               "permission": {
@@ -181,14 +192,14 @@ jobs:
             }
         run: |
           set -o pipefail
-          prompt="$(cat .github/v2-port/prompt.md)"
+          prompt="$(cat "$CI_INFERENCE_TOOLS/.github/v2-port/prompt.md")"
           attempt=1
           while :; do
-            if node .github/ci-inference/broker.mjs kilo run "$prompt" \
+            if node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" kilo run "$prompt" \
               -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
               --dir "$GITHUB_WORKSPACE" \
               -f v2-port-out/pr.json -f v2-port-out/pr.diff \
-              2>&1 | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/redact-stream.mjs | tee "v2-port-out/draft-log-$attempt.txt"; then
+              2>&1 | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs"; then
               break
             fi
             if [ "$attempt" -ge 2 ]; then
@@ -203,24 +214,15 @@ jobs:
       - name: Mark unqualified pull requests
         if: steps.gate.outputs.qualifies != 'true'
         run: |
-          mkdir -p v2-port-out
-          printf '%s\n' 'The pull request does not qualify for tracking.' > v2-port-out/skip.txt
+          umask 077
+          mkdir "$RUNNER_TEMP/v2-port-draft"
+          printf '%s\n' 'The pull request does not qualify for tracking.' > "$RUNNER_TEMP/v2-port-draft/skip.txt"
 
       - name: Validate the draft handoff
+        if: steps.gate.outputs.qualifies == 'true'
         run: |
-          set -euo pipefail
-          test -d v2-port-out && test ! -L v2-port-out
-          if [[ -f v2-port-out/skip.txt ]]; then
-            files=(skip.txt)
-          else
-            files=(title.txt body.md)
-          fi
-          mkdir "$RUNNER_TEMP/v2-port-draft"
-          for file in "${files[@]}"; do
-            test -f "v2-port-out/$file" && test ! -L "v2-port-out/$file"
-            test "$(wc -c < "v2-port-out/$file")" -le 262144
-            install -m 0600 "v2-port-out/$file" "$RUNNER_TEMP/v2-port-draft/$file"
-          done
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            node "$CI_INFERENCE_TOOLS/.github/ci-inference/stage-output.mjs" draft v2-port-out "$RUNNER_TEMP/v2-port-draft"
 
       - name: Upload issue draft
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

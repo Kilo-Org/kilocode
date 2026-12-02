@@ -403,7 +403,11 @@ async function apply() {
   }
   const entries = JSON.parse(fs.readFileSync(learningsPath, "utf8"))
   const file = renderLearnings(entries)
-  fs.writeFileSync(LEARNINGS_FILE, file)
+  const dir = path.resolve(path.dirname(LEARNINGS_FILE))
+  if (fs.realpathSync(dir) !== dir) throw new Error("The learnings directory must not contain symlinks")
+  fs.writeFileSync(LEARNINGS_FILE, file, {
+    flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+  })
   log(`wrote ${LEARNINGS_FILE} with ${entries.length} entries`)
 }
 

@@ -6,7 +6,7 @@
  * Batching bounds each `kilo run` context (a replay window can yield dozens
  * of docs-worthy PRs with large diffs). Each batch gets its own CLI session
  * and writes its own summary file; results are merged into
- * docs-sync-out/edit-summary.json. A batch that fails or is deferred by the
+ * .docs-sync-summary.json. A batch that fails or is deferred by the
  * wall-clock budget is recorded as action "pending" so the watermark holds
  * back and the next run re-collects those PRs.
  *
@@ -21,11 +21,23 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { MODE } from "./agent-policy.mjs"
 import { backoffMsForAttempt, deadline, remainingMs, REASONING_VARIANT, runKilo, sleepSync } from "./lib.mjs"
+import { readOutput } from "../ci-inference/stage-output.mjs"
 import { readLearningsBlock } from "./learn.mjs"
 
 const BATCH_SIZE = 5
 const ATTEMPTS = 3
 const OUT_DIR = "docs-sync-out"
+const AGENT_OUT_DIR = `${OUT_DIR}/agent`
+const SUMMARY_MAX_BYTES = 262144
+
+function readBatchSummary(name) {
+  try {
+    return readOutput(AGENT_OUT_DIR, name, SUMMARY_MAX_BYTES)
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error
+    return null
+  }
+}
 export const SUMMARY_FILE = ".docs-sync-summary.json"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -40,6 +52,7 @@ const BATCH_TIMEOUT_MS = EDIT_BATCH_TIMEOUT_MINUTES * 60 * 1000
 const worthy = JSON.parse(fs.readFileSync(`${OUT_DIR}/worthy.json`, "utf8"))
 const triage = JSON.parse(fs.readFileSync(`${OUT_DIR}/triage.json`, "utf8"))
 const priority = new Map(triage.map((e) => [e.url, e]))
+fs.mkdirSync(AGENT_OUT_DIR, { recursive: true })
 const ordered = [...worthy].sort((a, b) => {
   const rank = { high: 0, medium: 1, low: 2 }
   return (rank[priority.get(a.url)?.priority] ?? 1) - (rank[priority.get(b.url)?.priority] ?? 1)
@@ -59,7 +72,8 @@ function formatCause(result) {
 function editBatch(batch, index, budgetDeadline) {
   const batchFile = `${OUT_DIR}/edit-batch-${index}.json`
   const triageFile = `${OUT_DIR}/edit-batch-triage-${index}.json`
-  const summaryFile = `${OUT_DIR}/edit-summary-${index}.json`
+  const summaryName = `edit-summary-${index}.json`
+  const summaryFile = `${AGENT_OUT_DIR}/${summaryName}`
   fs.writeFileSync(batchFile, JSON.stringify(batch, null, 2))
   fs.writeFileSync(triageFile, JSON.stringify(batch.map((d) => priority.get(d.url)).filter(Boolean), null, 2))
 
@@ -102,13 +116,7 @@ Batch specifics for this run: the PRs to handle are in the attached ${batchFile}
       label: `edit batch ${index} attempt ${attempt}`,
     })
 
-    if (fs.existsSync(summaryFile)) return true
-    // Tolerate the agent dropping the docs-sync-out/ prefix.
-    const alt = path.basename(summaryFile)
-    if (fs.existsSync(alt)) {
-      fs.renameSync(alt, summaryFile)
-      return true
-    }
+    if (readBatchSummary(summaryName) !== null) return true
 
     // Exit 0 is not success: missing summary is a failure logged WITH the
     // captured stderrTail and exit code on every attempt.
@@ -175,13 +183,15 @@ if (deferredFrom >= 0) {
 const merged = []
 const seen = new Set()
 for (let i = 0; i < batches.length; i++) {
-  const file = `${OUT_DIR}/edit-summary-${i}.json`
-  let entries = []
+  const summary = readBatchSummary(`edit-summary-${i}.json`)
+  if (!summary) continue
+  let entries
   try {
-    entries = JSON.parse(fs.readFileSync(file, "utf8"))
+    entries = JSON.parse(summary)
   } catch {
     continue
   }
+  if (!Array.isArray(entries)) continue
   for (const e of entries) {
     const url = String(e?.url ?? "")
     if (!url.startsWith("http") || seen.has(url)) continue

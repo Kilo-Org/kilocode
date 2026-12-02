@@ -122,8 +122,8 @@ if (mode === "write-edit-summary") {
     action: "skipped",
     reason: "selftest stub",
   }));
-  fs.mkdirSync("docs-sync-out", { recursive: true });
-  fs.writeFileSync("docs-sync-out/edit-summary-" + index + ".json", JSON.stringify(summary));
+  fs.mkdirSync("docs-sync-out/agent", { recursive: true });
+  fs.writeFileSync("docs-sync-out/agent/edit-summary-" + index + ".json", JSON.stringify(summary));
   process.exit(0);
 }
 if (mode === "partial-triage") {
@@ -518,14 +518,14 @@ function case2b_autoFlag() {
     assert.match(joined, /kilo run\b/, `expected kilo run in Fix verify block:\n${joined}`)
     const kiloCmd = joined.match(/kilo run\b[^|]*/)?.[0] ?? ""
     assert.ok(!/\s--auto\b/.test(kiloCmd), `Fix verify kilo run must not contain --auto; got: ${kiloCmd}`)
-    assert.match(joined, /agent-policy\.mjs docs-write/, "Fix verify must export the docs-write policy")
+    assert.match(joined, /agent-policy\.mjs"? docs-write/, "Fix verify must export the docs-write policy")
 
     // The step runs under `set -o pipefail` + the default `bash -e`, so an
     // unguarded kilo pipeline aborts the block once the CLI exits nonzero on a
     // mid-stream error. The agent's exit code must not decide the job.
-    const teeIdx = joined.indexOf("tee -a docs-sync-out/edit-log.txt")
-    assert.ok(teeIdx >= 0, `expected the kilo pipeline to tee edit-log.txt:\n${joined}`)
-    const kiloPipeline = joined.slice(teeIdx)
+    const logIdx = joined.indexOf('>> "$CI_INFERENCE_LOG_DIR/edit-log.txt"')
+    assert.ok(logIdx >= 0, `expected the kilo pipeline to append to the private edit log:\n${joined}`)
+    const kiloPipeline = joined.slice(logIdx)
     assert.match(
       kiloPipeline,
       /\|\|\s*(echo|true)\b/,

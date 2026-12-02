@@ -6,7 +6,7 @@ name: docs-sync
 # packages/kilo-docs, and maintains one rolling PR for human review.
 #
 # Security posture: scheduled/manual runs use two jobs. `sync` checks out the
-# dispatched ref and runs the headless Kilo CLI passes and the docs build in
+# dispatched ref and runs isolated Kilo CLI passes and offline docs checks in
 # environment `agent`, which admits only main, with a read-only job token and
 # no secret beyond the gateway credentials. `publish` (environment
 # `automation`) downloads its output, checks it with handoff.mjs before any
@@ -99,10 +99,11 @@ jobs:
 
       - name: Run docs-sync unit tests
         run: |
-          node --test .github/ci-inference/broker.test.mjs .github/ci-inference/container.test.mjs
+          node --test .github/ci-inference/*.test.mjs
           for f in .github/docs-sync/*.test.mjs; do node "$f"; done
 
   sync:
+    needs: selftest
     if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: blacksmith-4vcpu-ubuntu-2404
     # Budget: 4 setup/collect + 10 learn + 90 triage + 120 edit + 2 verify + 10 fix + 10 re-verify + 1 handoff = 247 min, 3-minute reserve.
@@ -141,8 +142,17 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - name: Run docs-sync selftest
-        run: node .github/docs-sync/selftest.mjs
+      - name: Stage trusted tools and private logs
+        run: |
+          set -o pipefail
+          umask 077
+          tools="$RUNNER_TEMP/docs-sync-tools"
+          logs="$RUNNER_TEMP/docs-sync-logs"
+          mkdir "$tools" "$logs"
+          git archive "$GITHUB_SHA" .github/ci-inference .github/docs-sync script/kilocode/bun.ts script/kilocode/bun.json \
+            | tar --extract --directory="$tools"
+          echo "CI_INFERENCE_TOOLS=$tools" >> "$GITHUB_ENV"
+          echo "CI_INFERENCE_LOG_DIR=$logs" >> "$GITHUB_ENV"
 
       - name: Install Kilo CLI
         run: |
@@ -154,7 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_SINCE: ${{ inputs.since }}
-        run: node .github/docs-sync/watermark.mjs
+        run: node "$CI_INFERENCE_TOOLS/.github/docs-sync/watermark.mjs"
 
       - name: Learn from maintainer corrections
         id: learn
@@ -165,13 +175,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEARNINGS_BUDGET_MINUTES: "10"
           DRY_RUN: ${{ inputs.dry_run }}
-        run: node .github/ci-inference/broker.mjs node .github/docs-sync/learn.mjs
+        run: node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" node "$CI_INFERENCE_TOOLS/.github/docs-sync/learn.mjs"
 
       - name: Collect merged PRs
         id: collect
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/docs-sync/collect.mjs --since "${{ steps.wm.outputs.since }}"
+        run: node "$CI_INFERENCE_TOOLS/.github/docs-sync/collect.mjs" --since "${{ steps.wm.outputs.since }}"
 
       - name: Triage merged PRs (LLM, chunked)
         id: triage
@@ -183,13 +193,13 @@ jobs:
           # Default 35 fit only 8 of 11 chunks on a 254-PR window. Headroom for
           # a chunk that has to re-read a large digest.
           TRIAGE_BUDGET_MINUTES: "90"
-        run: node .github/ci-inference/broker.mjs node .github/docs-sync/triage.mjs
+        run: node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" node "$CI_INFERENCE_TOOLS/.github/docs-sync/triage.mjs"
 
       - name: Filter docs-worthy PRs
         id: worthy
         if: steps.collect.outputs.count != '0'
         run: |
-          node .github/docs-sync/filter-worthy.mjs \
+          node "$CI_INFERENCE_TOOLS/.github/docs-sync/filter-worthy.mjs" \
             docs-sync-out/digest-full.json docs-sync-out/triage.json docs-sync-out/worthy.json
           count=$(node -p "require('./docs-sync-out/worthy.json').length")
           echo "count=$count" >> "$GITHUB_OUTPUT"
@@ -199,10 +209,7 @@ jobs:
 
       - name: Setup Bun
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        uses: ./.github/actions/setup-bun
-        with:
-          cache: false
-          install: false
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/script/kilocode/bun.ts" --install
 
       - name: Install locked documentation dependencies
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
@@ -213,16 +220,16 @@ jobs:
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/docs-sync/prepare-branch.mjs
+        run: node "$CI_INFERENCE_TOOLS/.github/docs-sync/prepare-branch.mjs"
 
-      # After prepare-branch checks out the rolling branch and merges main, the
-      # worktree holds main's scripts. Restore the dispatched ref's copies so the
-      # rest of the job runs the scripts it started with. git restore (not
-      # checkout) leaves them unstaged so the handoff commit, which adds only
-      # packages/kilo-docs, won't include them in the docs PR.
-      - name: Restore docs-sync scripts from the dispatched ref
+      - name: Prepare docs outputs and write learnings
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN git --no-replace-objects restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
+        run: |
+          test -d docs-sync-out && test ! -L docs-sync-out
+          mkdir docs-sync-out/agent
+          test ! -e docs-sync-out/verify.log && test ! -L docs-sync-out/verify.log
+          touch docs-sync-out/verify.log
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/learn.mjs" --apply
 
       - name: Update docs (Kilo CLI, batched)
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
@@ -230,6 +237,7 @@ jobs:
         env:
           KILO_API_KEY: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_API_KEY || '' }}
           KILO_ORG_ID: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_ORG_ID || '' }}
+          CI_INFERENCE_MOUNTS: docs
           # Default 50 fit only 4 of 11 batches. A healthy batch is ~8 min,
           # and edit.mjs will not start a batch without EDIT_BATCH_TIMEOUT_MINUTES
           # (15) left, so 120 covers 14 batches = 70 PRs against ~5 worthy/day.
@@ -238,14 +246,9 @@ jobs:
         # guards the fix step must guard this stream before it reaches the job log.
         run: |
           set -o pipefail
-          node .github/ci-inference/broker.mjs node .github/docs-sync/edit.mjs | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/redact-stream.mjs
-
-      # The edit pass ran model-steered code against this workspace. Restore the
-      # dispatched ref's scripts again so every later host step in this
-      # id-token job executes the code it started with, not an edit-pass rewrite.
-      - name: Restore docs-sync scripts after the edit pass
-        if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN git --no-replace-objects restore --source=${{ github.sha }} -- .github/docs-sync .github/ci-inference
+          node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" node "$CI_INFERENCE_TOOLS/.github/docs-sync/edit.mjs" 2>&1 \
+            | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs" \
+            > "$CI_INFERENCE_LOG_DIR/edit-log.txt"
 
       - name: Verify docs build and tests
         id: verify
@@ -253,7 +256,9 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          { env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bun run --filter @kilocode/kilo-docs build && env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bun run --filter @kilocode/kilo-docs test; } 2>&1 | tee docs-sync-out/verify.log
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/ci-inference/container.mjs" --verify-docs 2>&1 \
+            | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs" \
+            > "$CI_INFERENCE_LOG_DIR/verify.log"
 
       - name: Fix verify failures (one pass)
         id: fix
@@ -263,6 +268,7 @@ jobs:
         env:
           KILO_API_KEY: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_API_KEY || '' }}
           KILO_ORG_ID: ${{ vars.CI_INFERENCE_SOURCE != 'org-bot' && secrets.KILO_ORG_ID || '' }}
+          CI_INFERENCE_MOUNTS: docs
         run: |
           set -o pipefail
           # The run's tool and path scope comes from agent-permissions.json
@@ -271,15 +277,15 @@ jobs:
           # Build the policy into a variable first and require a non-empty
           # value: this step runs only when the policy is in place, and
           # agent-policy.mjs validates the mode as it builds it.
-          if ! KILO_POLICY="$(env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/agent-policy.mjs docs-write)" || [ -z "$KILO_POLICY" ]; then
+          if ! KILO_POLICY="$(env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/agent-policy.mjs" docs-write)" || [ -z "$KILO_POLICY" ]; then
             echo "::error::the docs-write agent policy is required for this pass and could not be built"
             exit 1
           fi
-          KILO_CONFIG_CONTENT="$KILO_POLICY" \
-            node .github/ci-inference/broker.mjs kilo run "The docs build or tests failed. Read the attached docs-sync-out/verify.log and fix the packages/kilo-docs changes so they pass. Do not revert doc edits; fix them. Do not modify anything outside packages/kilo-docs." \
+          CI_DOCS_VERIFY_LOG="$CI_INFERENCE_LOG_DIR/verify.log" KILO_CONFIG_CONTENT="$KILO_POLICY" \
+            node "$CI_INFERENCE_TOOLS/.github/ci-inference/broker.mjs" kilo run "The docs build or tests failed. Read the attached docs-sync-out/verify.log and fix the packages/kilo-docs changes so they pass. Do not revert doc edits; fix them. Do not modify anything outside packages/kilo-docs." \
             -m "$EDIT_MODEL" --variant "$DOCS_SYNC_VARIANT" --dir "$GITHUB_WORKSPACE" -f docs-sync-out/verify.log \
-            | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/redact-stream.mjs \
-            | tee -a docs-sync-out/edit-log.txt \
+            2>&1 | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs" \
+            >> "$CI_INFERENCE_LOG_DIR/edit-log.txt" \
             || echo "::warning::kilo fix pass exited nonzero; re-verifying anyway"
 
       - name: Re-verify docs after the fix pass
@@ -289,9 +295,9 @@ jobs:
         timeout-minutes: 10
         run: |
           set -o pipefail
-          # This step decides the outcome: a failed build or test fails it, and
-          # `set -o pipefail` is what carries that through the tee.
-          { env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bun run --filter @kilocode/kilo-docs build && env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bun run --filter @kilocode/kilo-docs test; } 2>&1 | tee docs-sync-out/verify2.log
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/ci-inference/container.mjs" --verify-docs 2>&1 \
+            | env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/redact-stream.mjs" \
+            > "$CI_INFERENCE_LOG_DIR/verify2.log"
 
       - name: Re-verify status
         id: verified
@@ -305,10 +311,6 @@ jobs:
           else
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Write the learnings file
-        if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/learn.mjs --apply
 
       - name: Package the handoff
         id: pack
@@ -324,7 +326,7 @@ jobs:
           MARKER_PRS: ${{ steps.learn.outputs.marker_prs }}
           BRANCH: ${{ steps.prep.outputs.branch }}
           VERIFIED: ${{ steps.verified.outputs.ok }}
-        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .github/docs-sync/handoff.mjs pack
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node "$CI_INFERENCE_TOOLS/.github/docs-sync/handoff.mjs" pack
 
       - name: Upload the handoff
         if: steps.pack.outputs.publish == 'true'
@@ -335,12 +337,19 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+      - name: Stage diagnostic logs
+        id: diagnostics
+        if: always() && env.CI_INFERENCE_LOG_DIR != ''
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            node "$CI_INFERENCE_TOOLS/.github/ci-inference/stage-output.mjs" logs "$CI_INFERENCE_LOG_DIR" "$RUNNER_TEMP/docs-sync-diagnostics"
+
       - name: Upload run artifacts
-        if: always()
+        if: always() && steps.diagnostics.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: docs-sync-out
-          path: docs-sync-out/
+          path: ${{ runner.temp }}/docs-sync-diagnostics/
           retention-days: 14
           if-no-files-found: ignore
 
