@@ -42,6 +42,8 @@ import { probeSecretService } from "@/kilocode/account/keyring" // kilocode_chan
 const args = hideBin(process.argv)
 
 // kilocode_change start - standalone account commands do not require the serve wire capability
+// Resolve the subcommand with the same parser contract as yargs so global options before it
+// (for example `--print-logs`, `--log-level INFO`, or `--pure=false`) do not hide the command.
 const command = () =>
   Parser.detailed(args, {
     boolean: ["help", "h", "version", "v", "print-logs", "pure"],
@@ -49,21 +51,17 @@ const command = () =>
     alias: { help: ["h"], version: ["v"] },
     configuration: { "populate--": true },
   }).argv._[0]
+const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
 if (command() === "serve") {
-  const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
-  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
+  process.env.KILO_CLI_TOKEN_ISSUER = capable && (await probeSecretService()) ? "uts" : "legacy"
+} else if (!process.env.KILO_CLI_TOKEN_ISSUER && capable) {
+  // Every other command inherits the same startup selection when the host did not pin an issuer.
+  process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
 }
-const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-if (issuer !== undefined && issuer !== "legacy") {
-  // Resolve the subcommand with the same parser contract as yargs so global options before `serve`
-  // (for example `--print-logs`, `--log-level INFO`, or `--pure=false`) still select the server.
-  const serverOrInfo =
-    issuer === "uts" &&
-    (command() === "serve" || (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
-  if (!serverOrInfo) {
-    const { runAccount } = await import("@/kilocode/account")
-    process.exit(await runAccount(args, "kilo"))
-  }
+// Only the standalone account verb is resolved here. `run`, the TUI, and every other command start normally.
+if (command() === "account") {
+  const { runAccount } = await import("@/kilocode/account")
+  process.exit(await runAccount(args, "kilo"))
 }
 // kilocode_change end
 

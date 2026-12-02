@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { seedManagedAccount } from "../fixture/uts-store"
 
 import { secretServiceTools } from "../fixture/uts-process"
 const entry = join(import.meta.dir, "../../src/index.ts")
@@ -305,30 +306,73 @@ linux(
 )
 
 linux(
-  "serve-named values and trailing positionals do not start serve under uts",
+  "an inherited issuer never diverts a non-account command",
   async () => {
+    const env = { KILO_CLI_TOKEN_ISSUER: "uts", KILO_CLI_MANAGED_ACCOUNT_WIRE: "1" }
     for (const args of [
+      ["run", "--help"],
       ["--log-level", "serve"],
       ["--log-level=serve"],
-      ["account", "status", "serve"],
       ["--print-logs", "foo", "serve"],
-      ["--print-logs", "account", "status"],
-      ["--pure", "account", "status"],
     ]) {
-      const root = await mkdtemp(join(tmpdir(), "kilo-uts-serve-value-"))
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-dispatch-"))
       try {
-        const child = cli(root, args, { KILO_CLI_TOKEN_ISSUER: "uts" })
+        const child = cli(root, args, env)
         const [exit, stdout, stderr] = await Promise.all([
           child.exited,
           new Response(child.stdout).text(),
           new Response(child.stderr).text(),
         ])
-        expect(exit, args.join(" ")).toBe(1)
+        if (args[0] === "run") expect(exit, args.join(" ")).toBe(0)
         expect(stdout, args.join(" ")).not.toContain("listening on")
-        expect(stderr, args.join(" ")).toContain("UTS is available for the personal account commands and serve")
+        expect(stderr, args.join(" ")).not.toContain("UTS is available for the personal account commands")
       } finally {
         await rm(root, { recursive: true, force: true })
       }
+    }
+    // The account verb is still resolved, with global options before it.
+    for (const args of [
+      ["account", "status", "serve"],
+      ["--print-logs", "account", "status"],
+      ["--pure", "account", "status"],
+    ]) {
+      const root = await mkdtemp(join(tmpdir(), "kilo-uts-account-verb-"))
+      try {
+        const child = cli(root, args, env)
+        const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+        expect(exit, args.join(" ")).toBe(1)
+        expect(stderr, args.join(" ")).toContain("UTS is available for the personal account commands")
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  },
+  30_000,
+)
+
+linux(
+  "standalone account status reports the store with and without a managed pointer",
+  async () => {
+    const absent = await mkdtemp(join(tmpdir(), "kilo-uts-account-empty-"))
+    try {
+      const child = cli(absent, ["account", "status"], {})
+      const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(exit).toBe(1)
+      expect(stderr.trim()).toBe("Not signed in to the Kilo personal account")
+      expect(await Bun.file(join(absent, "data", "kilo-uts", "development.keyring.sqlite")).exists()).toBe(true)
+    } finally {
+      await rm(absent, { recursive: true, force: true })
+    }
+    const present = await mkdtemp(join(tmpdir(), "kilo-uts-account-pointer-"))
+    try {
+      await seedManagedAccount(present, "development")
+      const child = cli(present, ["account", "status"], {})
+      const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(exit).toBe(1)
+      expect(stderr.trim()).not.toContain("KILO_CLI_TOKEN_ISSUER")
+      expect(stderr.trim()).toMatch(/Not signed in to the Kilo personal account|Kilo needs|Kilo account operation failed|Kilo credential store/)
+    } finally {
+      await rm(present, { recursive: true, force: true })
     }
   },
   20_000,
