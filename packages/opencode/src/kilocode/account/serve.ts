@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
 import {
   enroll,
   localAccount,
@@ -63,6 +64,7 @@ type Snapshot = {
 
 const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
+const STORE_BUSY_RETRY_MS = 100
 
 export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
@@ -477,17 +479,33 @@ export function managedAccount(
   function captureSessionIngestOwner() {
     const snapshot = ingestAccountSnapshot()
     if (!snapshot) return
-    return () =>
-      coordinateStoreRead(async () => {
-        if (!snapshot.isCurrent()) return
-        return run(async (store) => {
-          if (store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
-          const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
-          if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
-            return
-          return ingestOwnerId(snapshot.env, record.grant.sub)
-        })
-      })
+    return async () => {
+      let retry: AbortSignal | undefined
+      while (true) {
+        try {
+          return await coordinateStoreRead(async () => {
+            if (retry?.aborted || !snapshot.isCurrent()) return
+            return run(async (store) => {
+              if (retry?.aborted || store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
+              const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
+              if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
+                return
+              return ingestOwnerId(snapshot.env, record.grant.sub)
+            })
+          }, retry)
+        } catch (error) {
+          if (retry?.aborted && error === retry.reason) return
+          if (!(error instanceof AccountError) || error.reason !== "account_busy") throw error
+        }
+        retry ??= AbortSignal.timeout(STORE_READ_WAIT_MS)
+        try {
+          await sleep(STORE_BUSY_RETRY_MS, undefined, { signal: retry })
+        } catch (error) {
+          if (retry.aborted) return
+          throw error
+        }
+      }
+    }
   }
 
   async function sessionIngestCredential(expectedOwner: string) {
