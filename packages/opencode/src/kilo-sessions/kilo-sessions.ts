@@ -761,13 +761,11 @@ export namespace KiloSessions {
     )
   }
 
-  async function diffItem(sessionId: string, local: Snapshot.FileDiff[], info?: Session.Info): Promise<IngestQueue.Data> {
-    const { AppRuntime } = await import("@/effect/app-runtime")
-    const session =
-      info ??
-      (await AppRuntime.runPromise(Session.Service.use((svc) => svc.get(SessionID.make(sessionId)))).catch(
-        () => undefined,
-      ))
+  async function diffItem(
+    sessionId: string,
+    local: Snapshot.FileDiff[],
+    session: Session.Info | undefined,
+  ): Promise<IngestQueue.Data> {
     let orgId: string | null | undefined
     if (session) {
       const reported = session.metadata?.orgId
@@ -959,9 +957,10 @@ export namespace KiloSessions {
               await syncPrLinkForSession(part.sessionID)
             }
           })
-          watch(Session.Event.Diff, async ({ properties: { sessionID, diff } }) =>
-            ingest.sync(sessionID, [await diffItem(sessionID, diff)]),
-          )
+          watch(Session.Event.Diff, async ({ properties: { sessionID, diff } }) => {
+            const session = await Effect.runPromise(sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined)))
+            return ingest.sync(sessionID, [await diffItem(sessionID, diff, session)])
+          })
           watch(Session.Event.TurnOpen, (evt) => {
             const sessionID = evt.properties.sessionID
             // kilocode_change - announce a locally started session on its first
