@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import type { Integration } from "@opencode/schema"
 import { createRoot } from "solid-js"
 import type { V2 } from "../webview-ui/src/v2/client"
 import type { Profile } from "../webview-ui/src/v2/profile"
@@ -12,18 +13,28 @@ await mock.module("../webview-ui/src/v2/client", () => ({
 }))
 const { createProfile } = await import("../webview-ui/src/v2/profile")
 
-interface Scope {
+type Scope = {
   v2: V2
-  account: { signedIn: boolean }
+  account: { signedIn: boolean; legacy?: boolean; version?: string; unavailable?: boolean }
   connects: string[]
   cancels: Array<{ attemptID: string; resolve: () => void }>
+  selectors: Array<boolean | undefined>
+  confirms: string[]
+  statuses: Map<string, Integration.AttemptStatus | Error>
+  event(): void
+  setConfirm(fn: () => Promise<void>): void
   connectCalls(): number
   deferConnect(): () => void
   failConnect(error: unknown): void
 }
 
 function scope(): Scope {
-  const account = { signedIn: false }
+  const account: Scope["account"] = { signedIn: false }
+  const selectors: Scope["selectors"] = []
+  const confirms: string[] = []
+  const statuses: Scope["statuses"] = new Map()
+  let event: () => void = () => undefined
+  let confirm = async () => {}
   const connects: string[] = []
   const cancels: Array<{ attemptID: string; resolve: () => void }> = []
   const gates: Array<Promise<void>> = []
@@ -34,14 +45,24 @@ function scope(): Scope {
       authenticated: account.signedIn,
       method: account.signedIn ? "oauth" : "none",
       organizationID: null,
+      ...(account.legacy && {
+        legacyAccount: true,
+        uts: account.signedIn
+          ? { state: "signed_in", displayName: "Dev", version: account.version }
+          : { state: "signed_out", version: null },
+      }),
     }),
-    profile: async () => ({
-      email: "dev@example.test",
-      organizations: [],
-      hasPersonalAccount: true,
-      organizationID: null,
-    }),
-    balance: async () => null,
+    profile: async () => {
+      if (account.unavailable) throw new Error("profile unavailable")
+      return {
+        email: "dev@example.test",
+        organizations: [],
+        hasPersonalAccount: true,
+        organizationID: null,
+        ...(account.version !== undefined && { accountVersion: account.version }),
+      }
+    },
+    balance: async () => (account.version === undefined ? null : { balance: 17, accountVersion: account.version }),
     kiloPass: async () => undefined,
     "auth.logout": async () => ({}),
     "organization.set": async () => ({}),
@@ -55,7 +76,8 @@ function scope(): Scope {
       rpc: (definition: unknown) => (definition === KiloGatewayRpc.Definition ? gateway : usage),
       integration: {
         oauth: {
-          connect: async () => {
+          connect: async ({ reconnect }: { reconnect?: boolean }) => {
+            selectors.push(reconnect)
             connectCalls++
             const gate = gates.shift()
             if (gate) await gate
@@ -71,7 +93,15 @@ function scope(): Scope {
               },
             }
           },
-          status: async () => ({ data: { status: "pending" as const } }),
+          status: async ({ attemptID }: { attemptID: string }) => {
+            const data = statuses.get(attemptID) ?? { status: "pending" as const }
+            if (data instanceof Error) throw data
+            return { data }
+          },
+          confirm: async ({ attemptID }: { attemptID: string }) => {
+            confirms.push(attemptID)
+            await confirm()
+          },
           cancel: ({ attemptID }: { attemptID: string }) => {
             const { promise, resolve } = Promise.withResolvers<void>()
             cancels.push({ attemptID, resolve })
@@ -82,7 +112,10 @@ function scope(): Scope {
       credential: { remove: async () => undefined },
     },
     data: {
-      on: () => () => undefined,
+      on: (_name: string, handler: (event: unknown) => void) => {
+        event = () => handler({ location: { directory: "/project" } })
+        return () => undefined
+      },
       location: {
         integration: {
           sync: async () => undefined,
@@ -98,6 +131,13 @@ function scope(): Scope {
     account,
     connects,
     cancels,
+    selectors,
+    confirms,
+    statuses,
+    event: () => event(),
+    setConfirm: (fn) => {
+      confirm = fn
+    },
     connectCalls: () => connectCalls,
     deferConnect: () => {
       const { promise, resolve } = Promise.withResolvers<void>()
@@ -130,6 +170,11 @@ async function run<T>(fn: (profile: Profile, site: Scope) => Promise<T>) {
   }
 }
 
+function cancelCurrent(profile: Profile) {
+  const phase = profile.auth()
+  if (phase.status !== "idle") profile.cancel(phase.flow, "attemptID" in phase ? phase.attemptID : undefined)
+}
+
 describe("profile sign-in cancellation", () => {
   it("shows the account once a refresh finds the grant a cancel could not undo", async () => {
     const result = await run(async (profile, site) => {
@@ -140,7 +185,7 @@ describe("profile sign-in cancellation", () => {
       // The server committed the grant before this surface saw its poll complete: Cancel says cancelled,
       // but the account exists, and any later account read must replace that with the signed-in profile.
       site.account.signedIn = true
-      profile.cancel()
+      cancelCurrent(profile)
       expect(profile.auth().status).toBe("cancelled")
 
       profile.refresh()
@@ -171,7 +216,7 @@ describe("profile sign-in cancellation", () => {
       // The server committed the grant before this surface saw its poll complete. A managed settlement emits no
       // `provider.updated`, so the cancel itself must read the account once it is settled.
       site.account.signedIn = true
-      profile.cancel()
+      cancelCurrent(profile)
       expect(profile.auth().status).toBe("cancelled")
       site.cancels[0].resolve()
       await flush()
@@ -184,7 +229,7 @@ describe("profile sign-in cancellation", () => {
     const result = await run(async (profile, site) => {
       await profile.login()
       await flush()
-      profile.cancel() // schedules the reconciliation; its cancel request is still on the wire
+      cancelCurrent(profile) // schedules reconciliation; the cancel request is still on the wire
       site.account.signedIn = true // the grant committed, so the stale read would find an account
       await profile.login() // Try Again while the cancel is held: the retry queues behind it
       await flush()
@@ -203,9 +248,11 @@ describe("profile sign-in cancellation", () => {
       await flush()
       site.account.signedIn = true
 
-      profile.cancel()
+      const phase = profile.auth()
+      if (phase.status !== "pending") throw new Error("Expected pending login")
+      profile.cancel(phase.flow, phase.attemptID)
       // Nothing is in flight any more: a second Cancel must not supersede the read the first one scheduled.
-      profile.cancel()
+      profile.cancel(phase.flow, phase.attemptID)
       site.cancels[0].resolve()
       await flush()
       return { shown: profile.data() !== null && profile.data() !== undefined, auth: profile.auth().status }
@@ -243,7 +290,7 @@ describe("profile sign-in cancellation", () => {
       await flush()
       expect(site.connects).toHaveLength(1)
 
-      profile.cancel()
+      cancelCurrent(profile)
       expect(profile.auth().status).toBe("cancelled")
       expect(site.cancels).toHaveLength(1)
 
@@ -258,4 +305,160 @@ describe("profile sign-in cancellation", () => {
     })
     expect(result).toEqual({ connects: 2, auth: "pending" })
   })
+})
+
+const time = { created: 0, expires: 600_000 }
+const held = { status: "confirm", time, confirmation: { email: "dev@example.test", displayName: "Dev" } } as const
+
+async function enroll(profile: Profile, site: Scope) {
+  site.account.legacy = true
+  site.statuses.set("attempt-1", held)
+  profile.refresh()
+  await flush()
+  const offer = profile.offer()
+  if (offer === undefined) throw new Error("Expected the signed-out legacy reconnect offer")
+  profile.reconnect(offer)
+  await flush()
+  const phase = profile.auth()
+  if (phase.status !== "held") throw new Error(`Expected the hold, got ${phase.status}`)
+  return phase
+}
+
+describe("guided v2 reconnect", () => {
+  it("invalidates the stale offer when a managed account becomes active", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      const offer = profile.offer()
+      if (offer === undefined) throw new Error("Missing eligible offer")
+      site.account.signedIn = true
+      site.account.version = "replacement"
+      site.event()
+      await flush()
+      expect(profile.offer()).toBeUndefined()
+      profile.reconnect(offer)
+      await flush()
+      expect(site.selectors).toEqual([])
+      expect(profile.data()?.profile.accountVersion).toBe("replacement")
+    }))
+
+  it("rechecks eligibility before a stale click that preceded the update event", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      const offer = profile.offer()
+      if (offer === undefined) throw new Error("Missing eligible offer")
+      site.account.signedIn = true
+      site.account.version = "replacement"
+      profile.reconnect(offer)
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "error", mode: "reconnect" })
+      expect(site.selectors).toEqual([])
+    }))
+
+  it("checks status without resending Confirm and keeps the exact hold retryable", () =>
+    run(async (profile, site) => {
+      const original = await enroll(profile, site)
+      site.setConfirm(async () => {
+        site.statuses.set(original.attemptID, new Error("transport unavailable"))
+        throw new TypeError("lost confirm response")
+      })
+      profile.confirm(original.flow, original.attemptID)
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "held", retry: "status" })
+      site.statuses.set(original.attemptID, held)
+      profile.confirm(original.flow, original.attemptID)
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "held", attemptID: original.attemptID, retry: "confirm" })
+      expect(site.confirms).toEqual([original.attemptID])
+    }))
+
+  it("keeps the original held ID for Retry and Cancel when the confirm response is lost", () =>
+    run(async (profile, site) => {
+      const original = await enroll(profile, site)
+      site.setConfirm(async () => {
+        throw new TypeError("lost confirm response")
+      })
+      profile.confirm(original.flow, original.attemptID)
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "held", attemptID: original.attemptID, retry: "confirm" })
+      expect(profile.data()).toBeNull()
+      profile.cancel(original.flow, original.attemptID)
+      expect(site.confirms).toEqual(["attempt-1"])
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual(["attempt-1"])
+      expect(site.selectors).toEqual([true])
+    }))
+
+  it("a missing exact attempt is a reconnect refusal, not a matching-profile success", () =>
+    run(async (profile, site) => {
+      const original = await enroll(profile, site)
+      site.setConfirm(async () => {
+        site.account.signedIn = true
+        site.account.version = "replacement"
+        site.statuses.set(
+          original.attemptID,
+          Object.assign(new Error(), {
+            _tag: "IntegrationAttemptNotFoundError",
+            integrationID: "kilo",
+            attemptID: original.attemptID,
+          }),
+        )
+        throw new TypeError("lost confirm response")
+      })
+      profile.confirm(original.flow, original.attemptID)
+      await flush()
+      expect(profile.auth()).toMatchObject({ status: "error", mode: "reconnect" })
+      expect(profile.data()).toBeNull()
+      profile.retry(original.flow)
+      await flush()
+      expect(site.selectors).toEqual([true])
+    }))
+
+  it("ignores stale chooser actions and late confirm without losing the new Cancel handle", () =>
+    run(async (profile, site) => {
+      const original = await enroll(profile, site)
+      const late = Promise.withResolvers<void>()
+      site.setConfirm(() => late.promise)
+      profile.confirm(original.flow, original.attemptID)
+      profile.confirm(original.flow, original.attemptID)
+      profile.cancel(original.flow, original.attemptID)
+      expect(profile.auth().status).toBe("cancelled")
+      site.statuses.set("attempt-2", held)
+      profile.retry(original.flow)
+      site.cancels[0].resolve()
+      await flush()
+      const next = profile.auth()
+      if (next.status !== "held") throw new Error("Replacement did not reach its own hold")
+      profile.confirm(original.flow, original.attemptID)
+      profile.cancel(original.flow, original.attemptID)
+      late.reject(new Error("late transport refusal"))
+      await flush()
+      expect(profile.auth()).toBe(next)
+      profile.cancel(next.flow, next.attemptID)
+      expect(site.confirms).toEqual(["attempt-1"])
+      expect(site.cancels.map(({ attemptID }) => attemptID)).toEqual(["attempt-1", "attempt-2"])
+      expect(site.selectors).toEqual([true, true])
+    }))
+
+  for (const unavailable of [false, true]) {
+    it(`settles exact completion neutrally when the current profile is ${unavailable ? "unavailable" : "a replacement"}`, () =>
+      run(async (profile, site) => {
+        const original = await enroll(profile, site)
+        site.setConfirm(async () => {
+          site.statuses.set(original.attemptID, { status: "complete", time })
+          site.account.signedIn = true
+          site.account.version = "replacement-same-email"
+          site.account.unavailable = unavailable
+          throw new Error("response lost after the CLI committed")
+        })
+        profile.confirm(original.flow, original.attemptID)
+        await flush()
+        expect(profile.auth()).toEqual({ status: "idle" })
+        expect(profile.offer()).toBeUndefined()
+        expect(profile.status()).toBe(unavailable ? "unavailable" : undefined)
+        expect(profile.data()?.profile.accountVersion).toBe(unavailable ? undefined : "replacement-same-email")
+      }))
+  }
 })

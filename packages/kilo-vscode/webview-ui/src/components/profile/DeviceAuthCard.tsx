@@ -12,12 +12,14 @@ import type { DeviceAuthStatus } from "../../v2/profile"
 
 interface DeviceAuthCardProps {
   status: DeviceAuthStatus
+  reconnect: boolean
   code?: string
   verificationUrl?: string
   expiresIn?: number
   error?: string
   onCancel: () => void
   onRetry: () => void
+  onDismiss?: () => void
 }
 
 const ERROR_LIMIT = 180
@@ -156,9 +158,14 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
           <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
             <Spinner style={{ width: "14px", height: "14px" }} />
             <span style={{ "font-size": "var(--kilo-font-size-13)", color: "var(--vscode-descriptionForeground)" }}>
-              {language.t("deviceAuth.status.initiating")}
+              {language.t(props.reconnect ? "profile.reconnect.initiating" : "deviceAuth.status.initiating")}
             </span>
           </div>
+          <Show when={props.reconnect}>
+            <Button variant="ghost" onClick={props.onCancel} style={{ width: "100%" }}>
+              {language.t("common.cancel")}
+            </Button>
+          </Show>
         </Card>
       </Match>
 
@@ -174,7 +181,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               "text-align": "center",
             }}
           >
-            {language.t("deviceAuth.title")}
+            {language.t(props.reconnect ? "profile.reconnect.action" : "deviceAuth.title")}
           </h3>
 
           {/* Step 1: URL */}
@@ -375,6 +382,11 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               <Button variant="primary" onClick={props.onRetry}>
                 {language.t("common.retry")}
               </Button>
+              <Show when={props.onDismiss}>
+                <Button variant="ghost" onClick={props.onDismiss}>
+                  {language.t("profile.reconnect.back")}
+                </Button>
+              </Show>
             </div>
           </div>
         </Card>
@@ -391,11 +403,16 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
                 margin: "0 0 12px 0",
               }}
             >
-              {language.t("deviceAuth.status.cancelled")}
+              {language.t(props.reconnect ? "profile.reconnect.cancelled" : "deviceAuth.status.cancelled")}
             </p>
             <Button variant="primary" onClick={props.onRetry}>
               {language.t("deviceAuth.action.tryAgain")}
             </Button>
+            <Show when={props.onDismiss}>
+              <Button variant="ghost" onClick={props.onDismiss}>
+                {language.t("profile.reconnect.back")}
+              </Button>
+            </Show>
           </div>
         </Card>
       </Match>

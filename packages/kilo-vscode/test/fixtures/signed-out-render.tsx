@@ -45,6 +45,7 @@ const { createProfile } = await import("../../webview-ui/src/v2/profile")
 const { decodeThrottle, oauthFetch, ManagedConnectThrottle } = await import("../../webview-ui/src/v2/oauth")
 const { OpenCode } = await import("@opencode/client")
 const { default: DeviceAuthCard } = await import("../../webview-ui/src/components/profile/DeviceAuthCard")
+const { default: ProfileView } = await import("../../webview-ui/src/components/profile/ProfileView")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { post } = await import("../../webview-ui/src/utils/webview-message")
 
@@ -132,9 +133,11 @@ const REJECTED_BODY = JSON.stringify({
             <V2Scope value={{ open: () => undefined } as never}>
               <DeviceAuthCard
                 status="pending"
+                reconnect={false}
                 code="ABCD-1234"
                 verificationUrl="https://app.kilo.ai/device?code=ABCD-1234"
                 onCancel={() => undefined}
+                onRetry={() => undefined}
               />
             </V2Scope>
           </DialogProvider>
@@ -163,7 +166,9 @@ const REJECTED_BODY = JSON.stringify({
     balance: null,
     kiloPass: null,
   })
-  const [auth, setAuth] = createSignal<{ status: "idle" | "initiating" | "pending" }>({ status: "idle" })
+  const [auth, setAuth] = createSignal<{ status: "idle" } | { status: "initiating"; mode: "login"; flow: number }>({
+    status: "idle",
+  })
   let logins = 0
   const fakeProfile = {
     data,
@@ -175,10 +180,11 @@ const REJECTED_BODY = JSON.stringify({
     usageError: () => undefined,
     requestUsage: () => undefined,
     refreshUsage: () => undefined,
+    offer: () => undefined,
     login: () => {
       logins++
       setData(null)
-      setAuth({ status: "initiating" })
+      setAuth({ status: "initiating", mode: "login", flow: logins })
     },
     cancel: () => undefined,
     logout: () => undefined,
@@ -306,13 +312,14 @@ const REJECTED_BODY = JSON.stringify({
   const fakeProfile = {
     data: () => null,
     status: () => undefined,
-    auth: () => ({ status: "error", error: "", rateLimitedSeconds: 42 }),
+    auth: () => ({ status: "error", mode: "login", flow: 1, rateLimitedSeconds: 42 }),
     refresh: () => undefined,
     usage: () => undefined,
     usageLoading: () => false,
     usageError: () => undefined,
     requestUsage: () => undefined,
     refreshUsage: () => undefined,
+    offer: () => undefined,
     login: () => undefined,
     cancel: () => undefined,
     logout: () => undefined,
@@ -356,13 +363,14 @@ const REJECTED_BODY = JSON.stringify({
   const v2fake = {
     directory: "/d",
     report: () => undefined,
+    open: () => undefined,
     api: {
       rpc: () => ({
         authStatus: async () => ({
           authenticated: false,
           organizationID: null,
           server: "",
-          uts: { state: "signed_out" },
+          uts: { state: "signed_out", version: null },
         }),
         refresh: async () => ({}),
         get: async () => ({}),
@@ -396,16 +404,7 @@ const REJECTED_BODY = JSON.stringify({
   const Probe = () => {
     const account = createProfile()
     profile = account
-    return (
-      <DeviceAuthCard
-        status={account.auth().status}
-        code={account.auth().code}
-        verificationUrl={account.auth().verificationUrl}
-        expiresIn={account.auth().expiresIn}
-        onCancel={account.cancel}
-        onRetry={account.login}
-      />
-    )
+    return <ProfileView profile={account} />
   }
   const root = document.createElement("div")
   document.body.append(root)
@@ -427,7 +426,9 @@ const REJECTED_BODY = JSON.stringify({
   assert.ok(profile)
   profile.login()
   await window.happyDOM.waitUntilComplete()
-  profile.cancel()
+  const initiating = profile.auth()
+  assert.equal(initiating.status, "initiating")
+  if (initiating.status === "initiating") profile.cancel(initiating.flow)
   gate.resolve({
     data: {
       attemptID: "attempt-late",
@@ -471,6 +472,123 @@ const REJECTED_BODY = JSON.stringify({
 
   dispose()
   root.remove()
+}
+
+{
+  let signedIn = false
+  const connects: unknown[] = []
+  const confirms: unknown[] = []
+  const gateway = {
+    authStatus: async () => ({
+      authenticated: signedIn,
+      organizationID: null,
+      server: "fixture",
+      legacyAccount: true,
+      uts: signedIn
+        ? { state: "signed_in", displayName: "Guided account", version: "fixture-version" }
+        : { state: "signed_out", version: null },
+    }),
+    profile: async () => ({
+      email: "guided@example.test",
+      accountVersion: "fixture-version",
+      organizationID: null,
+      organizations: [],
+      hasPersonalAccount: true,
+    }),
+    balance: async () => ({ balance: 16, accountVersion: "fixture-version" }),
+  }
+  const scope = {
+    directory: "/guided",
+    report: (error: unknown) => {
+      throw error
+    },
+    open: () => undefined,
+    api: {
+      rpc: (def: { id: string }) =>
+        def.id === "kilocode.gateway" ? gateway : { get: async () => undefined, refresh: async () => undefined },
+      integration: {
+        oauth: {
+          connect: async (args: unknown) => {
+            connects.push(args)
+            return {
+              data: {
+                attemptID: "held-guide",
+                url: "https://example.test/device",
+                instructions: "",
+                time: { expires: Date.now() + 600_000 },
+              },
+            }
+          },
+          status: async () => {
+            assert.equal(signedIn, false, "the typed confirm already settled the exact attempt")
+            return {
+              data: {
+                status: "confirm",
+                confirmation: { displayName: "Guided account", email: "guided@example.test" },
+              },
+            }
+          },
+          confirm: async (args: unknown) => {
+            confirms.push(args)
+            signedIn = true
+            return { displayName: "Guided account", confirmationRequired: false }
+          },
+        },
+      },
+    },
+    data: {
+      on: () => () => undefined,
+      location: {
+        integration: {
+          sync: async () => undefined,
+          list: () => [{ id: "kilo", methods: [{ id: "device", type: "oauth" }] }],
+        },
+      },
+    },
+  }
+  const root = document.createElement("div")
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <VSCodeProvider>
+        <LanguageProvider>
+          <DialogProvider>
+            <V2Scope value={scope as never}>
+              <ProfilePanel />
+            </V2Scope>
+          </DialogProvider>
+        </LanguageProvider>
+      </VSCodeProvider>
+    ),
+    root,
+  )
+  const button = (label: string) =>
+    [...root.querySelectorAll("button")].find((node) => node.textContent?.trim() === label)
+  try {
+    await window.happyDOM.waitUntilComplete()
+    assert.ok(button("Reconnect Kilo"))
+    assert.equal(button("Login with Kilo Code"), undefined)
+    button("Reconnect Kilo")?.click()
+    await window.happyDOM.waitUntilComplete()
+    assert.deepEqual(connects, [
+      { integrationID: "kilo", location: { directory: "/guided" }, methodID: "device", reconnect: true },
+    ])
+    assert.ok(root.textContent?.includes("Reconnect this Kilo account?"))
+    assert.ok(root.textContent?.includes("guided@example.test"))
+    assert.ok(button("Cancel"))
+    assert.ok(button("Confirm reconnect"))
+    button("Confirm reconnect")?.click()
+    await window.happyDOM.waitUntilComplete()
+    assert.deepEqual(confirms, [
+      { integrationID: "kilo", attemptID: "held-guide", location: { directory: "/guided" }, accept: true },
+    ])
+    assert.ok(root.textContent?.includes("$16.00"))
+    assert.equal(button("Reconnect Kilo"), undefined)
+    assert.ok(!root.textContent?.includes("Reconnect this Kilo account?"))
+  } finally {
+    dispose()
+    root.remove()
+  }
 }
 
 await window.happyDOM.close()

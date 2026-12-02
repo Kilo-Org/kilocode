@@ -33,6 +33,10 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const [target, setTarget] = createSignal<string | null>(null)
   const profileData = () => props.profile.data()
   const profileStatus = () => props.profile.status()
+  const activeAuth = () => {
+    const phase = props.profile.auth()
+    return phase.status === "idle" ? undefined : phase
+  }
 
   const personal = createMemo(() => profileData()?.profile.hasPersonalAccount !== false)
 
@@ -91,13 +95,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     props.profile.refresh()
   }
 
-  const authError = () => {
-    const state = props.profile.auth()
-    if (state.rateLimitedSeconds !== undefined)
-      return language.t("profile.rateLimited", { seconds: state.rateLimitedSeconds })
-    return state.error
-  }
-
   const notice = () => {
     if (profileStatus() === "expired") return language.t("profile.expired")
     if (profileStatus() === "unavailable") return language.t("profile.unavailable")
@@ -118,10 +115,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const handleGetPass = () => {
     v2.open("https://kilo.ai/pricing/kilo-pass")
-  }
-
-  const handleCancelLogin = () => {
-    props.profile.cancel()
   }
 
   const usage = () => (
@@ -175,7 +168,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
           fallback={
             <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
               <Show
-                when={props.profile.auth().status !== "idle"}
+                keyed
+                when={activeAuth()}
                 fallback={
                   <>
                     <p
@@ -188,29 +182,86 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       {notice()}
                     </p>
                     <Show
-                      when={profileStatus() === "unavailable"}
+                      keyed
+                      when={props.profile.offer()}
                       fallback={
-                        <Button variant="primary" onClick={handleLogin}>
-                          {language.t("profile.action.login")}
-                        </Button>
+                        <Show
+                          when={profileStatus() === "unavailable"}
+                          fallback={
+                            <Button variant="primary" onClick={handleLogin}>
+                              {language.t("profile.action.login")}
+                            </Button>
+                          }
+                        >
+                          <Button variant="secondary" onClick={handleRefresh}>
+                            {language.t("common.retry")}
+                          </Button>
+                        </Show>
                       }
                     >
-                      <Button variant="secondary" onClick={handleRefresh}>
-                        {language.t("common.retry")}
-                      </Button>
+                      {(offer) => (
+                        <Button variant="primary" onClick={() => props.profile.reconnect(offer)}>
+                          {language.t("profile.reconnect.action")}
+                        </Button>
+                      )}
                     </Show>
                   </>
                 }
               >
-                <DeviceAuthCard
-                  status={props.profile.auth().status}
-                  code={props.profile.auth().code}
-                  verificationUrl={props.profile.auth().verificationUrl}
-                  expiresIn={props.profile.auth().expiresIn}
-                  error={authError()}
-                  onCancel={handleCancelLogin}
-                  onRetry={handleLogin}
-                />
+                {(phase) => {
+                  if (phase.status === "held" || phase.status === "confirming") {
+                    return (
+                      <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+                        <strong>{language.t("profile.reconnect.confirmTitle")}</strong>
+                        <div>{phase.confirmation.name || phase.confirmation.displayName}</div>
+                        <div>{phase.confirmation.email}</div>
+                        <Show when={phase.status === "held" && phase.retry}>
+                          <p role="status">{language.t("profile.reconnect.confirmUnknown")}</p>
+                        </Show>
+                        <Button
+                          variant="primary"
+                          disabled={phase.status === "confirming"}
+                          onClick={() => props.profile.confirm(phase.flow, phase.attemptID)}
+                        >
+                          {language.t(
+                            phase.status === "confirming"
+                              ? "profile.reconnect.confirming"
+                              : phase.retry === "status"
+                                ? "profile.reconnect.checkStatus"
+                                : "profile.reconnect.confirm",
+                          )}
+                        </Button>
+                        <Button variant="ghost" onClick={() => props.profile.cancel(phase.flow, phase.attemptID)}>
+                          {language.t("common.cancel")}
+                        </Button>
+                      </Card>
+                    )
+                  }
+                  const challenge = phase.status === "pending" ? phase.challenge : undefined
+                  const error =
+                    phase.status === "error" &&
+                    (phase.rateLimitedSeconds !== undefined
+                      ? language.t("profile.rateLimited", { seconds: phase.rateLimitedSeconds })
+                      : (phase.error ??
+                        (phase.mode === "reconnect" ? language.t("profile.reconnect.failed") : undefined)))
+                  return (
+                    <DeviceAuthCard
+                      status={phase.status}
+                      reconnect={phase.mode === "reconnect"}
+                      code={challenge?.code}
+                      verificationUrl={challenge?.verificationUrl}
+                      expiresIn={challenge?.expiresIn}
+                      error={error || undefined}
+                      onCancel={() =>
+                        props.profile.cancel(phase.flow, "attemptID" in phase ? phase.attemptID : undefined)
+                      }
+                      onRetry={() => props.profile.retry(phase.flow)}
+                      onDismiss={
+                        phase.mode === "reconnect" ? () => props.profile.dismissReconnect(phase.flow) : undefined
+                      }
+                    />
+                  )
+                }}
               </Show>
             </div>
           }

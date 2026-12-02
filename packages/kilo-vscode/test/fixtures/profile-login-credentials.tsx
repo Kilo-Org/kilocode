@@ -217,7 +217,8 @@ try {
 
   const state = control!.auth()
   assert.equal(state.status, "pending", "the device authorization is pending")
-  assert.equal(state.code, "ABCD-1234", "the typed code comes from the verification URL")
+  if (state.status !== "pending") throw new Error("Expected pending device authorization")
+  assert.equal(state.challenge.code, "ABCD-1234", "the typed code comes from the verification URL")
   assert.equal(containsCredential(JSON.stringify(state)), false, "the device state carries no credential")
   assert.equal(containsCredential(root.textContent ?? ""), false, "the pending view carries no credential")
 
