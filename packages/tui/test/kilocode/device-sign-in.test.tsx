@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */ // kilocode_change - new file
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui"
-import { testRender, useRenderer } from "@opentui/solid"
+import { testRender, useKeyboard, useRenderer } from "@opentui/solid"
 import { beforeEach, expect, test } from "bun:test"
 import { onCleanup, onMount, Show } from "solid-js"
 import { DialogProvider as ConnectDialog } from "../../src/component/dialog-provider"
@@ -39,6 +39,7 @@ for (const outcome of [
   "second refusal before the challenge",
   "managed dismissal without the client opt-in",
   "managed refusal without the client opt-in",
+  "delayed managed failure after another dialog opened",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
@@ -97,6 +98,10 @@ for (const outcome of [
     function OpenDialog() {
       const dialog = useDialog()
       onMount(() => dialog.replace(() => <ConnectDialog />))
+      useKeyboard((evt: { name: string; ctrl?: boolean }) => {
+        // Replaces the picker while an authorize request is still in flight.
+        if (evt.name === "o" && evt.ctrl) dialog.replace(() => <text>Another dialog</text>)
+      })
       return <Toast />
     }
 
@@ -169,6 +174,19 @@ for (const outcome of [
         // The refusal belongs to the second attempt: the first one keeps the picker and its attempt.
         expect(app.captureCharFrame()).toContain("Connect a provider")
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+      }
+      if (outcome === "delayed managed failure after another dialog opened") {
+        app.mockInput.pressKey("o", { ctrl: true })
+        await wait(() => app.captureCharFrame().includes("Another dialog"))
+        authorization.resolve(
+          json({ name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 30 } }, { status: 429 }),
+        )
+        await app.flush()
+        // The failure belongs to the picker that was replaced, so the newer dialog stays.
+        expect(app.captureCharFrame()).toContain("Another dialog")
+        expect(app.captureCharFrame()).not.toContain("Connect a provider")
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        return
       }
       authorization.resolve(
         json({

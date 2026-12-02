@@ -186,17 +186,18 @@ export function createDialogProviderOptions() {
               const result = await sdk.client.provider.oauth.authorize({ providerID, method: index, inputs })
               if (providerID === "kilo") {
                 const attemptID = result.data?.attemptID
-                const refusal = result.error !== undefined && KiloProvider.isSignInInProgress(result.error)
-                if (attemptID !== undefined || refusal) {
+                const failure = result.error !== undefined && KiloProvider.isManagedKiloFailure(result.error)
+                if (attemptID !== undefined || failure) {
                   const current = dialog.stack.at(-1) === kiloDialog
                   // Cancel exactly the attempt this request produced; never the dialog of another one.
                   if (attemptID !== undefined && !current) {
                     KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
                     return
                   }
-                  // A refusal names no attempt and belongs only to the request that was refused:
-                  // it must not clear the dialog owned by the attempt already running.
-                  if (result.error && (refusal || !current)) {
+                  // A managed failure belongs only to the request that was refused. Once the
+                  // original picker is gone it must not clear the dialog that replaced it; a
+                  // sign-in-in-progress refusal also leaves the picker because another attempt owns it.
+                  if (result.error && (!current || KiloProvider.isSignInInProgress(result.error))) {
                     toast.show({ variant: "error", message: errorMessage(result.error) })
                     return
                   }
