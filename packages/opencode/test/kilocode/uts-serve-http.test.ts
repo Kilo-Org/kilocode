@@ -416,7 +416,18 @@ linux(
             return false
           },
         }),
-        "file",
+        async () => ({
+          name: "file" as const,
+          factory: () => ({
+            async read() {
+              return undefined
+            },
+            async write() {},
+            async clear() {
+              return false
+            },
+          }),
+        }),
       )
       child = serve(root, {
         PATH: root + ":" + process.env.PATH,
