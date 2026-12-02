@@ -141,9 +141,9 @@ All costs are displayed in USD with detailed precision, helping you:
 
 Owners, Admins, and Billing Managers can open **Request Logs** from the organization sidebar to inspect individual Kilo Gateway requests. The **Requests** tab lists the organization's requests from the hour before the selected start time, newest first, showing the time, user, model, provider, cost, input and output tokens, and whether the request used a user's own key (BYOK). Filter by start time, user, or model prefix, and select a request to see how it was routed. When a BYOK request failed over between keys, the routing detail lists every attempt in order, with each attempt's provider, HTTP status, and whether it failed over or served the request.
 
-Request Logs are available to every organization. If your organization has Enkrypt enabled, an **Enkrypt** tab appears next to **Requests**.
+Request Logs are available to every organization. If your organization has Enkrypt enabled, an **Enkrypt** tab appears next to **Requests**. See [AI Guardrails](/docs/collaborate/enterprise/ai-guardrails) for what the scans check and the limits that apply.
 
-The **Enkrypt** tab shows a card for each guardrail scan the request ran, breaking down that scan's calls -- for example, how many were needed, allowed, failed, or never sent -- and whether its verdicts came from the cache. When the shared deadline ends a scan early, its card is marked **Partly failed** and explains how many calls failed and how many were never sent.
+The **Enkrypt** tab shows a card for each guardrail scan the request ran, breaking down that scan's calls -- for example, how many were needed, allowed, failed, or never sent -- and whether its verdicts came from the cache. When the shared deadline ends a scan early, its card is marked **Partly failed** and explains how many calls failed and how many were never sent. Calls the shared rate limit refuses are not sent and the scan fails open, like an Enkrypt failure; the report records a `rate_limited` error for them.
 
 When Kilo tried a partner provider for a Kilo-paid request and it returned an error, the routing detail shows a **provider fallback** instead of BYOK failover. It names the partner provider and lists the attempts in order, and notes that both attempts are paid with Kilo credits and only the attempt that served the request is charged.
 
