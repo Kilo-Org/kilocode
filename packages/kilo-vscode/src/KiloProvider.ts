@@ -142,6 +142,7 @@ import {
   sendProfile,
   type AuthContext,
 } from "./kilo-provider/handlers/auth"
+import { showSignInWhenReady } from "./ide-enrollment"
 import {
   handleRequestCloudSessions,
   handleRequestCloudSessionData,
@@ -1248,25 +1249,28 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   /**
-   * Deep link entry: show the profile view and start the device sign-in flow
-   * unless this editor already has a credential.
+   * Deep link entry: after a cold launch finishes loading, show the Kilo
+   * sign-in view. Authorization stays with the user's in-editor action, so any
+   * pending attempt is left untouched.
    */
-  public async startSignIn(): Promise<void> {
-    this.postMessage({ type: "navigate", view: "profile" })
-    if (!this.client) return
+  public async showSignIn(): Promise<void> {
+    await showSignInWhenReady({
+      waitForWebview: () => this.waitForReady(),
+      waitForBackend: () => this.waitForConnectionSettled(),
+      showSignInView: () => this.postMessage({ type: "navigate", view: "profile" }),
+    })
+  }
 
-    try {
-      const { data } = await this.client.kilo.profile(undefined, { throwOnError: true })
-      if (data) {
-        this.postMessage({ type: "profileData", data })
-        return
-      }
-    } catch {
-      // Signed out or the profile lookup failed; the device flow is the fallback.
-    }
-
-    const attempt = ++this.loginAttempt
-    await handleLogin(this.authCtx, attempt, () => this.loginAttempt)
+  /** Resolve once the backend connection has settled (connected, or failed). */
+  private waitForConnectionSettled(): Promise<void> {
+    if (this.connectionState !== "connecting") return Promise.resolve()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const off = this.connectionService.onStateChange((state) => {
+      if (state === "connecting") return
+      off()
+      resolve()
+    })
+    return promise
   }
 
   public rememberSession(sessionID: string, directory?: string): void {
