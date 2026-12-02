@@ -32,11 +32,16 @@ export namespace NpmPublish {
   }
 
   export async function verifyExecutable(tarball: string, executable: string, spec: string) {
-    const npm = Bun.which("npm")
-    if (!npm) throw new Error("npm is required to verify the registry executable")
-    // Use the runner's npm unpacker so duplicate members and link entries behave as they do at install time.
+    const launcher = Bun.which(process.platform === "win32" ? "node.exe" : "npm")
+    if (!launcher) throw new Error("npm is required to verify the registry executable")
+    const executablePath = await realpath(launcher)
+    const cli =
+      process.platform === "win32"
+        ? path.join(path.dirname(executablePath), "node_modules", "npm", "bin", "npm-cli.js")
+        : executablePath
+    // Use npm's unpacker so duplicate members and links behave as they do at install time.
     const pacote: { extract(file: string, dest: string, options: { offline: true; cache: string }): Promise<unknown> } =
-      createRequire(await realpath(npm))("pacote")
+      createRequire(cli)("pacote")
     const dir = await mkdtemp(path.join(await realpath(tmpdir()), "kilo-npm-extract-"))
     try {
       const unpacked = path.join(dir, "package")

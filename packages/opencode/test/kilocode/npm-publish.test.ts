@@ -11,6 +11,7 @@ test("refuses an unsigned executable in an existing Darwin npm tarball", async (
   const dir = await mkdtemp(path.join(tmpdir(), "kilo-darwin-npm-"))
   try {
     await mkdir(path.join(dir, "package/bin"), { recursive: true })
+    await Bun.write(path.join(dir, "package/package.json"), JSON.stringify({ name: "kilo-fixture", version: "1.2.3" }))
     const signed = path.join(dir, "kilo")
     const packed = path.join(dir, "package/bin/kilo")
     const tarball = path.join(dir, "package.tgz")
@@ -32,16 +33,17 @@ test("refuses a tarball whose final executable member overwrites the signed byte
   const dir = await mkdtemp(path.join(tmpdir(), "kilo-darwin-npm-"))
   try {
     await mkdir(path.join(dir, "package/bin"), { recursive: true })
+    await Bun.write(path.join(dir, "package/package.json"), JSON.stringify({ name: "kilo-fixture", version: "1.2.3" }))
     const signed = path.join(dir, "kilo")
     const packed = path.join(dir, "package/bin/kilo")
     const tar = path.join(dir, "package.tar")
-    const archive = `${tar}.gz`
+    const archive = path.join(dir, "package.tgz")
     await Bun.write(signed, "fully signed macOS binary")
     await Bun.write(packed, "fully signed macOS binary")
     await $`tar -cf ${tar} -C ${dir} package`
     await Bun.write(packed, "")
     await $`tar -rf ${tar} -C ${dir} package/bin/kilo`
-    await $`gzip ${tar}`
+    await Bun.write(archive, Bun.gzipSync(await Bun.file(tar).bytes()))
     await expect(NpmPublish.verifyExecutable(archive, signed, "@kilocode/cli-darwin-x64@1.2.3")).rejects.toThrow(
       "does not match the signed build",
     )
