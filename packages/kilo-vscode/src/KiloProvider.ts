@@ -5480,7 +5480,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const pending = pendingStarts.get(this.connectionService)
     const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
     if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
-      const gate = pending.then(() => this.awaitEnrollmentSettled(this.client))
+      const client = this.client
+      const gate = client ? pending.then(() => this.awaitEnrollmentSettled(client)) : pending
       settlementGates.set(this.connectionService, gate)
       void gate.finally(() => {
         if (settlementGates.get(this.connectionService) === gate) settlementGates.delete(this.connectionService)
