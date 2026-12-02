@@ -348,3 +348,54 @@ test("a disappearing SQLite sidecar does not hide access errors or invalidate th
   goneAt = "denied"
   expect(() => windowsAccountFile(file, probe)).toThrow("cannot inspect sidecar permissions")
 })
+
+test("a saved native handle survives a keyring outage without being re-stamped", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-outage-"))
+  const vault = new Map<string, string>()
+  const native = nativeCredentials(() => backend(vault))
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        store.verify(grant.sub)
+        await store.write({ phase: "active", grant })
+      },
+      undefined,
+      async () => ({ name: "native", factory: native }),
+    )
+    const version = accountStoreVersion(dir, "development")
+    expect(version).not.toBeNull()
+    const unavailable = nativeCredentials(() => {
+      throw new CredentialFacilityAbsent("keyring down")
+    })
+    await rejects(
+      withAccountStore(
+        dir,
+        "development",
+        async (store) => {
+          await store.read()
+        },
+        undefined,
+        async (saved) => {
+          expect(saved).toBe("native")
+          return { name: "native", factory: unavailable }
+        },
+      ),
+      /keyring down|Kilo/,
+    )
+    // A keyring outage must not clear or re-tag the native pointer.
+    expect(accountStoreVersion(dir, "development")).toBe(version)
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        expect((await store.read())?.phase).toBe("active")
+      },
+      undefined,
+      async () => ({ name: "native", factory: native }),
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
