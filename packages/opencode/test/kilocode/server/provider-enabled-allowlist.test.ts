@@ -2,6 +2,7 @@ import { afterEach, expect } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Effect, Layer } from "effect"
+import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { Auth } from "../../../src/auth"
 import { ModelCache } from "../../../src/provider/model-cache"
 import { Server } from "../../../src/server/server"
@@ -10,6 +11,9 @@ import { resetDatabase } from "../../fixture/db"
 import { testEffectShared } from "../../lib/effect"
 
 const it = testEffectShared(Layer.merge(AppNodeBuilder.build(ModelCache.node), AppNodeBuilder.build(Auth.node)))
+const org = fixtures.disabled.organization_id
+const policy = `/api/organizations/${org}/policy/permission`
+const catalog = `/api/gateway/v1/organizations/${org}/models`
 
 function request(path: string, dir: string) {
   return Effect.promise(async () => {
@@ -32,7 +36,7 @@ const config = (enabled: string[]) => ({
   enabled_providers: enabled,
   provider: {
     ...(enabled.includes("kilo")
-      ? { kilo: { models: { smoke: { name: "Smoke", limit: { context: 32000, output: 1000 } } } } }
+      ? { kilo: { models: { "configured-only": { name: "Configured", limit: { context: 32000, output: 1000 } } } } }
       : {}),
     external: {
       npm: "@ai-sdk/openai-compatible",
@@ -42,19 +46,43 @@ const config = (enabled: string[]) => ({
   },
 })
 
-function stagedAuth() {
-  return Effect.acquireRelease(
+const stagedAuth = Effect.fnUntraced(function* () {
+  const paths: string[] = []
+  const server = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const path = new URL(request.url).pathname
+          paths.push(path)
+          if (request.headers.get("authorization") !== "Bearer staged-token") return new Response(null, { status: 401 })
+          if (path === "/api/profile") return Response.json({ user: { id: "oauth/staged" } })
+          if (path === policy) return Response.json(fixtures.disabled, { headers: { etag: '"staged"' } })
+          if (path === catalog)
+            return Response.json({ data: [{ id: "member/smoke", name: "Smoke", context_length: 32000 }] })
+          return new Response(null, { status: 404 })
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+  const env = {
+    KILO_AUTH_CONTENT: JSON.stringify({
+      kilo: { type: "oauth", access: "staged-token", refresh: "staged-refresh", expires: 0, accountId: org },
+    }),
+    KILO_API_URL: server.url.origin,
+    KILO_AI_GATEWAY_URL: undefined,
+    KILO_API_KEY: undefined,
+    KILO_ORG_ID: undefined,
+  }
+  yield* Effect.acquireRelease(
     Effect.sync(() => {
-      const previous = {
-        KILO_AUTH_CONTENT: process.env.KILO_AUTH_CONTENT,
-        KILO_API_KEY: process.env.KILO_API_KEY,
-        KILO_ORG_ID: process.env.KILO_ORG_ID,
+      const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
+      for (const [key, value] of Object.entries(env)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
       }
-      process.env.KILO_AUTH_CONTENT = JSON.stringify({
-        kilo: { type: "oauth", access: "staged-token", refresh: "staged-refresh", expires: 0, accountId: "staged-org" },
-      })
-      delete process.env.KILO_API_KEY
-      delete process.env.KILO_ORG_ID
       return previous
     }),
     (previous) =>
@@ -65,7 +93,8 @@ function stagedAuth() {
         }
       }),
   )
-}
+  return paths
+})
 
 function offline() {
   return Effect.acquireRelease(
@@ -100,7 +129,7 @@ function workspace(enabled: string[]) {
 
 it.live("excludes Kilo while staged Kilo auth exists", () =>
   Effect.gen(function* () {
-    yield* stagedAuth()
+    const paths = yield* stagedAuth()
     yield* offline()
     const tmp = yield* workspace(["external"])
     const all = yield* request("/provider", tmp.path)
@@ -111,12 +140,14 @@ it.live("excludes Kilo while staged Kilo auth exists", () =>
     expect(ids(connected.body, "providers").sort()).toEqual(["external"])
     expect(all.text).not.toContain("staged-token")
     expect(connected.text).not.toContain("staged-token")
+    expect(paths).toEqual([])
   }),
 )
 
 it.live("still loads enabled Kilo with staged Kilo auth", () =>
   Effect.gen(function* () {
-    yield* stagedAuth()
+    const paths = yield* stagedAuth()
+    yield* ModelCache.Service.use((cache) => cache.clear("kilo"))
     yield* offline()
     const tmp = yield* workspace(["external", "kilo"])
     const all = yield* request("/provider", tmp.path)
@@ -127,6 +158,11 @@ it.live("still loads enabled Kilo with staged Kilo auth", () =>
     expect(ids(connected.body, "providers").sort()).toEqual(["external", "kilo"])
     expect(all.text).not.toContain("staged-token")
     expect(connected.text).not.toContain("staged-token")
+    expect(all.text).toContain("member/smoke")
+    expect(connected.text).toContain("member/smoke")
+    expect(all.text).not.toContain("configured-only")
+    expect(connected.text).not.toContain("configured-only")
+    expect(paths.filter((path) => !path.endsWith("/defaults"))).toEqual(["/api/profile", policy, catalog])
   }),
 )
 

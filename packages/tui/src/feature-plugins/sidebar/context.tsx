@@ -2,6 +2,7 @@ import type { AssistantMessage } from "@kilocode/sdk/v2"
 import type { TuiPlugin, TuiPluginApi } from "@kilocode/plugin/tui"
 import type { BuiltinTuiPlugin } from "../builtins"
 import { createMemo, createSignal, Show } from "solid-js" // kilocode_change
+import { useSessionDollars } from "../../kilocode/session-visibility" // kilocode_change
 
 const id = "internal:sidebar-context"
 
@@ -18,12 +19,14 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
   const msg = createMemo(() => props.api.state.session.messages(props.session_id))
   const session = createMemo(() => props.api.state.session.get(props.session_id))
   // kilocode_change start
+  const dollars = useSessionDollars()
   const cost = createMemo(() => {
+    if (!dollars(props.session_id)) return undefined
     const total = msg().reduce((sum, item) => {
       if (item.role !== "assistant") return sum
       return sum + (item.cost ?? 0)
     }, 0)
-    return Math.max(session()?.cost ?? 0, total)
+    return money.format(Math.max(session()?.cost ?? 0, total))
   })
   // kilocode_change end
 
@@ -55,7 +58,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
           <Show when={!open()}>
             <span style={{ fg: theme().textMuted }}>
               {" "}
-              ({state().percent ?? 0}% · {money.format(cost())})
+              ({state().percent ?? 0}%{cost() ? ` · ${cost()}` : ""})
             </span>
           </Show>
         </text>
@@ -63,7 +66,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
       <Show when={open()}>
         <text fg={theme().textMuted}>{state().tokens.toLocaleString()} tokens</text>
         <text fg={theme().textMuted}>{state().percent ?? 0}% used</text>
-        <text fg={theme().textMuted}>{money.format(cost())} spent</text>
+        <Show when={cost()}>{(value) => <text fg={theme().textMuted}>{value()} spent</text>}</Show>
       </Show>
       {/* kilocode_change end */}
     </box>

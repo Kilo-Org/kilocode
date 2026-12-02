@@ -280,6 +280,7 @@ export type KiloManagedAccountError = {
   error:
     | "already_signed_in"
     | "account_busy"
+    | "account_mismatch"
     | "cancelled"
     | "denied"
     | "expired"
@@ -1956,6 +1957,12 @@ export type GlobalEvent = {
             messageID: string
             callID: string
           }
+          /**
+           * Requires an interactive, one-time approval under the organization policy.
+           */
+          managed?: {
+            revision: number
+          }
         }
       }
     | {
@@ -3286,6 +3293,12 @@ export type PermissionRequest = {
     messageID: string
     callID: string
   }
+  /**
+   * Requires an interactive, one-time approval under the organization policy.
+   */
+  managed?: {
+    revision: number
+  }
 }
 
 export type PermissionNotFoundError = {
@@ -3293,6 +3306,28 @@ export type PermissionNotFoundError = {
   requestID: string
   message: string
 }
+
+export type PermissionManagedState =
+  | {
+      status: "personal"
+    }
+  | {
+      status: "disabled" | "active"
+      organization: string
+      revision: number
+      unrestricted: boolean
+      client_configuration?: {
+        disable_auto_approve?: true
+        disable_telemetry?: true
+        hide_session_dollar_values?: true
+        disable_client_byok?: true
+      }
+    }
+  | {
+      status: "unavailable"
+      organization: string
+      reason: "unavailable" | "unauthorized" | "invalid" | "update-required"
+    }
 
 export type ProviderFailure = {
   providerID: string
@@ -3355,6 +3390,7 @@ export type ProviderAuthError1 = {
     reason?:
       | "already_signed_in"
       | "account_busy"
+      | "account_mismatch"
       | "cancelled"
       | "denied"
       | "expired"
@@ -3375,6 +3411,10 @@ export type KiloAuthorizeRateLimited = {
     reason: "rate_limited"
     retryAfterSeconds: number
   }
+}
+
+export type EffectHttpApiErrorForbidden = {
+  _tag: "Forbidden"
 }
 
 export type Session1 = {
@@ -5554,6 +5594,18 @@ export type KilocodeSessionImportResult = {
   skipped?: boolean
 }
 
+export type SessionDollarVisibility =
+  | {
+      status: "visible"
+      expiresAt?: number
+    }
+  | {
+      status: "restricted"
+    }
+  | {
+      status: "unavailable"
+    }
+
 export type MemoryApiClientError = {
   name: "MemoryApiClientError"
   data: {
@@ -5861,10 +5913,6 @@ export type ProjectCopyError = {
     message: string
     forceRequired?: boolean
   }
-}
-
-export type EffectHttpApiErrorForbidden = {
-  _tag: "Forbidden"
 }
 
 export type CredentialValue = CredentialOAuth | CredentialKey
@@ -7072,6 +7120,12 @@ export type EventPermissionAsked = {
     tool?: {
       messageID: string
       callID: string
+    }
+    /**
+     * Requires an interactive, one-time approval under the organization policy.
+     */
+    managed?: {
+      revision: number
     }
   }
 }
@@ -9909,6 +9963,12 @@ export type PermissionAsked = {
       messageID: string
       callID: string
     }
+    /**
+     * Requires an interactive, one-time approval under the organization policy.
+     */
+    managed?: {
+      revision: number
+    }
   }
 }
 
@@ -11189,6 +11249,12 @@ export type EventPermissionAsked1 = {
     tool?: {
       messageID: string
       callID: string
+    }
+    /**
+     * Requires an interactive, one-time approval under the organization policy.
+     */
+    managed?: {
+      revision: number
     }
   }
 }
@@ -14120,12 +14186,40 @@ export type PermissionReplyError = PermissionReplyErrors[keyof PermissionReplyEr
 
 export type PermissionReplyResponses = {
   /**
-   * Permission processed successfully
+   * True if the request is settled; false if the reply was refused and it remains pending
    */
   200: boolean
 }
 
 export type PermissionReplyResponse = PermissionReplyResponses[keyof PermissionReplyResponses]
+
+export type PermissionPolicyData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/permission/policy"
+}
+
+export type PermissionPolicyErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type PermissionPolicyError = PermissionPolicyErrors[keyof PermissionPolicyErrors]
+
+export type PermissionPolicyResponses = {
+  /**
+   * Managed permission policy state
+   */
+  200: PermissionManagedState
+}
+
+export type PermissionPolicyResponse = PermissionPolicyResponses[keyof PermissionPolicyResponses]
 
 export type PermissionSaveAlwaysRulesData = {
   body?: {
@@ -14158,7 +14252,7 @@ export type PermissionSaveAlwaysRulesError = PermissionSaveAlwaysRulesErrors[key
 
 export type PermissionSaveAlwaysRulesResponses = {
   /**
-   * Always-rules saved
+   * True if processed; false if permanent approval is not permitted
    */
   200: boolean
 }
@@ -14279,6 +14373,7 @@ export type ProviderOauthAuthorizeData = {
       [key: string]: string
     }
     flow?: "device" | "loopback"
+    reconnect?: boolean
   }
   path: {
     providerID: string
@@ -14344,7 +14439,16 @@ export type ProviderOauthCallbackResponses = {
   /**
    * OAuth callback processed successfully
    */
-  200: boolean
+  200:
+    | boolean
+    | {
+        displayName: string
+        account: {
+          email: string
+          name: string
+        }
+        confirmationRequired: boolean
+      }
 }
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
@@ -14366,6 +14470,10 @@ export type ProviderOauthCancelKiloErrors = {
    */
   400: BadRequestError
   /**
+   * Forbidden
+   */
+  403: EffectHttpApiErrorForbidden
+  /**
    * Not found
    */
   404: NotFoundError
@@ -14385,6 +14493,53 @@ export type ProviderOauthCancelKiloResponses = {
 }
 
 export type ProviderOauthCancelKiloResponse = ProviderOauthCancelKiloResponses[keyof ProviderOauthCancelKiloResponses]
+
+export type ProviderOauthConfirmKiloData = {
+  body?: {
+    attemptID: string
+  }
+  path?: never
+  query?: never
+  url: "/provider/kilo/oauth/confirm"
+}
+
+export type ProviderOauthConfirmKiloErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Forbidden
+   */
+  403: EffectHttpApiErrorForbidden
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+}
+
+export type ProviderOauthConfirmKiloError = ProviderOauthConfirmKiloErrors[keyof ProviderOauthConfirmKiloErrors]
+
+export type ProviderOauthConfirmKiloResponses = {
+  /**
+   * Managed reconnect confirmed
+   */
+  200: {
+    displayName: string
+    account: {
+      email: string
+      name: string
+    }
+    confirmationRequired: boolean
+  }
+}
+
+export type ProviderOauthConfirmKiloResponse =
+  ProviderOauthConfirmKiloResponses[keyof ProviderOauthConfirmKiloResponses]
 
 export type SessionListData = {
   body?: never
@@ -21163,6 +21318,70 @@ export type KilocodeSessionImportPartResponses = {
 
 export type KilocodeSessionImportPartResponse =
   KilocodeSessionImportPartResponses[keyof KilocodeSessionImportPartResponses]
+
+export type SessionVisibilityData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/visibility"
+}
+
+export type SessionVisibilityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionVisibilityError = SessionVisibilityErrors[keyof SessionVisibilityErrors]
+
+export type SessionVisibilityResponses = {
+  /**
+   * Presentation-only dollar visibility for the local session tree
+   */
+  200: SessionDollarVisibility
+}
+
+export type SessionVisibilityResponse = SessionVisibilityResponses[keyof SessionVisibilityResponses]
+
+export type SessionCloudVisibilityData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/kilocode/session-visibility/cloud/{sessionID}"
+}
+
+export type SessionCloudVisibilityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type SessionCloudVisibilityError = SessionCloudVisibilityErrors[keyof SessionCloudVisibilityErrors]
+
+export type SessionCloudVisibilityResponses = {
+  /**
+   * Presentation-only dollar visibility for authenticated Cloud history
+   */
+  200: SessionDollarVisibility
+}
+
+export type SessionCloudVisibilityResponse = SessionCloudVisibilityResponses[keyof SessionCloudVisibilityResponses]
 
 export type SuggestionListData = {
   body?: never
