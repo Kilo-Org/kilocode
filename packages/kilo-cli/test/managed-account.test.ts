@@ -209,6 +209,9 @@ function fakeClient(log: string[] = []) {
       return (await profileSession(grant, signal)).profile
     },
     balance,
+    async authorizeGateway(_grant, _request, _signal, beforeSend) {
+      await beforeSend()
+    },
     async revoke(refresh) {
       revoked.push(refresh)
       revokeEntered?.resolve()

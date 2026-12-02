@@ -1204,7 +1204,7 @@ function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
   return "@opencode/ai/providers/openrouter"
 }
 
-function toModelInfo(
+export function toModelInfo(
   source: KiloModels.Model,
   baseURL: string,
   headers: Record<string, string>,

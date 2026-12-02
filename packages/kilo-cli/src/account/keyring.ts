@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs"
+import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { AccountError, type Environment } from "./uts"
 
 const SERVICE = "ai.kilo.cli.uts"
@@ -7,12 +9,72 @@ const objectPath = "(?:objectpath )?'\\/[A-Za-z0-9_/]*'"
 const items = "(?:@ao )?\\[(" + objectPath + "(?:, " + objectPath + ")*)?\\]"
 const searchReply = new RegExp("^\\(" + items + ", " + items + "\\)\\s*$")
 
-async function command(args: string[], signal?: AbortSignal, input?: string) {
+type SecretService = { address: string; gdbus: string; secretTool: string }
+let pinned: SecretService | undefined
+
+function secretService(): SecretService | undefined {
+  const env = process.env
+  const address =
+    env.DBUS_SESSION_BUS_ADDRESS ||
+    (env.XDG_RUNTIME_DIR && isAbsolute(env.XDG_RUNTIME_DIR)
+      ? `unix:path=${encodeURIComponent(join(env.XDG_RUNTIME_DIR, "bus"))}`
+      : undefined)
+  if (!address || !address.split(";").every((transport) => /^unix:(?:path|abstract)=/.test(transport))) return
+  const paths = (env.PATH ?? "/usr/bin:/bin").split(delimiter).filter(isAbsolute)
+  if (paths.length === 0) return
+  const workspace = process.cwd()
+  const executable = (name: string) => {
+    for (const dir of paths) {
+      const found = Bun.which(name, { PATH: dir })
+      if (!found) continue
+      const file = realpathSync(found)
+      const within = relative(workspace, file)
+      if (workspace === sep || within === ".." || within.startsWith(`..${sep}`)) return file
+    }
+  }
+  const gdbus = executable("gdbus")
+  const secretTool = executable("secret-tool")
+  if (gdbus && secretTool) return { address, gdbus, secretTool }
+}
+
+export async function probeSecretService(): Promise<boolean> {
+  try {
+    const service = secretService()
+    if (!service) return false
+    const { code, out } = await command(
+      [
+        "gdbus",
+        "call",
+        "--session",
+        "--dest",
+        "org.freedesktop.secrets",
+        "--object-path",
+        "/org/freedesktop/secrets",
+        "--method",
+        "org.freedesktop.Secret.Service.ReadAlias",
+        "default",
+      ],
+      AbortSignal.timeout(1_000),
+      undefined,
+      service,
+    )
+    if (code !== 0 || !/^\((?:objectpath )?'\/[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+)*',\)\s*$/.test(out)) return false
+    pinned = service
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function command(args: string[], signal?: AbortSignal, input?: string, service = pinned ?? secretService()) {
   signal?.throwIfAborted()
-  let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "ignore">>
+  if (!service) throw new AccountError("Kilo needs gdbus and secret-tool on its session bus")
+  let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
     proc = Bun.spawn({
-      cmd: args,
+      cmd: [args[0] === "gdbus" ? service.gdbus : service.secretTool, ...args.slice(1)],
+      cwd: "/",
+      env: { DBUS_SESSION_BUS_ADDRESS: service.address },
       stdin: input === undefined ? "ignore" : Buffer.from(input),
       stdout: "pipe",
       stderr: "ignore",

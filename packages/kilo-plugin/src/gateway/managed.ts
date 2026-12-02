@@ -1,15 +1,20 @@
-// The managed (UTS) account mode of the Kilo Gateway: the sign-in grant lives in the server's OS credential store
-// (Linux Secret Service), owned by the CLI account layer, so this plugin neither reads nor writes Gateway credentials.
-// The CLI host injects that owner as `ManagedAccount`; the plugin never imports the CLI. `serve` in opt-in mode
-// registers this plugin instead of the legacy Gateway plugin, which keeps the legacy credential/network startup out.
-import type { IntegrationManagedCompletion, IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+// The CLI injects the active managed account; the plugin never reads or writes its stored grant.
+import type {
+  IntegrationManagedCompletion,
+  IntegrationOAuthMethodRegistration,
+} from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
-import { Context, Effect, Scope } from "effect"
+import { Context, Effect, Option, Schema, Scope } from "effect"
+import { KiloHeaders, KiloModels } from "@kilocode/gateway-core"
+import { Provider } from "@opencode/schema/provider"
+import { toModelInfo } from "./index"
 
 const id = IntegrationID.make("kilo")
+const providerID = Provider.ID.make("kilo")
+const catalogEnvelope = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.Array(Schema.Unknown) }))
 // The existing Gateway device method keeps its stable ID; the browser (loopback PKCE) sign-in is an explicit partner
 // method, so a client that knows only the device method keeps working.
 const deviceMethodID = IntegrationMethodID.make("device")
@@ -58,6 +63,8 @@ export interface ManagedAccountController {
   status(signal: AbortSignal): Promise<ManagedAccountStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
+  gatewayBase(): string
+  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<void>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -185,6 +192,70 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
 
+    const baseURL = account.gatewayBase()
+    const headers = KiloHeaders.provider({ version: ctx.app.version })
+    let catalog: { version: string; models: readonly KiloModels.Model[] } | undefined
+    let catalogRevision = 0
+    const refreshCatalog = Effect.fnUntraced(function* () {
+      const revision = ++catalogRevision
+      const status = yield* readStatus
+      let next: typeof catalog
+      if (status.state === "signed_in" && status.version !== undefined) {
+        const version = status.version
+        next = yield* Effect.tryPromise(async (signal) => {
+          const signalForCatalog = AbortSignal.any([signal, AbortSignal.timeout(6_000)])
+          const request = new Request(`${baseURL}/models`, { headers, redirect: "error", signal: signalForCatalog })
+          await account.authorizeGateway(version, request, signalForCatalog)
+          const response = await fetch(request)
+          if (!response.ok) return undefined
+          const parsed = catalogEnvelope(await response.json())
+          if (Option.isNone(parsed)) return undefined
+          const current = await account.status(signalForCatalog)
+          if (current.state !== "signed_in" || current.version !== version) return undefined
+          return { version, models: KiloModels.catalogModels(parsed.value, false) }
+        }).pipe(Effect.orElseSucceed(() => undefined))
+      }
+      if (revision !== catalogRevision) return
+      catalog = next
+      yield* ctx.provider.reload()
+    })
+
+    yield* ctx.provider.transform((editor) => {
+      const models = catalog?.models ?? []
+      if (models.length === 0) {
+        editor.remove(providerID)
+        return
+      }
+      editor.add({
+        info: {
+          id: providerID,
+          name: "Kilo Gateway",
+          integrationID: id,
+          activation: "enabled",
+          package: "@opencode/ai/providers/openrouter",
+          settings: { baseURL, apiKey: "managed-account", transport: "http" },
+          headers,
+        },
+        models: models.map((model) => toModelInfo(model, baseURL, headers, true)),
+      })
+    })
+    yield* ctx.session.hook(
+      "http.request",
+      (event) =>
+        Effect.tryPromise(async (signal) => {
+          const current = catalog
+          if (!current?.models.some((model) => model.id === event.model.id)) {
+            throw new Error("The Kilo model is not in the managed account catalog.")
+          }
+          event.request.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
+          await account.authorizeGateway(current.version, event.request, signal)
+          if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
+          event.redirect = "error"
+        }).pipe(Effect.orDie),
+      { providerID },
+    )
+    yield* Effect.forkScoped(refreshCatalog())
+
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
         const abort = new AbortController()
@@ -219,7 +290,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           }).pipe(
             Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
               if (result.confirmationRequired !== true)
-                return Effect.succeed({ type: "active" as const, displayName: result.displayName })
+                return refreshCatalog().pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
               const { confirm } = attempt
               if (!reconnect || !result.account || !confirm)
                 return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
@@ -230,6 +301,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 ...(result.account.name === null ? {} : { name: result.account.name }),
                 confirm: () =>
                   Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
+                    Effect.tap(() => refreshCatalog()),
                     Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
                   ),
               })
@@ -274,15 +346,16 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.tryPromise({
             try: (signal) => account.logout(signal),
             catch: (error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)]),
-          }).pipe(Effect.as({})),
+          }).pipe(
+            Effect.tap(() => refreshCatalog()),
+            Effect.as({}),
+          ),
         profile: (_input, context) =>
           Effect.gen(function* () {
             const profile = yield* Effect.tryPromise({
               try: (signal) => account.profile(signal),
               catch: (error) => error,
-            }).pipe(
-              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-            )
+            }).pipe(Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])))
             return {
               email: profile.email,
               ...(profile.name ? { name: profile.name } : {}),
@@ -297,9 +370,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const balance = yield* Effect.tryPromise({
               try: (signal) => account.balance(signal),
               catch: (error) => error,
-            }).pipe(
-              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
-            )
+            }).pipe(Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])))
             return {
               balance: balance.balance,
               isDepleted: balance.isDepleted,
@@ -320,8 +391,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         notifications: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
-        models: (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
+        models: () => Effect.sync(() => KiloModels.entries(catalog?.models ?? [])),
         "catalog.status": (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "models.images": (_input, context) =>

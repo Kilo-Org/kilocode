@@ -1,7 +1,16 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { AccountError, RateLimitError, client, environment, type Display, type Environment, type Grant } from "./uts"
+import {
+  AccountError,
+  RateLimitError,
+  client,
+  environment,
+  gatewayBaseURL,
+  type Display,
+  type Environment,
+  type Grant,
+} from "./uts"
 import { accountMetadata, withAccountStore, type AccountMetadata } from "./store"
 
 export type ManagedFailure =
@@ -66,6 +75,8 @@ export type ManagedAccount = {
   status(signal: AbortSignal): Promise<ManagedStatus>
   profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
+  gatewayBase(): string
+  authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<void>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -111,6 +122,7 @@ export interface AccountClient {
     beforeSend?: () => void | Promise<void>,
   ): Promise<ProfileSession>
   balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
+  authorizeGateway(grant: Grant, request: Request, signal: AbortSignal, beforeSend: () => Promise<void>): Promise<void>
   revoke(refresh: string, signal: AbortSignal): Promise<void>
   forget(): void
 }
@@ -699,6 +711,18 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     }
   }
 
+  async function authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal) {
+    const owner = activeOwner(signal)
+    const version = generation
+    const live = await local.handle()
+    assertOwner(owner, version)
+    if (live.revoking || live.handle === null) throw new ManagedAccountError("inactive")
+    const account = cachedFor(live) ?? (await active(signal, owner, version))
+    if (account.accountVersion !== accountVersion) throw new ManagedAccountError("inactive")
+    const { oauth, grant, handle } = account
+    await oauth.authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version))
+  }
+
   function logout(signal: AbortSignal): Promise<void> {
     if (attempt.kind === "sign_out") return attempt.promise
     revision++
@@ -757,6 +781,8 @@ export function createManagedAccount(local: LocalAccount = localAccount()): Mana
     status,
     profile,
     balance,
+    gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
+    authorizeGateway,
     logout,
   }
 }

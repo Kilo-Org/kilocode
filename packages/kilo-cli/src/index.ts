@@ -4,15 +4,20 @@ import "./env"
 import "./global-boot"
 import "./preload"
 import { ensurePluginRuntime } from "@opencode/plugin/runtime"
+import { probeSecretService } from "./account/keyring"
 
 export { ensurePluginRuntime }
 
-// Load the account implementation only in opt-in mode; static imports would evaluate it on legacy startup.
-// `KILO_CLI_TOKEN_ISSUER=uts` turns on the personal account commands; `serve` uses the managed Gateway wiring only when
-// the matched host capability `KILO_CLI_MANAGED_ACCOUNT_WIRE=1` is also present, so an old host stays legacy at startup.
-// Every other app mode refuses the selector rather than starting the legacy Gateway.
+if (
+  !process.env.KILO_CLI_TOKEN_ISSUER &&
+  process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" &&
+  process.platform === "linux" &&
+  process.argv[2] === "serve"
+) {
+  process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
+}
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-if (issuer !== undefined && issuer !== "legacy") {
+if (issuer && issuer !== "legacy") {
   if (issuer !== "uts") {
     console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
     process.exit(1)

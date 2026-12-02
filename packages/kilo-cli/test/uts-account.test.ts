@@ -16,23 +16,24 @@ const refreshOf = (id: string) =>
 const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
-function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
+function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
+  const tokenScope = audience === "kilo-gateway" ? "kilo-gateway:inference" : scope
   const claims = {
     iss: issuer,
     env: "development",
     client_id: "kilo-cli",
     sub,
     sid,
-    aud: "kilo-api",
-    scope,
+    aud: audience,
+    scope: tokenScope,
     exp: Math.floor(Date.now() / 1000) + 600,
     ...extra,
   }
   const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
-  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope }
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: tokenScope }
   return Response.json({
     ...standard,
-    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    issued_tokens: [{ ...standard, audience }],
     ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
   })
 }
@@ -40,6 +41,33 @@ function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
 function transport(fn: (request: Request) => Response | Promise<Response>) {
   return async (url: string, init: RequestInit) => fn(new Request(url, init))
 }
+
+test("Gateway authorization refuses foreign destinations and profile-audience tokens", async () => {
+  const mintCalls: string[] = []
+  let gateway = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      mintCalls.push(request.url)
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe("kilo-gateway:inference")
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-gateway")
+      return tokens(undefined, {}, gateway ? "kilo-gateway" : "kilo-api")
+    }),
+  )
+  const check = async () => {}
+  await expect(
+    oauth.authorizeGateway(grant, new Request("https://foreign.invalid/api/v1/models"), signal, check),
+  ).rejects.toThrow()
+  expect(mintCalls).toEqual([])
+  const pinned = new Request("http://localhost:3010/api/v1/models")
+  await expect(oauth.authorizeGateway(grant, pinned, signal, check)).rejects.toThrow()
+  expect(pinned.headers.has("Authorization")).toBe(false)
+  gateway = true
+  await oauth.authorizeGateway(grant, pinned, signal, check)
+  expect(pinned.headers.has("Authorization")).toBe(true)
+  expect(mintCalls).toEqual([`${issuer}/token`, `${issuer}/token`])
+})
 
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
@@ -182,7 +210,10 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")).toBe(scope)
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          "kilo-gateway:inference",
+        ])
         return device()
       }
       const fields = new URLSearchParams(await request.text())

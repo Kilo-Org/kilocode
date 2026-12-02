@@ -174,6 +174,8 @@ describe("KiloManagedGatewayPlugin authStatus RPC", () => {
           reconnect: unexpected,
           profile: unexpected,
           balance: unexpected,
+          gatewayBase: () => "http://127.0.0.1:1/api/v1",
+          authorizeGateway: unexpected,
           logout: unexpected,
         }),
       )

@@ -31,7 +31,7 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
-import { HttpClientRequest, HttpClientResponse } from "effect/http"
+import { FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http" // kilocode_change
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
 import { ModelResolver } from "../model-resolver.js" // kilocode_change(gateway) seam - route hook target
@@ -397,7 +397,12 @@ export const layer = Layer.effect(
                         before.request.headers.get("content-type") ?? undefined,
                       )
                     : HttpClientRequest.fromWeb(before.request)
-              const res = yield* handler(sent)
+              // kilocode_change start
+              const response = handler(sent)
+              const res = yield* before.redirect === undefined
+                ? response
+                : response.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: before.redirect }))
+              // kilocode_change end
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,
                 request: before.request,
