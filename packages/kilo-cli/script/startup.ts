@@ -27,6 +27,10 @@ import budget from "../startup-budget.json"
 // The server reads the global paths when its modules load, so isolate them before the dynamic imports.
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-startup-")))
 process.env.OPENCODE_TEST_HOME = root
+process.env.HOME = root
+process.env.USERPROFILE = root
+process.env.LOCALAPPDATA = root
+process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
 process.env.XDG_DATA_HOME = path.join(root, "data")
 process.env.XDG_CONFIG_HOME = path.join(root, "config")
 process.env.XDG_STATE_HOME = path.join(root, "state")

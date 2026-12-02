@@ -11,7 +11,6 @@ import {
   KiloNotifications,
   KiloProfile,
   KiloProject,
-  KiloRequests,
   KiloServer,
   KiloStream,
   KiloTranscription,
@@ -24,6 +23,7 @@ import type { ConnectionInfo } from "@opencode/client"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway-transport"
 import { Variant } from "@opencode/core/variant"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -47,6 +47,7 @@ import { GatewayCoalesce } from "./coalesce.js"
 import { GatewayOptions } from "./options.js"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
+import * as GatewayPrivacy from "./privacy"
 import { KiloSessionSync } from "../session-sync"
 
 // v2 adapter for the Kilo Gateway (issue #14991, PRs 1-3: login, teams, catalog authority, requests, and errors).
@@ -662,7 +663,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         },
         models: [
           ...catalog.models
-            .filter((item) => !policy.hide_prompt_training_models || item.mayTrainOnYourPrompts !== true)
+            .filter((item) => GatewayPrivacy.visible(item, policy.hide_prompt_training_models))
             .map((item) => toModelInfo(item, baseURL, mergedHeaders, Boolean(catalog.account))),
           // Kilo image models are registered only when image generation is enabled: the upstream image tool turns
           // itself on whenever an image model exists, so registering them by default would add the tool definition to
@@ -673,7 +674,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               (item) =>
                 imageGeneration &&
                 !catalog.models.some((chat) => chat.id === item.id) &&
-                (!policy.hide_prompt_training_models || item.mayTrainOnYourPrompts !== true),
+                GatewayPrivacy.visible(item, policy.hide_prompt_training_models),
             )
             .map((item) => toImageModelInfo(item, baseURL, mergedHeaders)),
         ],
@@ -695,8 +696,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         return
       }
       if (
-        !policy.hide_prompt_training_models ||
-        !catalog.models.some((model) => model.id === catalog.defaultModelID && model.mayTrainOnYourPrompts === true)
+        GatewayPrivacy.dataCollection(policy.hide_prompt_training_models) !== "deny" ||
+        !catalog.models.some((model) => model.id === catalog.defaultModelID && !GatewayPrivacy.visible(model, policy.hide_prompt_training_models))
       )
         return
       const allowed = chat().find((model) => model.enabled !== false && model.status === "active")
@@ -805,13 +806,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       (event) =>
         Effect.gen(function* () {
           const current = yield* KiloConfigPolicy.get(config)
-          const dataCollection =
-            current.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny"
-              ? ("deny" as const)
-              : process.env.KILO_DATA_COLLECTION === "allow"
-                ? ("allow" as const)
-                : undefined
-          event.request = yield* Effect.promise(() => KiloRequests.rewriteRequest(event.request, { dataCollection }))
+          event.request = yield* GatewayPrivacy.rewrite(event.request, current.hide_prompt_training_models)
         }),
       { providerID: id },
     )
@@ -918,6 +913,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               catalog.account?.server ?? server,
             ),
           ),
+        "auth.retryLegacyCleanup": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Kilo account cleanup needs a managed account")),
         profile: (_input, context) =>
           Effect.gen(function* () {
             // Device authorization stores the credential before the model catalog settles.
@@ -1147,11 +1144,12 @@ function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
   return "@opencode/ai/providers/openrouter"
 }
 
-function toModelInfo(
+export function toModelInfo(
   source: KiloModels.Model,
   baseURL: string,
   headers: Record<string, string>,
   credentials: boolean,
+  accountVersion?: string,
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
   // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
@@ -1159,6 +1157,8 @@ function toModelInfo(
   const settings = {
     baseURL,
     ...(source.id === KiloDefaults.SMALL_MODEL ? { kiloCredentials: credentials } : {}),
+    // Managed models carry the exact account version they were published for into the send boundary.
+    ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }),
     ...(pkg === "@opencode/ai/providers/openai-compatible" ? { provider: id } : {}),
     ...(source.aiSDKProvider === "openai" ? { store: false } : {}),
     // kilo_port(gateway:e19fc2acea57) Native OpenRouter includes usage; Gateway Gemini 3 defaults to high reasoning.
@@ -1224,7 +1224,7 @@ function toModelInfo(
   }
 }
 
-function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Record<string, string>): Model.Info {
+export function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Record<string, string>, accountVersion?: string): Model.Info {
   const modelID = Model.ID.make(source.id)
   return {
     id: modelID,
@@ -1236,7 +1236,7 @@ function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Re
     // The Kilo host builds these models itself (the Gateway serves images on chat completions), so the package marks
     // them for the host resolver instead of naming an AI package.
     package: "@kilocode/gateway-images",
-    settings: { baseURL },
+    settings: { baseURL, ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }) },
     headers: { ...headers },
     capabilities: {
       tools: false,
@@ -1288,7 +1288,7 @@ function device(server: () => string, data: string) {
 }
 
 /** `experimental.image_generate` is on only when a document sets it to `true` or a `{ model }` object. */
-function imageGenerationEnabled(entries: readonly Entry[]): boolean {
+export function imageGenerationEnabled(entries: readonly Entry[]): boolean {
   const document = entries.findLast(
     (entry): entry is Extract<Entry, { type: "document" }> =>
       entry.type === "document" && entry.info.experimental?.image_generate !== undefined,

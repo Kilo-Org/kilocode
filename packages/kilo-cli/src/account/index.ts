@@ -1,20 +1,12 @@
 import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
-import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
-import { AccountError, client, environment } from "./uts"
-import { withAccountStore } from "./store"
-
-function accountDirectory() {
-  const xdg = process.env.XDG_DATA_HOME
-  return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
-}
+import { createInterface } from "node:readline/promises"
+import { AccountError, client } from "./uts"
+import { canonicalLegacyDatabase, cleanupLegacyDatabase, readLegacyCleanup, selectLegacyDatabase } from "./legacy"
+import { accountLocation } from "./location"
+import { withAccountStore, type LegacyCleanup } from "./store"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
-  if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
-    console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
-    return 1
-  }
   const [command, action, option, ...rest] = args
   const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | logout"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
@@ -32,14 +24,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     rest.length ||
     (option !== undefined && (action !== "login" || option !== "--device"))
   ) {
-    console.error(
-      "UTS is available only for the personal account commands; unset KILO_CLI_TOKEN_ISSUER to use ordinary CLI and IDE features.",
-    )
     console.error(usage)
-    return 1
-  }
-  if (process.platform !== "linux") {
-    console.error("Kilo UTS account commands currently require Linux with Secret Service, gdbus, and secret-tool.")
     return 1
   }
   const cancel = new AbortController()
@@ -48,31 +33,17 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
-    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+    const { dir, env } = accountLocation()
     const oauth = client(env)
-    return await withAccountStore(accountDirectory(), env, async (store) => {
+    const database = action === "login" ? await selectLegacyDatabase() : undefined
+    return await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
-      if (action === "logout") {
-        if (record && record.phase !== "enrolling") {
-          const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
-          if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
-          await oauth.revoke(refresh, signal)
-        }
-        await store.clear(signal)
-        console.log("Signed out of the Kilo personal account")
-        return 0
-      }
+      if (action === "logout") return signOut()
       if (record?.phase === "verifying")
         throw new AccountError("A Kilo sign-in is pending revocation; run " + binary + " account logout")
-      if (record?.phase === "revoking")
+      if (record?.phase === "revoking" || (!record && (await store.metadata()).revoking))
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
-      if (action === "login") {
-        if (record?.phase === "active")
-          throw new AccountError(
-            "A Kilo grant already exists; run " + binary + " account logout before signing in again",
-          )
-        return signIn()
-      }
+      if (action === "login") return record?.phase === "active" ? alreadySignedIn(record.grant) : signIn()
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
       if (action === "status") {
@@ -89,7 +60,77 @@ export async function runAccount(args: string[], binary: string): Promise<number
       await written.promise
       return 0
 
+      async function signOut() {
+        if (!record) await store.clear(signal)
+        else if (record.phase === "enrolling") await store.clear(signal, "enrollment_abandoned")
+        else {
+          const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
+          if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
+          await oauth.revoke(refresh, signal)
+          await store.clear(signal, "issuer_revoked")
+        }
+        console.log("Signed out of the Kilo personal account")
+        return 0
+      }
+
+      function requireConfirmationTerminal() {
+        if (!process.stdin.isTTY || !process.stdout.isTTY)
+          throw new AccountError("Reconnect to Kilo in an interactive terminal to confirm the verified account.")
+      }
+
+      async function confirmLegacy(email: string) {
+        requireConfirmationTerminal()
+        const input = createInterface({ input: process.stdin, output: process.stdout })
+        try {
+          const answer = await input.question("Reconnect to the verified Kilo account " + JSON.stringify(email) + "? [y/N] ", { signal })
+          if (answer.trim().toLowerCase() !== "y") throw new AccountError("Kilo reconnect cancelled")
+        } finally {
+          input.close()
+        }
+      }
+
+      async function alreadySignedIn(grant: Parameters<typeof oauth.profile>[0]) {
+        const pending = (await store.metadata()).legacyCleanup
+        if (pending) {
+          if (!database || await canonicalLegacyDatabase(database) !== pending.database)
+            throw new AccountError("Kilo is signed in. Retry account login in the profile where you started reconnecting to finish cleanup.")
+          if (!await finishCleanup(pending)) return 1
+        } else {
+          const cleanup = await readLegacyCleanup(database)
+          if (cleanup) {
+            requireConfirmationTerminal()
+            await confirmLegacy((await oauth.profile(grant, signal)).email)
+            if (!await finishCleanup(cleanup)) return 1
+          }
+        }
+        console.log("Already signed in to the Kilo personal account")
+        return 0
+      }
+
+      async function finishCleanup(cleanup: LegacyCleanup) {
+        try {
+          cleanupLegacyDatabase(cleanup.database, cleanup.ids)
+          await store.clearCleanupPending()
+          return true
+        } catch {
+          console.error("Kilo is signed in, but the legacy credentials could not be removed; retry account login interactively.")
+          return false
+        }
+      }
+
+      async function verifyReconnect(expected: string | null, grant: Parameters<typeof oauth.profile>[0]) {
+        const profile = await oauth.profile(grant, signal)
+        const cleanup = await readLegacyCleanup(database)
+        if (!cleanup) return undefined
+        if (expected === null) await confirmLegacy(profile.email)
+        else if (expected !== grant.sub)
+          throw new AccountError("That Kilo account does not match the account this profile expects.")
+        return cleanup
+      }
+
       async function signIn() {
+        const expected = (await store.metadata()).accountId
+        if (expected === null && await readLegacyCleanup(database)) requireConfirmationTerminal()
         const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
@@ -122,27 +163,30 @@ export async function runAccount(args: string[], binary: string): Promise<number
             signal,
           )
           .catch(async (error: unknown) => {
-            await store.clear()
+            await store.clear(undefined, "enrollment_abandoned")
             throw error
           })
         let verifying = false
+        let cleanup: LegacyCleanup | undefined
         try {
           await store.write({ phase: "verifying", grant })
           verifying = true
-          await oauth.profile(grant, signal)
+          cleanup = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          await store.write({ phase: "active", grant }, signal)
+          await store.write({ phase: "active", grant }, signal, cleanup)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
             await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
-            await store.clear()
           } catch {
             if (!verifying) await store.write({ phase: "revoking", refresh: grant.refresh }).catch(() => undefined)
             console.error("Kilo could not finish revoking the unsaved grant; revoke the device from your account.")
+            throw error
           }
+          await store.clear(undefined, "issuer_revoked")
           throw error
         }
+        if (cleanup && !await finishCleanup(cleanup)) return 1
         console.log("Signed in to the Kilo personal account")
         return 0
       }
