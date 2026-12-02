@@ -26,6 +26,8 @@ test("a client starts the host, confirms a Kilo v2 server through the handshake 
       ...inherited,
       HOME: root,
       USERPROFILE: root,
+      LOCALAPPDATA: root,
+      KILO_CLI_UTS_ENVIRONMENT: "development",
       OPENCODE_TEST_HOME: root,
       XDG_CACHE_HOME: path.join(root, "cache"),
       XDG_CONFIG_HOME: path.join(root, "config"),
@@ -80,6 +82,9 @@ test.skipIf(process.platform !== "linux")(
     const serverEnv = {
       PATH: `${root}:${process.env.PATH}`,
       HOME: workspace,
+      USERPROFILE: workspace,
+      LOCALAPPDATA: workspace,
+      KILO_CLI_UTS_ENVIRONMENT: "development",
       OPENCODE_TEST_HOME: workspace,
       XDG_DATA_HOME: path.join(workspace, "data"),
       XDG_CONFIG_HOME: path.join(workspace, "config"),

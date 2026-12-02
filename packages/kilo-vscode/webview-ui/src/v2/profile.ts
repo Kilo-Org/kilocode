@@ -73,6 +73,7 @@ export function createProfile(v2: V2 = useV2()) {
   const [usage, setUsage] = createSignal<ProviderUsage.Info>()
   const [usageLoading, setUsageLoading] = createSignal(false)
   const [usageError, setUsageError] = createSignal<string>()
+  const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
   const state: {
     attempt?: string
     timer?: ReturnType<typeof setTimeout>
@@ -158,6 +159,16 @@ export function createProfile(v2: V2 = useV2()) {
     return attempt
   }
 
+  const finish = async (attempt: string) => {
+    setAuth({ status: "initiating" })
+    loadUsage(true)
+    const signedIn = await refresh(() => state.attempt === attempt)
+    if (state.attempt !== attempt) return
+    state.attempt = undefined
+    if (signedIn || data()) setAuth({ status: "idle" })
+    else setAuth({ status: "error", error: "Could not verify the Kilo account status. Try refreshing your profile." })
+  }
+
   const poll = (attempt: string) => {
     void v2.api.integration.oauth
       .status({ integrationID: KILO, attemptID: attempt, location })
@@ -177,13 +188,7 @@ export function createProfile(v2: V2 = useV2()) {
           const error = result.data.status === "failed" ? result.data.message : "Authorization expired"
           return void setAuth({ status: "error", error })
         }
-        setAuth({ status: "success" })
-        // As v1: a new account invalidates the cached usage.
-        loadUsage(true)
-        // The attempt stays set until the refresh settles, so a failed refresh reaches the error state below.
-        return refresh().then(() => {
-          if (state.attempt === attempt) state.attempt = undefined
-        })
+        return finish(attempt)
       })
       .catch((error: unknown) => {
         if (state.attempt !== attempt) return
@@ -244,6 +249,19 @@ export function createProfile(v2: V2 = useV2()) {
     usage,
     usageLoading,
     usageError,
+    cleanupPending: () => data()?.cleanupPending === true,
+    cleanupRetrying,
+    retryLegacyCleanup() {
+      if (cleanupRetrying()) return
+      setCleanupRetrying(true)
+      // Retries only the legacy token removal a reconnect still owes; it never enrolls again. The refresh after
+      // it shows the warning again only while the server still reports the cleanup as pending.
+      void rpc["auth.retryLegacyCleanup"]({}, { location })
+        .catch(v2.report)
+        .then(() => refresh())
+        .catch(v2.report)
+        .finally(() => setCleanupRetrying(false))
+    },
     requestUsage: () => loadUsage(false),
     refreshUsage: () => loadUsage(true),
     login() {
@@ -329,12 +347,7 @@ export function createProfile(v2: V2 = useV2()) {
         .confirm({ integrationID: KILO, attemptID: attempt, accept: true, location })
         .then(() => {
           if (state.attempt !== attempt) return
-          setAuth({ status: "success" })
-          loadUsage(true)
-          // The attempt stays set until the refresh settles, so a failed refresh reaches the error state below.
-          return refresh().then(() => {
-            if (state.attempt === attempt) state.attempt = undefined
-          })
+          return finish(attempt)
         })
         .catch((error: unknown) => {
           if (state.attempt !== attempt) return

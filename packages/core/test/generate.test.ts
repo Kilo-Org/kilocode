@@ -316,7 +316,7 @@ testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer
     const executor = RequestExecutor.fetchLayer
     const native = LLMClient.layer.pipe(Layer.provide(executor))
     const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
-    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor)))))
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
     expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
     expect(seen).toEqual(["Bearer managed-fixture"])
     deny = true

@@ -6,6 +6,8 @@ export type ProfileData = {
   profile: KiloGatewayRpc.Profile
   balance: KiloGatewayRpc.Balance | null
   kiloPass: KiloGatewayRpc.KiloPass
+  /** Signed in, but a reconnect still owes the legacy token removal; the view offers a retry that never re-enrolls. */
+  cleanupPending?: boolean
 }
 
 export type ProfileStatus = "expired" | "unavailable" | "reconnect"
@@ -30,9 +32,26 @@ function isUnauthorized(error: unknown) {
   return typeof error === "object" && error !== null && "type" in error && error.type === "unauthorized"
 }
 
-/** A managed status that is neither signed in nor confirmed signed out: an enrollment or revocation in flight. */
-function nonterminal(auth: KiloGatewayRpc.AuthStatus) {
-  return auth.uts?.state === "pending" || auth.uts?.state === "failed"
+type ManagedStatus = { state: string; cleanupPending?: boolean }
+
+function nonterminal(status: ManagedStatus | undefined) {
+  return status?.state === "pending" || status?.state === "failed"
+}
+
+function cleanupPending(status: ManagedStatus | undefined) {
+  return status?.state === "signed_in" && status.cleanupPending === true
+}
+
+async function readAccount(rpc: ProfileRpc) {
+  try {
+    const value = await rpc.authStatus()
+    if (nonterminal(value.uts)) return { ok: false, outcome: { kind: "unavailable" } } as const
+    if (!value.authenticated)
+      return { ok: false, outcome: { kind: value.legacyAccount ? "reconnect" : "signedOut" } } as const
+    return { ok: true, value } as const
+  } catch (error) {
+    return { ok: false, outcome: { kind: isUnauthorized(error) ? "signedOut" : "unavailable" } } as const
+  }
 }
 
 /**
@@ -53,17 +72,8 @@ function accountKey(auth: KiloGatewayRpc.AuthStatus) {
  */
 export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
   while (true) {
-    const auth = await rpc.authStatus().then(
-      (value) => ({ ok: true as const, value }),
-      (error: unknown) => ({ ok: false as const, error }),
-    )
-    if (!auth.ok) return isUnauthorized(auth.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-    // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
-    // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
-    if (nonterminal(auth.value)) return { kind: "unavailable" }
-    // D312: a stored legacy row is an existing account, not a signed-out one. The surface offers Reconnect instead.
-    if (!auth.value.authenticated)
-      return auth.value.legacyAccount === true ? { kind: "reconnect" } : { kind: "signedOut" }
+    const auth = await readAccount(rpc)
+    if (!auth.ok) return auth.outcome
     const profile = await rpc.profile().then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
@@ -72,18 +82,19 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
       // The profile is a snapshot already in transit: the server fence cannot invalidate it, so the CLI's
       // current account decides. A failed recheck proves nothing and must not approve the snapshot from the
       // initial reading; a different account now signed in means re-read for that account instead.
-      const latest = await rpc.authStatus().then(
-        (value) => ({ ok: true as const, value }),
-        (error: unknown) => ({ ok: false as const, error }),
-      )
-      if (!latest.ok) return isUnauthorized(latest.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-      if (nonterminal(latest.value)) return { kind: "unavailable" }
-      if (!latest.value.authenticated)
-        return latest.value.legacyAccount === true ? { kind: "reconnect" } : { kind: "signedOut" }
+      const latest = await readAccount(rpc)
+      if (!latest.ok) return latest.outcome
       if (accountKey(latest.value) !== accountKey(auth.value)) continue
       const confirmed = await confirmSnapshot(rpc, profile.value)
       if (confirmed === undefined) continue
-      return confirmed
+      if (confirmed.kind !== "ok") return confirmed
+      return {
+        kind: "ok",
+        data: {
+          ...confirmed.data,
+          ...(cleanupPending(latest.value.uts) ? { cleanupPending: true } : {}),
+        },
+      }
     }
     if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
     if (auth.value.method !== "oauth") return { kind: "signedOut" }
@@ -139,18 +150,30 @@ async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile
  * reading, which makes the next one a real sign-out.
  */
 export function accountAction(
-  shown: { profile: { organizationID: string | null } } | null | undefined,
-  current: { authenticated: boolean; organizationID: string | null; legacyAccount?: boolean; uts?: { state: string } } | undefined,
+  shown: { profile: { organizationID: string | null }; cleanupPending?: boolean } | null | undefined,
+  current:
+    | {
+        authenticated: boolean
+        organizationID: string | null
+        legacyAccount?: boolean
+        uts?: ManagedStatus
+      }
+    | undefined,
   held: boolean,
   status?: ProfileStatus,
 ): AccountAction {
   if (shown === undefined) return "none"
   // A nonterminal managed reading is not a sign-out reading: keep the shown account without escalating the hold.
-  if (current?.uts?.state === "pending" || current?.uts?.state === "failed") return "none"
-  // D312: a stored legacy row means an existing account to reconnect, even though nothing is signed in yet.
-  if (current?.legacyAccount === true && !current.authenticated) return "refresh"
-  if (current?.authenticated)
-    return shown && shown.profile.organizationID === current.organizationID && status === undefined ? "none" : "refresh"
+  if (nonterminal(current?.uts)) return "none"
+  if (current?.authenticated) {
+    return shown &&
+      shown.profile.organizationID === current.organizationID &&
+      status === undefined &&
+      Boolean(shown.cleanupPending) === cleanupPending(current.uts)
+      ? "none"
+      : "refresh"
+  }
+  if (current?.legacyAccount) return "refresh"
   if (shown === null && status === undefined) return "none"
   return held ? "clear" : "hold"
 }

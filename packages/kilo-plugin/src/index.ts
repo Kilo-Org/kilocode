@@ -10,6 +10,7 @@ import { KiloCommitMessagePlugin } from "./commit-message"
 import { KiloManagedGatewayPlugin, ManagedAccount } from "./gateway/managed"
 import { OpencodeFreeTier } from "./gateway/opencode"
 import { GatewayOptions } from "./gateway/options"
+import { KiloGatewayPolicyPlugin } from "./gateway/policy"
 import { KiloHandshakePlugin } from "./handshake"
 // kilo_port(provider-usage:ce8e021f1ef6) v1 imported the ProviderUsage Location service into location-services.ts.
 import { KiloProviderUsagePlugin } from "./provider-usage"
@@ -130,6 +131,8 @@ export const KiloPlugins = [
 /** Kilo plugins that run after the config plugins: the host registers them with phase `post`. */
 export const KiloPostPlugins = [
   KiloAgentPlugin.Ceiling,
+  // Config can add model aliases after Gateway discovery; apply the hide policy to the final inventory by outbound id.
+  KiloGatewayPolicyPlugin,
   // Config transforms run after the Gateway; normalize and strip the legacy account keys they can overlay back in.
   GatewayOptions.Plugin,
   // Upstream's own free-tier policy: independent of Kilo credentials and still needed for the `opencode` provider.

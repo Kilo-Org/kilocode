@@ -41,6 +41,7 @@
     "kilocode.board": 10,
     "kilocode.recap": 10,
     "kilocode.request-identity": 10,
+    "kilocode.gateway.policy": 15,
     "kilo.agent": 50,
     "kilo.agent.ceiling": 50,
     "kilocode.gateway.options": 10,

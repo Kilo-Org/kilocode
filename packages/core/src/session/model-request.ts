@@ -274,6 +274,10 @@ export const layer = Layer.effect(
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
     const resolver = yield* Effect.serviceOption(ModelResolver.Service) // kilocode_change(gateway) seam - route hook target
+    // kilocode_change start - the Kilo host provides this capability through its App layer; every other host defaults
+    // to false and keeps its configured `kilo` transport.
+    const managedRouting = yield* ManagedGatewayTransport.Routing
+    // kilocode_change end
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
@@ -381,8 +385,9 @@ export const layer = Layer.effect(
       }
       // kilocode_change start
       // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
-      // account version and evicts the exact refused bearer. A Kilo request with no sender is refused by it.
-      const managedGateway = model.ref.providerID === "kilo"
+      // account version and evicts the exact refused bearer. The Kilo host's App layer enables it; any other host keeps
+      // its configured transport for the same provider, and a claimed Kilo request with no sender is refused inside it.
+      const managedGateway = model.ref.providerID === "kilo" && managedRouting
       const gatewayInput = {
         location: session.location,
         ref: model.ref,
@@ -427,7 +432,9 @@ export const layer = Layer.effect(
               })
               return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response) // kilocode_change
             })
-        : ManagedGatewaySend.middleware(gatewayInput) // kilocode_change
+        : managedGateway // kilocode_change
+          ? ManagedGatewaySend.middleware(gatewayInput) // kilocode_change
+          : undefined // kilocode_change
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =

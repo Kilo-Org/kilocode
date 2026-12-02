@@ -43,6 +43,23 @@ describe("accountAction", () => {
     ).toBe("refresh")
   })
 
+  test("reloads when a legacy cleanup appears or clears for the shown account", () => {
+    const pending = {
+      authenticated: true,
+      organizationID: "selected",
+      uts: { state: "signed_in", cleanupPending: true },
+    }
+    expect(accountAction(shown("selected"), pending, false)).toBe("refresh")
+    expect(
+      accountAction(
+        { ...shown("selected"), cleanupPending: true },
+        { authenticated: true, organizationID: "selected", uts: { state: "signed_in" } },
+        false,
+      ),
+    ).toBe("refresh")
+    expect(accountAction({ ...shown("selected"), cleanupPending: true }, pending, false)).toBe("none")
+  })
+
   test("reloads the account after a team switch in another client", () => {
     expect(accountAction(shown("selected"), { authenticated: true, organizationID: "first" }, false)).toBe("refresh")
   })
@@ -99,11 +116,33 @@ describe("readProfile", () => {
   })
 
   test("a legacy-only account offers Reconnect without requesting profile data", async () => {
-    const unexpected = async () => { throw new Error("unexpected account read") }
-    expect(await readProfile(mockRpc({
-      authStatus: async () => ({ authenticated: false, legacyAccount: true, organizationID: null, server: "uts" }),
-      profile: unexpected, balance: unexpected, kiloPass: unexpected,
-    }))).toEqual({ kind: "reconnect" })
+    const unexpected = async () => {
+      throw new Error("unexpected account read")
+    }
+    expect(
+      await readProfile(
+        mockRpc({
+          authStatus: async () => ({ authenticated: false, legacyAccount: true, organizationID: null, server: "uts" }),
+          profile: unexpected,
+          balance: unexpected,
+          kiloPass: unexpected,
+        }),
+      ),
+    ).toEqual({ kind: "reconnect" })
+  })
+
+  test("a signed-in account that still owes the legacy removal reports cleanup as pending", async () => {
+    const authStatus = async () => ({
+      authenticated: true,
+      legacyAccount: true,
+      organizationID: null,
+      server: "uts",
+      uts: { state: "signed_in" as const, displayName: "Test User", cleanupPending: true },
+    })
+    expect(await readProfile(mockRpc({ authStatus }))).toEqual({
+      kind: "ok",
+      data: { profile, balance: { balance: 4.25 }, kiloPass: null, cleanupPending: true },
+    })
   })
 
   test("returns unavailable, not signedOut, for a nonterminal managed status", async () => {

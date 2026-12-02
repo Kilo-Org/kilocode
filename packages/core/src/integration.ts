@@ -221,6 +221,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<Info[]>
   /** Whether a registered method completes without a credential this process stores; the plugin owns that connection. */ // kilocode_change(managed-account) - generic boundary query
   readonly managed: (id: ID) => Effect.Effect<boolean> // kilocode_change(managed-account) - generic boundary query
+  readonly managedIDs: Effect.Effect<readonly ID[]> // kilocode_change(managed-account)
   readonly connection: {
     /** Returns the active connection for one integration. */
     readonly active: (id: ID) => Effect.Effect<IntegrationConnection.Info | undefined>
@@ -459,6 +460,12 @@ const layer = Layer.effect(
         if (implementation.managed) return true
       }
       return false
+    }
+
+    const managedIDs = (entries: Iterable<Entry>) => {
+      const ids: ID[] = []
+      for (const entry of entries) if (managedIntegration(entry)) ids.push(entry.ref.id)
+      return ids
     }
 
     // A managed integration never exposes a stored credential or env connection: the plugin owns the connection.
@@ -864,7 +871,7 @@ const layer = Layer.effect(
       list: Effect.fn("Integration.list")(function* () {
         // kilocode_change start - managed-account: managed entries never read the credential store
         const entries = sortedEntries()
-        const managed = entries.filter((entry) => managedIntegration(entry)).map((entry) => entry.ref.id)
+        const managed = managedIDs(entries)
         // A catalog of only managed integrations never reads the credential store; otherwise the managed IDs are
         // excluded in the query, so a legacy value is never selected or decoded on the model-selection path.
         const saved =
@@ -882,6 +889,7 @@ const layer = Layer.effect(
       managed: Effect.fn("Integration.managed")((id) =>
         Effect.succeed(managedIntegration(state.get().integrations.get(id))),
       ),
+      managedIDs: Effect.sync(() => managedIDs(state.get().integrations.values())),
       // kilocode_change end
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {

@@ -725,6 +725,7 @@ export const dict = {
   "profile.rateLimited": "Zu viele Anmeldeversuche. Versuche es in {{seconds}} Sekunden erneut.",
   "profile.action.login": "Mit Kilo Code anmelden",
   "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
   "profile.action.reconnect": "Reconnect to Kilo",
   "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
   "profile.action.confirm": "Confirm",

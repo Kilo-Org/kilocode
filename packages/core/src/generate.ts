@@ -17,8 +17,9 @@ import type { DecisionRequest, DecisionResult, ImageRequest, ImageResult } from 
 import { Money } from "@opencode/schema/money"
 import { SessionID } from "@opencode/schema/session-id"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
-import { RequestExecutor, withMiddleware } from "@opencode/ai/route" // kilocode_change
+import { RequestExecutor, withMiddleware, type HttpMiddleware } from "@opencode/ai/route" // kilocode_change
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { App } from "./app.js" // kilocode_change
 import { llmClient, requestExecutor } from "./effect/app-node-platform.js"
 import { Integration } from "./integration.js"
 import { Location } from "./location.js" // kilocode_change
@@ -140,10 +141,15 @@ export const layer = Layer.effect(
     const decisionClient = yield* DecisionClient.Service
     const videos = yield* VideoClient.Service
     const location = yield* Location.Service // kilocode_change
+    // kilocode_change start - the Kilo host provides this capability through its App layer; every other host defaults
+    // to false and keeps its configured `kilo` transport.
+    const managedRouting = yield* ManagedGatewayTransport.Routing
+    // kilocode_change end
 
     // kilocode_change start
     // Every Kilo generation path sends through the one managed boundary; another provider gets ordinary transport.
     const boundary = (ref: Model.Ref, outboundModelID: string, settings: Readonly<Record<string, unknown>> | undefined, media: "image" | "decision" | "video") => {
+      if (!managedRouting) return ((_request, handler) => handler(_request)) as HttpMiddleware
       const input = {
         location: { directory: location.directory, workspaceID: location.workspaceID },
         ref,
@@ -193,12 +199,14 @@ export const layer = Layer.effect(
           }),
           // kilocode_change start
           {
-            http: ManagedGatewaySend.middleware({
-              location: { directory: location.directory, workspaceID: location.workspaceID },
-              ref: resolved.ref,
-              outboundModelID: resolved.model.id,
-              accountVersion: ManagedGatewayTransport.accountVersion(resolved.settings),
-            }),
+            http: managedRouting
+              ? ManagedGatewaySend.middleware({
+                  location: { directory: location.directory, workspaceID: location.workspaceID },
+                  ref: resolved.ref,
+                  outboundModelID: resolved.model.id,
+                  accountVersion: ManagedGatewayTransport.accountVersion(resolved.settings),
+                })
+              : undefined,
           },
           // kilocode_change end
         )
@@ -434,5 +442,5 @@ function failureReason(tag: AIError["reason"]["_tag"], status: number | undefine
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [ModelResolver.node, Model.node, Location.node, llmClient, requestExecutor], // kilocode_change
+  deps: [ModelResolver.node, Model.node, Location.node, llmClient, requestExecutor, App.node], // kilocode_change
 })

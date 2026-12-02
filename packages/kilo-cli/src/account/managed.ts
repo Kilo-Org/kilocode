@@ -18,6 +18,7 @@ export type ManagedFailure =
   | "account_busy"
   | "account_mismatch"
   | "cancelled"
+  | "cleanup_pending"
   | "denied"
   | "expired"
   | "inactive"
@@ -32,7 +33,7 @@ export type ManagedFailure =
 export type ManagedStatus =
   | { state: "signed_out"; version?: null }
   | { state: "pending" }
-  | { state: "signed_in"; displayName: string; version: string }
+  | { state: "signed_in"; displayName: string; version: string; cleanupPending?: true }
   | { state: "failed"; reason: ManagedFailure; retryAfterSeconds?: number }
 
 export type ManagedAccountIdentity = { email: string; name: string | null }
@@ -81,6 +82,11 @@ export type ManagedAccount = {
    * never discards a newer bearer for the same account.
    */
   authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<{ refuse(): Promise<void> }>
+  /**
+   * D312: retries only the removal of the exact persisted legacy Kilo row(s) after a verified publish. It never
+   * enrolls or touches the managed grant, and it is idempotent while a cleanup is already pending.
+   */
+  retryLegacyCleanup(signal: AbortSignal): Promise<void>
   logout(signal: AbortSignal): Promise<void>
 }
 
@@ -104,8 +110,9 @@ export interface AccountStore {
   metadata(): Promise<AccountMetadata>
   fenceRevocation(): Promise<void>
   read(signal?: AbortSignal): Promise<StoredAccountRecord | undefined>
-  write(record: StoredAccountRecord, signal?: AbortSignal): Promise<string>
+  write(record: StoredAccountRecord, signal?: AbortSignal, cleanupPending?: boolean): Promise<string>
   clear(signal?: AbortSignal): Promise<void>
+  clearCleanupPending(): Promise<void>
 }
 
 type ProfileSession = { profile: ManagedProfile; expiresAt: number }
@@ -201,7 +208,11 @@ type Attempt =
 type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string; accountVersion: string }
 type CachedAccount = ActiveAccount & { session?: ProfileSession }
 
-export function createManagedAccount(local: LocalAccount = localAccount(), legacyPresent?: () => Promise<boolean>): ManagedAccount {
+export function createManagedAccount(
+  local: LocalAccount = localAccount(),
+  legacyPresent?: () => Promise<boolean>,
+  cleanupLegacy?: () => Promise<void>,
+): ManagedAccount {
   let attempt: Attempt = { kind: "idle" }
   let revision = 0
   let generation = 0
@@ -376,7 +387,7 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
       if (input.expected !== undefined && acquired.sub !== input.expected)
         throw new ManagedAccountError("account_mismatch")
       if (!input.reconnect && await legacyPresent?.()) throw new ManagedAccountError("account_mismatch")
-      const handle = await store.write({ phase: "active", grant: acquired }, input.signal)
+      const handle = await store.write({ phase: "active", grant: acquired }, input.signal, input.reconnect && !!cleanupLegacy)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
@@ -470,7 +481,7 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
           if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
-          const handle = await store.write({ phase: "active", grant: awarded.grant }, signal)
+          const handle = await store.write({ phase: "active", grant: awarded.grant }, signal, !!cleanupLegacy)
           if (attempt === awarded) {
             cached = { ...activeAccount(oauth, awarded.grant, handle), session: awarded.session }
             attempt = { kind: "idle" }
@@ -579,8 +590,13 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
     return { oauth, grant, handle, accountVersion }
   }
 
-  function signedIn(session: ProfileSession, version: string): ManagedStatus {
-    return { state: "signed_in", displayName: session.profile.name ?? session.profile.email, version }
+  function signedIn(session: ProfileSession, version: string, cleanupPending: boolean): ManagedStatus {
+    return {
+      state: "signed_in",
+      displayName: session.profile.name ?? session.profile.email,
+      version,
+      ...(cleanupPending ? { cleanupPending: true as const } : {}),
+    }
   }
 
   function idleStatus(empty = false): ManagedStatus {
@@ -615,7 +631,7 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
       await check()
       if (!ownsRead(owner, version)) return undefined
       cached = { ...activeAccount(oauth, grant, handle), session }
-      return signedIn(session, cached.accountVersion)
+      return signedIn(session, cached.accountVersion, meta.cleanupPending)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
       return { state: "failed", ...detail(normalize(error, signal)) }
@@ -642,7 +658,7 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
       if (live.revoking) return { state: "failed", reason: "revocation_pending" }
       if (live.handle === null) return idleStatus(true)
       if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
-        return signedIn(warm.session, warm.accountVersion)
+        return signedIn(warm.session, warm.accountVersion, live.cleanupPending)
       const cold = await coldStatus(signal, owner, version)
       if (cold && ownsRead(owner, version)) return cold
     }
@@ -712,6 +728,34 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
       assertOwner(owner, version)
       if (cached?.handle !== handle) cached = account
       return { ...value, accountVersion: account.accountVersion }
+    } catch (error) {
+      throw normalize(error, signal)
+    }
+  }
+
+  // D312: the only resumable half of a reconnect. It removes the exact persisted legacy row(s) without touching or
+  // re-enrolling the managed grant, and it runs only while this store holds a verified active account.
+  async function retryLegacyCleanup(signal: AbortSignal): Promise<void> {
+    const cleanup = cleanupLegacy
+    if (!cleanup) throw new ManagedAccountError("not_available_in_this_mode")
+    if (signal.aborted) throw new ManagedAccountError("cancelled")
+    try {
+      await queued(() =>
+        local.run(async (store) => {
+          if (signal.aborted) throw new ManagedAccountError("cancelled")
+          const meta = await store.metadata()
+          if (meta.revoking) throw new ManagedAccountError("revocation_pending")
+          const record = meta.handle === null ? undefined : await store.read(signal)
+          if (record?.phase !== "active") throw new ManagedAccountError("inactive")
+          if (!meta.cleanupPending) return
+          try {
+            await cleanup()
+            await store.clearCleanupPending()
+          } catch {
+            throw new ManagedAccountError("cleanup_pending")
+          }
+        }),
+      )
     } catch (error) {
       throw normalize(error, signal)
     }
@@ -796,6 +840,7 @@ export function createManagedAccount(local: LocalAccount = localAccount(), legac
     balance,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     authorizeGateway,
+    retryLegacyCleanup,
     logout,
   }
 }

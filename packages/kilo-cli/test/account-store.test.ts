@@ -48,7 +48,7 @@ test("an unreadable account metadata layout is not a known empty pointer", async
   const parent = await mkdtemp(join(tmpdir(), "kilo-account-metadata-"))
   const dir = join(parent, "account")
   try {
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, cleanupPending: false })
     await ensurePrivateDirectory(dir)
     const path = join(dir, "development.keyring.sqlite")
     using malformed = new Database(path)
@@ -101,6 +101,7 @@ test("keeps the live pointer until keyring deletion is confirmed and resumes the
     )
     expect(keys.items.size).toBe(0)
   } finally {
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })
@@ -131,6 +132,7 @@ test("reads and clears a verifying grant-bearing record", async () => {
     )
     expect(keys.items.size).toBe(0)
   } finally {
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })
@@ -155,7 +157,7 @@ test("fences revocation through the canonical account.revoking column", async ()
     )
     expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: true })
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub, cleanupPending: false })
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -180,6 +182,7 @@ test("records the verified subject only when an active grant is published and ke
           handle: expect.any(String),
           revoking: false,
           accountId: grant.sub,
+          cleanupPending: false,
         })
       },
       keys.factory,
@@ -188,11 +191,41 @@ test("records the verified subject only when an active grant is published and ke
       handle: expect.any(String),
       revoking: false,
       accountId: grant.sub,
+      cleanupPending: false,
     })
 
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub, cleanupPending: false })
     expect(keys.items.size).toBe(0)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("persists a pending legacy cleanup until a retry clears it and clears it on sign-out", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
+  const grant = grantFor()
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant }, undefined, true)
+        expect(await store.metadata()).toMatchObject({ handle: expect.any(String), cleanupPending: true })
+      },
+      keys.factory,
+    )
+    // Another process/client reads the same durable debt.
+    expect(await accountMetadata(dir, "development")).toMatchObject({ cleanupPending: true })
+
+    await withAccountStore(dir, "development", (store) => store.clearCleanupPending(), keys.factory)
+    expect(await accountMetadata(dir, "development")).toMatchObject({ cleanupPending: false })
+
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }, undefined, true), keys.factory)
+    await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
+    expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null, cleanupPending: false })
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -215,14 +248,19 @@ test("migrates a legacy account table to the canonical revoking column", async (
     )
     legacy.close()
     await chmod(file, 0o600)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle, revoking: false, accountId: null })
+    expect(await accountMetadata(dir, "development")).toEqual({
+      handle,
+      revoking: false,
+      accountId: null,
+      cleanupPending: false,
+    })
 
     await withAccountStore(
       dir,
       "development",
       async (store) => {
         await store.fenceRevocation()
-        expect(await store.metadata()).toEqual({ handle, revoking: true, accountId: null })
+        expect(await store.metadata()).toEqual({ handle, revoking: true, accountId: null, cleanupPending: false })
       },
       keys.factory,
     )
@@ -230,7 +268,9 @@ test("migrates a legacy account table to the canonical revoking column", async (
     using check = new Database(file, { readonly: true })
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()).toBeTruthy()
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()).toBeTruthy()
+    expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'cleanup_pending'").get()).toBeTruthy()
   } finally {
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })
@@ -343,6 +383,7 @@ test("a gated file retirement does not delay publishing or reading the active ke
     expect(await readdir(join(dir, "development.secrets"))).toEqual([])
   } finally {
     release.resolve()
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })
@@ -360,7 +401,8 @@ test("the next account lock removes an interrupted file publication without touc
       using metadata = new Database(join(dir, "development.keyring.sqlite"))
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
     }
-    await writeFile(join(root, `${abandoned}.${randomUUID()}.tmp`), JSON.stringify({ phase: "verifying", grant }), { mode: 0o600 })
+    await fileKeyring(dir, "development", abandoned).write(JSON.stringify({ phase: "verifying", grant }))
+    await rename(join(root, `${abandoned}.json`), join(root, `${abandoned}.${randomUUID()}.tmp`))
     const removed = Promise.withResolvers<void>()
 
     await withAccountStore(dir, "development", async (store) => {
@@ -376,6 +418,7 @@ test("the next account lock removes an interrupted file publication without touc
     await removed.promise
     expect(await readdir(root)).toEqual([`${live}.json`])
   } finally {
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })
@@ -426,6 +469,25 @@ test.skipIf(process.platform !== "win32")(
     }
   },
 )
+
+test.skipIf(process.platform !== "win32")("rejects a junction above the Windows credential directory", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "kilo-account-junction-"))
+  const target = join(sandbox, "target")
+  const alias = join(sandbox, "alias")
+  const real = fileKeyring(join(target, "account"), "development", "fixture")
+  try {
+    await real.write("fixture")
+    await symlink(target, alias, "junction")
+    const redirected = fileKeyring(join(alias, "account"), "development", "fixture")
+    await expect(redirected.read()).rejects.toThrow(/not private/)
+    await expect(redirected.write("replacement")).rejects.toThrow(/not private/)
+    await expect(redirected.clear()).rejects.toThrow(/not private/)
+    expect(await real.read()).toBe("fixture")
+    expect(await real.clear()).toBe(true)
+  } finally {
+    await rm(sandbox, { recursive: true, force: true })
+  }
+})
 
 test("does not leave an unpublished file when the credential write fails after opening it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-account-failed-write-"))

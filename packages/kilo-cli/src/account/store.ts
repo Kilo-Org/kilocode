@@ -7,7 +7,7 @@ import { setImmediate as nextTurn } from "node:timers/promises"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
 import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
-import { keyring, probeSecretService } from "./keyring"
+import { keyring, nativeKeyring, selectCustody } from "./keyring"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -17,7 +17,7 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
-const Backend = z.literal(["keyring", "file"])
+const Backend = z.literal(["keyring", "file", "mac-keychain", "windows-credential-manager"])
 type Backend = z.infer<typeof Backend>
 const Metadata = z.object({
   handle: Handle.nullable(),
@@ -25,11 +25,18 @@ const Metadata = z.object({
   verified_sub: z.string().min(1).nullable().default(null),
   // Which custody holds the live record. A restored keyring must not read a file-backed grant as absent.
   backend: Backend.default("keyring"),
+  // D312: a reconnect published its active grant but the legacy row removal has not succeeded yet.
+  cleanup_pending: z.literal([0, 1]).default(0),
 })
 const Retired = z.array(z.object({ handle: Handle, backend: Backend.default("keyring") }))
 // `accountId` is the subject of the last grant this store published as active. The publisher is the verified
 // profile exchange in managed.ts, so a reconnect can only compare against an identity the issuer already confirmed.
-export type AccountMetadata = { handle: string | null; revoking: boolean; accountId: string | null }
+export type AccountMetadata = {
+  handle: string | null
+  revoking: boolean
+  accountId: string | null
+  cleanupPending: boolean
+}
 
 async function protect(file: string) {
   const fd = await open(file, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
@@ -62,14 +69,14 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
     throw error
   })
-  if (!stat) return { handle: null, revoking: false, accountId: null }
+  if (!stat) return { handle: null, revoking: false, accountId: null, cleanupPending: false }
   await privateDirectory(dir)
   const file = join(dir, env + ".keyring.sqlite")
   let descriptor
   try {
     descriptor = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false, accountId: null }
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false, accountId: null, cleanupPending: false }
     throw error
   }
   try {
@@ -84,7 +91,12 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
   metadata.run("PRAGMA busy_timeout = 1000")
   const row = metadata.query("SELECT * FROM account WHERE id = 1").get()
   const parsed = Metadata.parse(row)
-  return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
+  return {
+    handle: parsed.handle,
+    revoking: parsed.revoking === 1,
+    accountId: parsed.verified_sub,
+    cleanupPending: parsed.cleanup_pending === 1,
+  }
 }
 
 export async function withAccountStore<T>(
@@ -96,10 +108,7 @@ export async function withAccountStore<T>(
   files: FileKeyring = fileKeyring,
 ) {
   await ensurePrivateDirectory(dir)
-  // D311: the OS keyring is preferred; without one the grant rides the owner-only file store. The choice is
-  // persisted per record so a keyring that appears later cannot orphan a file-backed grant.
-  const backend: Backend =
-    backendOverride ?? (keys ? "keyring" : (await probeSecretService()) ? "keyring" : "file")
+  const selected = backendOverride ?? (keys ? "keyring" : undefined)
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
   using lock = new Database(lockPath)
@@ -118,7 +127,7 @@ export async function withAccountStore<T>(
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, cleanup_pending INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
@@ -131,11 +140,15 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
     }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'cleanup_pending'").get()) {
+      metadata.run("ALTER TABLE account ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0")
+    }
     if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
     }
-    const result = await fn(credentialStore(metadata, env, dir, backend, keys, files))
-    scheduleFileCleanup(dir, env, lockPath, metadataPath, files)
+    const result = await fn(credentialStore(metadata, env, dir, selected, keys, files))
+    if (metadata.query("SELECT 1 FROM retired WHERE backend = 'file' LIMIT 1").get())
+      scheduleFileCleanup(dir, env, lockPath, metadataPath, files)
     return result
   } finally {
     lock.run("ROLLBACK")
@@ -154,7 +167,7 @@ function scheduleFileCleanup(dir: string, env: Environment, accountPath: string,
 async function retryRetiredFiles(
   dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring, signal: AbortSignal,
 ) {
-  using metadata = new Database(metadataPath, { create: false })
+  using metadata = new Database(metadataPath, { create: false, readwrite: true })
   if (!metadata.query("SELECT 1 FROM retired WHERE backend = 'file' LIMIT 1").get()) return
   const retirementPath = join(dir, env + ".retire.sqlite")
   await protect(retirementPath)
@@ -163,7 +176,7 @@ async function retryRetiredFiles(
   retirement.run("BEGIN IMMEDIATE")
   let handles: string[]
   {
-    using account = new Database(accountPath, { create: false })
+    using account = new Database(accountPath, { create: false, readwrite: true })
     account.run("BEGIN IMMEDIATE")
     // An unpublished handle is abandoned only once no writer can still publish it. Handles are never reused.
     const candidates = metadata.query<{ handle: string }, []>(
@@ -183,22 +196,27 @@ async function retryRetiredFiles(
   }
 }
 
-function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend, keys: KeyringFactory | undefined, files: FileKeyring) {
+function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend | undefined, keys: KeyringFactory | undefined, files: FileKeyring) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
-  const factory: KeyringFor = (backend) =>
-    backend === "file" ? (inner, handle) => files(dir, inner, handle) : (keys ?? keyring)
+  const factory: KeyringFor = (backend) => {
+    if (backend === "file") return (inner, handle) => files(dir, inner, handle)
+    if (backend === "keyring") return keys ?? keyring
+    return (inner, handle) => nativeKeyring(backend, inner, handle)
+  }
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
-  const publish = metadata.transaction((next: string | null, verified: string | undefined, backend: Backend) => {
+  const publish = metadata.transaction((next: string, verified: string | undefined, backend: Backend, cleanupPending: boolean) => {
     const previous = Metadata.parse(pointer.get())
     if (previous.handle)
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, ?)", [
         previous.handle,
         previous.backend,
       ])
-    metadata.run("UPDATE account SET handle = ?, revoking = 0, backend = ? WHERE id = 1", [next, backend])
+    metadata.run("UPDATE account SET handle = ?, revoking = 0, backend = ?, cleanup_pending = ? WHERE id = 1", [
+      next, backend, Number(cleanupPending),
+    ])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
-    if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
+    metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
     return previous.handle ? { handle: previous.handle, backend: previous.backend } : undefined
   })
@@ -221,7 +239,7 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
 
   async function cleanupUncertain(signal?: AbortSignal) {
     const [first] = Retired.parse(
-      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 AND backend = 'keyring' ORDER BY checked LIMIT 1").all(),
+      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 AND backend <> 'file' ORDER BY checked LIMIT 1").all(),
     )
     if (first)
       await cleanup(first.handle, first.backend, false, signal).catch(() => {
@@ -232,7 +250,15 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
   return {
     async metadata(): Promise<AccountMetadata> {
       const parsed = Metadata.parse(pointer.get())
-      return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
+      return {
+        handle: parsed.handle,
+        revoking: parsed.revoking === 1,
+        accountId: parsed.verified_sub,
+        cleanupPending: parsed.cleanup_pending === 1,
+      }
+    },
+    async clearCleanupPending() {
+      metadata.run("UPDATE account SET cleanup_pending = 0 WHERE id = 1")
     },
     async fenceRevocation() {
       if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes)
@@ -255,16 +281,19 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
         return { phase: "revoking" as const, refresh: record.data.grant.refresh }
       return record.data
     },
-    async write(record: Record, signal?: AbortSignal) {
+    async write(record: Record, signal?: AbortSignal, cleanupPending = false) {
       signal?.throwIfAborted()
+      const live = Metadata.parse(pointer.get())
+      // An established native vault cannot silently downgrade on refresh or revocation when it becomes unavailable.
+      const backend = selected ?? (live.handle && live.backend !== "file" ? live.backend : await selectCustody())
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
-      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, selected])
-      await factory(selected)(env, handle).write(JSON.stringify(record), signal)
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, backend])
+      await factory(backend)(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
-      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, selected)
+      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, backend, cleanupPending)
       if (record.phase === "active" || record.phase === "revoking") return handle
-      if (previous?.backend === "keyring") await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
+      if (previous && previous.backend !== "file") await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
     },
@@ -276,10 +305,10 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
         // leaves the grant-bearing record readable and logout can resume.
         await factory(live.backend)(env, live.handle).clear(signal)
         signal?.throwIfAborted()
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0, cleanup_pending = 0 WHERE id = 1")
         metadata.run("DELETE FROM retired WHERE handle = ?", [live.handle])
       } else {
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0, cleanup_pending = 0 WHERE id = 1")
       }
       const retired = Retired.parse(
         metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 OR backend = 'file' ORDER BY checked, handle LIMIT 8").all(),

@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 199,
-    "markedLines": 4391,
+    "files": 201,
+    "markedLines": 4601,
     "unmarkedLines": 845,
     "deletedFiles": 0
   },
@@ -10,6 +10,14 @@
     "packages/tui/src/context/prompt.tsx": {
       "rung": 3,
       "seam": "Expose an opt-in reactive accessor for the mounted prompt. The composer-top plugin slot outlives individual prompts, and neither the plugin API nor host composition exposes prompt replacement. Existing current reads stay untracked."
+    },
+    "packages/tui/src/ui/dialog-confirm.tsx": {
+      "rung": 3,
+      "seam": "Allow a confirmation that still owns asynchronous work to keep its dialog open. The default continues to close immediately; a plugin cannot retain this component's dialog on confirmation."
+    },
+    "packages/tui/test/cli/tui/dialog-integration.test.tsx": {
+      "rung": 4,
+      "seam": "Exercise a held Reconnect and confirm request through the mounted TUI dialog stack. Server-side tests cannot see a late response replace a newer dialog."
     },
     "packages/schema/src/integration.ts": {
       "rung": 4,

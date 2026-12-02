@@ -85,7 +85,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
 
       async function alreadySignedIn(grant: Parameters<typeof oauth.profile>[0]) {
-        if (await legacyDatabasePresent()) {
+        if ((await store.metadata()).cleanupPending) {
+          if (!(await finishCleanup())) return 1
+        } else if (await legacyDatabasePresent()) {
           requireConfirmationTerminal()
           await confirmLegacy((await oauth.profile(grant, signal)).email)
           if (!(await finishCleanup())) return 1
@@ -97,6 +99,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
       async function finishCleanup() {
         try {
           await cleanupLegacyDatabase()
+          await store.clearCleanupPending()
           return true
         } catch {
           console.error("Kilo is signed in, but the legacy credentials could not be removed; retry account login interactively.")
@@ -158,7 +161,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
           verifying = true
           reconnect = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          await store.write({ phase: "active", grant }, signal)
+          await store.write({ phase: "active", grant }, signal, reconnect)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {

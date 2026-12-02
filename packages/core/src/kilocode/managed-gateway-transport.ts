@@ -1,4 +1,4 @@
-import type { Effect } from "effect"
+import { Context, type Effect } from "effect"
 import type { Model } from "@opencode/schema/model"
 
 /**
@@ -47,6 +47,15 @@ export type Prepare = (input: PrepareInput, request: Request) => Effect.Effect<O
 // never share a sender.
 type Registration = { prepare: Prepare; discover?: Effect.Effect<void> }
 const senders = new Map<string, Registration[]>()
+
+// Managed routing is a host capability, not a provider rule. It is a default-off reference that a Kilo host provides
+// for the layers it runs: the CLI host decorates its own App layer, so this host's `SessionModelRequest` and
+// `Generate` read `true` at construction. Every other embedder keeps `false` and its configured `kilo` transport,
+// including a second host in the same process, because the capability travels through the layer graph, not a shared
+// registry.
+export const Routing = Context.Reference<boolean>("@opencode/Kilo/ManagedGatewayRouting", {
+  defaultValue: () => false,
+})
 
 function key(location: Ref) {
   return JSON.stringify([location.directory, location.workspaceID ?? null])

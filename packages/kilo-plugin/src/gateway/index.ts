@@ -941,6 +941,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               catalog.account?.server ?? server,
             ),
           ),
+        "auth.retryLegacyCleanup": (_input, context) =>
+          Effect.fail(context.error("not_available_in_this_mode", "Kilo account cleanup needs a managed account")),
         profile: (_input, context) =>
           Effect.gen(function* () {
             // Device authorization stores the credential before the model catalog settles.

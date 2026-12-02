@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { AccountError } from "./uts"
 import { windowsAcl } from "./windows-acl"
 
@@ -51,9 +51,8 @@ const execute: Run = async (file, args, _env, signal) => {
   return pending.promise
 }
 
-async function establish(path: string, directory: boolean, run: Run, platform: NodeJS.Platform) {
+async function establish(path: string, run: Run, platform: NodeJS.Platform) {
   if (platform === "darwin") await run("/bin/chmod", ["-N", resolve(path)])
-  else if (platform === "win32") windowsAcl().establish(path, directory)
 }
 
 async function verify(path: string, run: Run, platform: NodeJS.Platform, signal?: AbortSignal) {
@@ -61,9 +60,6 @@ async function verify(path: string, run: Run, platform: NodeJS.Platform, signal?
     const { stdout } = await run("/bin/ls", ["-ldbe", resolve(path)], undefined, signal)
     if (!/^[d-][rwxstST-]{9}[ @]/.test(stdout) || /^\s+\d+:\s/m.test(stdout))
       throw new AccountError("Kilo account store is not private")
-  } else if (platform === "win32") {
-    signal?.throwIfAborted()
-    windowsAcl().verify(path)
   }
 }
 
@@ -74,14 +70,12 @@ export async function privateDirectory(
   platform: NodeJS.Platform = process.platform,
   signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted()
+  if (platform === "win32") return windowsAcl().verify(dir)
   const stat = await lstat(dir)
   signal?.throwIfAborted()
   if (!stat.isDirectory()) throw new AccountError("Kilo account directory is not private")
-  if (
-    platform !== "win32" &&
-    process.getuid &&
-    (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
-  ) {
+  if (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) {
     throw new AccountError("Kilo account directory is not private")
   }
   await verify(dir, run, platform, signal)
@@ -92,10 +86,11 @@ export async function ensurePrivateDirectory(
   run: Run = execute,
   platform: NodeJS.Platform = process.platform,
 ) {
+  if (platform === "win32") return windowsAcl().ensureDirectory(dir)
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 })
   try {
     await mkdir(dir, { mode: 0o700 })
-    await establish(dir, true, run, platform)
+    await establish(dir, run, platform)
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
   }
@@ -107,15 +102,11 @@ function recordPath(dir: string, env: string, handle: string) {
 }
 
 async function privateFile(file: string, run: Run, platform: NodeJS.Platform) {
-  if (platform === "win32" && !(await lstat(file)).isFile())
-    throw new AccountError("Kilo account credential is not private")
+  if (platform === "win32") return windowsAcl().read(dirname(file), basename(file))
   const fd = await open(file, constants.O_RDONLY | NOFOLLOW)
   try {
     const stat = await fd.stat()
-    if (
-      !stat.isFile() ||
-      (platform !== "win32" && process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
-    ) {
+    if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
       throw new AccountError("Kilo account credential is not private")
     }
     await verify(file, run, platform)
@@ -149,12 +140,14 @@ export function fileKeyring(
       signal?.throwIfAborted()
       await ensurePrivateDirectory(root, run, platform)
       const temporary = join(root, handle + "." + randomUUID() + ".tmp")
+      signal?.throwIfAborted()
+      if (platform === "win32") return windowsAcl().write(root, basename(temporary), basename(file), value)
       const fd = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW, 0o600)
       let moved = false
       try {
         try {
-          await establish(temporary, false, run, platform)
-          if (platform === "darwin" || platform === "win32") await verify(temporary, run, platform)
+          await establish(temporary, run, platform)
+          await verify(temporary, run, platform)
           await fd.writeFile(value, "utf8")
           await fd.sync()
         } finally {
@@ -174,6 +167,17 @@ export function fileKeyring(
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
+      const prefix = handle + "."
+      const suffix = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/i
+      const matchesTemporary = (name: string) => name.startsWith(prefix) && suffix.test(name.slice(prefix.length))
+      if (platform === "win32") {
+        try {
+          return windowsAcl().clear(root, basename(file), matchesTemporary)
+        } catch (error) {
+          if (missing(error)) return false
+          throw error
+        }
+      }
       let files: string[]
       try {
         await privateDirectory(root, run, platform, signal)
@@ -184,10 +188,8 @@ export function fileKeyring(
         throw error
       }
       signal?.throwIfAborted()
-      const prefix = handle + "."
-      const suffix = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/i
       for (const name of files) {
-        if (name.startsWith(prefix) && suffix.test(name.slice(prefix.length))) await removeFile(join(root, name), signal)
+        if (matchesTemporary(name)) await removeFile(join(root, name), signal)
       }
       const removed = await removeFile(file, signal)
       signal?.throwIfAborted()

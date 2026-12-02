@@ -266,6 +266,26 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   {language.t("profile.stale")}
                 </p>
               </Show>
+              <Show when={props.profile.cleanupPending()}>
+                <Card>
+                  <p
+                    style={{
+                      "font-size": "var(--kilo-font-size-13)",
+                      color: "var(--vscode-foreground)",
+                      margin: "0 0 8px 0",
+                    }}
+                  >
+                    {language.t("profile.cleanupPending")}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => props.profile.retryLegacyCleanup()}
+                    disabled={props.profile.cleanupRetrying()}
+                  >
+                    {language.t("common.retry")}
+                  </Button>
+                </Card>
+              </Show>
               {/* User header */}
               <Card>
                 <p

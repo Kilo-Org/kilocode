@@ -24,6 +24,7 @@ import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Flag } from "@opencode/core/flag"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
+import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
@@ -130,12 +131,16 @@ const pluginLayer = Layer.unwrap(
           )
         const credentials = yield* Credential.Service
         const legacyAccountPresent = credentials.present?.(IntegrationID.make(LEGACY_INTEGRATION_ID)) ?? Effect.succeed(false)
+        // D312: after a verified managed publish, remove only the exact persisted `kilo` rows. Injected
+        // `KILO_AUTH_CONTENT` is not a stored row and is never touched; the account keeps a retryable cleanup state.
+        const cleanupLegacy = cleanupLegacyCredentials(credentials)
         const account = {
-          ...createManagedAccount(undefined, () => Effect.runPromise(legacyAccountPresent)),
+          ...createManagedAccount(
+            undefined,
+            () => Effect.runPromise(legacyAccountPresent),
+            () => Effect.runPromise(cleanupLegacy),
+          ),
           legacyAccountPresent,
-          // D312: after a verified managed publish, remove only the exact persisted `kilo` rows. Injected
-          // `KILO_AUTH_CONTENT` is not a stored row and is never touched; the operation is idempotent.
-          cleanupLegacyAccount: cleanupLegacyCredentials(credentials),
         }
         yield* Effect.forEach(KiloPlugins, (plugin) => registerManaged(plugin, account))
         yield* Effect.forEach(KiloPostPlugins, (plugin) => registerManaged(plugin, account, "post"))
@@ -222,7 +227,14 @@ export const overrides: LayerNode.Replacements = [
       ).pipe(Layer.provide(layer)),
     ),
   ),
-  App.node.replace(App.configured(KiloApp)),
+  // This host routes every `kilo` model through the managed Gateway: its App layer carries the routing capability
+  // that `SessionModelRequest` and `Generate` read at construction, so an embedder that never sets it keeps its own
+  // configured `kilo` transport instead of failing on a missing managed sender.
+  App.node.replace(
+    App.configured(KiloApp).mapLayer((layer) =>
+      layer.pipe(Layer.provideMerge(Layer.succeed(ManagedGatewayTransport.Routing, true))),
+    ),
+  ),
   // Automations are always on: the wakeup and Flow plugins own Kilo's timed work, so the scheduler reads
   // `experimental.automations` as on whatever a config says. Only an explicit `-automations` (or legacy `-schedules`)
   // in OPENCODE_FLAGS turns it off (see schedulingOverrides).

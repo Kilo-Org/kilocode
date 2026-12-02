@@ -41,7 +41,11 @@ export function send(
   })
 }
 
-/** The middleware for one Kilo generation path; undefined for every other provider. */
+/**
+ * The middleware for one Kilo generation path; undefined for every other provider. Callers gate this on the host's
+ * `Transport.Routing` capability: a Kilo host routes and fails closed here, while a host without the capability never
+ * asks for this middleware and keeps its configured transport.
+ */
 export function middleware(input: Transport.PrepareInput & { location: Transport.Ref }): HttpMiddleware | undefined {
   if (input.ref.providerID !== "kilo") return undefined
   return (request) => HttpClientRequest.toWeb(request).pipe(Effect.flatMap((web) => send(input, web)))

@@ -43,6 +43,7 @@ test("Gateway modes override built-in agents before config, and post-config step
   ])
   expect(KiloPostPlugins.map((plugin) => plugin.id)).toEqual([
     "kilo.agent.ceiling",
+    "kilocode.gateway.policy",
     "kilocode.gateway.options",
     "kilocode.gateway.opencode-free-tier",
     "kilocode.request-identity.referer",

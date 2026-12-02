@@ -13,7 +13,8 @@ import {
   type StoredAccountRecord,
 } from "../src/account/managed"
 import { AccountError, RateLimitError, type Environment, type Grant } from "../src/account/uts"
-import { accountMetadata, withAccountStore } from "../src/account/store"
+import { ensurePrivateDirectory } from "../src/account/file-store"
+import { accountMetadata, drainAccountMaintenance, withAccountStore } from "../src/account/store"
 
 const signal = new AbortController().signal
 const signedInFixture = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
@@ -53,6 +54,7 @@ class MemoryStore implements AccountStore {
   pointer: string | null = null
   revoking = false
   accountId: string | null = null
+  cleanupPending = false
   writes: StoredAccountRecord[] = []
   reads = 0
   metadataCalls = 0
@@ -72,7 +74,16 @@ class MemoryStore implements AccountStore {
 
   async metadata() {
     this.metadataCalls++
-    return { handle: this.pointer, revoking: this.revoking, accountId: this.accountId }
+    return {
+      handle: this.pointer,
+      revoking: this.revoking,
+      accountId: this.accountId,
+      cleanupPending: this.cleanupPending,
+    }
+  }
+
+  async clearCleanupPending() {
+    this.cleanupPending = false
   }
 
   async fenceRevocation() {
@@ -89,7 +100,7 @@ class MemoryStore implements AccountStore {
     return this.record
   }
 
-  async write(record: StoredAccountRecord) {
+  async write(record: StoredAccountRecord, _signal?: AbortSignal, cleanupPending = false) {
     if (this.failRevoking && record.phase === "revoking") {
       this.log.push("native-write-failed")
       throw new AccountError("Kilo could not save the credential; unlock your keyring and retry")
@@ -98,6 +109,7 @@ class MemoryStore implements AccountStore {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
+    this.cleanupPending = cleanupPending
     if (record.phase === "active") this.accountId = record.grant.sub
     if (record.phase === "active" && this.cleanupWait) {
       this.cleanupEntered?.resolve()
@@ -116,6 +128,7 @@ class MemoryStore implements AccountStore {
   async clear() {
     this.pointer = null
     this.revoking = false
+    this.cleanupPending = false
     this.record = undefined
   }
 }
@@ -333,6 +346,39 @@ test("device authorization persists the acquired grant before the profile wait, 
   expect(store.record).toBeUndefined()
   expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
   expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
+})
+
+test("legacy cleanup retry removes only the legacy row, keeps the debt on failure, and never re-enrolls", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let failures = 1
+  let removals = 0
+  const account = createManagedAccount(localTo(store, fake.oauth), async () => true, async () => {
+    removals++
+    if (failures-- > 0) throw new Error("legacy row is locked")
+  })
+  const authorization = await account.reconnect({ flow: "device" }, signal)
+  fake.gates[0]!.resolve()
+  expect((await authorization.complete()).confirmationRequired).toBe(true)
+  await authorization.confirm!()
+  expect(await account.status(signal)).toEqual({ ...signedInFixture, cleanupPending: true })
+  const writes = store.writes.length
+
+  await expect(account.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "cleanup_pending" })
+  expect(store.cleanupPending).toBe(true)
+  expect(store.record?.phase).toBe("active")
+
+  await account.retryLegacyCleanup(signal)
+  await account.retryLegacyCleanup(signal)
+  expect(removals).toBe(2)
+  expect(store.cleanupPending).toBe(false)
+  expect(await account.status(signal)).toEqual(signedInFixture)
+  // The retry never enrolls again: no new grant was acquired and the active grant was not rewritten.
+  expect(fake.grants).toHaveLength(1)
+  expect(store.writes).toHaveLength(writes)
+
+  await account.logout(signal)
+  await expect(account.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "inactive" })
 })
 
 test("loopback authorization exposes only the public listener URL and publishes after completion", async () => {
@@ -741,6 +787,7 @@ test("a failed retired file does not block a keyring grant or its issuer revocat
     const live = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory)
     const old = randomUUID()
     const retiredPath = join(dir, "development.secrets", old + ".json")
+    await ensurePrivateDirectory(join(dir, "development.secrets"))
     await mkdir(retiredPath, { recursive: true, mode: 0o700 })
     using metadata = new Database(join(dir, "development.keyring.sqlite"))
     metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, 'file')", [old])
@@ -759,11 +806,13 @@ test("a failed retired file does not block a keyring grant or its issuer revocat
     expect((await accountMetadata(dir, "development")).handle).toBeNull()
     expect(metadata.query("SELECT handle FROM retired").get()).toEqual({ handle: old })
 
+    await drainAccountMaintenance()
     await rm(retiredPath, { recursive: true })
     await account.logout(signal)
     expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
     expect(fake.revoked).toEqual([grant.refresh])
   } finally {
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })
@@ -845,7 +894,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
       "development",
       async (store) => {
         await store.fenceRevocation()
-        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true, accountId: "fixture-subject" })
+        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true, accountId: "fixture-subject", cleanupPending: false })
         expect(await store.read()).toEqual({ phase: "revoking", refresh: fake.grants[0]!.refresh })
       },
       keys.factory,
@@ -856,7 +905,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     await expect(account.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
 
     await account.logout(signal)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: "fixture-subject" })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: "fixture-subject", cleanupPending: false })
     expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
     expect(keys.items.size).toBe(0)
     expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
@@ -1152,7 +1201,7 @@ test("issuer-first double failure survives a native outage and retries from reop
     const reopened = createManagedAccount(restarted)
     await reopened.logout(signal)
     expect(retry.revoked).toEqual([fake.grants[0]!.refresh])
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, cleanupPending: false })
     expect(keys.items.size).toBe(0)
   } finally {
     await rm(parent, { recursive: true, force: true })
@@ -1318,7 +1367,7 @@ test("cancel while the native active write is held cannot commit a first trusted
     authorization.cancel()
     release.resolve()
     expect(await confirming).toMatchObject({ reason: "cancelled" })
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, cleanupPending: false })
     expect(fake.revoked.length).toBe(1)
     expect(fake.revoked[0] === fake.grants[0]?.refresh).toBe(true)
     expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
@@ -1329,6 +1378,7 @@ test("cancel while the native active write is held cannot commit a first trusted
     await account.logout(signal)
   } finally {
     release.resolve()
+    await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })
   }
 })

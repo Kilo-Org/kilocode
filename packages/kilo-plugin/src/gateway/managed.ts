@@ -52,7 +52,13 @@ export interface ManagedAuthorization {
 export type ManagedAccountStatus =
   | { readonly state: "signed_out"; readonly version?: null }
   | { readonly state: "pending" }
-  | { readonly state: "signed_in"; readonly displayName: string; readonly version?: string }
+  | {
+      readonly state: "signed_in"
+      readonly displayName: string
+      readonly version?: string
+      /** D312: a reconnect published the account but the exact legacy row removal has not succeeded yet. */
+      readonly cleanupPending?: boolean
+    }
   | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
 export interface ManagedProfile {
@@ -76,8 +82,11 @@ export interface GatewayRefusal {
 export interface ManagedAccountController {
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
   readonly legacyAccountPresent?: Effect.Effect<boolean>
-  /** Removes only the exact persisted legacy Kilo row(s), after a verified managed publish. Idempotent. */
-  readonly cleanupLegacyAccount?: Effect.Effect<void>
+  /**
+   * Retries only the exact persisted legacy Kilo row removal after a verified managed publish. It never enrolls,
+   * is idempotent, and persists a cleanup-pending state until the removal succeeds (D312).
+   */
+  readonly retryLegacyCleanup?: (signal: AbortSignal) => Promise<void>
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
   /** The guided first UTS sign-in of an existing account; only the selected reconnect path calls it. */
   reconnect(request: { flow: "device" | "loopback" }, signal: AbortSignal): Promise<ManagedAuthorization>
@@ -105,6 +114,7 @@ type FailureCode =
   | "account_mismatch"
   | "sign_in_in_progress"
   | "cancelled"
+  | "cleanup_pending"
   | "rate_limited"
   | "denied"
   | "expired"
@@ -121,6 +131,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
   account_mismatch: true,
   sign_in_in_progress: true,
   cancelled: true,
+  cleanup_pending: true,
   rate_limited: true,
   denied: true,
   expired: true,
@@ -139,6 +150,7 @@ const FAILURE_MESSAGE: Record<FailureCode, string> = {
   sign_in_in_progress: "A Kilo sign-in is already in progress.",
   rate_limited: "Kilo rate limited this account request; retry later.",
   cancelled: "The Kilo account operation was cancelled.",
+  cleanup_pending: "Kilo is signed in, but the old Kilo token could not be removed; retry to finish.",
   denied: "The Kilo sign-in was denied.",
   expired: "The Kilo sign-in expired.",
   inactive: "Not signed in to the Kilo personal account.",
@@ -216,6 +228,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       // failing `authStatus`, and never echo the underlying message.
       Effect.catch((error) => Effect.succeed(failedStatus(failureCode(error), failureRetryAfter(error)))),
     )
+
+    // D312: retry only the legacy row removal; the controller refuses when no verified active account exists, so
+    // this never enrolls and never touches the managed grant.
+    const retryCleanup = Effect.gen(function* () {
+      const retry = account.retryLegacyCleanup
+      if (!retry) return yield* Effect.fail({ reason: "not_available_in_this_mode" })
+      yield* Effect.tryPromise({ try: (signal) => retry(signal), catch: (error) => error })
+    })
 
     const baseURL = account.gatewayBase()
     const headers = KiloHeaders.provider({ version: ctx.app.version })
@@ -435,6 +455,16 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     })
     yield* Effect.forkScoped(loadWithRetry)
 
+    // A failed removal or a crash between publish and cleanup leaves a owed removal. Heal it once per start without
+    // user action; an explicit client retry still works through `auth.retryLegacyCleanup`.
+    const healCleanup = Effect.gen(function* () {
+      if (!account.retryLegacyCleanup) return
+      const status = yield* readStatus
+      if (status.state !== "signed_in" || !status.cleanupPending) return
+      yield* retryCleanup.pipe(Effect.andThen(refreshCatalog()), Effect.ignore)
+    }).pipe(Effect.catchCause(() => Effect.void))
+    yield* Effect.forkScoped(healCleanup)
+
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       Effect.gen(function* () {
         const abort = new AbortController()
@@ -446,11 +476,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           catch: (error) => authorizationFailure(error),
         })
         // D312: only a verified active publish lets the exact persisted legacy row go. Cancel, failure and an
-        // unconfirmed hold leave it untouched; the cleanup itself is idempotent.
-        const published = (legacy ? account.cleanupLegacyAccount ?? Effect.void : Effect.void).pipe(
-          Effect.catchCause(() => Effect.logWarning("Could not remove the legacy Kilo account row")),
-          Effect.andThen(refreshCatalog()),
-        )
+        // unconfirmed hold leave it untouched; the cleanup itself is idempotent and its debt stays persisted.
+        const published = Effect.gen(function* () {
+          if (legacy) yield* retryCleanup.pipe(Effect.catchCause(() => Effect.logWarning("Could not remove the legacy Kilo account row")))
+          yield* refreshCatalog()
+        })
         // The attempt is a live device-poll or loopback listener; close it with the plugin scope when the client goes
         // away without completing (a canceled attempt, a disposed Location, a refused completion).
         let closed = false
@@ -532,6 +562,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             Effect.tap(() => refreshCatalog()),
             Effect.as({}),
           ),
+        "auth.retryLegacyCleanup": (_input, context) =>
+          Effect.gen(function* () {
+            yield* retryCleanup.pipe(
+              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
+            )
+            const legacyAccount = yield* legacyPresent
+            return authStatus(yield* readStatus, legacyAccount)
+          }),
         profile: (_input, context) =>
           Effect.gen(function* () {
             const profile = yield* Effect.tryPromise({

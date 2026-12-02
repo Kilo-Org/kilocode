@@ -4,8 +4,12 @@ import { ai } from "@opencode/ai/effect"
 import { OpenRouter } from "@opencode/ai/providers"
 import { LLMClient, RequestExecutor } from "@opencode/ai/route"
 import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
+import { Routing } from "@opencode/core/kilocode/managed-gateway-transport"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Location } from "@opencode/core/location"
+import { Config } from "@opencode/core/config"
+import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -18,6 +22,7 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Agent } from "@opencode/schema/agent"
+import { Document } from "@opencode/schema/config"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
@@ -28,7 +33,8 @@ import { HttpClientRequest } from "effect/http"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
-import { KiloManagedGatewayPlugin, ManagedAccount } from "../src/gateway/managed"
+import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
+import { KiloGatewayPolicyPlugin } from "../src/gateway/policy"
 
 const it = testEffect(PluginTestLayer)
 const bearer = ["Bearer", "local" + "-managed-fixture"].join(" ")
@@ -67,6 +73,7 @@ function fixture() {
     beforeCatalog: undefined as (() => Promise<void>) | undefined,
     reauthorize: false,
     payload: undefined as unknown[] | undefined,
+    config: undefined as Document[] | undefined,
   }
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -107,30 +114,35 @@ function fixture() {
     const unexpected = () => {
       throw new Error("Unexpected managed account operation")
     }
-    yield* KiloManagedGatewayPlugin.effect(host).pipe(
-      Effect.provideService(ManagedAccount, {
-        gatewayBase: () => baseURL,
-        status: async () => {
-          state.firstStatus.resolve()
-          return state.signedIn
-            ? { state: "signed_in", displayName: "Fixture", version: state.version }
-            : { state: "signed_out" }
-        },
-        authorize: unexpected,
-        reconnect: unexpected,
-        profile: unexpected,
-        balance: unexpected,
-        logout: unexpected,
-        authorizeGateway: async (version, request) => {
-          if (state.reauthorize) throw Object.assign(new Error("Missing scope"), { reason: "reauthorize_required" })
-          if (version !== state.version || !request.url.startsWith(`${baseURL}/`))
-            throw new Error("Unexpected destination")
-          request.headers.set("authorization", bearer)
-          return { refuse: async () => {} }
-        },
-      }),
-    )
+    const account: ManagedAccountController = {
+      gatewayBase: () => baseURL,
+      status: async () => {
+        state.firstStatus.resolve()
+        return state.signedIn
+          ? { state: "signed_in", displayName: "Fixture", version: state.version }
+          : { state: "signed_out" }
+      },
+      authorize: unexpected,
+      reconnect: unexpected,
+      profile: unexpected,
+      balance: unexpected,
+      logout: unexpected,
+      authorizeGateway: async (version, request) => {
+        if (state.reauthorize) throw Object.assign(new Error("Missing scope"), { reason: "reauthorize_required" })
+        if (version !== state.version || !request.url.startsWith(`${baseURL}/`))
+          throw new Error("Unexpected destination")
+        request.headers.set("authorization", bearer)
+        return { refuse: async () => {} }
+      },
+    }
+    yield* KiloManagedGatewayPlugin.effect(host).pipe(Effect.provideService(ManagedAccount, account))
     const rpc = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+    if (state.config) {
+      const config = yield* Config.Test
+      yield* config.setEntries(state.config)
+      yield* ConfigProviderPlugin.Plugin.effect(host)
+      yield* KiloGatewayPolicyPlugin.effect(host).pipe(Effect.provideService(ManagedAccount, account))
+    }
     const modelsReady = rpc.models({}).pipe(
       Effect.flatMap((models) => (models.length > 0 ? Effect.succeed(models) : Effect.fail("catalog loading"))),
       Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 40 }),
@@ -147,6 +159,7 @@ function fixture() {
       const requests = yield* SessionModelRequest.Service.pipe(
         Effect.provide(SessionModelRequest.layer),
         Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provideService(Routing, true),
       )
       const model = SessionRunnerModel.resolved(OpenAIChat.route.model({ id: outbound, provider: "kilo" }), {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
@@ -480,4 +493,44 @@ it.live("managed OpenRouter receives the typed Gateway error for an HTTP failure
     expect(parsed?.code).toBe(KiloErrors.CODES.INSUFFICIENT_CREDITS)
     expect(parsed?.retryable).toBe(false)
   }), ({ server }) => Effect.sync(() => server.stop(true))),
+)
+
+it.live("hides a configured alias to a training model and repairs the rejected default", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      withEnv({ KILO_DATA_COLLECTION: "deny" }, () =>
+        Effect.gen(function* () {
+          const kilo = Provider.ID.make("kilo")
+          site.state.config = [
+            new Document({
+              type: "document",
+              info: new KiloConfigPolicy.Info({
+                hide_prompt_training_models: true,
+                model: { providerID: kilo, model: Model.ID.make("fixture/alias") },
+                providers: {
+                  kilo: {
+                    models: {
+                      "fixture/training": {},
+                      "fixture/alias": { modelID: Model.ID.make("fixture/training") },
+                    },
+                  },
+                },
+              }),
+            }),
+          ]
+          const { modelsReady } = yield* site.start
+          yield* modelsReady
+          const models = yield* ModelService.Service
+          expect(yield* models.get(kilo, Model.ID.make("fixture/training"))).toBeUndefined()
+          expect(yield* models.get(kilo, Model.ID.make("fixture/alias"))).toBeUndefined()
+          expect(
+            (yield* models.available()).filter((model) => model.providerID === kilo).map((model) => model.id),
+          ).toEqual([Model.ID.make(storeFixture.id)])
+          const selected = yield* models.default()
+          expect(`${selected?.providerID}/${selected?.id}`).toBe(`kilo/${storeFixture.id}`)
+        }),
+      ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
 )

@@ -6,6 +6,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { accountLocation } from "../src/account/location"
 import { client, RateLimitError } from "../src/account/uts"
 
 const issuer = "http://localhost:8800"
@@ -19,6 +20,18 @@ const refreshOf = (id: string) =>
   "kilo_rt_" + Buffer.from(id.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
 const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
+
+test.each([
+  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo-uts"],
+  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo-uts"],
+  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo-uts"],
+  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo-uts"],
+] as const)("isolates the %s managed account in the configured fixture home", (platform, env, dir) => {
+  expect(accountLocation(platform, { ...env, KILO_CLI_UTS_ENVIRONMENT: "development" })).toEqual({
+    dir,
+    env: "development",
+  })
+})
 
 function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
   const tokenScope = audience === "kilo-gateway" ? "kilo-gateway:inference" : scope

@@ -1,6 +1,8 @@
-import { realpathSync } from "node:fs"
+import { dlopen, ptr, toArrayBuffer } from "bun:ffi"
+import { existsSync, realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { AccountError, type Environment } from "./uts"
+import { windowsAcl } from "./windows-acl"
 
 const SERVICE = "ai.kilo.cli.uts"
 const TIMEOUT_MS = 5_000
@@ -9,19 +11,19 @@ const objectPath = "(?:objectpath )?'\\/[A-Za-z0-9_/]*'"
 const items = "(?:@ao )?\\[(" + objectPath + "(?:, " + objectPath + ")*)?\\]"
 const searchReply = new RegExp("^\\(" + items + ", " + items + "\\)\\s*$")
 
-type SecretService = { address: string; gdbus: string; secretTool: string }
+type SecretService = { address: string; gdbus: string; secretTool: string | undefined }
 let pinned: SecretService | undefined
 
 function secretService(): SecretService | undefined {
   const env = process.env
+  const runtimeBus = env.XDG_RUNTIME_DIR && isAbsolute(env.XDG_RUNTIME_DIR) ? join(env.XDG_RUNTIME_DIR, "bus") : undefined
   const address =
     env.DBUS_SESSION_BUS_ADDRESS ||
-    (env.XDG_RUNTIME_DIR && isAbsolute(env.XDG_RUNTIME_DIR)
-      ? `unix:path=${encodeURIComponent(join(env.XDG_RUNTIME_DIR, "bus"))}`
-      : undefined)
-  if (!address || !address.split(";").every((transport) => /^unix:(?:path|abstract)=/.test(transport))) return
+    (runtimeBus && existsSync(runtimeBus) ? `unix:path=${encodeURIComponent(runtimeBus)}` : undefined)
+  if (!address) return
+  if (!address.split(";").every((transport) => /^unix:(?:path|abstract)=/.test(transport)))
+    throw new AccountError("Kilo needs a local session bus for the system credential store")
   const paths = (env.PATH ?? "/usr/bin:/bin").split(delimiter).filter(isAbsolute)
-  if (paths.length === 0) return
   const workspace = process.cwd()
   const executable = (name: string) => {
     for (const dir of paths) {
@@ -33,46 +35,38 @@ function secretService(): SecretService | undefined {
     }
   }
   const gdbus = executable("gdbus")
-  const secretTool = executable("secret-tool")
-  if (gdbus && secretTool) return { address, gdbus, secretTool }
+  if (!gdbus) throw new AccountError("Kilo needs gdbus to check for the system credential store")
+  return { address, gdbus, secretTool: executable("secret-tool") }
 }
 
-export async function probeSecretService(): Promise<boolean> {
-  try {
-    const service = secretService()
-    if (!service) return false
+async function probeSecretService() {
+  const service = secretService()
+  if (!service) return false
+  const signal = AbortSignal.timeout(1_000)
+  for (const method of ["ListNames", "ListActivatableNames"]) {
     const { code, out } = await command(
-      [
-        "gdbus",
-        "call",
-        "--session",
-        "--dest",
-        "org.freedesktop.secrets",
-        "--object-path",
-        "/org/freedesktop/secrets",
-        "--method",
-        "org.freedesktop.Secret.Service.ReadAlias",
-        "default",
-      ],
-      AbortSignal.timeout(1_000),
-      undefined,
-      service,
+      ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+        "--method", `org.freedesktop.DBus.${method}`], signal, undefined, service,
     )
-    if (code !== 0 || !/^\((?:objectpath )?'\/[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+)*',\)\s*$/.test(out)) return false
-    pinned = service
-    return true
-  } catch {
-    return false
+    if (code !== 0 || !/^\((?:@as )?\[(?:'[A-Za-z0-9_.:-]+'(?:, '[A-Za-z0-9_.:-]+')*)?\],\)\s*$/.test(out))
+      throw new AccountError("Kilo could not determine if the system credential store is available")
+    if (out.includes("'org.freedesktop.secrets'")) {
+      if (!service.secretTool) throw new AccountError("Kilo needs secret-tool for the system credential store")
+      pinned = service
+      return true
+    }
   }
+  return false
 }
 
 async function command(args: string[], signal?: AbortSignal, input?: string, service = pinned ?? secretService()) {
   signal?.throwIfAborted()
-  if (!service) throw new AccountError("Kilo needs gdbus and secret-tool on its session bus")
+  const executable = args[0] === "gdbus" ? service?.gdbus : service?.secretTool
+  if (!service || !executable) throw new AccountError("Kilo needs gdbus and secret-tool on its session bus")
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
     proc = Bun.spawn({
-      cmd: [args[0] === "gdbus" ? service.gdbus : service.secretTool, ...args.slice(1)],
+      cmd: [executable, ...args.slice(1)],
       cwd: "/",
       env: { DBUS_SESSION_BUS_ADDRESS: service.address },
       stdin: input === undefined ? "ignore" : Buffer.from(input),
@@ -158,4 +152,114 @@ export function keyring(env: Environment, handle: string) {
       return true
     },
   }
+}
+
+const ITEM_NOT_FOUND = -25300
+type MacKeychain = {
+  withDefault<T>(fn: (chain: bigint) => T): T | undefined
+  credential(name: string): {
+    read(signal?: AbortSignal): Promise<string | undefined>
+    write(value: string, signal?: AbortSignal): Promise<void>
+    clear(signal?: AbortSignal): Promise<boolean>
+  }
+}
+let mac: MacKeychain | undefined
+
+function macKeychain(): MacKeychain {
+  if (mac) return mac
+  const { symbols: api } = dlopen("/System/Library/Frameworks/Security.framework/Versions/A/Security", {
+    SecKeychainCopyDefault: { args: ["ptr"], returns: "i32" },
+    SecKeychainFindGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+    SecKeychainAddGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+    SecKeychainItemFreeContent: { args: ["ptr", "ptr"], returns: "i32" },
+    SecKeychainItemDelete: { args: ["ptr"], returns: "i32" },
+  })
+  const { symbols: cf } = dlopen("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", {
+    CFRelease: { args: ["ptr"], returns: "void" },
+  })
+  const service = Buffer.from(SERVICE)
+  const unavailable = () => new AccountError("Kilo could not access macOS Keychain; unlock your keychain and retry")
+
+  function withDefault<T>(fn: (chain: bigint) => T) {
+    const result = Buffer.alloc(8)
+    const status = api.SecKeychainCopyDefault(ptr(result))
+    if (status === -25307) return undefined // errSecNoDefaultKeychain
+    if (status !== 0) throw unavailable()
+    const chain = result.readBigUInt64LE()
+    try {
+      return fn(chain)
+    } finally {
+      cf.CFRelease(chain)
+    }
+  }
+
+  return (mac = {
+    withDefault,
+    credential(name) {
+      const account = Buffer.from(name)
+      function read(chain: bigint) {
+        const result = Buffer.alloc(16)
+        const status = api.SecKeychainFindGenericPassword(chain, service.length, ptr(service), account.length,
+          ptr(account), ptr(result), ptr(result, 8), null)
+        if (status === ITEM_NOT_FOUND) return undefined
+        if (status !== 0) throw unavailable()
+        const data = result.readBigUInt64LE(8)
+        try {
+          const size = result.readUInt32LE()
+          if (!size || size > MAX_REPLY_BYTES || !data) throw new AccountError("Invalid macOS Keychain record")
+          return new TextDecoder("utf-8", { fatal: true }).decode(toArrayBuffer(data, 0, size))
+        } finally {
+          api.SecKeychainItemFreeContent(null, data)
+        }
+      }
+      return {
+        async read(signal) {
+          signal?.throwIfAborted()
+          const result = withDefault((chain) => ({ value: read(chain) }))
+          if (!result) throw unavailable()
+          return result.value
+        },
+        async write(value, signal) {
+          signal?.throwIfAborted()
+          if (!withDefault((chain) => {
+            const data = Buffer.from(value)
+            return api.SecKeychainAddGenericPassword(chain, service.length, ptr(service), account.length,
+              ptr(account), data.length, ptr(data), null) === 0 && read(chain) === value
+          })) throw unavailable()
+        },
+        async clear(signal) {
+          signal?.throwIfAborted()
+          const removed = withDefault((chain) => {
+            const item = Buffer.alloc(8)
+            const status = api.SecKeychainFindGenericPassword(chain, service.length, ptr(service), account.length,
+              ptr(account), null, null, ptr(item))
+            if (status === ITEM_NOT_FOUND) return false
+            if (status !== 0) throw unavailable()
+            const ref = item.readBigUInt64LE()
+            try {
+              if (api.SecKeychainItemDelete(ref) !== 0) throw unavailable()
+              return true
+            } finally {
+              cf.CFRelease(ref)
+            }
+          })
+          if (removed === undefined) throw unavailable()
+          return removed
+        },
+      }
+    },
+  })
+}
+
+export async function selectCustody() {
+  if (process.platform === "darwin") return macKeychain().withDefault(() => true) ? "mac-keychain" : "file"
+  if (process.platform === "win32") return windowsAcl().hasVault() ? "windows-credential-manager" : "file"
+  return (await probeSecretService()) ? "keyring" : "file"
+}
+
+export function nativeKeyring(backend: "mac-keychain" | "windows-credential-manager", env: Environment, handle: string) {
+  if (backend === "mac-keychain" && process.platform === "darwin") return macKeychain().credential(env + ":" + handle)
+  if (backend === "windows-credential-manager" && process.platform === "win32")
+    return windowsAcl().credential(SERVICE + ":" + env + ":" + handle)
+  throw new AccountError("The native credential store for this Kilo account is unavailable on this platform")
 }
