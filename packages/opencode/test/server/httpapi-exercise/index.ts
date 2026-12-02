@@ -294,6 +294,17 @@ const scenarios: Scenario[] = [
       body: { method: "bad" },
     }))
     .status(400),
+  http.protected.delete("/provider/kilo/oauth", "provider.oauth.cancelKilo").status(404), // kilocode_change
+  // kilocode_change start
+  http.protected
+    .post("/provider/kilo/oauth/confirm", "provider.oauth.confirmKilo")
+    .at((ctx) => ({
+      path: "/provider/kilo/oauth/confirm",
+      headers: ctx.headers(),
+      body: { attemptID: "00000000-0000-4000-8000-000000000000" },
+    }))
+    .status(404),
+  // kilocode_change end
   http.protected.get("/permission", "permission.list").json(200, array),
   http.protected
     .post("/permission/{requestID}/reply", "permission.reply.invalid")

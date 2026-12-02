@@ -247,11 +247,23 @@ data class ProfileDto(
  * [profile] is the account, or null when the CLI reports that nobody is signed in.
  * [error] is set when the profile could not be read; [profile] is then null and the caller must
  * keep its current account state, because the step itself already succeeded.
+ * [superseded] means the backend discarded the response; it is not a signed-out answer.
  */
 @Serializable
 data class ProfileSyncDto(
     val profile: ProfileDto? = null,
     val error: LoadErrorDto? = null,
+    /**
+     * The managed CLI admitted the attempt but has not published the grant yet: the user must
+     * explicitly confirm the exact verified account before it becomes active. Legacy flows and
+     * known accounts complete without it.
+     */
+    val confirmationRequired: Boolean = false,
+    /** The issuer-verified account email the confirmation names, when [confirmationRequired]. */
+    val accountEmail: String? = null,
+    /** Display name for the confirmation, falling back to the verified email. */
+    val accountName: String? = null,
+    val superseded: Boolean = false,
 )
 
 @Serializable
@@ -259,6 +271,24 @@ data class DeviceAuthDto(
     val code: String?,
     val verificationUrl: String,
     val expiresIn: Int = 900,
+    /** Managed CLI attempt to cancel or complete exactly; null for the legacy flow. */
+    val attemptID: String? = null,
+)
+
+/**
+ * The managed (`KILO_CLI_TOKEN_ISSUER=uts`) account projection from `GET /kilo/auth-status`.
+ *
+ * Present only when the connected CLI runs the managed account mode. An older CLI keeps the legacy
+ * credential entirely, and the host then shows no reconnect affordance at all.
+ */
+@Serializable
+data class ManagedAccountStateDto(
+    /** `pending`, `signed_in`, `signed_out`, or `failed`. */
+    val state: String,
+    val displayName: String? = null,
+    /** Wire terminal reason for `failed`, e.g. `account_choice_required` or `account_mismatch`. */
+    val reason: String? = null,
+    val retryAfterSeconds: Int? = null,
 )
 
 @Serializable
@@ -272,6 +302,15 @@ data class KiloAppStateDto(
     val downloadPlatform: String? = null,
     val config: ConfigDto? = null,
     val profile: ProfileDto? = null,
+    /** The CLI confirmed no account, rather than failing to load its details. */
+    val profileSignedOut: Boolean = false,
+    /** Managed-mode account projection; null when the CLI keeps the legacy credential store. */
+    val managedAccount: ManagedAccountStateDto? = null,
+    /**
+     * True only when the CLI is in managed mode with no active account *and* the host still holds
+     * legacy Kilo account metadata. The guided Reconnect action is offered on exactly this signal.
+     */
+    val managedReconnectEligible: Boolean = false,
     val migration: LegacyMigrationDetectionDto? = null,
     /**
      * Whether the connected CLI allows background subagents, from `GET /experimental/capabilities`.

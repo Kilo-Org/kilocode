@@ -648,6 +648,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Aguardando autorização...",
   "deviceAuth.status.success": "Login realizado com sucesso!",
   "deviceAuth.status.failed": "Falha no login",
+  "deviceAuth.error.rateLimited": "Muitas tentativas de login. Tente novamente em {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalhes do erro de login",
   "deviceAuth.status.cancelled": "Login cancelado",
   "deviceAuth.action.tryAgain": "Tentar Novamente",
@@ -824,6 +825,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Nenhum provedor",
   "dialog.model.unavailable": "Modelos Kilo indisponíveis",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) não está disponível. Reconecte o provedor ou escolha outro modelo.",
   "dialog.model.loadFailed": "Não foi possível carregar os provedores deste projeto.",
 
   "prompt.placeholder.connecting": "Conectando ao servidor...",
