@@ -31,6 +31,6 @@ export async function recommend(
   _options: Options | undefined,
   _info: Auth.Info | undefined,
   _scope?: string | null | undefined,
-): Promise<undefined> {
+): Promise<string | undefined> {
   return undefined
 }
