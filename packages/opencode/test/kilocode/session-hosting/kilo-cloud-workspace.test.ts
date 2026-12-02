@@ -1,4 +1,5 @@
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
+import { HostedScopes } from "@/kilocode/account/uts"
 import { deletionDispatched, HostedFailure } from "@/kilocode/session-hosting/types"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { describe, expect } from "bun:test"
@@ -472,8 +473,8 @@ it.effect("maps signed-out, unauthorized, conflict, unavailable and malformed st
   const app = harness()
   return Effect.gen(function* () {
     const signedOut = kiloCloud({
-      auth: auth(undefined),
-      env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url, KILO_API_URL: app.url },
+      account: testAccount(undefined),
+      env: testHostedEnv(app.url),
     })
     expect(
       yield* signedOut.getWorkspaceStatus({ id: { providerID: PROVIDER, workspaceID: WORKSPACE } }).pipe(Effect.flip),
@@ -819,8 +820,8 @@ it.effect("maps profile failures", () => {
 it.effect("reports a signed-out host and performs no Cloud request", () => {
   let requests = 0
   const cloud = kiloCloud({
-    auth: auth(undefined),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: "http://127.0.0.1:1" },
+    account: testAccount(undefined),
+    env: testHostedEnv("http://127.0.0.1:1"),
     fetch: Object.assign(
       () => {
         requests += 1
@@ -991,7 +992,6 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
   const procedure = "listHostedWorkspaceRepositories"
   const catalog = `/trpc/${procedure}`
   const mutation = "/trpc/createHostedWorkspace"
-  const issuer = "/api/cloud-agent-next/token"
   const scope = { organizationID: list.organizationId!, primaryRepo: list.primaryRepo! }
   const pin = list.integrationId!
   const primary = {
@@ -1087,9 +1087,6 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
 
       const app = serve(web, (path) => {
         if (path === discovery) return state.discovery()
-        if (path === issuer) {
-          return Response.json({ token: CONTROL, expiresAt: "2026-11-21T00:10:00.000Z" })
-        }
         return new Response("Unexpected Web request", { status: 400 })
       })
       const agent = serve(worker, (path) => {
@@ -1098,8 +1095,8 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
         return new Response("Unexpected Worker request", { status: 400 })
       })
       const cloud = kiloCloud({
-        auth: auth(signedIn()),
-        env: { KILO_WEB_APP_URL: app.url.origin, CLOUD_AGENT_NEXT_BASE_URL: agent.url.origin, KILO_ORG_ID: ORG },
+        account: testAccount((scope) => scope === HostedScopes.repositories ? TOKEN : CONTROL),
+        env: testHostedEnv(agent.url.origin, app.url.origin, ORG),
         clock: () => Date.parse("2026-11-21T00:00:00.000Z"),
       })
       return { web, worker, state, cloud, stop: () => Promise.all([app.stop(true), agent.stop(true)]) }
@@ -1119,11 +1116,9 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
       }
 
       expect(yield* lookup({ ...scope, page: list.page })).toEqual(expected)
-      expect(paths(app.web)).toEqual([discovery, issuer])
+      expect(paths(app.web)).toEqual([discovery])
       expect(app.web[0]).toMatchObject({ method: "GET", path: discovery, auth: `Bearer ${TOKEN}`, body: "" })
       expect(query(app.web[0])).toEqual({ organizationId: scope.organizationID })
-      expect(app.web[1]).toMatchObject({ method: "POST", path: issuer, auth: `Bearer ${TOKEN}` })
-      expect(JSON.parse(app.web[1].body)).toEqual({ organizationId: scope.organizationID })
       expect(app.worker[0]).toMatchObject({
         method: "GET",
         path: catalog,
@@ -1153,7 +1148,7 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
         ...last,
         integrationID: pin,
       })
-      expect(paths(app.web)).toEqual([discovery, issuer, discovery])
+      expect(paths(app.web)).toEqual([discovery, discovery])
       expect(paths(app.worker)).toEqual([catalog, catalog, catalog])
       expect(query(app.worker[2])).toEqual({ ...list, page: listed.nextPage })
     }),
@@ -1231,8 +1226,7 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
       app.state.create = () => envelope({ ...created, replayed: true })
       expect(yield* app.cloud.createWorkspace(input)).toEqual({ ...result, replayed: true })
 
-      expect(paths(app.web)).toEqual([issuer])
-      expect(JSON.parse(app.web[0].body)).toEqual({ organizationId: scope.organizationID })
+      expect(paths(app.web)).toEqual([])
       expect(paths(app.worker)).toEqual([catalog, mutation, catalog, mutation])
       for (const call of app.worker) {
         expect(call).toMatchObject({ auth: `Bearer ${CONTROL}`, org: scope.organizationID })

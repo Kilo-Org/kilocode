@@ -317,8 +317,8 @@ it.effect("keeps durable reads while a later operation failure exposes retryabil
 
 it.effect("keeps transport state separate from provider availability", () => {
   const unreachable = kiloCloud({
-    auth: auth(signedIn()),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: "http://127.0.0.1:1", KILO_WEB_APP_URL: "http://127.0.0.1:1" },
+    account: testAccount(signedIn()),
+    env: testHostedEnv("http://127.0.0.1:1"),
   })
   return Effect.gen(function* () {
     const failure = yield* unreachable.list().pipe(Effect.flip)
@@ -331,8 +331,8 @@ it.effect("keeps transport state separate from provider availability", () => {
 it.effect("marks an ambiguous start as non-retryable without an idempotency key", () => {
   const app = harness()
   const cloud = kiloCloud({
-    auth: auth(signedIn()),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: "http://127.0.0.1:1", KILO_WEB_APP_URL: app.url },
+    account: testAccount(signedIn()),
+    env: testHostedEnv("http://127.0.0.1:1", app.url),
   })
   return Effect.gen(function* () {
     const failure = yield* cloud
@@ -409,8 +409,8 @@ it.effect("returns an attachment descriptor with no provider-private material", 
   const app = harness()
   const now = 1_000_000
   const cloud = kiloCloud({
-    auth: auth(signedIn()),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url },
+    account: testAccount(signedIn()),
+    env: testHostedEnv(app.url),
     clock: () => now,
   })
   return Effect.gen(function* () {

@@ -136,7 +136,11 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
-  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([
+    scope,
+    gatewayScope,
+    ...Object.values(HostedScopes),
+  ])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)

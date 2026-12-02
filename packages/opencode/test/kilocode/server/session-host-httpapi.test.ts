@@ -828,7 +828,7 @@ afterEach(() => {
   app.state.repositories = undefined
   app.state.create = undefined
   app.state.personal = undefined
-  repoEnv.KILO_ORG_ID = undefined
+  repoEnv.KILO_ORG_ID = PROFILE
   web.state.discovery = undefined
   web.state.personal = undefined
   web.state.organization = undefined
@@ -839,7 +839,6 @@ afterEach(() => {
 })
 afterAll(() => {
   void app.stop()
-  void issuer.stop()
   void web.stop()
 })
 
@@ -1987,7 +1986,7 @@ describe("session host HttpApi", () => {
       const prior = web.calls.length
       const path = SessionHostPaths.workspaceRepositoryCatalog
       const implicit = yield* HttpClient.get(path)
-      expect(implicit.status).toBe(409)
+      expect(implicit.status).toBe(400)
       const personal = yield* HttpClient.get(`${path}?personal=true`)
       expect(personal.status).toBe(200)
       expect(web.calls.slice(prior).map((call) => call.path)).toEqual([PERSONAL])
@@ -2081,7 +2080,7 @@ describe("session host HttpApi", () => {
         )
         expect(rejected.status).toBe(400)
       }
-      expect(app.calls).toHaveLength(before + 2)
+      expect(app.calls).toHaveLength(before + 1)
 
       const started = yield* Effect.promise(() =>
         client.sessionHost.startWorkspaceSession({

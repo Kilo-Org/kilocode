@@ -1,4 +1,4 @@
-import { HostedScopes } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import type { HostedSessionID, NativeRequest } from "@/kilocode/session-hosting/types"
 import { expect } from "bun:test"
@@ -135,7 +135,7 @@ it.effect("maps only the proven native allowlist onto the Cloud facade", () => {
 
 it.effect("rejects unsupported and mismatched native requests without a Cloud request", () => {
   const app = harness()
-  const cloud = kiloCloud({ auth: auth(), env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url } })
+  const cloud = kiloCloud({ env: testHostedEnv(app.url) })
   return Effect.gen(function* () {
     const route = cloud.route
     if (!route) throw new Error("kilo-cloud must implement native routing")
@@ -160,14 +160,9 @@ it.effect("rejects unsupported and mismatched native requests without a Cloud re
 })
 
 it.effect("distinguishes credential storage failures from a signed-out provider", () => {
-  const broken = {
-    get: () => Effect.fail(new Auth.AuthError({ message: "disk read failed" })),
-    present: () => Effect.succeed(false),
-    all: () => Effect.succeed<Record<string, Auth.Info>>({}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-  const cloud = kiloCloud({ auth: broken })
+  const cloud = kiloCloud({
+    account: async () => { throw new AccountError("disk read failed", "store_unavailable") },
+  })
   return Effect.gen(function* () {
     expect(yield* cloud.availability).toMatchObject({ state: "unavailable", reason: "unreachable" })
     const failure = yield* Effect.flip(cloud.list({}))
