@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { loginFlow, openAccountBrowser } from "./browser"
 import { AccountError } from "./uts"
 import { enroll, localAccount, revokeAccount } from "./local"
 
@@ -30,10 +30,6 @@ export async function runAccount(args: string[], binary: string): Promise<number
     console.error(usage)
     return 1
   }
-  if (process.platform !== "linux") {
-    console.error("Kilo UTS account commands currently require Linux with Secret Service, gdbus, and secret-tool.")
-    return 1
-  }
   const cancel = new AbortController()
   const abort = () => cancel.abort()
   process.once("SIGINT", abort)
@@ -42,38 +38,26 @@ export async function runAccount(args: string[], binary: string): Promise<number
     const { signal } = cancel
     return await localAccount(async (store, oauth) => {
       if (action === "logout") {
-        await revokeAccount(store, oauth, signal)
-        console.log("Signed out of the Kilo personal account")
+        const result = await revokeAccount(store, oauth, signal)
+        if (result === "local_reset") {
+          console.log(
+            "Removed local Kilo account metadata. The old session could not be revoked because its credential was missing.",
+          )
+        } else {
+          console.log("Signed out of the Kilo personal account")
+        }
         return 0
       }
       if (action === "login") {
-        const browser =
-          Boolean(
-          option !== "--device" &&
-          process.stdin.isTTY &&
-          process.stdout.isTTY &&
-          !process.env.SSH_CONNECTION &&
-          !process.env.SSH_TTY &&
-          (process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
-        )
         await enroll(
           store,
           oauth,
-          browser ? "browser" : "device",
+          loginFlow(option === "--device", process.stdin.isTTY && process.stdout.isTTY),
           (challenge) => {
             if (challenge.kind === "browser") console.log("Open " + challenge.url)
             else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
           },
-          (url) => {
-            const launched = Promise.withResolvers<void>()
-            const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
-            browser.once("error", launched.reject)
-            browser.once("spawn", () => {
-              browser.unref()
-              launched.resolve()
-            })
-            return launched.promise
-          },
+          openAccountBrowser,
           signal,
           async (grant) => {
             await oauth.profile(grant, signal)
