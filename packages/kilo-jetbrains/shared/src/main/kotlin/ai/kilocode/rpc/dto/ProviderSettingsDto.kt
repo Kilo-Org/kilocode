@@ -89,7 +89,6 @@ data class ProviderOAuthCallbackDto(
 @Serializable
 data class ProviderOAuthCancelDto(
     val directory: String,
-    val providerId: String,
     val attemptID: String,
 )
 
