@@ -81,9 +81,9 @@ function standin(options: {
     commit: async (_attemptID, version, email) => {
       versions.push(version)
       emails.push(email ?? "")
-      if (options.refuseCommit) return false
+      if (options.refuseCommit) return "cancelled"
       committed.push(committed.length + 1)
-      return true
+      return "published"
     },
   })
   return { flow, started, completed, confirmed, cancelled, posted, committed, versions, emails }
@@ -217,7 +217,7 @@ describe("Reconnect Kilo keeps the same account", () => {
         post: (message) => posted.push(message),
         commit: async () => {
           commits++
-          return false
+          return "cancelled"
         },
       },
     )
@@ -325,7 +325,7 @@ describe("Reconnect Kilo keeps the same account", () => {
         post: (message) => posted.push(message),
         commit: async () => {
           commits++
-          return commits === 1 ? commitGate.promise : true
+          return (await (commits === 1 ? commitGate.promise : true)) ? "published" : "cancelled"
         },
       },
     )

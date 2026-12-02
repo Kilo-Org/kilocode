@@ -684,7 +684,7 @@ const rows: Row[] = [
       await tick(6)
       expect(site.reads).toHaveLength(2) // the superseded snapshot is replaced by a fresh guarded read
       site.reads[1].resolve({ data: versioned("a", "grant-a") })
-      expect(await publish).toBe(true)
+      expect(await publish).toBe("published")
       expect(profiles(site.posted)).toEqual([{ type: "profileData", data: versioned("a", "grant-a") }])
       expect(has(site.posted, "deviceAuthComplete")).toBe(false) // the reconnect card owns its terminal message
       expect(cliAccountVersionIs("grant-a")).toBe(true)
@@ -700,7 +700,7 @@ const rows: Row[] = [
       site.dispose.resolve(undefined)
       await tick()
       site.reads[0].resolve({ data: versioned("a", "grant-b") }) // the CLI's record is a different grant now
-      expect(await publish).toBe(false)
+      expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
       expect(cliAccountVersionIs("grant-b")).toBe(false)
     },
@@ -721,7 +721,7 @@ const rows: Row[] = [
       await tick(6)
       expect(site.reads).toHaveLength(2)
       site.reads[1].resolve({ data: versioned("b", "grant-b") }) // B replaced A before the repair read landed
-      expect(await publish).toBe(false)
+      expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
       expect(cliAccountVersionIs("grant-b")).toBe(false)
       expect(accountPhase().kind).toBe("signed-in")
@@ -736,7 +736,7 @@ const rows: Row[] = [
       site.dispose.resolve(undefined)
       await tick()
       site.reads[0].resolve({ data: { ...versioned("other", "grant-a") } })
-      expect(await publish).toBe(false)
+      expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
     },
   ],
@@ -755,7 +755,7 @@ const rows: Row[] = [
       site.dispose.resolve(undefined)
       await tick(6)
       site.reads[0].resolve({ data: versioned("a", "grant-a") })
-      expect(await publish).toBe(false)
+      expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
       expect(cliAccountVersionIs("grant-a")).toBe(false)
       expect(accountPhase().kind).toBe("signed-out")

@@ -273,6 +273,25 @@ async function commitLogin(
   await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
 }
 
+/** Claim the account from the phase the proof began on; undefined when a Cancel or newer flow retired it. */
+function claimForProof(ctx: AuthContext, basis: unknown) {
+  const from = (basis as AccountPhaseSnapshot | undefined) ?? ctx.accountPhaseSnapshot?.()
+  if (ctx.claimFrom !== undefined && from !== undefined) return ctx.claimFrom(from)
+  return ctx.claimAccount?.() ?? ctx.accountGeneration?.() ?? 0
+}
+
+/**
+ * Whether a read record is the one this flow proved: the explicit version and, when the CLI showed an
+ * identity for approval, that same email.
+ */
+function provenRecord(profile: unknown, expectedVersion: string, expectedEmail?: string) {
+  if (profileAccountVersion(profile) !== expectedVersion) return false
+  if (expectedEmail === undefined) return true
+  if (!record(profile)) return false
+  const body = profile.profile
+  return record(body) && body.email === expectedEmail
+}
+
 /**
  * Publish an account another flow just had the CLI commit (Reconnect Kilo's confirmed grant), through the
  * same reconcile an ordinary commit uses: wait out any sign-out in flight, claim only while the account phase
@@ -288,13 +307,13 @@ export async function publishConfirmedAccount(
   client: KiloClient,
   expectedVersion: string,
   expectedEmail?: string,
-): Promise<boolean> {
+  basis?: unknown,
+): Promise<"published" | "cancelled" | "failed"> {
   await ctx.awaitSignOuts?.()
-  const claimed =
-    ctx.accountPhaseSnapshot !== undefined && ctx.claimFrom !== undefined
-      ? ctx.claimFrom(ctx.accountPhaseSnapshot())
-      : (ctx.claimAccount?.() ?? ctx.accountGeneration?.() ?? 0)
-  if (claimed === undefined) return false
+  // Claim only from the phase this flow's proof began on (when the caller has it): a Cancel or newer flow
+  // that ran while the replay was in flight retires the receipt instead of letting it claim afterwards.
+  const claimed = claimForProof(ctx, basis)
+  if (claimed === undefined) return "cancelled"
   const generation = claimed
   const signOutEpoch = ctx.signOutEpoch?.() ?? 0
   const current = () => ctx.accountCurrent?.(generation) !== false
@@ -308,9 +327,7 @@ export async function publishConfirmedAccount(
     // Even when a sign-out began during disposal, read the CLI's record: the exact version check decides
     // whether that grant is still the one proved, and finishCommit repairs a failed sign-out's supersession.
     const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
-    if (profileAccountVersion(profile) !== expectedVersion) return false
-    // The same record version can only belong to one account; the approved identity must agree with it too.
-    if (expectedEmail !== undefined && profile.profile.email !== expectedEmail) return false
+    if (!provenRecord(profile, expectedVersion, expectedEmail)) return "cancelled"
     const posted = await finishCommit(
       ctx,
       client,
@@ -323,13 +340,13 @@ export async function publishConfirmedAccount(
       profile,
       expectedVersion,
     )
-    if (!posted) return false
+    if (!posted) return "cancelled"
   } catch {
-    // The flow owns the card's terminal message; a failure here must not post a second one.
-    return false
+    // The flow owns the card's terminal message; report the failure once, without posting it here.
+    return "failed"
   }
   const phase = ctx.accountPhase?.()
-  return phase === undefined || phase.kind === "signed-in"
+  return phase === undefined || phase.kind === "signed-in" ? "published" : "cancelled"
 }
 
 /**
@@ -353,7 +370,15 @@ async function finishCommit(
   const profileVersion = profileAccountVersion(profile)
   let phase = ctx.accountPhase?.()
   if (((ctx.signOutEpoch?.() ?? 0) !== signOutEpoch || phase?.kind === "signing-out") && phase?.kind !== "signed-out") {
-    const repaired = await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest, expectedVersion)
+    const repaired = await publishCommitted(
+      ctx,
+      client,
+      attempt,
+      getAttempt,
+      generation,
+      signOutRequest,
+      expectedVersion,
+    )
     if (repaired === "published") return true
     // A repair read that is not this flow's record drops the snapshot entirely; the card still settles.
     if (repaired === "stale") {

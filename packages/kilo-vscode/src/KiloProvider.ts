@@ -5529,11 +5529,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.reconnectFlow?.cancel()
       const host: ReconnectHost = {
         post: (message) => this.postMessage(message),
-        commit: async (_attemptID, accountVersion, accountEmail) => {
-          const published = await publishConfirmedAccount(this.authCtx, client, accountVersion, accountEmail)
+        commit: async (_attemptID, accountVersion, accountEmail, basis) => {
+          const outcome = await publishConfirmedAccount(this.authCtx, client, accountVersion, accountEmail, basis)
           // A landed publication means this account is on the managed sign-in: stop offering Reconnect.
-          if (published) this.postMessage({ type: "reconnectAvailability", available: false })
-          return published
+          if (outcome === "published") this.postMessage({ type: "reconnectAvailability", available: false })
+          return outcome
         },
       }
       this.reconnectFlow = createReconnect(
@@ -5544,6 +5544,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           current: (token) => accountCurrent(token),
           named: nameReconnectAttempt,
           end: endReconnect,
+          basis: accountPhaseSnapshot,
         },
       )
       this.reconnectFlowClient = client
