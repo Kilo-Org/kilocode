@@ -245,6 +245,7 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ) {
   const where = locations[env]
+  const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
@@ -252,8 +253,7 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
-      verbose: false,
-      tls: { rejectUnauthorized: true },
+      ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
     } satisfies BunFetchRequestInit)
@@ -517,8 +517,7 @@ export function client(
     const response = await request(where.profile + path, {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
-      verbose: false,
-      tls: { rejectUnauthorized: true },
+      ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     } satisfies BunFetchRequestInit)
     if (!response.ok) {

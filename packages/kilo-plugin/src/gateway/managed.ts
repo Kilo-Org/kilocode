@@ -272,7 +272,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
     const privacy = KiloConfigPolicy.get(config.value)
     let hideTraining = (yield* privacy).hide_prompt_training_models
-    type Catalog = { version: string; models: readonly KiloModels.Model[] } | { failure: KiloGatewayRpc.CatalogFailure }
+    type Catalog =
+      | { version: string; models: readonly KiloModels.Model[] }
+      | { failure: KiloGatewayRpc.CatalogFailure; remedy?: string }
     let catalog: Catalog | undefined
     let pending: { version: string; result: Promise<Catalog> } | undefined
 
@@ -296,7 +298,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           "reason" in error &&
           error.reason === "reauthorize_required"
         ) {
-          return { failure: { kind: "unauthorized" } }
+          return {
+            failure: { kind: "unauthorized" },
+            remedy: "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+          }
         }
         return { failure: { kind: "network" } }
       }
@@ -461,7 +466,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const current = yield* refreshCatalog()
             if (current && "failure" in current) {
               return yield* Effect.fail(
-                context.error("failed", KiloGatewayRpc.catalogFailureMessage(current.failure), current.failure),
+                context.error(
+                  "failed",
+                  current.remedy ?? KiloGatewayRpc.catalogFailureMessage(current.failure),
+                  current.failure,
+                ),
               )
             }
             const rules = yield* privacy
