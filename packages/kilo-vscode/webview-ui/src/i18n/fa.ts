@@ -1307,7 +1307,7 @@ export const dict = {
 
   "settings.display.preview.title": "پیش‌نمایش",
   "settings.display.presets.title": "از پیش تعیین‌های نمایش",
-  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها. برای اعمال ذخیره کنید.",
+  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها.",
   "settings.display.preview.model": "مدل نمونه",
   "settings.display.preview.prompt": "فاصله‌های اضافی را از درود حذف کنید و تست‌ها را بررسی کنید.",
   "settings.display.preview.reasoning":

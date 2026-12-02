@@ -1330,8 +1330,7 @@ export const dict = {
 
   "settings.display.preview.title": "Podgląd",
   "settings.display.presets.title": "Presety wyświetlania",
-  "settings.display.presets.description":
-    "Zmienia poniższe opcje wyświetlania, a nie uprawnienia. Zapisz, aby zastosować.",
+  "settings.display.presets.description": "Zmienia poniższe opcje wyświetlania, a nie uprawnienia.",
   "settings.display.preview.model": "Model przykładowy",
   "settings.display.preview.prompt": "Usuń nadmiarowe spacje z powitania i sprawdź testy.",
   "settings.display.preview.reasoning":

@@ -1300,7 +1300,7 @@ export const dict = {
 
   "settings.display.preview.title": "ตัวอย่าง",
   "settings.display.presets.title": "พรีเซ็ตการแสดงผล",
-  "settings.display.presets.description": "เปลี่ยนตัวเลือกการแสดงผลด้านล่าง ไม่ใช่สิทธิ์ บันทึกเพื่อนำไปใช้",
+  "settings.display.presets.description": "เปลี่ยนตัวเลือกการแสดงผลด้านล่าง ไม่ใช่สิทธิ์",
   "settings.display.preview.model": "โมเดลตัวอย่าง",
   "settings.display.preview.prompt": "ลบช่องว่างส่วนเกินออกจากคำทักทายและตรวจสอบการทดสอบ",
   "settings.display.preview.reasoning":

@@ -1280,8 +1280,7 @@ export const dict = {
 
   "settings.display.preview.title": "Попередній перегляд",
   "settings.display.presets.title": "Пресети відображення",
-  "settings.display.presets.description":
-    "Змінює параметри відображення нижче, а не дозволи. Збережіть, щоб застосувати.",
+  "settings.display.presets.description": "Змінює параметри відображення нижче, а не дозволи.",
   "settings.display.preview.model": "Приклад моделі",
   "settings.display.preview.prompt": "Приберіть зайві пробіли з привітання та перевірте тести.",
   "settings.display.preview.reasoning":

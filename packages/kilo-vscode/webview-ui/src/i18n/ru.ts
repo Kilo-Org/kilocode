@@ -1322,8 +1322,7 @@ export const dict = {
 
   "settings.display.preview.title": "Предпросмотр",
   "settings.display.presets.title": "Пресеты отображения",
-  "settings.display.presets.description":
-    "Изменяет параметры отображения ниже, а не разрешения. Сохраните, чтобы применить.",
+  "settings.display.presets.description": "Изменяет параметры отображения ниже, а не разрешения.",
   "settings.display.preview.model": "Пример модели",
   "settings.display.preview.prompt": "Удалите лишние пробелы из приветствия и проверьте тесты.",
   "settings.display.preview.reasoning":
