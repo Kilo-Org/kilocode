@@ -440,9 +440,12 @@ export function managedAccount(
     if (status.state !== "signed_in" || !status.version || !cached) return undefined
     const { grant, oauth, version: stamp } = cached.lease
     const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
-    const isCurrent = () => state === stateAtRead && version() === stamp && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env
+    const isCurrent = () =>
+      state === stateAtRead && version() === stamp && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env
     if (!isCurrent()) return undefined
-    const owner = createHash("sha256").update(JSON.stringify(["session-ingest", env, grant.sub])).digest("hex")
+    const owner = createHash("sha256")
+      .update(JSON.stringify(["session-ingest", env, grant.sub]))
+      .digest("hex")
     return { grant, oauth, owner, isCurrent }
   }
 

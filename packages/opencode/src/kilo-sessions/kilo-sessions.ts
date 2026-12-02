@@ -272,7 +272,10 @@ export namespace KiloSessions {
     })
   }
 
-  const writer = createSessionIngestWriter({ credential: (owner) => serveAccount.sessionIngestCredential(owner), notice })
+  const writer = createSessionIngestWriter({
+    credential: (owner) => serveAccount.sessionIngestCredential(owner),
+    notice,
+  })
 
   async function getClient(sessionId: string): Promise<Client | undefined> {
     const { AppRuntime } = await import("@/effect/app-runtime")

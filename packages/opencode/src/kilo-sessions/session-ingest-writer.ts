@@ -16,7 +16,11 @@ export function createSessionIngestWriter(options: {
 }) {
   let notice: string | undefined
   return {
-    async client(environment: Environment, configured: string | undefined, owner: string): Promise<IngestQueue.Client | undefined> {
+    async client(
+      environment: Environment,
+      configured: string | undefined,
+      owner: string,
+    ): Promise<IngestQueue.Client | undefined> {
       const url = managedSessionIngestBase(environment)
       const notify = (message: string) => {
         if (message === notice) return
