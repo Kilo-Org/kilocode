@@ -155,6 +155,8 @@ class KiloBackendAppService private constructor(
     private var managedLogin: ManagedLogin? = null
     private var legacyLogin: AccountPublication.Login? = null
     private var profileSignedOut = false
+    // Guarded by loadLock. A failed projection read cannot change the mode of a live CLI.
+    private var managedModeTransport: OkHttpClient? = null
 
     private val _appState = MutableStateFlow<KiloAppState>(KiloAppState.Disconnected)
     val appState: StateFlow<KiloAppState> = _appState.asStateFlow()
@@ -409,6 +411,9 @@ class KiloBackendAppService private constructor(
                     is ConnectionState.Downloading -> _appState.value = KiloAppState.Downloading(next.percent, next.version, next.platform)
                     ConnectionState.Connecting -> _appState.value = KiloAppState.Connecting
                     is ConnectionState.Connected -> {
+                        synchronized(loadLock) {
+                            if (managedModeTransport !== connection.apiClient) managedModeTransport = null
+                        }
                         load()
                     }
                     is ConnectionState.Error -> setAppError(
@@ -460,6 +465,7 @@ class KiloBackendAppService private constructor(
                 var profileVersion: CliAccountVersion.Active? = null
                 var profileAuthority: ManagedAuthStatus? = null
                 var notifs: List<KiloNotifications200ResponseInner> = emptyList()
+                val accountTransport = connection.apiClient
                 val accountRead = synchronized(loadLock) { accounts.revision }
 
                 try {
@@ -471,7 +477,9 @@ class KiloBackendAppService private constructor(
                             val held = profile
                             // A reload keeps the account it already holds whenever its own read did not
                             // produce one: a definitive signed-out answer alone may clear it.
-                            val current = synchronized(loadLock) { accounts.canPublish(accountRead) }
+                            val current = synchronized(loadLock) {
+                                connection.apiClient === accountTransport && accounts.canPublish(accountRead)
+                            }
                             if (current) profileAuthority = fetchProfileAuthority(result)
                             val keep = held != null && (!signedOut || synchronized(loadLock) {
                                 !matchesProfile(version = null, signedOut = true, status = profileAuthority)
@@ -544,7 +552,7 @@ class KiloBackendAppService private constructor(
                         "migrationRequired" to "false",
                     ))
                     synchronized(loadLock) {
-                        if (accounts.canPublish(accountRead)) {
+                        if (connection.apiClient === accountTransport && accounts.canPublish(accountRead)) {
                             profileAuthority?.let(::updateManagedAccount)
                             if (matchesProfile(profileVersion, signedOut, profileAuthority)) {
                                 profile = prof
@@ -796,10 +804,11 @@ class KiloBackendAppService private constructor(
      */
     private suspend fun fetchManagedAccount(): ManagedAuthStatus? {
         val http = connection.apiClient ?: return null
+        val serverPort = port
         return try {
             val text = withContext(Dispatchers.IO) {
                 val request = Request.Builder()
-                    .url("http://127.0.0.1:$port/kilo/auth-status")
+                    .url("http://127.0.0.1:$serverPort/kilo/auth-status")
                     .header("Accept", "application/json")
                     .get()
                     .build()
@@ -808,7 +817,12 @@ class KiloBackendAppService private constructor(
                     response.body?.string()
                 }
             }
-            text?.let(::parseManagedAuthStatus)
+            val status = text?.let(::parseManagedAuthStatus)
+            synchronized(loadLock) {
+                if (connection.apiClient !== http || port != serverPort) return null
+                if (status?.account != null) managedModeTransport = http
+            }
+            status
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1155,6 +1169,7 @@ class KiloBackendAppService private constructor(
         attempt: ExactAttempt? = null,
         reclaim: AccountPublication.Login? = null,
     ): KiloProfile200Response? {
+        val transport = connection.apiClient
         checkAccountRead(revision)
         val result = fetchProfile(strict)
         checkAccountRead(revision)
@@ -1165,7 +1180,7 @@ class KiloBackendAppService private constructor(
         val exact = !requireReceipt || (result.value != null && verifyExactCompletion(checkNotNull(attempt)))
         val status = fetchProfileAuthority(result, probeManaged)
         return synchronized(loadLock) {
-            if (!accounts.canPublish(revision)) throw AccountSuperseded()
+            if (connection.apiClient !== transport || !accounts.canPublish(revision)) throw AccountSuperseded()
             status?.let(::publishManagedAccount)
             if (!matchesProfile(version, result.signedOut, status)) throw AccountSuperseded()
             if (strict) result.error?.let { if (reclaim == null) throw LoadFailure(it) else throw AccountSuperseded() }
@@ -1184,11 +1199,9 @@ class KiloBackendAppService private constructor(
         if (signedOut) {
             // Legacy profile can reject a stored OAuth login even when auth-status reports it present.
             // Managed status expresses whether the grant is usable now, independently of its version.
-            return when {
-                status?.managed == true -> status.phase == AccountPublication.Phase.SIGNED_OUT
-                status != null -> true
-                else -> managedAccount == null
-            }
+            if (status?.managed == true) return status.phase == AccountPublication.Phase.SIGNED_OUT
+            val confirmedManaged = managedModeTransport
+            return confirmedManaged == null || confirmedManaged !== connection.apiClient
         }
         return version == null || (status?.phase != AccountPublication.Phase.SIGNED_OUT && accounts.matchesProfile(version))
     }

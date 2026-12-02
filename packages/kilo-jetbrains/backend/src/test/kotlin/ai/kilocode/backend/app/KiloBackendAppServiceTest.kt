@@ -1473,7 +1473,7 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
-    fun `unauthorized refresh distinguishes managed signed out from unknown status and legacy token rejection`() = runBlocking {
+    fun `unauthorized refresh distinguishes managed signed out from inconclusive status`() = runBlocking {
         setVersionedAccount("bob")
         val svc = create()
         svc.connect()
@@ -1486,7 +1486,7 @@ class KiloBackendAppServiceTest {
             """{"authenticated":false,"uts":{"state":"failed","reason":"revocation_pending","version":null}}""" to false,
             """{"authenticated":false,"uts":{"state":"signed_out","version":null}}""" to true,
             """{"authenticated":false,"uts":{"state":"signed_out"}}""" to true,
-            """{"authenticated":true,"type":"oauth"}""" to true,
+            """{"authenticated":true,"type":"oauth"}""" to false,
         )
         for ((status, cleared) in rows) {
             setVersionedAccount("bob")
@@ -1498,6 +1498,47 @@ class KiloBackendAppServiceTest {
             assertEquals(cleared, state.profileSignedOut, status)
             assertEquals(if (cleared) null else "bob@test.com", state.profile?.email, status)
         }
+    }
+
+    @Test
+    fun `managed mode survives failed status reads until the CLI transport is replaced`() = runBlocking {
+        mock.profileStatus = 401
+        mock.authStatus = """{"authenticated":false,"uts":{"state":"signed_out","version":null}}"""
+        val svc = create()
+        svc.connect()
+        assertEquals("signed_out", ready(svc).data.managedAccount?.state)
+        startManagedLogin(svc, "cancel-mode")
+        setVersionedAccount("bob")
+        assertEquals("bob@test.com", svc.refreshProfile()?.profile?.email)
+
+        mock.authStatusStatus = 503
+        assertTrue(svc.cancelLogin("cancel-mode"))
+        assertContains(mock.lastCancelPath.orEmpty(), "attemptID=cancel-mode")
+        assertNull(appStateDto(svc.appState.value).managedAccount, "the optional projection was not refreshed")
+
+        mock.profileStatus = 401
+        val rpc = KiloAppRpcApiImpl(svc)
+        val legacyStatus = """{"authenticated":true,"type":"oauth"}"""
+        for ((status, body) in listOf(503 to "", 200 to "{}", 200 to legacyStatus)) {
+            mock.authStatusStatus = status
+            mock.authStatus = body
+            assertTrue(rpc.refreshAccount().superseded)
+            val current = appStateDto(svc.appState.value)
+            assertEquals("bob@test.com", current.profile?.email)
+            assertFalse(current.profileSignedOut)
+        }
+
+        mock.profileStatus = 200
+        mock.profile = """{"profile":{"email":"legacy@test.com","name":"Legacy"}}"""
+        mock.authStatus = legacyStatus
+        svc.restart()
+        assertEquals("legacy@test.com", ready(svc).data.profile?.profile?.email)
+
+        mock.profileStatus = 401
+        assertFalse(rpc.refreshAccount().superseded)
+        val signedOut = appStateDto(svc.appState.value)
+        assertNull(signedOut.profile)
+        assertTrue(signedOut.profileSignedOut)
     }
 
     @Test
