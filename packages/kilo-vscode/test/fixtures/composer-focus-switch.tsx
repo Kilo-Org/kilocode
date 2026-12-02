@@ -130,6 +130,37 @@ const isolate = (child: () => JSX.Element, directory = "/workspace") => {
 const prompt = (root: Element) => root.querySelector<HTMLTextAreaElement>("textarea.prompt-input")!
 const release = () => (document.activeElement as HTMLElement | null)?.blur()
 
+// Explain Code can reach the newly mounted sidebar before its connection and handshake finish.
+const { createSignal } = await import("solid-js")
+const { createComposerQueue } = await import("../../webview-ui/src/v2/composer")
+const queue = createComposerQueue()
+const [connected, connect] = createSignal(false)
+const [handshake, setHandshake] = createSignal(true)
+const sent: unknown[] = []
+const cold = isolate(() => (
+  <PromptInput
+    draftKey="cold"
+    running={false}
+    disabled={!connected() || handshake()}
+    onComposerReady={queue.ready}
+    onSend={async (text, _mode, input) => {
+      sent.push([text, input?.items, input?.metadata])
+      return true
+    }}
+    onStop={() => undefined}
+  />
+))
+const items = [{ kind: "selection" as const, id: "selection", name: "sum.ts:1", uri: "data:text/plain;base64,eA==" }]
+const metadata = { kilo: { injected: { title: "Explain Code" } } }
+queue.push({ type: "submit", text: "Explain this function", items, metadata })
+connect(true)
+await wait(0)
+assert.deepEqual(sent, [], "connecting alone must not submit during the handshake")
+setHandshake(false)
+await wait(0)
+assert.deepEqual(sent, [["Explain this function", items, metadata]], "the first Explain Code sends after the handshake")
+cold.dispose()
+
 // A worktree switch disposes one composer and mounts the next. The new composer takes focus, as v1's draft change did.
 const first = isolate(() => <Composer session="ses_a" focusOnDraftChange={() => true} />)
 first.dispose()
