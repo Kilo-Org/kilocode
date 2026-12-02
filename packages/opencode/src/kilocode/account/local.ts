@@ -127,4 +127,5 @@ export async function revokeAccount(store: AccountStore, oauth: AccountClient, s
   } else {
     await store.clear(signal)
   }
+  return "signed_out"
 }

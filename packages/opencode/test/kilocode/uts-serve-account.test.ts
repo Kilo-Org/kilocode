@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -462,8 +463,8 @@ test("published credentials that disappear require explicit local logout before 
     }, native)
     const published = version()
     values.clear()
-    await expect(account.read()).resolves.toEqual({ state: { state: "failed", reason: "store_inconsistent" } })
-    await expect(account.start("device")).rejects.toMatchObject({ reason: "store_inconsistent" })
+    expect(await account.read()).toEqual({ state: { state: "failed", reason: "store_inconsistent" } })
+    await rejects(account.start("device"), { reason: "store_inconsistent" })
     expect(version()).toBe(published)
     expect(events).toEqual([])
     await account.logout()

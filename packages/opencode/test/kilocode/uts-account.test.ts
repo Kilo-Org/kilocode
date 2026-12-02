@@ -159,9 +159,10 @@ test("browser launch failure is reported instead of starting an undisclosed devi
     requests.push(request.url)
     return failure("temporarily_unavailable", 503)
   }))
-  await expect(oauth.acquire(
-    "browser", key, () => {}, async () => { throw new Error("no browser handler") }, signal,
-  )).rejects.toThrow("Could not open the browser; run account login --device instead")
+  await rejects(
+    oauth.acquire("browser", key, () => {}, async () => { throw new Error("no browser handler") }, signal),
+    /Could not open the browser; run account login --device instead/,
+  )
   expect(requests).toEqual([])
 })
 

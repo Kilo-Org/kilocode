@@ -6,7 +6,7 @@ import {
   windowsSystem32,
   type WindowsBindings,
 } from "../../../../src/kilocode/account/custody/windows"
-import { nativeCredentials } from "../../../../src/kilocode/account/native"
+import { CredentialFacilityAbsent } from "../../../../src/kilocode/account/custody/types"
 
 const NAME = "kilo.uts.ci.key.00000000-0000-4000-8000-000000000001"
 const TARGET = "kilo.uts.ci.refresh.00000000-0000-4000-8000-000000000001"
@@ -475,16 +475,12 @@ describe("Windows custody bindings", () => {
     expect(events.at(-1)).toBe("free credential")
   })
 
-  test("only an absent credential set lets startup choose another issuer", async () => {
+  test("only an absent Windows credential set is a missing prerequisite", () => {
     const { backend, state } = fake()
-    const native = nativeCredentials(() => {
-      backend.readRefresh(TARGET)
-      return backend
-    })
     state.lastError = 1312 // ERROR_NO_SUCH_LOGON_SESSION
-    await expect(native.probe()).rejects.toMatchObject({ reason: "store_prerequisite_absent" })
+    expect(() => backend.readRefresh(TARGET)).toThrow(CredentialFacilityAbsent)
     state.lastError = 5 // ERROR_ACCESS_DENIED
-    await expect(native.probe()).rejects.toMatchObject({ reason: "store_unavailable" })
+    expect(() => backend.readRefresh(TARGET)).toThrow("CredReadW failed with Windows status 0x5")
   })
 
   test("distinguishes missing credentials from permission errors and rejects oversized writes", () => {

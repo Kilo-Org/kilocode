@@ -52,7 +52,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         await enroll(
           store,
           oauth,
-          loginFlow(option === "--device", Boolean(process.stdin.isTTY && process.stdout.isTTY)),
+          loginFlow(option === "--device", process.stdin.isTTY && process.stdout.isTTY),
           (challenge) => {
             if (challenge.kind === "browser") console.log("Open " + challenge.url)
             else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)

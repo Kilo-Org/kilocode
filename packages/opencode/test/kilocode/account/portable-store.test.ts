@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
 import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -232,11 +233,11 @@ test("only a qualifying macOS signature opens the login Keychain; verification e
   const unsigned = nativeCredentials(() => loadMacAccountBackend(() => false, () => {
     throw new Error("must not open the Keychain without the signature")
   }))
-  await expect(unsigned.probe()).rejects.toMatchObject({ reason: "store_prerequisite_absent" })
+  await rejects(unsigned.probe(), { reason: "store_prerequisite_absent" })
   const verificationFailed = nativeCredentials(() => loadMacAccountBackend(() => {
     throw new Error("could not inspect signing information")
   }, load))
-  await expect(verificationFailed.probe()).rejects.toMatchObject({ reason: "store_unavailable" })
+  await rejects(verificationFailed.probe(), { reason: "store_unavailable" })
   const signed = nativeCredentials(() => loadMacAccountBackend(() => true, load))
   const credential = signed("development", randomUUID())
   await credential.write("test account credential")
@@ -255,7 +256,7 @@ test.if(process.platform === "win32")("SQLite cannot open through a store or anc
     await symlink(real, alias, "junction")
     await symlink(dir, leaf, "junction")
     for (const unsafe of [leaf, join(alias, "store")]) {
-      await expect(withAccountStore(unsafe, "development", async () => {})).rejects.toThrow("reparse points")
+      await rejects(withAccountStore(unsafe, "development", async () => {}), /reparse points/)
       expect(() => accountStoreVersion(unsafe, "development")).toThrow("reparse points")
     }
   } finally {
@@ -272,16 +273,16 @@ test.if(process.platform === "win32")("only owner-private store directories and 
     await withAccountStore(dir, "development", async () => {})
     expect(accountStoreVersion(dir, "development")).toBeNull()
     await link(file, alias)
-    await expect(withAccountStore(dir, "development", async () => {})).rejects.toThrow("private, regular SQLite files")
+    await rejects(withAccountStore(dir, "development", async () => {}), /private, regular SQLite files/)
     expect(() => accountStoreVersion(dir, "development")).toThrow("private, regular SQLite files")
     await rm(alias)
     await symlink(root, file + "-wal", "junction")
-    await expect(withAccountStore(dir, "development", async () => {})).rejects.toThrow("reparse points")
+    await rejects(withAccountStore(dir, "development", async () => {}), /reparse points/)
     expect(() => accountStoreVersion(dir, "development")).toThrow("reparse points")
     await rm(file + "-wal")
     const grant = Bun.spawnSync(["icacls.exe", dir, "/grant", "*S-1-1-0:(RX)"])
     expect(grant.exitCode).toBe(0)
-    await expect(withAccountStore(dir, "development", async () => {})).rejects.toThrow("owner-only permissions")
+    await rejects(withAccountStore(dir, "development", async () => {}), /owner-only permissions/)
     expect(() => accountStoreVersion(dir, "development")).toThrow("owner-only permissions")
   } finally {
     await rm(root, { recursive: true, force: true })
