@@ -798,6 +798,20 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.11] - 2026-12-02
+
+### Added
+- feat(jetbrains): guided Reconnect Kilo for managed accounts by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16742
+- feat(cli): enforce organization policy in Core v1 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16394
+
+### Fixed
+- fix(jetbrains): remove CI wait races in workspace and cloud refresh by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16729
+
+### Changed
+- release(jetbrains): v7.2.1-rc.10 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16754
+- chore(ci): remove the dormant OpenCode release-watch workflow by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16755
+
+
 ## [7.2.1-rc.10] - 2026-12-02
 
 ### Added
