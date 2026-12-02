@@ -228,7 +228,9 @@ linux(
     expect(login.stderr).not.toContain("Approve the Kilo account")
     const status = await run(dir, ["account", "status"])
     expect(status.exit).toBe(0)
-    expect(status.stdout).toContain("@example.invalid")
+    const profile = await run(dir, ["account", "profile"])
+    expect(profile.exit).toBe(0)
+    expect(JSON.parse(profile.stdout).email).toContain("@example.invalid")
   },
   60_000,
 )
@@ -266,9 +268,12 @@ linux(
     if (process.getuid?.() === 0) return
     const dir = home("kilo-cli-readonly-")
     seedAuth(dir, { kilo: { type: "api", key: "synthetic-old-token" } }, 0o400)
+    const config = seedOldConfig(dir)
     const result = await settle(terminalInput(dir, ["account", "login", "--device"], "y\n"))
     expect(result.exit).toBe(0)
     expect(result.output).toContain("could not be removed")
+    // The two sources are independent: the failed auth write must not keep the old config token alive.
+    expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(false)
     const status = await run(dir, ["account", "status"])
     expect(status.exit).toBe(0)
   },
