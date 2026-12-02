@@ -5,6 +5,7 @@ import path from "node:path"
 import * as Sbom from "../../script/kilocode/sbom"
 import { LanceDBRuntime } from "../../src/kilocode/lancedb"
 import { validate } from "../../../../script/kilocode/sbom/index"
+import { pin } from "../../../../script/kilocode/bun"
 
 const release = { version: "9.9.9", channel: "latest", commit: "d".repeat(40) }
 
@@ -18,7 +19,7 @@ function delivery(bom: any, name: string) {
 }
 
 describe("target", () => {
-  test("parses every published archive name", () => {
+  test("maps every published archive name to its pinned Bun artifact", async () => {
     expect(Sbom.target("linux-x64")).toEqual({
       name: "@kilocode/cli-linux-x64",
       os: "linux",
@@ -34,7 +35,13 @@ describe("target", () => {
     })
     expect(Sbom.target("windows-arm64")).toMatchObject({ os: "win32", arch: "arm64", baseline: false })
     expect(Sbom.target("darwin-x64-baseline")).toMatchObject({ os: "darwin", arch: "x64", baseline: true })
-  })
+
+    for (const [slug, artifact] of Object.entries(pin.artifacts)) {
+      const graph = await Sbom.graph({ target: Sbom.target(slug), subject: "kilocode:test" })
+      const bun = graph.components.find((item) => item.name === "bun")
+      expect(bun?.properties).toMatchObject({ "bun:artifact": artifact.name, "bun:integrity": artifact.integrity })
+    }
+  }, 30_000)
 
   test("accepts the npm package name form", () => {
     expect(Sbom.target("@kilocode/cli-linux-arm64-musl")).toMatchObject({
@@ -60,6 +67,20 @@ describe("archive", () => {
       expect(result.entry).toMatchObject({ artifact: "kilo-linux-x64.tar.gz", target: "linux-x64" })
       expect(bom.metadata.component.hashes[0].content).toBe(result.entry.sha256)
       expect(bom.metadata.properties).toContainEqual({ name: "kilocode:build:commit", value: release.commit })
+      const runtime = bom.components.find((item: { name: string }) => item.name === "bun")
+      expect(runtime.version).toBe(pin.runtime)
+      expect(runtime.purl).toBe(`pkg:generic/bun@${pin.runtime}`)
+      expect(runtime.properties).toContainEqual({ name: "kilocode:bun:revision", value: pin.revision })
+      expect(runtime.properties).toContainEqual({ name: "kilocode:bun:runtime-version", value: pin.runtime })
+      expect(runtime.properties).toContainEqual({ name: "kilocode:bun:package-version", value: pin.version })
+      expect(runtime.properties).toContainEqual({
+        name: "kilocode:bun:artifact",
+        value: pin.artifacts["linux-x64"].name,
+      })
+      expect(runtime.properties).toContainEqual({
+        name: "kilocode:bun:integrity",
+        value: pin.artifacts["linux-x64"].integrity,
+      })
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true })
     }
@@ -237,5 +258,89 @@ describe("evidence", () => {
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe("signed", () => {
+  test("describes the signed Windows zips and keeps every other build entry", async () => {
+    const dir = await scratch()
+    try {
+      const evidence = path.join(dir, "evidence")
+      const zips = path.join(dir, "windows")
+      await fs.promises.mkdir(evidence)
+      await fs.promises.mkdir(zips)
+      await Bun.write(path.join(evidence, "kilo-linux-x64.tar.gz"), "linux")
+      await Bun.write(path.join(evidence, "kilo-windows-x64.zip"), "unsigned")
+      const built = await Sbom.evidence({ dir: evidence, release, expected: 2 })
+      await fs.promises.rm(path.join(evidence, "kilo-linux-x64.tar.gz"))
+      await fs.promises.rm(path.join(evidence, "kilo-windows-x64.zip"))
+      await Bun.write(path.join(zips, "kilo-windows-x64.zip"), "signed")
+      const sha = new Bun.CryptoHasher("sha256").update("signed").digest("hex")
+
+      const result = await Sbom.signed({
+        dir: evidence,
+        zips,
+        digests: new Map([["kilo-windows-x64.zip", sha]]),
+        release,
+      })
+      const windows = result.manifest.entries.find((entry) => entry.artifact === "kilo-windows-x64.zip")!
+      expect(windows.sha256).toBe(sha)
+      const bom = await Bun.file(path.join(evidence, windows.sbom!)).json()
+      expect(await validate(bom)).toEqual([])
+      expect(bom.metadata.component.hashes[0].content).toBe(sha)
+      const sidecar = await Bun.file(path.join(evidence, windows.sbom!)).arrayBuffer()
+      expect(windows.sbomSha256).toBe(new Bun.CryptoHasher("sha256").update(sidecar).digest("hex"))
+      expect(result.manifest.entries.find((entry) => entry.artifact === "kilo-linux-x64.tar.gz")).toEqual(
+        built.manifest.entries.find((entry) => entry.artifact === "kilo-linux-x64.tar.gz"),
+      )
+      const written = await Bun.file(path.join(evidence, "cli-sbom-evidence.json")).json()
+      expect(
+        written.entries.find((entry: { artifact: string }) => entry.artifact === "kilo-windows-x64.zip").sha256,
+      ).toBe(sha)
+      const sums = await Bun.file(path.join(evidence, Sbom.CHECKSUMS)).text()
+      expect(sums).toContain(`${sha}  kilo-windows-x64.zip\n`)
+      expect(sums).toContain(`${windows.sbomSha256}  kilo-windows-x64.zip.cdx.json\n`)
+      expect((await fs.promises.readdir(evidence)).sort()).toEqual(
+        [
+          Sbom.CHECKSUMS,
+          "cli-sbom-evidence.json",
+          "kilo-linux-x64.tar.gz.cdx.json",
+          "kilo-windows-x64.zip.cdx.json",
+        ].sort(),
+      )
+      expect(await fs.promises.readdir(zips)).toEqual(["kilo-windows-x64.zip"])
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("refuses a zip that is not the one sign-cli-windows recorded", async () => {
+    const dir = await scratch()
+    try {
+      const evidence = path.join(dir, "evidence")
+      const zips = path.join(dir, "windows")
+      await fs.promises.mkdir(evidence)
+      await fs.promises.mkdir(zips)
+      await Bun.write(path.join(evidence, "kilo-windows-x64.zip"), "unsigned")
+      await Sbom.evidence({ dir: evidence, release, expected: 1 })
+      await fs.promises.rm(path.join(evidence, "kilo-windows-x64.zip"))
+      await Bun.write(path.join(zips, "kilo-windows-x64.zip"), "unsigned")
+      const run = (digests: Map<string, string>) => Sbom.signed({ dir: evidence, zips, digests, release })
+
+      await expect(run(new Map([["kilo-windows-x64.zip", "a".repeat(64)]]))).rejects.toThrow(
+        /kilo-windows-x64\.zip has digest [0-9a-f]{64}; sign-cli-windows recorded a{64}/,
+      )
+      await expect(run(new Map([["kilo-windows-arm64.zip", "a".repeat(64)]]))).rejects.toThrow(/Windows zips/)
+      await Bun.write(path.join(zips, "kilo-windows-arm64.zip"), "extra")
+      await expect(run(new Map([["kilo-windows-x64.zip", "a".repeat(64)]]))).rejects.toThrow(/Windows zips/)
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("installs the cross-platform packages the build installs", async () => {
+    const build = await Bun.file(path.join(import.meta.dir, "../../script/build.ts")).text()
+    const names = [...build.matchAll(/bun install --os="\*" --cpu="\*" (\S+)@\$\{/g)].map((match) => match[1])
+    expect(names).toEqual(Sbom.CROSS_PLATFORM)
   })
 })

@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn } from "bun:test"
 import { Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { Auth } from "../../../src/auth"
 import { ModelCache } from "../../../src/provider/model-cache"
 import { Server } from "../../../src/server/server"
@@ -14,6 +15,10 @@ const it = testEffectShared(Layer.merge(AppNodeBuilder.build(ModelCache.node), A
 
 void Log.init({ print: false })
 
+const org = fixtures.disabled.organization_id
+const policy = `/api/organizations/${org}/policy/permission`
+const defaults = `/api/organizations/${org}/defaults`
+const catalog = `/api/gateway/v1/organizations/${org}/models`
 const response = {
   data: [
     {
@@ -43,13 +48,19 @@ for (const scenario of [
   "empty-default",
   "disallowed",
   "default-error",
+  "default-redirect",
   "empty",
   "error",
   "unauthorized",
+  "bound-url-valid",
+  "bound-url-unauthorized",
   "filtered",
+  "conflicting-org",
 ] as const) {
   it.live(`keeps Org catalogs and recommendations safe: ${scenario}`, () =>
     Effect.gen(function* () {
+      const bound = scenario === "bound-url-unauthorized" || scenario === "bound-url-valid"
+      const recommended = scenario === "valid" || scenario === "bound-url-valid"
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const previous = Flag.KILO_DISABLE_MODELS_FETCH
@@ -63,60 +74,36 @@ for (const scenario of [
       )
       const cache = yield* ModelCache.Service
       yield* cache.clear("kilo")
-      const env = {
-        KILO_AUTH_CONTENT: process.env.KILO_AUTH_CONTENT,
-        KILO_API_KEY: process.env.KILO_API_KEY,
-        KILO_ORG_ID: process.env.KILO_ORG_ID,
-      }
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          process.env.KILO_AUTH_CONTENT = JSON.stringify({
-            kilo: {
-              type: "oauth",
-              access: "test-token",
-              refresh: "test-refresh",
-              expires: 0,
-              accountId: "org-oauth",
-            },
-          })
-          delete process.env.KILO_API_KEY
-          process.env.KILO_ORG_ID = "org-env"
-        }),
-        () =>
-          Effect.sync(() => {
-            for (const [key, value] of Object.entries(env)) {
-              if (value === undefined) delete process.env[key]
-              else process.env[key] = value
-            }
-          }),
-      )
       const paths: string[] = []
-      const original = globalThis.fetch
-      let active = true
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          globalThis.fetch = Object.assign(
-            async (input: RequestInfo | URL, init?: RequestInit) => {
-              if (!active) return original(input, init)
-              const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
-              if (url.pathname.endsWith("/modes")) return new Response(null, { status: 404 })
-              if (!url.pathname.endsWith("/models") && !url.pathname.endsWith("/defaults")) return original(input, init)
-              paths.push(url.pathname)
-              if (url.pathname.endsWith("/defaults")) {
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch(request) {
+              const path = new URL(request.url).pathname
+              paths.push(path)
+              if (request.headers.get("authorization") !== "Bearer test-token")
+                return new Response(null, { status: 401 })
+              if (path === "/api/profile") return Response.json({ user: { id: "oauth/prompt-filter" } })
+              if (path === policy) return Response.json(fixtures.disabled, { headers: { etag: '"prompt-filter"' } })
+              if (path === defaults) {
                 if (scenario === "default-error") return new Response(null, { status: 500 })
+                if (scenario === "default-redirect") return Response.redirect(new URL("/api/defaults", request.url))
                 return Response.json({
-                  defaultModel:
-                    scenario === "valid"
-                      ? "test/z-last"
-                      : scenario === "disallowed"
-                        ? "test/training"
-                        : scenario === "empty-default"
-                          ? ""
-                          : undefined,
+                  defaultModel: recommended
+                    ? "test/z-last"
+                    : scenario === "disallowed"
+                      ? "test/training"
+                      : scenario === "empty-default"
+                        ? ""
+                        : undefined,
                 })
               }
-              if (url.pathname === "/api/v1/organizations/org-env/models") {
-                if (scenario === "unauthorized") return new Response(null, { status: 401 })
+              if (path === "/api/defaults") return Response.json({ defaultModel: "test/z-last" })
+              if (path === catalog) {
+                if (scenario === "unauthorized" || scenario === "bound-url-unauthorized")
+                  return new Response(null, { status: 401 })
                 if (scenario === "error") return new Response(null, { status: 500 })
                 if (scenario === "empty") return Response.json({ data: [] })
                 return Response.json({
@@ -128,13 +115,39 @@ for (const scenario of [
               }
               return Response.json({ data: [{ ...response.data.at(1), id: "public/leak" }] })
             },
-            { preconnect: original.preconnect },
-          )
+          }),
+        ),
+        (server) => Effect.promise(() => server.stop(true)),
+      )
+      const env = {
+        KILO_AUTH_CONTENT: process.env.KILO_AUTH_CONTENT,
+        KILO_API_URL: process.env.KILO_API_URL,
+        KILO_AI_GATEWAY_URL: process.env.KILO_AI_GATEWAY_URL,
+        KILO_API_KEY: process.env.KILO_API_KEY,
+        KILO_ORG_ID: process.env.KILO_ORG_ID,
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          process.env.KILO_AUTH_CONTENT = JSON.stringify({
+            kilo: {
+              type: "oauth",
+              access: "test-token",
+              refresh: "test-refresh",
+              expires: 0,
+            },
+          })
+          process.env.KILO_API_URL = server.url.origin
+          delete process.env.KILO_AI_GATEWAY_URL
+          delete process.env.KILO_API_KEY
+          if (bound) delete process.env.KILO_ORG_ID
+          else process.env.KILO_ORG_ID = org
         }),
         () =>
           Effect.sync(() => {
-            active = false
-            globalThis.fetch = original
+            for (const [key, value] of Object.entries(env)) {
+              if (value === undefined) delete process.env[key]
+              else process.env[key] = value
+            }
           }),
       )
       const tmp = yield* Effect.acquireRelease(
@@ -147,7 +160,14 @@ for (const scenario of [
               hide_prompt_training_models: true,
               provider: {
                 kilo: {
-                  options: { kilocodeOrganizationId: "org-config" },
+                  ...(bound
+                    ? { api: `${server.url.origin}/api/gateway/v1/organizations/${org}` }
+                    : {
+                        options: {
+                          kilocodeOrganizationId:
+                            scenario === "conflicting-org" ? "fa973648-1258-4037-907a-d99830df96b8" : org,
+                        },
+                      }),
                   ...(scenario === "filtered" ? { whitelist: ["test/training"] } : {}),
                 },
                 external: {
@@ -166,51 +186,62 @@ for (const scenario of [
       expect(yield* request("/kilo/auth-status", tmp.path)).toEqual({
         authenticated: true,
         type: "oauth",
-        organizationId: "org-env",
+        ...(bound ? {} : { organizationId: org }),
       })
-      const unavailable = ["empty", "error", "unauthorized", "filtered"].includes(scenario)
+      const unavailable = [
+        "empty",
+        "error",
+        "unauthorized",
+        "bound-url-unauthorized",
+        "filtered",
+        "conflicting-org",
+      ].includes(scenario)
       expect(models(all, "all")).toEqual(unavailable ? [] : ["test/private", "test/z-last"])
       expect(models(connected, "providers")).toEqual(unavailable ? [] : ["test/private", "test/z-last"])
-      expect(connected.default.kilo).toBe(
-        unavailable ? undefined : scenario === "valid" ? "test/z-last" : "test/private",
-      )
+      expect(connected.default.kilo).toBe(unavailable ? undefined : recommended ? "test/z-last" : "test/private")
       expect(all.default.kilo).toBe(connected.default.kilo)
       expect(connected.default.external).toBe("independent")
       expect(all.default.external).toBe("independent")
       expect(all.connected).toContain("external")
-      expect(paths.filter((path) => path.endsWith("/models"))).toEqual(["/api/v1/organizations/org-env/models"])
-      expect(paths.filter((path) => path.endsWith("/defaults"))).toEqual(
-        unavailable ? [] : ["/api/organizations/org-env/defaults", "/api/organizations/org-env/defaults"],
+      expect(paths).toEqual(
+        scenario === "conflicting-org"
+          ? []
+          : ["/api/profile", policy, catalog, ...(unavailable ? [] : [defaults, defaults])],
       )
       if (scenario === "valid") {
         const auth = yield* Auth.Service
+        const get = auth.get.bind(auth)
         yield* Effect.acquireUseRelease(
           Effect.sync(() =>
-            spyOn(auth, "get").mockImplementation(() =>
-              Effect.fail(new Auth.AuthError({ message: "Cannot read credentials after provider initialization" })),
+            spyOn(auth, "get").mockImplementation((id) =>
+              id === "kilo"
+                ? Effect.fail(new Auth.AuthError({ message: "Cannot read credentials after provider initialization" }))
+                : get(id),
             ),
           ),
           () =>
             Effect.gen(function* () {
-              const retained = yield* request("/provider", tmp.path)
+              const failed = yield* request("/provider", tmp.path)
               const configured = yield* request("/config/providers", tmp.path)
-              expect(models(retained, "all")).toEqual(["test/private", "test/z-last"])
-              expect(models(configured, "providers")).toEqual(["test/private", "test/z-last"])
-              expect(retained.connected).toEqual(all.connected)
-              expect(retained.failed).toEqual(["kilo"])
-              expect(retained.default).toEqual({ external: "independent", kilo: "test/private" })
-              expect(configured.default).toEqual(retained.default)
-              expect(paths.filter((path) => path.endsWith("/defaults"))).toHaveLength(2)
-              expect(paths.filter((path) => path.endsWith("/models"))).toHaveLength(1)
+              expect(models(failed, "all")).toEqual([])
+              expect(models(configured, "providers")).toEqual([])
+              expect(failed.connected).toEqual(["external"])
+              expect(failed.failed).toEqual(["kilo"])
+              expect(failed.failures).toEqual([{ providerID: "kilo", kind: "unauthenticated" }])
+              expect(failed.default).toEqual({ external: "independent" })
+              expect(configured.default).toEqual(failed.default)
+              expect(paths).toEqual(["/api/profile", policy, catalog, defaults, defaults])
             }),
           (spy) => Effect.sync(() => spy.mockRestore()),
         )
         const recovered = yield* request("/provider", tmp.path)
         const configured = yield* request("/config/providers", tmp.path)
+        expect(models(recovered, "all")).toEqual(["test/private", "test/z-last"])
+        expect(models(configured, "providers")).toEqual(["test/private", "test/z-last"])
         expect(recovered.default.kilo).toBe("test/z-last")
         expect(configured.default.kilo).toBe(recovered.default.kilo)
         expect(recovered.failed).toEqual([])
-        expect(paths.filter((path) => path.endsWith("/defaults"))).toHaveLength(4)
+        expect(paths).toEqual(["/api/profile", policy, catalog, defaults, defaults, catalog, defaults, defaults])
       }
     }),
   )

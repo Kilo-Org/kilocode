@@ -1,5 +1,207 @@
 # kilo-code
 
+## 7.8.36
+
+### Patch Changes
+
+- [#16484](https://github.com/Kilo-Org/kilocode/pull/16484) [`8345515`](https://github.com/Kilo-Org/kilocode/commit/8345515276ff26af38369fc03a7db28ddbe094cf) - Show the permission card's description, paths, commands and diff file names in an escaped display form.
+
+  Characters that render without width now appear as literal escapes. That covers control characters, the
+  bidi marks and overrides, and the invisible format characters. It also covers two kinds of character that
+  ordinary text uses on purpose: an emoji presentation selector such as the one in `⚠️`, and the joiners that
+  combine emoji sequences or join the letters of Persian and Indic words. Those now show as `\ufe0f` and
+  `\u200d` in the card, so the displayed text names every character the request carries.
+
+- [#16414](https://github.com/Kilo-Org/kilocode/pull/16414) [`f891ace`](https://github.com/Kilo-Org/kilocode/commit/f891ace78066e92b9feb1a51f5bf86eabe321918) - Stop an automatic permission approval that is still being retried when auto-approve is turned off.
+
+- [#16453](https://github.com/Kilo-Org/kilocode/pull/16453) [`a353089`](https://github.com/Kilo-Org/kilocode/commit/a3530895868cb1623228e243e0fa0e4bc92ddb66) - Make auto-approve a user-level setting: it reads and writes your user settings only.
+
+- [#16417](https://github.com/Kilo-Org/kilocode/pull/16417) [`06ad704`](https://github.com/Kilo-Org/kilocode/commit/06ad7042b333c50a5da4c1334f5d1d2b222b4d09) - Report each configuration value that is skipped while loading, with its file and its field path, and keep the settings that validate in the same file.
+
+- [#16485](https://github.com/Kilo-Org/kilocode/pull/16485) [`158fe65`](https://github.com/Kilo-Org/kilocode/commit/158fe65a86c91ba18188cb4d9743945c90016eb0) - Only attach mentioned files that live inside the current workspace, and skip creating attachments when the workspace folder is not known.
+
+- [#16488](https://github.com/Kilo-Org/kilocode/pull/16488) [`a062619`](https://github.com/Kilo-Org/kilocode/commit/a06261934bbe6d4aca13bddbba7d929964625a7e) - Switch accounts in one correlated attempt: a failed confirmation keeps the last-known account and offers a retry instead of showing you as signed out, and the notice clears once the applied account moves on.
+
+- [#16475](https://github.com/Kilo-Org/kilocode/pull/16475) [`0a41b57`](https://github.com/Kilo-Org/kilocode/commit/0a41b5727bdf287490e7e9e95e4783ead8102df4) - Honor the configured working directory of a local MCP server, and keep a provider allow or deny list in effect after a configuration document is converted to the newer format.
+
+- [#16479](https://github.com/Kilo-Org/kilocode/pull/16479) [`83a0856`](https://github.com/Kilo-Org/kilocode/commit/83a085661983e8b18e4bb3b39f6a9867c9095973) - Switching off a saved auto-approve or auto-deny rule in the permission prompt now removes that rule.
+
+- [#16451](https://github.com/Kilo-Org/kilocode/pull/16451) [`5fb4429`](https://github.com/Kilo-Org/kilocode/commit/5fb4429bce74511264ec1cc5fc6fe01848aecffc) - Improve the Brazilian Portuguese wording of the MCP OAuth settings and sign-in labels.
+
+- [#16564](https://github.com/Kilo-Org/kilocode/pull/16564) [`e645f7c`](https://github.com/Kilo-Org/kilocode/commit/e645f7c2cea534bdaeca42fcf7eedca558c8af63) - Tell an expired or revoked Kilo login apart from a temporary outage. The profile now asks you to sign in again only when Kilo rejects the login, and keeps your account with a retry when Kilo is unreachable.
+
+- [#16480](https://github.com/Kilo-Org/kilocode/pull/16480) [`39f83cf`](https://github.com/Kilo-Org/kilocode/commit/39f83cf13400f3f4dff847e7b4e98a0b9e9ad060) - Report a clear configuration error when an Azure resource name or a Google Vertex location is not a plain resource name or region, send the AI Gateway credential from the environment only to a Cloudflare AI Gateway endpoint, and send the Google Cloud access token of the OpenAI-compatible Vertex path only to a Vertex API host, including the Vertex mTLS hosts. A Vertex location is validated only when the request endpoint is derived from it, so a provider configured with its own endpoint keeps working. An endpoint option that is blank or only whitespace counts as unset, so the Vertex endpoint derives from the region and the Azure endpoint derives from the resource name instead of being sent as given. When no location option is set, the location falls back to the Google Cloud region that the environment names before the provider default, and it is validated there too. For the Vertex Anthropic provider, a configured project or region now decides the request endpoint ahead of the environment, so the two cannot disagree.
+
+- [#16452](https://github.com/Kilo-Org/kilocode/pull/16452) [`5ee5096`](https://github.com/Kilo-Org/kilocode/commit/5ee5096028093d7aec0e6e1881c78bedbcb510c3) - Reload the provider and authentication state when the panel switches to another project, so the view always describes the project shown.
+  When the provider list cannot be read for the project shown, the panel states the failure.
+  Close an open provider dialog when the panel switches to another project, so its edits apply to the project it was opened for.
+
+- [#16491](https://github.com/Kilo-Org/kilocode/pull/16491) [`40dbdbb`](https://github.com/Kilo-Org/kilocode/commit/40dbdbbe7cf67fc9a42f27ff81c4e0c5dd5d7a0b) - Ask before a shell command prints an environment file, matching the existing read-tool prompt. A stream filter that reads a redirected environment file asks as well.
+
+- [#16556](https://github.com/Kilo-Org/kilocode/pull/16556) [`05c9710`](https://github.com/Kilo-Org/kilocode/commit/05c971024306d992e3dea8567695fbb2f51150a5) - Show a clear "signed out" message with a sign-in action when Kilo rejects your login, instead of a generic error. The CLI points to `/connect` and `kilo auth login`. In VS Code, the Sign in button starts login in the Kilo Profile tab. JetBrains opens User Profile and resends your message once you are signed in again.
+
+- [#16516](https://github.com/Kilo-Org/kilocode/pull/16516) [`df8e639`](https://github.com/Kilo-Org/kilocode/commit/df8e6396ce9513134c3e80bc923d8e6ea5991cc9) - Apply a configured file-write permission from an older configuration document to file writes when the document is converted to the newer format, so the permission a user authored takes effect. When such a document also sets the deprecated tool toggle for the same capability, the toggle keeps the effect it has today.
+
+- [#16486](https://github.com/Kilo-Org/kilocode/pull/16486) [`bf85d41`](https://github.com/Kilo-Org/kilocode/commit/bf85d415ac592439053a5cb4c23ca44d927ccd16) - Carry configured provider headers and bearer tokens as request headers when a configuration document is converted to the newer format, so a configured `headers` entry and an `authToken` apply to the provider request.
+
+- [#16518](https://github.com/Kilo-Org/kilocode/pull/16518) [`bd87e56`](https://github.com/Kilo-Org/kilocode/commit/bd87e56f1c4bfa99da90ac38f3291dc0cd8c35ff) - Save the auto-approve setting before auto-approval starts, report a save that fails, and tell you when an automatic approval was not accepted so the prompt still reaches you.
+
+- [#16455](https://github.com/Kilo-Org/kilocode/pull/16455) [`919043d`](https://github.com/Kilo-Org/kilocode/commit/919043d376b89c8bec8c49b326c4d6820ab70d56) - Keep sub-agent tab state consistent when tabs close and reopen, and route prompt answers to the session that asked the question.
+
+- [#16515](https://github.com/Kilo-Org/kilocode/pull/16515) [`28504eb`](https://github.com/Kilo-Org/kilocode/commit/28504ebbd15db713547af7e2540e072394ca90d2) - Session actions keep to one project: revert, unrevert, message delete, session delete, session rename, compact, stop, and permission and question replies act on the directory that owns the session, and report the action when that directory cannot be determined.
+
+- [#16519](https://github.com/Kilo-Org/kilocode/pull/16519) [`18c803f`](https://github.com/Kilo-Org/kilocode/commit/18c803fb84d10dc7680f19b4c6315b6996052745) - Settings keeps your unsaved changes and the save bar in place until the extension host confirms the save, and reports a save the host never confirms so you can retry it.
+
+- [#16487](https://github.com/Kilo-Org/kilocode/pull/16487) [`3d2eb1d`](https://github.com/Kilo-Org/kilocode/commit/3d2eb1daaad3bc8d9cfabb953a7226502de61fd0) - Report a settings change that the extension host did not apply with a dismissible error that names the control, keep the previous value in force, and keep a rejected unsaved edit available so it can be saved again.
+
+- [#16474](https://github.com/Kilo-Org/kilocode/pull/16474) [`e05e37f`](https://github.com/Kilo-Org/kilocode/commit/e05e37f4081e0c1cd289ff8aa9ffdfb1e0a2dace) - The write tool now refuses to write when the target changed before the write verifies it, and names that reason in its answer. It also names a target that is not a regular file, or whose filesystem reports no usable identity.
+
+- Updated dependencies [[`b0717b9`](https://github.com/Kilo-Org/kilocode/commit/b0717b91ee02e06e3757d2696a3e340a7b3592a0)]:
+  - @kilocode/sdk@7.9.0
+  - @kilocode/kilo-ui@7.8.33
+  - @kilocode/plugin@7.8.33
+  - @opencode-ai/ui@7.8.33
+  - @opencode-ai/core@7.8.33
+  - @kilocode/kilo-gateway@7.8.33
+  - @kilocode/kilo-indexing@7.8.33
+
+## 7.8.32
+
+### Patch Changes
+
+- [#14982](https://github.com/Kilo-Org/kilocode/pull/14982) [`fe67f44`](https://github.com/Kilo-Org/kilocode/commit/fe67f4478855977eeabd06b33c9f80c9b25b34a7) Thanks [@ykakade](https://github.com/ykakade)! - Prevent held keys and repeated close commands from confirming worktree deletion in Agent Manager. Use the Delete confirmation button or a separate Backspace or Delete press to confirm.
+
+## 7.8.31
+
+### Minor Changes
+
+- [#16342](https://github.com/Kilo-Org/kilocode/pull/16342) [`182a5f9`](https://github.com/Kilo-Org/kilocode/commit/182a5f9f501d4d2bff2b5a4372d6f06065cf9904) - Change the Kilo telemetry preference from VS Code's About tab or the core telemetry API. Telemetry stays off if Kilo config, VS Code, or the environment disables it.
+
+## 7.8.30
+
+### Minor Changes
+
+- [#16080](https://github.com/Kilo-Org/kilocode/pull/16080) [`54de37a`](https://github.com/Kilo-Org/kilocode/commit/54de37a85dfef8feb828382d8a71f84139857121) - Retire the Mercury Edit 2 autocomplete models and Next Edit. Codestral is now the default autocomplete model, and saved Mercury or Inception selections use Codestral. The SDK no longer has `client.kilo.edit`, and `@kilocode/kilo-gateway` no longer exports `./edit` or `./edit-prompt`.
+
+### Patch Changes
+
+- Updated dependencies [[`37b2900`](https://github.com/Kilo-Org/kilocode/commit/37b2900fcb6223fec33c2bd5f59263e93682c670), [`8a762f8`](https://github.com/Kilo-Org/kilocode/commit/8a762f8487734a5db566cbd8938f84dec9076379), [`54de37a`](https://github.com/Kilo-Org/kilocode/commit/54de37a85dfef8feb828382d8a71f84139857121)]:
+  - @kilocode/sdk@7.9.0
+  - @kilocode/kilo-gateway@7.9.0
+  - @kilocode/kilo-ui@7.8.29
+  - @kilocode/plugin@7.8.29
+  - @opencode-ai/ui@7.8.29
+  - @opencode-ai/core@7.8.29
+  - @kilocode/kilo-indexing@7.8.29
+
+## 7.8.28
+
+## 7.8.26
+
+### Minor Changes
+
+- [#15703](https://github.com/Kilo-Org/kilocode/pull/15703) [`15aded0`](https://github.com/Kilo-Org/kilocode/commit/15aded05573fce75b92d14b3c916d24a4a247ac9) - Continue a local worktree in Cloud from Agent Manager. Copy its open conversations after branch validation and acknowledged session sync. Open the Cloud workspace in a browser or copy its link. Retry balance and partial-creation failures with the same prepared request.
+
+- [#14782](https://github.com/Kilo-Org/kilocode/pull/14782) [`2311e3a`](https://github.com/Kilo-Org/kilocode/commit/2311e3a2d7d70a33e10531873958abd9cfb9b6a7) Thanks [@sylwester-liljegren](https://github.com/sylwester-liljegren)! - Add a "Kilo Code: Show Open Tabs" command that opens the open-tabs switcher in the chat.
+
+### Patch Changes
+
+- [#15776](https://github.com/Kilo-Org/kilocode/pull/15776) [`3723a99`](https://github.com/Kilo-Org/kilocode/commit/3723a995b24ff1177ebe7f3276ef55ff25b2dd5c) Thanks [@jeremy0dell](https://github.com/jeremy0dell)! - Offer the new Agent Manager splash as a default-off option in Experimental settings.
+
+- [#15830](https://github.com/Kilo-Org/kilocode/pull/15830) [`a89eab1`](https://github.com/Kilo-Org/kilocode/commit/a89eab14781fb7a35c75fd7b764fcded894d17f3) Thanks [@WebReflection](https://github.com/WebReflection)! - Update OpenTelemetry, several AI SDK providers, glob, minimatch, Babel, and esbuild to resolve the remaining moderate and low security advisories.
+
+- [#15821](https://github.com/Kilo-Org/kilocode/pull/15821) [`8f2c450`](https://github.com/Kilo-Org/kilocode/commit/8f2c450c6048dae2e6cb23644a4b6aa6c9f093a3) Thanks [@WebReflection](https://github.com/WebReflection)! - Update dependencies to resolve all remaining high-severity security advisories, including node-forge, brace-expansion, js-yaml, follow-redirects, body-parser, and zod.
+
+- [#15739](https://github.com/Kilo-Org/kilocode/pull/15739) [`f584c32`](https://github.com/Kilo-Org/kilocode/commit/f584c32d9d1fff3aa2def9f483b892c33bb3e1ea) - Update the bundled Playwright runtime and test tooling to 1.64.1.
+
+- [#15816](https://github.com/Kilo-Org/kilocode/pull/15816) [`aceb849`](https://github.com/Kilo-Org/kilocode/commit/aceb8497e6f375d0f5d03ec103507bdd4d0b6c7e) Thanks [@WebReflection](https://github.com/WebReflection)! - Update express, proxy-addr, and shell-quote to fix critical security issues flagged by Dependabot alerts.
+
+- [#15776](https://github.com/Kilo-Org/kilocode/pull/15776) [`3723a99`](https://github.com/Kilo-Org/kilocode/commit/3723a995b24ff1177ebe7f3276ef55ff25b2dd5c) Thanks [@jeremy0dell](https://github.com/jeremy0dell)! - Keep Agent Manager example previews fully visible at a stable height and simplify the thin layout by removing numbered badges and the feature stepper.
+
+- [#15811](https://github.com/Kilo-Org/kilocode/pull/15811) [`2358698`](https://github.com/Kilo-Org/kilocode/commit/2358698deed5669707dc437403d025008549cf7f) Thanks [@WebReflection](https://github.com/WebReflection)! - Update seroval to 1.6.12 to fix security issues flagged by Dependabot alerts.
+
+- [#15741](https://github.com/Kilo-Org/kilocode/pull/15741) [`56df553`](https://github.com/Kilo-Org/kilocode/commit/56df55386e94dab3c446c8ee9f4abdeb079c9dbb) Thanks [@WebReflection](https://github.com/WebReflection)! - Show images generated by image models such as Google Nano Banana and by the image generation tool inline in the chat.
+
+- Updated dependencies [[`f584c32`](https://github.com/Kilo-Org/kilocode/commit/f584c32d9d1fff3aa2def9f483b892c33bb3e1ea)]:
+  - @kilocode/kilo-ui@7.8.26
+
+## 7.8.25
+
+## 7.8.23
+
+### Patch Changes
+
+- Updated dependencies [[`0c1d8dd`](https://github.com/Kilo-Org/kilocode/commit/0c1d8dd89ee725e952ad402535c57447e098bb29)]:
+  - @kilocode/kilo-indexing@7.8.23
+  - @opencode-ai/core@7.8.23
+  - @kilocode/kilo-ui@7.8.23
+  - @opencode-ai/ui@7.8.23
+
+## 7.8.21
+
+## 7.8.20
+
+### Minor Changes
+
+- [#15482](https://github.com/Kilo-Org/kilocode/pull/15482) [`ab43c7d`](https://github.com/Kilo-Org/kilocode/commit/ab43c7d4ed670fb77302087d6e47ac1959f0e699) - Let agents choose the base branch when they start Agent Manager worktree sessions.
+
+### Patch Changes
+
+- [#15483](https://github.com/Kilo-Org/kilocode/pull/15483) [`f9e7774`](https://github.com/Kilo-Org/kilocode/commit/f9e77749281ede26a550149aff283fc0101a8143) - Upgrade zod in the VS Code extension to a patched release that fixes a memory-exhaustion advisory when validating oversized constrained collections.
+
+- [#15479](https://github.com/Kilo-Org/kilocode/pull/15479) [`ccf958a`](https://github.com/Kilo-Org/kilocode/commit/ccf958a1d2a4fa8b5136f228939daa975d0c8feb) - Fix auto-compaction starting well before the configured context threshold, and stop compaction from looping on models without a known context size or after you stop a compaction.
+
+- Updated dependencies [[`6c0d427`](https://github.com/Kilo-Org/kilocode/commit/6c0d4273f1b1b7fa85d562c699e7210f90b365b9)]:
+  - @kilocode/kilo-gateway@7.9.0
+  - @opencode-ai/core@7.8.19
+  - @kilocode/kilo-indexing@7.8.19
+  - @kilocode/kilo-ui@7.8.19
+  - @opencode-ai/ui@7.8.19
+
+## 7.8.18
+
+### Patch Changes
+
+- [#15410](https://github.com/Kilo-Org/kilocode/pull/15410) [`5f2aa0b`](https://github.com/Kilo-Org/kilocode/commit/5f2aa0b32fa4fafe1c544ac4a5203fc913e36225) Thanks [@WebReflection](https://github.com/WebReflection)! - Update DOMPurify to 3.4.17 to fix sanitization issues flagged by Dependabot alerts.
+
+- [#15412](https://github.com/Kilo-Org/kilocode/pull/15412) [`0377248`](https://github.com/Kilo-Org/kilocode/commit/0377248fb9af4ba12d04521821372a4d95cb1f6a) Thanks [@WebReflection](https://github.com/WebReflection)! - Update vite to 7.3.7 to fix the launch-editor editor CLI flag misinterpretation flagged by Dependabot (CVE-2026-112944).
+
+## 7.8.16
+
+## 7.8.15
+
+### Patch Changes
+
+- [#15235](https://github.com/Kilo-Org/kilocode/pull/15235) [`c61a974`](https://github.com/Kilo-Org/kilocode/commit/c61a974f983c0ff7853b776781945856dbf28dbf) - Let the `browser_open` permission prompt remember your choice. The prompt now offers the current origin and all origins as always-allow rules, and Auto-Approve settings list `browser_open` so you can allow Integrated Browser navigation without answering each request.
+
+## 7.8.13
+
+### Minor Changes
+
+- [#14866](https://github.com/Kilo-Org/kilocode/pull/14866) [`f01b273`](https://github.com/Kilo-Org/kilocode/commit/f01b273c1343538764c6f1fe43feee41b5521863) - Let a primary agent choose which agent runs an Agent Manager session it starts, so a session fanned out through Agent Manager can run a custom agent (and its edit/bash/MCP permission rules) instead of always falling back to the workspace default agent.
+
+- [#15119](https://github.com/Kilo-Org/kilocode/pull/15119) [`cbdb045`](https://github.com/Kilo-Org/kilocode/commit/cbdb0459c84d28884ab3eb280c9611750090771b) - Redesign the Agent Manager New Worktree dialog. Pick the base branch next to the project, set an optional branch name next to the worktree name, and choose versions next to the Create button. The Advanced options section is gone. The base branch pick is kept as a draft until you create the worktree, and you can make it the project default from the branch picker. Branch pickers also open faster in repositories with many branches.
+
+### Patch Changes
+
+- [#14866](https://github.com/Kilo-Org/kilocode/pull/14866) [`e703b56`](https://github.com/Kilo-Org/kilocode/commit/e703b5637b35f46a992fc79923468ec43e4488ed) - Reject internal agents when an agent starts an Agent Manager session for a named agent, and list the selectable agents on every rejection so a wrong name can be corrected without guessing.
+
+- [#15118](https://github.com/Kilo-Org/kilocode/pull/15118) [`33e6701`](https://github.com/Kilo-Org/kilocode/commit/33e670164675d8e4a59b803bdafa68a75b0947d3) - Align brand yellow hover colors with Anaconda.
+
+- [#15104](https://github.com/Kilo-Org/kilocode/pull/15104) [`0f4936d`](https://github.com/Kilo-Org/kilocode/commit/0f4936df112d1f4b6d1b319c8c9eb2fc55ed957c) - Keep Gemini thought signatures and other OpenRouter reasoning details that arrive late in a response, so later requests in the conversation replay them
+
+- [#14942](https://github.com/Kilo-Org/kilocode/pull/14942) [`b7672ae`](https://github.com/Kilo-Org/kilocode/commit/b7672ae502af111048191119d61cea62157291f5) - Show why a provider failed to load — such as rejected credentials or a network error — instead of silently hiding it from the provider list. The CLI, TUI, and VS Code model picker now surface the reason and offer to sign in again when credentials were rejected.
+
+- [#15041](https://github.com/Kilo-Org/kilocode/pull/15041) [`32bc724`](https://github.com/Kilo-Org/kilocode/commit/32bc7248ea08066475b16c94d8b9864addcbd00f) Thanks [@hdcodedev](https://github.com/hdcodedev)! - Send review comments from the Changes view to the chat when the sidebar is showing History.
+
+- [#14774](https://github.com/Kilo-Org/kilocode/pull/14774) [`0913273`](https://github.com/Kilo-Org/kilocode/commit/09132736d7905647679acd1f8d788aae36165e1a) Thanks [@LEN5010](https://github.com/LEN5010)! - Prevent restarted Agent Manager terminals from lingering after closing the terminal or reloading the panel.
+
+- [#15113](https://github.com/Kilo-Org/kilocode/pull/15113) [`ba0410f`](https://github.com/Kilo-Org/kilocode/commit/ba0410fbdd54b5c787080cc73c38a6d5aadc9d44) - Update the VS Code extension brand yellow to #FFDD00.
+
+- [#14925](https://github.com/Kilo-Org/kilocode/pull/14925) [`4516a48`](https://github.com/Kilo-Org/kilocode/commit/4516a48321acdd7a5ddd8437a5ae29a4b6e646ca) Thanks [@abdulhusainahk](https://github.com/abdulhusainahk)! - Show a dismissible hint naming the first workspace folder used by chat in multi-root windows, with guidance for working on another folder. The hint is available in all supported sidebar languages.
+
+- [#15045](https://github.com/Kilo-Org/kilocode/pull/15045) [`6fcbc66`](https://github.com/Kilo-Org/kilocode/commit/6fcbc6683fba96b6a22ead1b67017a8ba715463e) Thanks [@hdcodedev](https://github.com/hdcodedev)! - Keep new files with accented or non-Latin names, such as `résumé.txt`, when moving a chat to a worktree
+
 ## 7.8.12
 
 ### Minor Changes

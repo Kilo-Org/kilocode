@@ -308,6 +308,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Remove from allowed list",
   "ui.permission.rule.addToDenied": "Add to denied list",
   "ui.permission.rule.removeFromDenied": "Remove from denied list",
+  "ui.permission.rule.fromConfig": "Managed by a config file",
   "ui.permission.toolLabel.read": "Read",
   "ui.permission.toolLabel.edit": "Edit",
   "ui.permission.toolLabel.write": "Write",
@@ -325,6 +326,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Todo Read",
   "ui.permission.toolLabel.todoWrite": "Todo Write",
   "ui.permission.toolLabel.codeSearch": "Code Search",
+  "ui.permission.toolLabel.browserOpen": "Integrated Browser",
   "ui.permission.copyCommand": "Copy",
   "ui.approval.auto": "Auto-approved",
   "ui.approval.manual": "Approved by you",
@@ -518,6 +520,7 @@ export const dict = {
   "settings.permissions.tool.todowrite.description": "Update the todo list",
   "settings.permissions.tool.webfetch.description": "Fetch content from a URL",
   "settings.permissions.tool.websearch.description": "Search the web",
+  "settings.permissions.tool.browser_open.description": "Open a page in the Integrated Browser",
   "settings.permissions.tool.codesearch.description": "Search code on the web",
   "settings.permissions.tool.external_directory.description": "Access files outside the project directory",
   "settings.permissions.tool.doom_loop.description": "Detect repeated tool calls with identical input",
@@ -590,6 +593,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Waiting for authorization...",
   "deviceAuth.status.success": "Login successful!",
   "deviceAuth.status.failed": "Login failed",
+  "deviceAuth.error.rateLimited": "Too many sign-in attempts. Try again in {{delay}}.",
   "deviceAuth.status.cancelled": "Login cancelled",
   "deviceAuth.action.copyError": "Copy error",
   "deviceAuth.action.showDetails": "View details",
@@ -603,6 +607,9 @@ export const dict = {
 
   "profile.title": "Profile",
   "profile.notLoggedIn": "Not logged in",
+  "profile.expired": "Your Kilo login has expired or was revoked. Sign in again to continue.",
+  "profile.unavailable": "Couldn't load your Kilo profile. Kilo may be unreachable right now.",
+  "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
   "profile.action.login": "Login with Kilo Code",
   "profile.balance.title": "Balance",
   "profile.balance.refresh": "Refresh balance",
@@ -710,6 +717,10 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code is an AI coding assistant. Ask it to build features, fix bugs, or explain your codebase.",
+  "session.workspaceScope.description": "Kilo chat uses only “{{folder}}”, the first folder in this workspace.",
+  "session.workspaceScope.alternatives":
+    "To work with another folder, open it in its own window or add it as a project in Agent Manager.",
+  "session.workspaceScope.dismiss": "Dismiss workspace scope hint",
   "session.messages.scrollToBottom": "Scroll to bottom",
   "session.messages.initializing": "Initializing...",
   "session.messages.taskStarting": "Starting...",
@@ -786,6 +797,9 @@ export const dict = {
 
   "dialog.model.noProviders": "No providers",
   "dialog.model.unavailable": "Kilo models unavailable",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is unavailable. Reconnect the provider or choose another model.",
+  "dialog.model.loadFailed": "Could not load providers for this project.",
 
   "prompt.placeholder.connecting": "Connecting to server...",
   "prompt.placeholder.default": "Type a message, @ to mention files... (Enter to send, Shift+Enter for new line)",
@@ -834,8 +848,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetry",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetry is controlled by VS Code\'s built-in telemetry setting. To disable it, go to Settings > Telemetry > Telemetry Level and set it to "off". Restart VS Code to apply the change.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Open Telemetry Settings",
+    "Use this switch to change your Kilo telemetry preference. Telemetry stays off if VS Code or the environment disables it.",
+  "settings.aboutKiloCode.telemetry.toggle": "Enable telemetry",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Could not update telemetry setting",
 
   "settings.agentBehaviour.subtab.agents": "Agents",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Servers",
@@ -968,6 +983,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Per-Conversation Prompt History",
   "settings.experimental.conversationPromptHistory.description":
     "Keep the prompt input history (ArrowUp/ArrowDown recall) separate for each conversation instead of sharing one history across all conversations.",
+  "settings.experimental.agentManagerSplash.title": "Agent Manager splash",
+  "settings.experimental.agentManagerSplash.description":
+    "Try the new Agent Manager introduction with workflow examples. Applies immediately.",
   "settings.experimental.claudeMigration.title": "Claude Code Migration",
   "settings.experimental.claudeMigration.description":
     "On the next backend start, import supported global CLAUDE.md instructions, simple skills, and disabled MCP definitions. This runs once with no automatic retry; global Claude instructions and skills are then handed off to Kilo. Claude files stay unchanged; keep them if you still use Claude Code.",
@@ -1165,6 +1183,8 @@ export const dict = {
   "settings.autoApprove.tool.todoreadwrite": "Manage task list. Allows reading and updating the internal task list.",
   "settings.autoApprove.tool.webfetch": "Fetch a URL. Allows retrieving content from a specific URL.",
   "settings.autoApprove.tool.websearch": "Search the web. Allows performing external web searches.",
+  "settings.autoApprove.tool.browser_open":
+    "Open pages in the Integrated Browser. This is the in-app preview, not Playwright browser automation.",
   "settings.autoApprove.tool.doom_loop":
     "Prevent repeated identical actions. Triggered when the same tool call repeats with identical input.",
 
@@ -1318,6 +1338,8 @@ export const dict = {
 
   "profile.personalAccount": "Personal Account",
   "profile.switchingAccount": "Switching account…",
+  "profile.unavailableAccount": "Unavailable account",
+  "profile.switchFailed": "Could not confirm the account switch.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1401,6 +1423,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "Save anyway",
   "settings.saveBar.cancel": "Cancel",
   "settings.saveBar.saveFailed": "Couldn't save settings",
+  "settings.saveBar.dismissError": "Dismiss",
+  "settings.saveBar.unconfirmedWrite": 'The change to "{{name}}" was not confirmed by the extension host.',
+  "settings.saveBar.unconfirmedSave": "The save was not confirmed by the extension host. Try again.",
 
   "notifications.action.next": "Next",
   "notifications.action.close": "Close",

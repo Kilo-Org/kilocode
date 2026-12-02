@@ -1,6 +1,7 @@
 import { Auth } from "@/auth"
 import { Effect, Redacted, Schema } from "effect"
 import z from "zod"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 export namespace CloudAuth {
   export type Environment = Readonly<Record<string, string | undefined>>
@@ -16,15 +17,26 @@ export namespace CloudAuth {
   }
 
   export class ResolutionError extends Schema.TaggedErrorClass<ResolutionError>()("CloudAuthResolutionError", {
-    kind: Schema.Literals(["missing", "organization"]),
+    kind: Schema.Literals(["missing", "organization", "unavailable"]),
     message: Schema.String,
   }) {}
 
   const Uuid = z.uuid()
 
   const credentials = Effect.fn("CloudAuth.credentials")(function* (env: Environment) {
+    if (usesManagedKiloAccount()) {
+      return yield* new ResolutionError({ kind: "unavailable", message: "not_available_in_this_mode" })
+    }
     const service = yield* Auth.Service
-    const info = yield* service.get("kilo")
+    const info = yield* service.get("kilo").pipe(
+      Effect.mapError(
+        () =>
+          new ResolutionError({
+            kind: "unavailable",
+            message: "Kilo credentials could not be read",
+          }),
+      ),
+    )
     const stored = info?.type === "api" ? info.key.trim() : info?.type === "oauth" ? info.access.trim() : undefined
     const fallback = env.KILO_API_KEY?.trim()
     const value = stored || fallback

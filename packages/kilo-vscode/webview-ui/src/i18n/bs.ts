@@ -314,6 +314,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Ukloni sa liste dozvoljenih",
   "ui.permission.rule.addToDenied": "Dodaj na listu odbijenih",
   "ui.permission.rule.removeFromDenied": "Ukloni sa liste odbijenih",
+  "ui.permission.rule.fromConfig": "Upravlja se konfiguracijskom datotekom",
   "ui.permission.toolLabel.read": "Čitaj",
   "ui.permission.toolLabel.edit": "Uredi",
   "ui.permission.toolLabel.write": "Piši",
@@ -331,6 +332,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Čitanje liste zadataka",
   "ui.permission.toolLabel.todoWrite": "Ažuriranje liste zadataka",
   "ui.permission.toolLabel.codeSearch": "Pretraga koda",
+  "ui.permission.toolLabel.browserOpen": "Integrirani preglednik",
   "ui.permission.copyCommand": "Kopiraj",
   "ui.approval.auto": "Automatski odobreno",
   "ui.approval.manual": "Odobrili ste vi",
@@ -612,6 +614,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Preuzmi sadržaj sa URL-a",
   "settings.permissions.tool.websearch.description": "Pretražuj web",
   "settings.permissions.tool.codesearch.description": "Pretraži kod na webu",
+  "settings.permissions.tool.browser_open.description": "Otvori stranicu u integriranom pregledniku",
   "settings.permissions.tool.external_directory.description": "Pristup datotekama izvan direktorija projekta",
   "settings.permissions.tool.doom_loop.description": "Otkriva ponovljene pozive alata sa identičnim unosom",
 
@@ -683,6 +686,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Čekanje na autorizaciju...",
   "deviceAuth.status.success": "Prijava uspješna!",
   "deviceAuth.status.failed": "Prijava neuspješna",
+  "deviceAuth.error.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalji greške pri prijavi",
   "deviceAuth.status.cancelled": "Prijava otkazana",
   "deviceAuth.action.tryAgain": "Pokušajte ponovo",
@@ -696,6 +700,9 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Niste prijavljeni",
+  "profile.expired": "Vaša Kilo prijava je istekla ili je opozvana. Prijavite se ponovo da nastavite.",
+  "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
+  "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
   "profile.action.login": "Prijavite se putem Kilo Code",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
@@ -768,6 +775,10 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code je AI asistent za programiranje. Zatražite da gradi funkcionalnosti, ispravlja greške ili objasni vašu bazu koda.",
+  "session.workspaceScope.description": "Kilo razgovor koristi samo „{{folder}}“, prvi folder u ovom radnom prostoru.",
+  "session.workspaceScope.alternatives":
+    "Za rad s drugim folderom, otvorite ga u zasebnom prozoru ili ga dodajte kao projekt u Agent Manager.",
+  "session.workspaceScope.dismiss": "Zatvori savjet o opsegu radnog prostora",
   "session.messages.scrollToBottom": "Pomakni se na dno",
   "session.messages.initializing": "Inicijalizacija...",
   "session.messages.taskStarting": "Pokretanje...",
@@ -811,6 +822,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Nema pružatelja",
   "dialog.model.unavailable": "Kilo modeli nisu dostupni",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) nije dostupan. Ponovo se povežite s pružateljem ili odaberite drugi model.",
+  "dialog.model.loadFailed": "Nije moguće učitati pružatelje za ovaj projekat.",
 
   "prompt.placeholder.connecting": "Povezivanje na server...",
   "prompt.placeholder.error": "Povezivanje nije uspjelo. Provjerite panel za izlaz ili ponovo pokrenite ekstenziju.",
@@ -861,8 +875,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetrija",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetrija je kontrolisana ugrađenom postavkom za telemetriju u VS Code-u. Da biste je onemogućili, idite na Postavke > Telemetrija > Nivo telemetrije i postavite na "off". Ponovo pokrenite VS Code da biste primijenili promjenu.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Otvori postavke telemetrije",
+    "Koristite ovaj prekidač za promjenu postavke telemetrije u Kilu. Telemetrija ostaje isključena ako je isključi VS Code ili okruženje.",
+  "settings.aboutKiloCode.telemetry.toggle": "Uključi telemetriju",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Nije bilo moguće ažurirati postavku telemetrije",
 
   "settings.agentBehaviour.subtab.agents": "Agenti",
   "settings.agentBehaviour.subtab.mcpServers": "MCP serveri",
@@ -973,6 +988,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Historija upita po razgovoru",
   "settings.experimental.conversationPromptHistory.description":
     "Čuvajte historiju upita (ArrowUp/ArrowDown) zasebno za svaki razgovor umjesto da dijelite jednu historiju među svim razgovorima.",
+  "settings.experimental.agentManagerSplash.title": "Početni ekran Agent Managera",
+  "settings.experimental.agentManagerSplash.description":
+    "Isprobajte novi uvod u Agent Manager s primjerima radnih tokova. Primjenjuje se odmah.",
   "settings.experimental.claudeMigration.title": "Claude Code migracija",
   "settings.experimental.claudeMigration.description":
     "Jednom uvezite podržane globalne CLAUDE.md upute, jednostavne vještine i onemogućene MCP definicije. Originalne Claude datoteke ostaju nepromijenjene; ponovo pokrenite backend nakon uključivanja.",
@@ -1180,6 +1198,8 @@ export const dict = {
     "Upravljanje listom zadataka. Dozvoljava čitanje i ažuriranje interne liste zadataka.",
   "settings.autoApprove.tool.webfetch": "Preuzimanje URL-a. Omogućava preuzimanje sadržaja sa određenog URL-a.",
   "settings.autoApprove.tool.websearch": "Pretražuj web. Dozvoljava izvršavanje eksternih pretraga weba.",
+  "settings.autoApprove.tool.browser_open":
+    "Otvori stranice u integriranom pregledniku. Ovo je pregled unutar aplikacije, a ne Playwright automatizacija preglednika.",
   "settings.autoApprove.tool.external_directory":
     "Pristup datotekama izvan radnog prostora. Pokreće se prilikom pristupa datotekama izvan trenutnog direktorija projekta.",
   "settings.autoApprove.tool.doom_loop":
@@ -1327,6 +1347,8 @@ export const dict = {
   "dialog.model.notSet": "Nije postavljeno",
   "profile.personalAccount": "Osobni račun",
   "profile.switchingAccount": "Prebacivanje računa…",
+  "profile.unavailableAccount": "Nedostupan račun",
+  "profile.switchFailed": "Nije moguće potvrditi promjenu računa.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/bs.ts
 
@@ -1412,6 +1434,9 @@ export const dict = {
   "settings.saveBar.cancel": "Otkaži",
   "settings.saveBar.saving": "Spremanje…",
   "settings.saveBar.saveFailed": "Postavke nije moguće spremiti",
+  "settings.saveBar.dismissError": "Odbaci",
+  "settings.saveBar.unconfirmedWrite": "Host ekstenzije nije potvrdio „{{name}}”.",
+  "settings.saveBar.unconfirmedSave": "Host ekstenzije nije potvrdio spremanje. Pokušaj ponovo.",
   "notifications.action.next": "Sljedeći",
   "notifications.action.close": "Zatvori",
   "notifications.action.tryModel": "Probaj {{model}}",

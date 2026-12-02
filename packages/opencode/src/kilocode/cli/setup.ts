@@ -5,7 +5,9 @@ import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/in
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import {
+  AutoCommand,
   CloudCommand,
   ConfigCLICommand,
   DaemonCommand,
@@ -47,6 +49,7 @@ export namespace KiloCli {
       .command(CloudCommand)
       .command(RollCallCommand)
       .command(ProfileCommand)
+      .command(AutoCommand)
       .command(RemoteCommand)
       .command(DaemonCommand)
       .command(ConfigCLICommand)
@@ -100,29 +103,31 @@ export namespace KiloCli {
       enabled: cfg.experimental?.openTelemetry !== false,
     })
 
-    const { migrateLegacyKiloAuth } = gateway
-    const getAuth = async () => {
-      if (runtime) return runtime.KiloCliBootstrapRuntime.getAuth()
-      const { Auth } = await import("@/auth")
-      return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.get("kilo")))
-    }
-    const setAuth = async (auth: Auth.Info) => {
-      if (runtime) return runtime.KiloCliBootstrapRuntime.setAuth(auth)
-      const { Auth } = await import("@/auth")
-      return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.set("kilo", auth)))
-    }
+    if (!usesManagedKiloAccount()) {
+      const { migrateLegacyKiloAuth } = gateway
+      const getAuth = async () => {
+        if (runtime) return runtime.KiloCliBootstrapRuntime.getAuth()
+        const { Auth } = await import("@/auth")
+        return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.get("kilo")))
+      }
+      const setAuth = async (auth: Auth.Info) => {
+        if (runtime) return runtime.KiloCliBootstrapRuntime.setAuth(auth)
+        const { Auth } = await import("@/auth")
+        return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.set("kilo", auth)))
+      }
 
-    // Migrate legacy Kilo CLI auth (~/.kilocode/cli/config.json) into auth.json if present.
-    await migrateLegacyKiloAuth(
-      async () => (await getAuth()) !== undefined,
-      setAuth,
-    )
+      // Migrate legacy Kilo CLI auth (~/.kilocode/cli/config.json) into auth.json if present.
+      await migrateLegacyKiloAuth(
+        async () => (await getAuth()) !== undefined,
+        setAuth,
+      )
 
-    const auth = await getAuth()
-    if (auth) {
-      const token = auth.type === "oauth" ? auth.access : auth.key
-      const account = auth.type === "oauth" ? auth.accountId : undefined
-      await Telemetry.updateIdentity(token, account)
+      const auth = await getAuth()
+      if (auth) {
+        const token = auth.type === "oauth" ? auth.access : auth.key
+        const account = auth.type === "oauth" ? auth.accountId : undefined
+        await Telemetry.updateIdentity(token, account)
+      }
     }
 
     Telemetry.trackCliStart()

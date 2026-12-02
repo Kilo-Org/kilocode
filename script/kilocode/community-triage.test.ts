@@ -1,9 +1,20 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   areas,
   classify,
   cleanup,
   easy,
+  hasPriority,
+  kind,
+  known,
+  needMember,
+  parse,
+  labels,
+  sync,
+  priority,
   mention,
   newcomer,
   component,
@@ -13,6 +24,8 @@ import {
   clip,
   digest,
   parts,
+  onevent,
+  sweepIssues,
   DAY,
   label,
   type Event,
@@ -97,13 +110,12 @@ describe("classify", () => {
     expect(classify([author(3)], [], now)).toEqual({ state: "triage" })
   })
 
-  test("a high-value label moves a PR to needs-review", () => {
-    expect(classify([author(3)], [label.high], now)).toEqual({ state: "review" })
+  test("a keep-open label counts as triaged and moves a PR to needs-review", () => {
+    expect(classify([author(3)], [label.keep], now)).toEqual({ state: "review" })
   })
 
-  test("a priority label counts as triaged", () => {
-    expect(classify([author(3)], ["priority:p2"], now)).toEqual({ state: "review" })
-    expect(classify([author(3)], ["priority:p9"], now)).toEqual({ state: "triage" })
+  test("a priority label does not count as triaged", () => {
+    expect(classify([author(3)], ["priority:p1"], now)).toEqual({ state: "triage" })
   })
 
   test("waits for the contributor after a maintainer reaction", () => {
@@ -121,26 +133,33 @@ describe("classify", () => {
 })
 
 describe("decide", () => {
+  test("needs-triage covers new PRs and contributor replies", () => {
+    expect(decide([], { state: "triage" })).toEqual({ add: [label.triage], remove: [] })
+    expect(decide([], { state: "review" })).toEqual({ add: [label.triage], remove: [] })
+    expect(decide([label.triage], { state: "review" })).toEqual({ add: [], remove: [] })
+  })
+
   test("swaps stale status labels", () => {
-    const plan = decide([label.community, label.triage, label.ci], { state: "review" }, false)
-    expect(plan.add).toEqual([label.review])
-    expect(plan.remove.sort()).toEqual([label.ci, label.triage].sort())
+    const plan = decide([label.community, label.triage], { state: "awaiting", since: 0, days: 1 })
+    expect(plan.add).toEqual([label.awaiting])
+    expect(plan.remove).toEqual([label.triage])
+    expect(decide([label.awaiting], { state: "approved" })).toEqual({ add: [], remove: [label.awaiting] })
   })
 
   test("never touches hand-set labels", () => {
-    const plan = decide([label.high, label.keep, label.adopt], { state: "approved" }, false)
+    const plan = decide([label.keep, "priority:p1"], { state: "approved" })
     expect(plan).toEqual({ add: [], remove: [] })
   })
 })
 
 describe("cleanup", () => {
   test("lists community and status labels", () => {
-    const tags = [label.community, label.triage, label.ci, label.adopt, "area:cli", label.high, label.keep]
-    expect(cleanup(tags).sort()).toEqual([label.adopt, label.ci, label.community, label.triage].sort())
+    const tags = [label.community, label.triage, label.awaiting, "area:cli", "priority:p1", label.keep]
+    expect(cleanup(tags).sort()).toEqual([label.awaiting, label.community, label.triage].sort())
   })
 
   test("returns nothing for a clean PR", () => {
-    expect(cleanup(["area:cli", label.high])).toEqual([])
+    expect(cleanup(["area:cli", label.keep])).toEqual([])
   })
 })
 
@@ -154,7 +173,6 @@ describe("digest", () => {
     state,
     failing: false,
     adopt: false,
-    closed: false,
     first: false,
     ...more,
   })
@@ -169,24 +187,16 @@ describe("digest", () => {
     expect(text).toContain("2 open")
     expect(text).toContain("**Needs triage (1)**")
     expect(text).toContain("[#1 PR 1](https://github.com/o/r/pull/1)")
-    expect(text).toContain("9d of 14")
+    expect(text).toContain("9d waiting")
     expect(text).not.toContain("Approved")
   })
 
-  test("lists adopt candidates and closed PRs", () => {
-    const text = digest(
-      [
-        row(1, { state: "awaiting", since: ago(20), days: 20 }, { adopt: true }),
-        row(2, { state: "awaiting", since: ago(30), days: 30 }, { closed: true }),
-      ],
-      "slack",
-      "o/r",
-      now,
-    )
-    expect(text).toContain("*Adopt: high-value, no reply in 14 days (1)*")
+  test("lists adopt candidates", () => {
+    const text = digest([row(1, { state: "awaiting", since: ago(20), days: 20 }, { adopt: true })], "slack", "o/r", now)
+    expect(text).toContain("*Adopt: keep-open, no reply in 14 days (1)*")
     expect(text).toContain("<https://github.com/o/r/pull/1|#1 PR 1>")
-    expect(text).toContain("*Closed in this run (1)*")
     expect(text).toContain("1 open")
+    expect(text).not.toContain("Closed")
   })
 
   test("caps long lists", () => {
@@ -205,7 +215,6 @@ describe("parts", () => {
     state,
     failing: false,
     adopt: false,
-    closed: false,
     first: false,
   })
 
@@ -306,7 +315,6 @@ describe("digest with quick wins and newcomers", () => {
     state: { state: "triage" },
     failing: false,
     adopt: false,
-    closed: false,
     first: true,
     quick: "docs",
   }
@@ -358,5 +366,295 @@ describe("mention", () => {
     expect(mention("Desktop notifications in VS Code")).toEqual([])
     expect(mention("Anaconda Desktop integration")).toEqual([])
     expect(mention("fix: crash on start")).toEqual([])
+  })
+})
+
+describe("kind", () => {
+  test("conventional prefixes win", () => {
+    expect(kind("fix(cli): crash", [])).toBe("fix")
+    expect(kind("Fixes race in sync", [])).toBe("fix")
+    expect(kind("revert: bad change", [])).toBe("fix")
+    expect(kind("docs: update readme", [])).toBe("docs")
+    expect(kind("feat(vscode): dark mode", [])).toBe("feature")
+    expect(kind("fix: typo in docs", ["documentation"])).toBe("fix")
+  })
+
+  test("labels come next", () => {
+    expect(kind("Handle edge case", ["bug"])).toBe("fix")
+    expect(kind("Update guide", ["Documentation"])).toBe("docs")
+    expect(kind("Shiny thing", ["enhancement"])).toBe("feature")
+  })
+
+  test("docs by area needs docs to be the only area", () => {
+    expect(kind("Update guide", ["area:docs"])).toBe("docs")
+    expect(kind("Update guide", ["area:docs", "area:cli"])).toBe("other")
+  })
+
+  test("verbs and fallback", () => {
+    expect(kind("Add support for X", [])).toBe("feature")
+    expect(kind("Misc cleanup", [])).toBe("other")
+  })
+})
+
+describe("priority", () => {
+  test("maps the type to a level", () => {
+    expect(priority("fix: crash", [])).toBe("priority:p1")
+    expect(priority("feat: thing", [])).toBe("priority:p2")
+    expect(priority("Misc cleanup", [])).toBe("priority:p2")
+    expect(priority("docs: guide", [])).toBe("priority:p3")
+  })
+
+  test("never changes an existing priority", () => {
+    expect(priority("fix: crash", ["priority:p3"])).toBeUndefined()
+    expect(hasPriority(["priority:p0"])).toBe(true)
+    expect(hasPriority(["priority:p9", "bug"])).toBe(false)
+  })
+
+  test("is never P0", () => {
+    for (const title of ["fix: security crash", "feat: x", "docs: y", "other"]) {
+      expect(priority(title, [])).not.toBe("priority:p0")
+    }
+  })
+})
+
+describe("sync", () => {
+  const want = [
+    { name: "a", color: "ffffff", description: "First" },
+    { name: "b", color: "000000", description: "Second" },
+    { name: "c", color: "111111", description: "Third" },
+  ]
+
+  test("creates missing labels and updates changed ones", () => {
+    const have = [
+      { name: "A", color: "FFFFFF", description: "First" },
+      { name: "b", color: "000000", description: "Old text" },
+    ]
+    const out = sync(have, want)
+    expect(out.create.map((item) => item.name)).toEqual(["c"])
+    expect(out.update.map((item) => item.name)).toEqual(["b"])
+  })
+
+  test("a changed color counts, and a missing description is empty", () => {
+    const out = sync([{ name: "a", color: "123456", description: null }], [want[0]])
+    expect(out.update.map((item) => item.name)).toEqual(["a"])
+    expect(
+      sync([{ name: "a", color: "ffffff", description: null }], [{ name: "a", color: "ffffff", description: "" }]),
+    ).toEqual({
+      create: [],
+      update: [],
+    })
+  })
+
+  test("does nothing when the repo matches", () => {
+    expect(sync(want, want)).toEqual({ create: [], update: [] })
+  })
+})
+
+describe("label list", () => {
+  test("descriptions fit the 100 character GitHub limit", () => {
+    for (const item of labels) expect(item.description.length).toBeLessThanOrEqual(100)
+  })
+
+  test("names are unique", () => {
+    const names = labels.map((item) => item.name.toLowerCase())
+    expect(new Set(names).size).toBe(names.length)
+  })
+})
+
+describe("parse", () => {
+  test("reads logins in lower case", () => {
+    expect([...parse({ logins: ["Some-Login", "other"] })]).toEqual(["some-login", "other"])
+  })
+
+  test("rejects bad shapes", () => {
+    expect(() => parse(null)).toThrow()
+    expect(() => parse({})).toThrow()
+    expect(() => parse({ logins: "a" })).toThrow()
+    expect(() => parse({ logins: [1] })).toThrow()
+    expect(() => parse({ logins: ["has space"] })).toThrow()
+    expect(() => parse({ logins: ["-bad"] })).toThrow()
+    expect(() => parse({ logins: ["bot[bot]"] })).toThrow()
+  })
+})
+
+describe("community-maintainers.json", () => {
+  const file = new URL("../../.github/community-maintainers.json", import.meta.url)
+
+  test("parses", async () => {
+    expect(parse(await Bun.file(file).json()).size).toBeGreaterThan(0)
+  })
+
+  test("is sorted, lower case and without duplicates", async () => {
+    const list = ((await Bun.file(file).json()) as { logins: string[] }).logins
+    expect(list).toEqual([...new Set(list.map((item) => item.toLowerCase()))].sort())
+  })
+})
+
+describe("needMember", () => {
+  test("fails when the token is missing or empty", () => {
+    expect(() => needMember(undefined)).toThrow("MEMBER_TOKEN is not set")
+    expect(() => needMember("")).toThrow("MEMBER_TOKEN is not set")
+  })
+
+  test("accepts a token", () => {
+    expect(() => needMember("token")).not.toThrow()
+  })
+})
+
+describe("known", () => {
+  const list = new Set(["kilo-maintainer", "someone-outside"])
+
+  test("trusts OWNER, MEMBER and COLLABORATOR", () => {
+    for (const assoc of ["OWNER", "MEMBER", "COLLABORATOR"]) expect(known("anyone", assoc, list)).toBe(true)
+  })
+
+  test("trusts listed logins in any case", () => {
+    expect(known("Someone-Outside", "CONTRIBUTOR", list)).toBe(true)
+    expect(known("kilo-maintainer", "NONE", list)).toBe(true)
+  })
+
+  test("treats everyone else as community", () => {
+    for (const assoc of ["CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE", "MANNEQUIN"])
+      expect(known("stranger", assoc, list)).toBe(false)
+  })
+})
+
+// A stub of the GitHub API on global fetch. Records every request, answers the
+// label list with the script's own labels (so nothing is created), org
+// membership from `members`, the open issue list from `issues`, and 200/204
+// for label writes.
+function github(options: { members?: string[]; issues?: unknown[] } = {}) {
+  const calls: { method: string; path: string; body?: string }[] = []
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const method = init?.method ?? "GET"
+    calls.push({ method, path: url.pathname + url.search, body: init?.body ? String(init.body) : undefined })
+    const member = url.pathname.match(/^\/orgs\/[^/]+\/members\/(.+)$/)
+    if (member) return new Response(null, { status: options.members?.includes(member[1]) ? 204 : 404 })
+    if (method === "GET" && url.pathname.endsWith("/labels")) return Response.json(labels)
+    if (method === "GET" && url.pathname.endsWith("/issues")) return Response.json(options.issues ?? [])
+    if (method === "DELETE") return new Response(null, { status: 204 })
+    return Response.json({})
+  }) as typeof fetch
+  return calls
+}
+
+const realFetch = globalThis.fetch
+const env = { ...process.env }
+const temps: string[] = []
+afterEach(() => {
+  globalThis.fetch = realFetch
+  for (const key of ["GITHUB_EVENT_PATH", "MEMBER_TOKEN"]) {
+    if (env[key] === undefined) delete process.env[key]
+    else process.env[key] = env[key]
+  }
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+async function event(data: unknown) {
+  const dir = mkdtempSync(join(tmpdir(), "community-triage-"))
+  temps.push(dir)
+  const file = join(dir, "event.json")
+  await Bun.write(file, JSON.stringify(data))
+  process.env.GITHUB_EVENT_PATH = file
+}
+
+const issue = (login: string, assoc: string) => ({
+  action: "opened",
+  issue: {
+    number: 5,
+    title: "Crash on start",
+    body: "",
+    author_association: assoc,
+    labels: [],
+    user: { login, type: "User" },
+  },
+})
+
+describe("onevent", () => {
+  test("labels a contributor as community without asking for org membership", async () => {
+    // Even with a member token in the environment, the label job must not use it.
+    process.env.MEMBER_TOKEN = "member-token"
+    await event(issue("private-dev-a", "CONTRIBUTOR"))
+    const calls = github({ members: ["private-dev-a"] })
+    await onevent()
+    expect(calls.some((call) => call.path.startsWith("/orgs/"))).toBe(false)
+    const added = calls.find((call) => call.method === "POST" && call.path.endsWith("/issues/5/labels"))
+    expect(JSON.parse(added!.body!).labels).toEqual([label.community, label.triage])
+  })
+
+  test("adds no community label for a MEMBER author", async () => {
+    await event(issue("public-dev-a", "MEMBER"))
+    const calls = github()
+    await onevent()
+    expect(calls.some((call) => call.path.startsWith("/orgs/"))).toBe(false)
+    expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/issues/5/labels"))).toBe(false)
+  })
+})
+
+describe("sweepIssues", () => {
+  const open = (number: number, login: string, tags: string[], extra: Record<string, unknown> = {}) => ({
+    number,
+    user: { login, type: "User" },
+    author_association: "CONTRIBUTOR",
+    labels: tags.map((name) => ({ name })),
+    ...extra,
+  })
+
+  test("removes community labels from open issues by private org members only", async () => {
+    process.env.MEMBER_TOKEN = "member-token"
+    const calls = github({
+      members: ["private-dev-b"],
+      issues: [
+        open(1, "private-dev-b", [label.community, label.triage, label.first, "area:cli"]),
+        open(2, "outsider-b", [label.community, label.triage]),
+        open(3, "private-dev-b", [label.community], { pull_request: {} }),
+        open(4, "helper[bot]", [label.community]),
+      ],
+    })
+    await sweepIssues()
+    const deleted = calls.filter((call) => call.method === "DELETE").map((call) => call.path)
+    expect(deleted.sort()).toEqual(
+      [label.community, label.first, label.triage]
+        .map((name) => `/repos/Kilo-Org/kilocode/issues/1/labels/${encodeURIComponent(name)}`)
+        .sort(),
+    )
+    const lookups = calls.filter((call) => call.path.startsWith("/orgs/")).map((call) => call.path)
+    expect(lookups).toEqual(["/orgs/Kilo-Org/members/private-dev-b", "/orgs/Kilo-Org/members/outsider-b"])
+    expect(calls[0].path).toBe("/repos/Kilo-Org/kilocode/issues?state=open&labels=community&per_page=100&page=1")
+  })
+
+  test("fails without the member token", async () => {
+    delete process.env.MEMBER_TOKEN
+    const calls = github()
+    await expect(sweepIssues()).rejects.toThrow("MEMBER_TOKEN is not set")
+    expect(calls).toEqual([])
+  })
+
+  test("stops after ten full pages and warns that issues remain", async () => {
+    process.env.MEMBER_TOKEN = "member-token"
+    const full = Array.from({ length: 100 }, (_, i) => open(1000 + i, "helper[bot]", [label.community]))
+    const calls = github({ issues: full })
+    const logs: string[] = []
+    const log = spyOn(console, "log").mockImplementation((...args: unknown[]) => void logs.push(args.join(" ")))
+    try {
+      await sweepIssues()
+    } finally {
+      log.mockRestore()
+    }
+    expect(calls.filter((call) => call.path.includes("/issues?"))).toHaveLength(10)
+    expect(
+      logs.some((line) => line.startsWith("::warning title=Issue sweep stopped::read 1000 open community issues")),
+    ).toBe(true)
+  })
+})
+
+describe("the sweep closes nothing", () => {
+  // kilo-auto-close.yml is the only closer. A close call in this script would
+  // bypass its KILO_AUTO_CLOSE_ENABLED switch.
+  test("the script has no call that closes a PR", async () => {
+    const source = await Bun.file(new URL("./community-triage.ts", import.meta.url)).text()
+    expect(source).not.toMatch(/state:\s*["']closed["']/)
+    expect(source).not.toContain("CLOSE_ENABLED")
   })
 })

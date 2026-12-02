@@ -1,7 +1,7 @@
 import path from "path"
 import fs from "fs/promises"
 import { Cause, Effect, Exit, Fiber, Scope } from "effect"
-import { SessionID, PartID } from "@/session/schema"
+import { SessionID, PartID, type MessageID } from "@/session/schema"
 import { MessageV2 } from "@/session/message-v2"
 import { Session } from "@/session/session"
 import { Agent } from "@/agent/agent"
@@ -16,7 +16,9 @@ import type { EventV2 } from "@opencode-ai/core/event"
 import { Interrupted } from "@opencode-ai/schema/kilocode/session-drain"
 import { KiloSessionMessageOrder } from "@/kilocode/session/message-order"
 import { KiloSessionPromptQueue } from "@/kilocode/session/prompt-queue"
+import { KiloSessionTurn } from "@/kilocode/session/turn"
 import { Permission } from "@/permission"
+import { refusal } from "@/kilocode/permission/managed"
 import { PermissionProvenance } from "@/kilocode/permission/provenance"
 import { Question } from "@/question"
 import { InstanceRef } from "@/effect/instance-ref"
@@ -220,6 +222,9 @@ export namespace KiloSessionPrompt {
     if (!prev || prev.info.role !== "user") return
     if (tail.info.parentID !== prev.info.id) return
 
+    // Status is per process: another Kilo process on the same data directory can still be waiting on this reply.
+    if (yield* KiloSessionTurn.foreign(input.sessionID)) return
+
     yield* input.sessions.removeMessage({ sessionID: input.sessionID, messageID: tail.info.id })
   })
 
@@ -241,6 +246,9 @@ export namespace KiloSessionPrompt {
       const prev = msgs.at(-2)
       if (!prev || prev.info.role !== "user") return
       if (tail.info.parentID !== prev.info.id) return
+
+      // Status is per process: another Kilo process on the same data directory can still be waiting on this reply.
+      if (yield* KiloSessionTurn.foreign(input.sessionID)) return
 
       yield* input.sessions.removeMessage({ sessionID: input.sessionID, messageID: tail.info.id })
     },
@@ -277,6 +285,9 @@ export namespace KiloSessionPrompt {
     const prev = msgs.at(-2)
     if (!prev || prev.info.role !== "user") return
     if (tail.info.parentID !== prev.info.id) return
+
+    // Status is per process: another Kilo process on the same data directory can still be waiting on this reply.
+    if (yield* KiloSessionTurn.foreign(input.sessionID)) return
 
     yield* input.sessions.removeMessage({ sessionID: input.sessionID, messageID: tail.info.id })
   })
@@ -356,24 +367,35 @@ export namespace KiloSessionPrompt {
     agents: Pick<Agent.Interface, "get">
     sessions: Pick<Session.Interface, "get">
     origins?: PermissionProvenance.Origins
+    currentOrigins?: Effect.Effect<PermissionProvenance.Origins>
     agent: Agent.Info
     session: Session.Info
-    request: Omit<Permission.AskInput, "ruleset" | "hardRuleset">
+    request: Omit<Permission.AskInput, "ruleset" | "hardRuleset" | "reload">
+    authorized?: (outcome: Permission.AskOutcome) => void
   }) {
     const agent = (yield* input.agents.get(input.agent.name)) ?? input.agent
     const session = yield* input.sessions
       .get(input.session.id)
       .pipe(Effect.catchCause(() => Effect.succeed(input.session)))
 
+    const origins = input.currentOrigins ? yield* input.currentOrigins : input.origins
     const { ruleset, hardRuleset } = buildAskRuleset({
       agent,
       session,
-      origins: input.origins,
+      origins,
     })
-    const outcome = yield* input.permission.ask({ ...input.request, ruleset, hardRuleset })
+    const reload = () =>
+      Effect.gen(function* () {
+        const agent = (yield* input.agents.get(input.agent.name)) ?? input.agent
+        const session = yield* input.sessions.get(input.session.id).pipe(Effect.mapError(() => refusal("changed")))
+        const origins = input.currentOrigins ? yield* input.currentOrigins : input.origins
+        return buildAskRuleset({ agent, session, origins })
+      })
+    const outcome = yield* input.permission.ask({ ...input.request, agent: agent.name, ruleset, hardRuleset, reload })
+    input.authorized?.(outcome)
 
     if (outcome.manual) return { source: "manual" } satisfies PermissionProvenance.Approval
-    return PermissionProvenance.classify({ rule: outcome.rule, agent: agent.name, origins: input.origins })
+    return PermissionProvenance.classify({ rule: outcome.rule, agent: agent.name, origins })
   })
 
   /** Mutable per-turn cache for deterministic environment detail blocks. */
@@ -614,6 +636,32 @@ export namespace KiloSessionPrompt {
       input.message.finish ??= "error"
     }
     return { exhausted: true as const, error }
+  }
+
+  /**
+   * Marks summaries of an interrupted compaction as aborted. An unfinished summary
+   * keeps the compaction task pending, so the next prompt would run it again.
+   */
+  export function settleCompaction(input: {
+    sessions: Pick<Session.Interface, "messages" | "updateMessage">
+    sessionID: SessionID
+    parentID: MessageID
+  }) {
+    return Effect.gen(function* () {
+      const msgs = yield* input.sessions.messages({ sessionID: input.sessionID })
+      for (const msg of msgs) {
+        const info = msg.info
+        if (info.role !== "assistant" || info.summary !== true || info.parentID !== input.parentID) continue
+        if (info.finish) continue
+        info.error ??= MessageV2.fromError(new DOMException("Aborted", "AbortError"), {
+          providerID: info.providerID,
+          aborted: true,
+        })
+        info.finish = "error"
+        info.time.completed ??= Date.now()
+        yield* input.sessions.updateMessage(info)
+      }
+    }).pipe(Effect.ignore)
   }
 
   /**

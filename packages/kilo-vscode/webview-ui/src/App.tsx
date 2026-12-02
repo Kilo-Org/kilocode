@@ -124,7 +124,7 @@ export const DataBridge: Component<{ children: any }> = (props) => {
   }
 
   const respond = (input: { sessionID: string; permissionID: string; response: "once" | "always" | "reject" }) => {
-    session.respondToPermission(input.permissionID, input.response, [], [])
+    session.respondToPermission(input.permissionID, input.response, [], [], [])
   }
 
   const reply = (input: { requestID: string; answers: string[][] }) => {
@@ -293,7 +293,19 @@ const AppContent: Component = () => {
     setCurrentView("newTask")
   }
 
+  // Actions handled inside the chat view: show it, then notify its components.
+  const events = new Map([
+    ["focusSearch", "focusTranscriptSearch"],
+    ["showOpenTabs", "showOpenTabs"],
+  ])
+
   const handleViewAction = (action: string) => {
+    const event = events.get(action)
+    if (event) {
+      setCurrentView("newTask")
+      window.dispatchEvent(new CustomEvent(event))
+      return
+    }
     switch (action) {
       case "plusButtonClicked":
         newTask()
@@ -329,10 +341,6 @@ const AppContent: Component = () => {
         break
       case "tabNext":
         step(1)
-        break
-      case "focusSearch":
-        setCurrentView("newTask")
-        window.dispatchEvent(new CustomEvent("focusTranscriptSearch"))
         break
       case "focusSettingsSearch":
         setCurrentView("settings")
@@ -393,7 +401,13 @@ const AppContent: Component = () => {
         console.log("[Kilo New] App: 🧭 navigate:", message.view, message.tab ? `tab=${message.tab}` : "")
         if (message.tab) setSettingsTab(message.tab)
         if (message.subtab) setSettingsSubtab(message.subtab)
-        if (message.focus) setSettingsFocus((prev) => ({ token: (prev?.token ?? 0) + 1, value: message.focus! }))
+        if (message.view === "profile" && message.focus === "login") {
+          setMigration(false)
+          vscode.postMessage({ type: "refreshProfile" })
+          server.startLogin()
+        } else if (message.focus) {
+          setSettingsFocus((prev) => ({ token: (prev?.token ?? 0) + 1, value: message.focus! }))
+        }
         setAgentManagerProjectId(message.projectId)
         setCurrentView(message.view as ViewType)
         vscode.postMessage({ type: "settingsTabChanged", tab: message.tab })
@@ -489,6 +503,7 @@ const AppContent: Component = () => {
             <Match when={currentView() === "profile"}>
               <ProfileView
                 profileData={server.profileData()}
+                profileStatus={server.profileStatus()}
                 providerUsage={server.providerUsage()}
                 providerUsageLoading={server.providerUsageLoading()}
                 providerUsageError={server.providerUsageError()}

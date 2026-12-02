@@ -317,6 +317,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Retirer de la liste des autorisés",
   "ui.permission.rule.addToDenied": "Ajouter à la liste des refusés",
   "ui.permission.rule.removeFromDenied": "Retirer de la liste des refusés",
+  "ui.permission.rule.fromConfig": "Gérée par un fichier de configuration",
   "ui.permission.toolLabel.read": "Lire",
   "ui.permission.toolLabel.edit": "Modifier",
   "ui.permission.toolLabel.write": "Écrire",
@@ -334,6 +335,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Lire Todo",
   "ui.permission.toolLabel.todoWrite": "Écrire Todo",
   "ui.permission.toolLabel.codeSearch": "Recherche de code",
+  "ui.permission.toolLabel.browserOpen": "Navigateur intégré",
   "ui.permission.copyCommand": "Copier",
   "ui.approval.auto": "Approuvé automatiquement",
   "ui.approval.manual": "Approuvé par vous",
@@ -617,6 +619,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Récupérer le contenu d'une URL",
   "settings.permissions.tool.websearch.description": "Rechercher sur le web",
   "settings.permissions.tool.codesearch.description": "Rechercher du code sur le web",
+  "settings.permissions.tool.browser_open.description": "Ouvrir une page dans le Navigateur intégré",
   "settings.permissions.tool.external_directory.description": "Accéder aux fichiers en dehors du répertoire du projet",
   "settings.permissions.tool.doom_loop.description": "Détecter les appels d'outils répétés avec une entrée identique",
 
@@ -694,6 +697,7 @@ export const dict = {
   "deviceAuth.status.waiting": "En attente d'autorisation...",
   "deviceAuth.status.success": "Connexion réussie !",
   "deviceAuth.status.failed": "Échec de la connexion",
+  "deviceAuth.error.rateLimited": "Trop de tentatives de connexion. Réessayez dans {{delay}}.",
   "deviceAuth.error.detailsTitle": "Détails de l'erreur de connexion",
   "deviceAuth.status.cancelled": "Connexion annulée",
   "deviceAuth.action.tryAgain": "Réessayer",
@@ -708,6 +712,9 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Non connecté",
+  "profile.expired": "Votre connexion à Kilo a expiré ou a été révoquée. Reconnectez-vous pour continuer.",
+  "profile.unavailable": "Impossible de charger votre profil Kilo. Kilo est peut-être injoignable pour le moment.",
+  "profile.stale": "Impossible d'actualiser votre profil. Affichage des dernières informations chargées.",
   "profile.action.login": "Se connecter avec Kilo Code",
   "profile.balance.title": "Solde",
   "profile.balance.refresh": "Actualiser le solde",
@@ -781,6 +788,11 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code est un assistant de programmation IA. Demandez-lui de créer des fonctionnalités, corriger des bugs ou expliquer votre code.",
+  "session.workspaceScope.description":
+    "Le chat Kilo utilise uniquement « {{folder}} », le premier dossier de cet espace de travail.",
+  "session.workspaceScope.alternatives":
+    "Pour travailler avec un autre dossier, ouvrez-le dans sa propre fenêtre ou ajoutez-le comme projet dans Agent Manager.",
+  "session.workspaceScope.dismiss": "Masquer l’indication sur la portée de l’espace de travail",
   "session.messages.scrollToBottom": "Défiler vers le bas",
   "session.messages.initializing": "Initialisation...",
   "session.messages.taskStarting": "Démarrage...",
@@ -824,6 +836,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Aucun fournisseur",
   "dialog.model.unavailable": "Modèles Kilo indisponibles",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) est indisponible. Reconnectez le fournisseur ou choisissez un autre modèle.",
+  "dialog.model.loadFailed": "Impossible de charger les fournisseurs de ce projet.",
 
   "prompt.placeholder.connecting": "Connexion au serveur...",
   "prompt.placeholder.error": "Échec de la connexion. Vérifiez le panneau de sortie ou redémarrez l'extension.",
@@ -878,8 +893,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Télémétrie",
   "settings.aboutKiloCode.telemetry.description":
-    'La télémétrie est contrôlée par le paramètre de télémétrie intégré de VS Code. Pour la désactiver, allez dans Paramètres > Télémétrie > Niveau de télémétrie et réglez-le sur "off". Redémarrez VS Code pour appliquer la modification.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Ouvrir les paramètres de télémétrie",
+    "Utilisez ce bouton pour modifier votre réglage de télémétrie dans Kilo. La télémétrie reste désactivée si VS Code ou l'environnement la désactive.",
+  "settings.aboutKiloCode.telemetry.toggle": "Activer la télémétrie",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Impossible de mettre à jour le paramètre de télémétrie",
 
   "settings.agentBehaviour.subtab.agents": "Agents",
   "settings.agentBehaviour.subtab.mcpServers": "Serveurs MCP",
@@ -995,6 +1011,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Historique des prompts par conversation",
   "settings.experimental.conversationPromptHistory.description":
     "Garder l'historique des prompts (ArrowUp/ArrowDown) séparé pour chaque conversation au lieu de partager un seul historique entre toutes les conversations.",
+  "settings.experimental.agentManagerSplash.title": "Écran d'accueil Agent Manager",
+  "settings.experimental.agentManagerSplash.description":
+    "Essayez la nouvelle présentation d'Agent Manager avec des exemples de workflows. S'applique immédiatement.",
   "settings.experimental.claudeMigration.title": "Migration Claude Code",
   "settings.experimental.claudeMigration.description":
     "Importer une fois les instructions CLAUDE.md globales prises en charge, les compétences simples et les définitions MCP désactivées. Les fichiers Claude d'origine restent inchangés ; redémarrez le backend après activation.",
@@ -1207,6 +1226,8 @@ export const dict = {
   "settings.autoApprove.tool.webfetch": "Récupérer une URL. Permet de récupérer le contenu d'une URL spécifique.",
   "settings.autoApprove.tool.websearch":
     "Rechercher sur le Web. Permet d'effectuer des recherches externes sur le Web.",
+  "settings.autoApprove.tool.browser_open":
+    "Ouvrir des pages dans le Navigateur intégré. Il s'agit de l'aperçu intégré, pas de l'automatisation Playwright.",
   "settings.autoApprove.tool.external_directory":
     "Accéder aux fichiers en dehors de l'espace de travail. Déclenché lors de l'accès à des fichiers en dehors du répertoire de projet actuel.",
   "settings.autoApprove.tool.doom_loop":
@@ -1359,6 +1380,8 @@ export const dict = {
   "dialog.model.notSet": "Non défini",
   "profile.personalAccount": "Compte personnel",
   "profile.switchingAccount": "Changement de compte…",
+  "profile.unavailableAccount": "Compte indisponible",
+  "profile.switchFailed": "Impossible de confirmer le changement de compte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/fr.ts
 
   "question.summary": "{{n}} sur {{total}} questions",
@@ -1445,6 +1468,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "Enregistrer quand même",
   "settings.saveBar.saving": "Enregistrement…",
   "settings.saveBar.saveFailed": "Impossible d'enregistrer les paramètres",
+  "settings.saveBar.dismissError": "Ignorer",
+  "settings.saveBar.unconfirmedWrite": "L'hôte de l'extension n'a pas confirmé «\u00a0{{name}}\u00a0».",
+  "settings.saveBar.unconfirmedSave": "L'hôte de l'extension n'a pas confirmé l'enregistrement. Réessayez.",
   "settings.saveBar.cancel": "Annuler",
   "notifications.action.next": "Suivant",
   "notifications.action.close": "Fermer",

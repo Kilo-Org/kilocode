@@ -7,6 +7,7 @@ import { disconnect } from "@/kilocode/server/sse" // kilocode_change
 import { copied } from "@/kilocode/event-wire" // kilocode_change
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
+import { publicAccountConfig } from "@/kilocode/account/public-config" // kilocode_change
 import { Effect, Queue } from "effect"
 import * as Stream from "effect/Stream"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http" // kilocode_change - raw request needed for Kilo SSE
@@ -87,7 +88,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     })
 
     const configGet = Effect.fn("GlobalHttpApi.configGet")(function* () {
-      return yield* config.getGlobal()
+      return publicAccountConfig(yield* config.getGlobal()) // kilocode_change
     })
 
     const configUpdate = Effect.fn("GlobalHttpApi.configUpdate")(function* (ctx) {
@@ -99,7 +100,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
         )
       }
       // kilocode_change end
-      return result.info
+      return publicAccountConfig(result.info) // kilocode_change
     })
 
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {

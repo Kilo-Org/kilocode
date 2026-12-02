@@ -6,7 +6,9 @@ name: Community label
 #
 # pull_request_target runs with write access, even for fork PRs. That is safe
 # here because the job only checks out the base branch and never runs code from
-# the PR. It reads PR metadata (title, author, file names) as data.
+# the PR. It reads PR metadata (title, author, file names) as data, and it uses
+# only the job token. Private org members look like community authors here;
+# community-sweep.yml corrects their PRs on its next run.
 
 on:
   pull_request_target:
@@ -26,22 +28,20 @@ permissions:
 jobs:
   label:
     if: github.repository == 'Kilo-Org/kilocode'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup-bun
         with:
-          bun-version-file: package.json
+          install: false
 
       - name: Label
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          # Optional. Lets the job see private org members. See the docs.
-          MEMBER_TOKEN: ${{ secrets.COMMUNITY_TRIAGE_MEMBER_TOKEN }}
-          MAINTAINERS: ${{ vars.COMMUNITY_MAINTAINERS }}
         run: bun run script/kilocode/community-triage.ts label

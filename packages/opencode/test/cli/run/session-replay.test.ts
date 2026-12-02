@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { replayLocalRows, replaySession } from "@/cli/cmd/run/session-replay"
 import type { SessionMessages } from "@/cli/cmd/run/session.shared"
 import type { RunProvider } from "@/cli/cmd/run/types"
+import { displayUsage } from "@/cli/cmd/run/session-data" // kilocode_change
 
 function userMessage(id: string, text: string): SessionMessages[number] {
   return {
@@ -65,6 +66,23 @@ function assistantInfo(
     },
   }
 }
+
+// kilocode_change start
+test("restored mini usage does not present dollars without a visibility grant", () => {
+  const info = { ...assistantInfo("msg-usage"), cost: 1.25 }
+  const history = replaySession({
+    messages: [{ info, parts: [] }],
+    permissions: [],
+    questions: [],
+    thinking: true,
+    limits: {},
+  })
+  expect(history.patch?.usage).toBe("2")
+  expect(displayUsage(history.data, false)).toBe("2")
+  expect(displayUsage(history.data, true)).toBe("2 · $1.25")
+  expect(info.cost).toBe(1.25)
+})
+// kilocode_change end
 
 function assistantMessage(
   id: string,

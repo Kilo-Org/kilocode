@@ -10,8 +10,8 @@ import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.client.settings.base.SettingsToolbarAction
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
-import ai.kilocode.client.ui.list.ActiveListConfig
-import ai.kilocode.client.ui.list.ActiveListSelection
+import ai.kilocode.client.ui.active.ActiveConfig
+import ai.kilocode.client.ui.active.ActiveSelection
 import ai.kilocode.client.ui.list.ActiveListView
 import ai.kilocode.client.ui.picker.PickerListRenderer
 import ai.kilocode.client.ui.picker.PickerPopup
@@ -28,6 +28,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
@@ -73,6 +74,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -149,6 +151,7 @@ internal class ProvidersSettingsUi(
     private var busy = false
     private var timer: Timer? = null
     private var oauth: DeviceOAuthPanel? = null
+    private var oauthCancel: ProviderOAuthCancelDto? = null
 
     init {
         setHeader(header())
@@ -196,7 +199,15 @@ internal class ProvidersSettingsUi(
         if (!launch("authorize provider=${provider.id}") { id ->
             val ready = service<KiloProviderService>().authorize(ProviderOAuthAuthorizeDto(directory, provider.id, method))
             val code = withContext(edt) {
-                if (!active(id)) return@withContext null
+                if (!active(id)) {
+                    // The authorize finished after cancel/supersede: end exactly the attempt it
+                    // returned instead of showing or completing it.
+                    ready.attemptID?.let { attempt ->
+                        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, attempt)) } }
+                    }
+                    return@withContext null
+                }
+                oauthCancel = ready.attemptID?.let { ProviderOAuthCancelDto(directory, it) }
                 ready.url?.let(BrowserUtil::browse)
                 if (ready.method == "code") {
                     val input = Messages.showInputDialog(this@ProvidersSettingsUi, ready.instructions ?: "Enter OAuth code", provider.name, null)
@@ -216,6 +227,7 @@ internal class ProvidersSettingsUi(
                                 code = oauthCode(ready.instructions),
                                 expiresIn = (KiloProviderService.OAUTH_RPC_TIMEOUT_MS / 1000).toInt(),
                                 started = System.currentTimeMillis(),
+                                attemptID = ready.attemptID,
                             ),
                         )
                     }
@@ -227,7 +239,21 @@ internal class ProvidersSettingsUi(
             withContext(edt) {
                 if (oauth == null) syncOAuthWaiting(id)
             }
-            val result = service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code))
+            val result = try {
+                service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code, ready.attemptID))
+            } catch (e: CancellationException) {
+                cancelProviderAttempt(directory, ready.attemptID)
+                throw e
+            } catch (e: Exception) {
+                // Any give-up after authorize ends the exact server attempt.
+                cancelProviderAttempt(directory, ready.attemptID)
+                throw e
+            }
+            if (result.error != null) {
+                // The callback action reports typed refusal as an error result; end the exact
+                // attempt here too so a failed completion never leaves it pending.
+                cancelProviderAttempt(directory, ready.attemptID)
+            }
             apply(id, result.state, result.error)
         }) return
         showProgress(
@@ -408,6 +434,7 @@ internal class ProvidersSettingsUi(
     private fun cancelOAuth(id: Int) {
         checkEdt()
         if (!active(id)) return
+        cancelManagedOAuth()
         request++
         job?.cancel()
         job = null
@@ -445,6 +472,21 @@ internal class ProvidersSettingsUi(
         setModalContent(null)
     }
 
+    /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
+    private suspend fun cancelProviderAttempt(directory: String, attemptID: String?) {
+        if (attemptID == null) return
+        withContext(NonCancellable) {
+            runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, attemptID)) }
+        }
+    }
+
+    /** Cancel the exact managed attempt this panel started; legacy flows carry no attempt. */
+    private fun cancelManagedOAuth() {
+        val cancel = oauthCancel ?: return
+        oauthCancel = null
+        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(cancel) } }
+    }
+
     @RequiresEdt
     private fun stopTimer() {
         checkEdt()
@@ -466,6 +508,7 @@ internal class ProvidersSettingsUi(
     @RequiresEdt
     override fun dispose() {
         checkEdt()
+        cancelManagedOAuth()
         disposed = true
         request++
         stopTimer()
@@ -492,7 +535,7 @@ internal class ProvidersContent(
     private val enable: (ProviderSettingsProviderDto) -> Unit,
     private val edit: (ProviderSettingsProviderDto) -> Unit,
 ) : BaseContentPanel() {
-    private val view = ActiveListView(KiloBundle.message("settings.providers.noMatches"), ActiveListConfig.Preferred) { key, id ->
+    private val view = ActiveListView(KiloBundle.message("settings.providers.noMatches"), ActiveConfig.Preferred) { key, id ->
         activate(key, id)
     }
     private var state = ProviderSettingsDto()
@@ -509,7 +552,7 @@ internal class ProvidersContent(
         ProvidersSettingsUi.LOG.info("provider settings content update: start providers=${state.providers.size} connected=${state.connected.size} disabled=${state.disabled.size} descriptions=$notes")
         this.state = state
         val rows = providerListRows(state, "", disabledRows = busy)
-        view.update(rows, select?.let { ActiveListSelection.Key(it) } ?: ActiveListSelection.Preserve)
+        view.update(rows, select?.let { ActiveSelection.Key(it) } ?: ActiveSelection.Preserve)
         ProvidersSettingsUi.LOG.info("provider settings content update: completed rows=${rows.size}")
     }
 

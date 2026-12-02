@@ -25,6 +25,7 @@ const mockUri = {
 
 const mockVscode = {
   Uri: mockUri,
+  ExtensionMode: { Production: 0, Development: 1, Test: 2 },
   extensions: {
     getExtension: (id: string) => {
       if (id === "vscode.git") return undefined
@@ -56,6 +57,7 @@ const mockVscode = {
     onDidSaveTextDocument: () => ({ dispose: noop }),
     onDidCloseTextDocument: () => ({ dispose: noop }),
     onDidChangeConfiguration: () => ({ dispose: noop }),
+    onDidChangeWorkspaceFolders: () => ({ dispose: noop }),
     openTextDocument: async (input: { content?: string; language?: string }) => ({
       getText: () => input.content ?? "",
       languageId: input.language ?? "plaintext",
@@ -94,6 +96,8 @@ const mockVscode = {
     onDidChangeWindowState: () => ({ dispose: noop }),
     onDidChangeTextEditorSelection: () => ({ dispose: noop }),
     onDidChangeActiveTextEditor: () => ({ dispose: noop }),
+    onDidCloseTerminal: () => ({ dispose: noop }),
+    onDidChangeActiveTerminal: () => ({ dispose: noop }),
     activeNotebookEditor: undefined,
     visibleTextEditors: [],
     visibleNotebookEditors: [],
