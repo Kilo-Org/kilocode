@@ -692,6 +692,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Esperando autorización...",
   "deviceAuth.status.success": "¡Inicio de sesión exitoso!",
   "deviceAuth.status.failed": "Error en el inicio de sesión",
+  "deviceAuth.error.rateLimited": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalles del error de inicio de sesión",
   "deviceAuth.status.cancelled": "Inicio de sesión cancelado",
   "deviceAuth.action.tryAgain": "Intentar de nuevo",
@@ -829,6 +830,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Sin proveedores",
   "dialog.model.unavailable": "Modelos de Kilo no disponibles",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) no está disponible. Vuelve a conectar el proveedor o elige otro modelo.",
   "dialog.model.loadFailed": "No se pudieron cargar los proveedores de este proyecto.",
 
   "prompt.placeholder.connecting": "Conectando al servidor...",

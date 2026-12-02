@@ -798,6 +798,33 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.10] - 2026-12-02
+
+### Added
+
+- Run IntelliJ Shell Script and Compound configurations directly from Agent Manager worktrees, without reopening the project.
+- Add authorized GitHub repositories to eligible organization Cloud workspaces from a searchable picker. The project repository remains the primary repository.
+
+### Fixed
+
+- Restore saved chat history and live responses in Cloud v2 sessions.
+- Prevent IDE freezes during chat question updates and errors when deleting worktrees from Agent Manager.
+- Keep the selected model provider when reopening a chat, even if more than one provider offers the same model.
+- Switch to the correct new session after answering a plan follow-up, instead of opening an unrelated session.
+- Show rejected permission or question replies and let users retry without losing their answers. Cloud permission cards now offer Allow Once and Reject without trying to save rules that Cloud workspaces do not support.
+- Clear Cloud session state when signing out and keep workspace connections scoped to the selected organization.
+- Prompt users to sign in again when Kilo rejects their login. If a profile refresh fails temporarily after sign-in or an organization switch, keep the current account visible and offer a retry.
+- Clear provider disables across editable scopes when re-enabling a provider. Preserve provider keys, MCP permissions, and file restrictions more accurately when migrating legacy settings.
+- Keep automatic session cleanup off after a one-off cleanup if it was disabled before.
+- Apply configured permissions to workflow and subagent tool calls, and include moved-file destinations in edit approvals.
+- Finish shell tool calls when the foreground command exits, even if a background process keeps its output pipes open. Preserve active responses when another Kilo process recovers a failed turn.
+- Fix Gemini tool schemas that use multiple allowed types, and improve endpoint and credential handling for Google Vertex AI, Azure, and Cloudflare AI Gateway.
+
+### Changed
+
+- Show session counts in Agent Manager sections, make expanded sections easier to reorder, and simplify Cloud workspace status badges.
+- Update the Kilo Core CLI from `7.8.31` to `7.8.40`.
+
 ## [7.2.1-rc.9] - 2026-11-19
 
 ### Added

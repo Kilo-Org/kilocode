@@ -4,11 +4,9 @@ import ai.kilocode.client.testing.FakeAppRpcApi
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
-import ai.kilocode.rpc.dto.LoadProgressDto
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
-import ai.kilocode.rpc.dto.ProfileStatusDto
 import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.SpeechModelDto
 import ai.kilocode.rpc.dto.SpeechResultDto
@@ -18,8 +16,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeout
 
@@ -40,7 +40,10 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         scope = CoroutineScope(SupervisorJob())
         rpc = FakeAppRpcApi()
         app = KiloAppService(scope, rpc)
-        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+        rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+        rpc.publishAccountState = true
+        app.connect()
+        runBlocking { withTimeout(5_000) { app.state.first { it.status == KiloAppStatusDto.READY } } }
     }
 
     override fun tearDown() {
@@ -150,12 +153,12 @@ class KiloAppServiceTest : BasePlatformTestCase() {
 
     // ------ refreshProfile ------
 
-    fun `test refreshProfile updates app state profile on success`() = runBlocking(Dispatchers.Default) {
+    fun `test refreshProfile observes the profile published on the state stream`() = runBlocking(Dispatchers.Default) {
         rpc.fakeProfile = profile()
         val result = app.refreshProfile()
         assertNotNull(result)
         assertEquals("alice@test.com", result!!.email)
-        assertEquals("alice@test.com", app.state.value.profile?.email)
+        waitUntil { app.state.value.profile?.email == "alice@test.com" }
     }
 
     fun `test refreshProfile returns null and leaves existing state on exception`() = runBlocking(Dispatchers.Default) {
@@ -169,11 +172,11 @@ class KiloAppServiceTest : BasePlatformTestCase() {
 
     // ------ refreshAccount ------
 
-    fun `test refreshAccount publishes the account on success`() = runBlocking(Dispatchers.Default) {
+    fun `test refreshAccount observes the account published on the state stream`() = runBlocking(Dispatchers.Default) {
         rpc.refreshAccountResult = ProfileSyncDto(profile = profile())
         val result = app.refreshAccount()
         assertEquals("alice@test.com", result.profile?.email)
-        assertEquals("alice@test.com", app.state.value.profile?.email)
+        waitUntil { app.state.value.profile?.email == "alice@test.com" }
     }
 
     fun `test refreshAccount leaves the published account on a failed read`() = runBlocking(Dispatchers.Default) {
@@ -187,12 +190,12 @@ class KiloAppServiceTest : BasePlatformTestCase() {
 
     // ------ completeLogin ------
 
-    fun `test completeLogin updates app state profile on success`() = runBlocking(Dispatchers.Default) {
+    fun `test completeLogin returns its result and observes the state stream`() = runBlocking(Dispatchers.Default) {
         rpc.fakeProfile = profile()
         val result = app.completeLogin("/my/dir")
         assertNotNull(result.profile)
         assertEquals("alice@test.com", result.profile!!.email)
-        assertEquals("alice@test.com", app.state.value.profile?.email)
+        waitUntil { app.state.value.profile?.email == "alice@test.com" }
         assertEquals(listOf("/my/dir"), rpc.completeDirectories)
     }
 
@@ -217,17 +220,39 @@ class KiloAppServiceTest : BasePlatformTestCase() {
 
     fun `test completeLogin clears the published profile when nobody is signed in`() = runBlocking(Dispatchers.Default) {
         val existing = profile(email = "existing@test.com")
-        app._state.value = KiloAppStateDto(
-            KiloAppStatusDto.READY,
-            profile = existing,
-            progress = LoadProgressDto(profile = ProfileStatusDto.LOADED),
-        )
+        rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
+        waitUntil { app.state.value.profile == existing }
         rpc.completeResult = ProfileSyncDto(profile = null)
         val result = app.completeLogin("/dir")
         assertNull(result.profile)
         assertNull(result.error)
+        waitUntil { app.state.value.profileSignedOut }
         assertNull(app.state.value.profile)
-        assertEquals(ProfileStatusDto.NOT_LOGGED_IN, app.state.value.progress?.profile)
+    }
+
+    fun `test a late complete reply cannot replace the newer account stream`() = runBlocking(Dispatchers.Default) {
+        val old = profile("old@test.com")
+        val newer = profile("newer@test.com")
+        for (reply in listOf(ProfileSyncDto(superseded = true), ProfileSyncDto(profile = null), ProfileSyncDto(profile = old))) {
+            rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = old)
+            waitUntil { app.state.value.profile == old }
+            rpc.publishAccountState = false
+            rpc.completeResult = reply
+            val held = CompletableDeferred<Unit>()
+            rpc.completeReplyGate = held
+            val entered = CompletableDeferred<Unit>()
+            rpc.completeReplyEntered = entered
+            val completion = async { app.completeLogin(attemptID = "held-attempt") }
+            try {
+                withTimeout(5_000) { entered.await() }
+                rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = newer)
+                withTimeout(5_000) { app.state.first { it.profile == newer } }
+            } finally {
+                held.complete(Unit)
+            }
+            assertEquals(reply, completion.await())
+            assertEquals(newer, app.state.value.profile)
+        }
     }
 
     // ------ logout ------
@@ -239,6 +264,7 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         rpc.logoutResult = true
         val ok = app.logout()
         assertTrue(ok)
+        waitUntil { app.state.value.profileSignedOut }
         assertNull(app.state.value.profile)
     }
 
@@ -273,7 +299,7 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         assertNotNull(result.profile)
         assertEquals("org_1", result.profile!!.currentOrgId)
         assertEquals(listOf<String?>("org_1"), rpc.orgSelections)
-        assertEquals("org_1", app.state.value.profile?.currentOrgId)
+        waitUntil { app.state.value.profile?.currentOrgId == "org_1" }
     }
 
     fun `test setOrganization updates profile for personal null selection`() = runBlocking(Dispatchers.Default) {

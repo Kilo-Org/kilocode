@@ -697,6 +697,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Warten auf Autorisierung...",
   "deviceAuth.status.success": "Anmeldung erfolgreich!",
   "deviceAuth.status.failed": "Anmeldung fehlgeschlagen",
+  "deviceAuth.error.rateLimited": "Zu viele Anmeldeversuche. Versuche es in {{delay}} erneut.",
   "deviceAuth.error.detailsTitle": "Anmeldefehler-Details",
   "deviceAuth.status.cancelled": "Anmeldung abgebrochen",
   "deviceAuth.action.tryAgain": "Erneut versuchen",
@@ -835,6 +836,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Keine Anbieter",
   "dialog.model.unavailable": "Kilo-Modelle nicht verfügbar",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) ist nicht verfügbar. Verbinden Sie den Anbieter erneut oder wählen Sie ein anderes Modell.",
   "dialog.model.loadFailed": "Anbieter für dieses Projekt konnten nicht geladen werden.",
 
   "prompt.placeholder.connecting": "Verbindung zum Server wird hergestellt...",

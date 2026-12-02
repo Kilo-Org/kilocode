@@ -1,6 +1,7 @@
 import { Auth } from "@/auth"
 import { Effect, Redacted, Schema } from "effect"
 import z from "zod"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 
 export namespace CloudAuth {
   export type Environment = Readonly<Record<string, string | undefined>>
@@ -23,6 +24,9 @@ export namespace CloudAuth {
   const Uuid = z.uuid()
 
   const credentials = Effect.fn("CloudAuth.credentials")(function* (env: Environment) {
+    if (usesManagedKiloAccount()) {
+      return yield* new ResolutionError({ kind: "unavailable", message: "not_available_in_this_mode" })
+    }
     const service = yield* Auth.Service
     const info = yield* service.get("kilo").pipe(
       Effect.mapError(

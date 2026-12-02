@@ -191,10 +191,9 @@ export const {
     }
 
     // pending asks are one-shot events; refetch them so an evicted or missed ask cannot strand a session
-    // skill shell batches and sandbox escalations need an interactive human decision:
-    // the server refuses machine replies for them, mirroring temporaryPermission in cli/cmd/run/permission.shared
+    // The server refuses automated approvals for protected asks, so keep them visible in auto mode.
     const temporaryPermission = (request: PermissionRequest) =>
-      request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true
+      !!request.managed || request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true
     function mergePending<T extends PermissionRequest | QuestionRequest>(
       list: T[],
       current: Record<string, T[]>,
@@ -251,27 +250,33 @@ export const {
         sdk.client.question.list({ workspace }, { throwOnError: true }).then((x) => x.data ?? []),
       ])
       // auto mode answers asks on the server, so its replies go out even after the selection moved
+      const retained = new Set<string>()
       if (permission.mode === "auto") {
-        for (const request of permissions) {
-          // skill shell batches and sandbox escalations cannot be settled by a
-          // machine reply: the server refuses non-interactive approvals, so they stay pending for a
-          // human decision and must remain visible instead of being cleared
-          if (temporaryPermission(request)) continue
-          if (terminal.has(request.id)) continue // kilocode_change - already answered, ignore straggler events
-          void sdk.client.permission.reply({ requestID: request.id, reply: "once", workspace })
-        }
+        await Promise.all(
+          permissions.map(async (request) => {
+            if (terminal.has(request.id)) return
+            if (temporaryPermission(request)) {
+              retained.add(request.id)
+              return
+            }
+            const result = await sdk.client.permission
+              .reply({ requestID: request.id, reply: "once", workspace })
+              .catch(() => undefined)
+            if (result?.data !== true) retained.add(request.id)
+          }),
+        )
       }
       // store writes apply only while this run still owns the selection
       if (!currentRun(run, workspace)) return
       // kilocode_change end
       if (permission.mode === "auto") {
         // keep protected asks visible; clear only what was settled
-        const protectedList = permissions.filter((request) => temporaryPermission(request))
+        const protectedList = permissions.filter((request) => retained.has(request.id))
         const protectedCurrent: Record<string, PermissionRequest[]> = {}
 
         for (const list of Object.values(store.permission)) {
           for (const request of list) {
-            if (!temporaryPermission(request)) continue
+            if (!temporaryPermission(request) && !retained.has(request.id)) continue
             ;(protectedCurrent[request.sessionID] ??= []).push(request)
           }
         }
@@ -364,15 +369,19 @@ export const {
         case "permission.asked": {
           const request = event.properties
           if (terminal.has(request.id)) break // kilocode_change - already answered, ignore straggler events
-          // kilocode_change start - the server refuses non-interactive approvals for skill shell
-          // batches and sandbox escalations, so auto mode cannot settle them: store for a human decision
+          // kilocode_change start - keep asks that require a human decision visible
           if (permission.mode === "auto" && !temporaryPermission(request)) {
-            void sdk.client.permission.reply({
-              requestID: request.id,
-              reply: "once",
-              directory,
-              workspace,
-            })
+            void sdk.client.permission
+              .reply({
+                requestID: request.id,
+                reply: "once",
+                directory,
+                workspace,
+              })
+              .then(async (result) => {
+                if (result.data === false) await syncPending()
+              })
+              .catch((err) => console.error("automatic permission reply failed", err))
             break
           }
           // kilocode_change end
@@ -680,12 +689,10 @@ export const {
         case "lsp.updated": {
           const workspace = project.workspace.current()
           // kilocode_change start - the status applies only while its workspace is still selected
-          void sdk.client
-            .lsp.status({ workspace })
-            .then((x) => {
-              if (workspace !== project.workspace.current()) return
-              setStore("lsp", x.data ?? [])
-            })
+          void sdk.client.lsp.status({ workspace }).then((x) => {
+            if (workspace !== project.workspace.current()) return
+            setStore("lsp", x.data ?? [])
+          })
           // kilocode_change end
           break
         }
@@ -970,12 +977,10 @@ export const {
               if (!currentRun(run, workspace)) return
               setStore("mcp", reconcile(x.data ?? {}))
             }),
-            sdk.client.experimental.resource
-              .list({ workspace })
-              .then((x) => {
-                if (!currentRun(run, workspace)) return
-                setStore("mcp_resource", reconcile(x.data ?? {}))
-              }),
+            sdk.client.experimental.resource.list({ workspace }).then((x) => {
+              if (!currentRun(run, workspace)) return
+              setStore("mcp_resource", reconcile(x.data ?? {}))
+            }),
             sdk.client.formatter.status({ workspace }).then((x) => {
               if (!currentRun(run, workspace)) return
               setStore("formatter", reconcile(x.data ?? []))

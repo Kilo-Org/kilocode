@@ -1,9 +1,6 @@
 import { spawn } from "node:child_process"
-import { generateKeyPairSync } from "node:crypto"
-import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
-import { AccountError, client, environment } from "./uts"
-import { withAccountStore } from "./store"
+import { AccountError } from "./uts"
+import { enroll, localAccount, revokeAccount } from "./local"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
@@ -28,7 +25,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     (option !== undefined && (action !== "login" || option !== "--device"))
   ) {
     console.error(
-      "UTS is available only for the personal account commands; unset KILO_CLI_TOKEN_ISSUER to use ordinary CLI and IDE features.",
+      "UTS is available for the personal account commands and serve; unset KILO_CLI_TOKEN_ISSUER for ordinary CLI features.",
     )
     console.error(usage)
     return 1
@@ -43,79 +40,53 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
-    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
-    const oauth = client(env)
-    const xdg = process.env.XDG_DATA_HOME
-    const dir = join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "kilo-uts")
-    return await withAccountStore(dir, env, async (store) => {
-      const record = await store.read(signal)
+    return await localAccount(async (store, oauth) => {
       if (action === "logout") {
-        if (record && record.phase !== "enrolling") {
-          const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
-          if (record.phase === "active") await store.write({ phase: "revoking", refresh }, signal)
-          await oauth.revoke(refresh, signal)
-        }
-        await store.clear(signal)
+        await revokeAccount(store, oauth, signal)
         console.log("Signed out of the Kilo personal account")
         return 0
       }
-      if (record?.phase === "revoking")
-        throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
       if (action === "login") {
-        if (record?.phase === "active")
-          throw new AccountError(
-            "A Kilo grant already exists; run " + binary + " account logout before signing in again",
-          )
-        const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
-          .privateKey.export({ type: "pkcs8", format: "der" })
-          .toString("base64url")
-        await store.write({ phase: "enrolling", key }, signal)
         const browser =
+          Boolean(
           option !== "--device" &&
           process.stdin.isTTY &&
           process.stdout.isTTY &&
           !process.env.SSH_CONNECTION &&
           !process.env.SSH_TTY &&
-          (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)
-        const grant = await oauth
-          .acquire(
-            browser ? "browser" : "device",
-            key,
-            (challenge) => {
-              if (challenge.kind === "browser") console.log("Open " + challenge.url)
-              else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
-            },
-            (url) => {
-              const launched = Promise.withResolvers<void>()
-              const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
-              browser.once("error", launched.reject)
-              browser.once("spawn", () => {
-                browser.unref()
-                launched.resolve()
-              })
-              return launched.promise
-            },
-            signal,
-          )
-          .catch(async (error: unknown) => {
-            await store.clear()
-            throw error
-          })
-        try {
-          signal.throwIfAborted()
-          await store.write({ phase: "active", grant }, signal)
-        } catch (error) {
-          try {
-            await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
-            await store.clear()
-          } catch {
-            console.error("Kilo could not finish revoking the unsaved grant; revoke the device from your account.")
-          }
-          throw error
-        }
+          (process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
+        )
+        await enroll(
+          store,
+          oauth,
+          browser ? "browser" : "device",
+          (challenge) => {
+            if (challenge.kind === "browser") console.log("Open " + challenge.url)
+            else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
+          },
+          (url) => {
+            const launched = Promise.withResolvers<void>()
+            const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
+            browser.once("error", launched.reject)
+            browser.once("spawn", () => {
+              browser.unref()
+              launched.resolve()
+            })
+            return launched.promise
+          },
+          signal,
+          async (grant) => {
+            await oauth.profile(grant, signal)
+            return { result: undefined, subject: grant.sub }
+          },
+          true,
+        )
         console.log("Signed in to the Kilo personal account")
         return 0
       }
+      const record = await store.read(signal)
+      if (record?.phase === "revoking" || record?.phase === "verifying")
+        throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again", "revocation_pending")
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
       if (action === "status") {
@@ -124,7 +95,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         console.log("Signed in to the Kilo personal account")
         return 0
       }
-      const payload = JSON.stringify(await oauth.profile(grant, signal))
+      const payload = JSON.stringify((await oauth.profile(grant, signal)).profile)
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
       await written.promise
