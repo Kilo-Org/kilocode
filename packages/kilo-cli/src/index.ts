@@ -3,10 +3,6 @@
 import "./env"
 import "./global-boot"
 import "./preload"
-import { ensurePluginRuntime } from "@opencode/plugin/runtime"
-
-export { ensurePluginRuntime }
-
 // The standalone account commands are resolved by verb, before any server work. They are the same managed UTS
 // account the host uses: there is no issuer selector and no legacy credential entry point.
 if (process.argv[2] === "account") {

@@ -27,7 +27,7 @@ import { RemoteCommand } from "./remote/remote"
 import { KiloServiceCommands } from "./service/service"
 import { KiloBrowserCommands } from "./browser/commands"
 
-import { ensurePluginRuntime } from "./index"
+import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { configureLocalNoProxy, runCliProcess } from "./process-main"
 
 configureLocalNoProxy()

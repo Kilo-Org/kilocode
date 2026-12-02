@@ -731,7 +731,8 @@ function memoryKeyring(log: string[] = [], beforeWrite?: (value: string) => Prom
 }
 
 test("a failed retired file does not block a keyring grant or its issuer revocation", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-retired-file-failure-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-retired-file-failure-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   const account = createManagedAccount(locked(dir, keys, fake.oauth))
@@ -763,7 +764,7 @@ test("a failed retired file does not block a keyring grant or its issuer revocat
     expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
     expect(fake.revoked).toEqual([grant.refresh])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -783,7 +784,8 @@ test("another process clearing the live metadata pointer invalidates the cached 
 })
 
 test("the metadata-only fence catches a cross-process logout without keyring or receiver reads", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-fence-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-fence-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   let handles = 0
@@ -815,12 +817,13 @@ test("the metadata-only fence catches a cross-process logout without keyring or 
     expect(keys.counters.reads).toBe(0)
     expect(fake.counts.profileSession).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("another CLI's canonical revoking fence prevents signed-in status and clears on safe logout", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-interop-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-interop-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   const local: LocalAccount = {
@@ -858,12 +861,13 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     expect(keys.items.size).toBe(0)
     expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("an old logout cannot clear a newer grant from another controller", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-logout-lock-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-logout-lock-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -890,12 +894,13 @@ test("an old logout cannot clear a newer grant from another controller", async (
     expect(await b.status(signal)).toEqual(signedInFixture)
     expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: false })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held profile is rejected after another controller logs out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-profile-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-held-profile-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -917,12 +922,13 @@ test("a held profile is rejected after another controller logs out", async () =>
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.profileSent).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held balance is rejected after another controller logs out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-balance-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-held-balance-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -943,12 +949,13 @@ test("a held balance is rejected after another controller logs out", async () =>
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.balanceSent).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held profile result is rejected after another controller logs out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-profile-result-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-profile-result-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -970,12 +977,13 @@ test("a held profile result is rejected after another controller logs out", asyn
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.profileSent).toBe(1)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held balance result cannot be labeled with a replacement grant for the same account", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-balance-result-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-balance-result-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -1005,7 +1013,7 @@ test("a held balance result cannot be labeled with a replacement grant for the s
     expect(await b.status(signal)).toEqual({ ...signedInFixture, version: after.accountVersion })
     expect(await a.balance(signal)).toEqual({ balance: 12.5, isDepleted: false, accountVersion: after.accountVersion })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -1026,7 +1034,8 @@ test("a delayed inactive status cannot certify absence after a durable replaceme
 })
 
 test("ordinary logout fences durable metadata before the issuer when the native write fails", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-logout-fence-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-logout-fence-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -1049,12 +1058,13 @@ test("ordinary logout fences durable metadata before the issuer when the native 
     await signingOut
     expect(await b.status(signal)).toEqual({ state: "signed_out", version: null })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("reads fresh balance values without reopening the native grant on a warm path", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-warm-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-warm-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   const account = createManagedAccount(locked(dir, keys, fake.oauth))
@@ -1093,12 +1103,13 @@ test("reads fresh balance values without reopening the native grant on a warm pa
     await expect(restarted.balance(signal)).rejects.toMatchObject({ reason: "inactive" })
     expect(reopened.counts.balanceSent).toBe(2)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("issuer-first double failure survives a native outage and retries from reopened metadata", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-outage-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-outage-"))
+  const dir = join(parent, "account")
   const log: string[] = []
   const keys = memoryKeyring(log)
   const fake = fakeClient(log)
@@ -1144,7 +1155,7 @@ test("issuer-first double failure survives a native outage and retries from reop
     expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
     expect(keys.items.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -1283,7 +1294,8 @@ test("a cancelled attempt's confirmation cannot publish the next attempt's verif
 })
 
 test("cancel while the native active write is held cannot commit a first trusted subject", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-cancel-confirm-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-cancel-confirm-"))
+  const dir = join(parent, "account")
   const entered = deferred()
   const release = deferred()
   const keys = memoryKeyring([], async (value) => {
@@ -1317,7 +1329,7 @@ test("cancel while the native active write is held cannot commit a first trusted
     await account.logout(signal)
   } finally {
     release.resolve()
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -1376,7 +1388,8 @@ test("cancel during reconnect revokes the held grant and leaves the prior identi
 })
 
 test("a held confirmation cannot change a newer durable account from another controller", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-confirm-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-held-confirm-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -1401,7 +1414,7 @@ test("a held confirmation cannot change a newer durable account from another con
     expect(await b.status(signal)).toEqual(status)
     expect(first.revoked.every((refresh) => refresh !== second.grants[0]?.refresh)).toBe(true)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 

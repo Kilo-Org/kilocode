@@ -55,16 +55,15 @@ const refused = <A>(effect: Effect.Effect<A, { code: string }>) =>
 
 it.live("the shipped service refuses every transport operation with the typed disabled failure", () =>
   Effect.gen(function* () {
-    const root = yield* Effect.promise(() => mkdtemp(path.join(os.tmpdir(), "kilo-sync-refusal-")))
-    try {
-      const { sync } = yield* boot(root)
-      expect(yield* refused(sync.enable({ directory: root, organizationID: null }))).toBe("sync_disabled")
-      expect(yield* sync.disable({ directory: root })).toMatchObject({ enabled: false })
-      expect(yield* sync.status({ directory: root })).toMatchObject({ enabled: false })
-      expect(yield* refused(sync.flush({ directory: root }))).toBe("sync_disabled")
-    } finally {
-      yield* Effect.promise(() => rm(root, { recursive: true, force: true }))
-    }
+    const root = yield* Effect.acquireRelease(
+      Effect.promise(async () => realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-sync-refusal-")))),
+      (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
+    )
+    const { sync } = yield* boot(root)
+    expect(yield* refused(sync.enable({ directory: root, organizationID: null }))).toBe("sync_disabled")
+    expect(yield* sync.disable({ directory: root })).toMatchObject({ enabled: false })
+    expect(yield* sync.status({ directory: root })).toMatchObject({ enabled: false })
+    expect(yield* refused(sync.flush({ directory: root }))).toBe("sync_disabled")
   }),
 )
 

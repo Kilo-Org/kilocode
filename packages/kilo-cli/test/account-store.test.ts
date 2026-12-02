@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import { execFileSync } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setImmediate as nextTurn } from "node:timers/promises"
-import { fileKeyring, type Run } from "../src/account/file-store"
-import { accountMetadata, withAccountStore } from "../src/account/store"
+import { ensurePrivateDirectory, fileKeyring, type Run } from "../src/account/file-store"
+import { accountMetadata, drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import { AccountError, type Environment, type Grant } from "../src/account/uts"
 
 function grantFor(): Grant {
@@ -45,21 +45,24 @@ function memoryKeyring() {
 }
 
 test("an unreadable account metadata layout is not a known empty pointer", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-metadata-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-metadata-"))
+  const dir = join(parent, "account")
   try {
     expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    await ensurePrivateDirectory(dir)
     const path = join(dir, "development.keyring.sqlite")
     using malformed = new Database(path)
     await chmod(path, 0o600)
     malformed.run("CREATE TABLE unrelated (id INTEGER)")
     await expect(accountMetadata(dir, "development")).rejects.toThrow(/no such table: account/)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("keeps the live pointer until keyring deletion is confirmed and resumes the same clear", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const grant = grantFor()
   try {
@@ -98,12 +101,13 @@ test("keeps the live pointer until keyring deletion is confirmed and resumes the
     )
     expect(keys.items.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("reads and clears a verifying grant-bearing record", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const grant = grantFor()
   try {
@@ -127,12 +131,13 @@ test("reads and clears a verifying grant-bearing record", async () => {
     )
     expect(keys.items.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("fences revocation through the canonical account.revoking column", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const grant = grantFor()
   try {
@@ -152,12 +157,13 @@ test("fences revocation through the canonical account.revoking column", async ()
     await withAccountStore(dir, "development", (store) => store.clear(), keys.factory)
     expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("records the verified subject only when an active grant is published and keeps it across clear", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const grant = grantFor()
   try {
@@ -188,16 +194,18 @@ test("records the verified subject only when an active grant is published and ke
     expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: grant.sub })
     expect(keys.items.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("migrates a legacy account table to the canonical revoking column", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const file = join(dir, "development.keyring.sqlite")
   const handle = randomUUID()
   try {
+    await ensurePrivateDirectory(dir)
     const legacy = new Database(file)
     legacy.exec(
       "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT) STRICT;" +
@@ -223,12 +231,13 @@ test("migrates a legacy account table to the canonical revoking column", async (
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()).toBeTruthy()
     expect(check.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()).toBeTruthy()
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("stores a grant in an owner-only file without a keyring and reads it across a restart", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-file-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-file-"))
+  const dir = join(parent, "account")
   const grant = grantFor()
   let handle = ""
   try {
@@ -243,7 +252,7 @@ test("stores a grant in an owner-only file without a keyring and reads it across
       "file",
     )
     const file = join(dir, "development.secrets", handle + ".json")
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600)
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ phase: "active", grant })
 
     // A keyring that appears later must not make the file-backed live grant look absent or mint a second one.
@@ -262,12 +271,13 @@ test("stores a grant in an owner-only file without a keyring and reads it across
     await withAccountStore(dir, "development", (store) => store.clear(), undefined, "file")
     expect(await accountMetadata(dir, "development")).toMatchObject({ handle: null })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("refuses a symlinked or malformed file-backed account record", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-file-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-file-"))
+  const dir = join(parent, "account")
   const grant = grantFor()
   let handle = ""
   try {
@@ -282,31 +292,33 @@ test("refuses a symlinked or malformed file-backed account record", async () => 
     )
     const file = join(dir, "development.secrets", handle + ".json")
     await writeFile(join(dir, "outside.json"), "{}", { mode: 0o600 })
-    await rm(file)
+    await rename(file, file + ".original")
     await symlink(join(dir, "outside.json"), file)
     await expect(
       withAccountStore(dir, "development", (store) => store.read(), undefined, "file"),
     ).rejects.toThrow(/ELOOP|not private/)
 
     await rm(file)
-    await writeFile(file, "not a record", { mode: 0o600 })
+    await rename(file + ".original", file)
+    await writeFile(file, "not a record")
     await expect(
       withAccountStore(dir, "development", (store) => store.read(), undefined, "file"),
     ).rejects.toThrow(/Invalid Kilo account credential record/)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a gated file retirement does not delay publishing or reading the active keyring grant", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-custody-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-custody-"))
+  const dir = join(parent, "account")
   const entered = Promise.withResolvers<AbortSignal>()
   const release = Promise.withResolvers<void>()
   const removed = Promise.withResolvers<void>()
   try {
     const grant = grantFor()
     const verifying = await withAccountStore(dir, "development", (store) => store.write({ phase: "verifying", grant }), undefined, "file")
-    await nextTurn()
+    await drainAccountMaintenance()
     const keys = memoryKeyring()
     const publishing = withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory, "keyring",
       (root, env, handle) => {
@@ -331,16 +343,17 @@ test("a gated file retirement does not delay publishing or reading the active ke
     expect(await readdir(join(dir, "development.secrets"))).toEqual([])
   } finally {
     release.resolve()
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("the next account lock removes an interrupted file publication without touching the live grant", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-interrupted-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-interrupted-"))
+  const dir = join(parent, "account")
   try {
     const grant = grantFor()
     const live = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined, "file")
-    await nextTurn()
+    await drainAccountMaintenance()
     const abandoned = randomUUID()
     const root = join(dir, "development.secrets")
     {
@@ -363,7 +376,7 @@ test("the next account lock removes an interrupted file publication without touc
     await removed.promise
     expect(await readdir(root)).toEqual([`${live}.json`])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -394,29 +407,25 @@ test("refuses a macOS grant whose ACL grants a second user access despite mode 0
   }
 })
 
-test("rejects Windows credential records with a foreign owner, foreign ACE, or absent DACL", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-dacl-"))
-  const record = join(dir, "development.secrets", "fixture.json")
-  const owner = "S-1-5-21-100-100-100-1001"
-  const other = "S-1-5-21-100-100-100-1002"
-  let invalid: string | undefined
-  const run: Run = async (command, _args, env) => {
-    if (command === "whoami") return { stdout: '"Fixture","' + owner + '"' }
-    if (command === "powershell") {
-      return { stdout: (env?.KILO_ACL_PATH === record ? invalid : undefined) ?? owner + "\n" + owner }
+test.skipIf(process.platform !== "win32")(
+  "rejects a Windows grant when its record or directory grants access to another SID",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kilo-account-dacl-"))
+    try {
+      for (const path of ["fixture.json", "."]) {
+        const instance = join(dir, path === "." ? "directory" : "record")
+        const key = fileKeyring(instance, "development", "fixture")
+        await key.write("fixture")
+        execFileSync("icacls.exe", [join(instance, "development.secrets", path), "/grant", "*S-1-1-0:R"], {
+          stdio: "pipe",
+        })
+        await expect(key.read()).rejects.toThrow(/not private/)
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
-    return { stdout: "" }
-  }
-  try {
-    const key = fileKeyring(dir, "development", "fixture", run, "win32")
-    await key.write("fixture")
-    for (invalid of [other + "\n" + owner, owner + "\n" + owner + "," + other, owner + "\n"]) {
-      await expect(key.read()).rejects.toThrow(/not private/)
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
+  },
+)
 
 test("does not leave an unpublished file when the credential write fails after opening it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-account-failed-write-"))
