@@ -19,7 +19,6 @@ export const HostedScopes = {
   write: "cloud-agent-next:sessions.write",
   delete: "cloud-agent-next:sessions.delete",
   repositories: "kilo-api:cloud-agent.repositories.read",
-  organization: "kilo-api:organizations.read",
 } as const
 export type HostedScope = (typeof HostedScopes)[keyof typeof HostedScopes]
 const CLOUD_AGENT_AUDIENCE = "cloud-agent-next"
@@ -485,10 +484,7 @@ export function client(
           ? profileTarget
           : {
               scope: destination,
-              audience:
-                destination === HostedScopes.repositories || destination === HostedScopes.organization
-                  ? PROFILE_AUDIENCE
-                  : CLOUD_AGENT_AUDIENCE,
+              audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
             }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(

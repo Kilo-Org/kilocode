@@ -212,11 +212,10 @@ interface Capture {
 function provider(capture: Capture) {
   return {
     continuationAccount: Effect.succeed({ userID: "oauth/account-1", check() {}, credential: async () => token }),
-    continuationDefaultModel: () =>
-      Effect.sync(() => {
-        relay.defaults += 1
-        return relay.defaultModel
-      }),
+    continuationDefaultModel: Effect.sync(() => {
+      relay.defaults += 1
+      return relay.defaultModel
+    }),
     continueWorkspace: (body: unknown) => {
       capture.bodies.push(body)
       if (capture.fail === "transport")
@@ -346,6 +345,25 @@ test("rejects a selected session that is not in the requested worktree", async (
       provider: provider({ bodies: [] }),
     })
     expect(failCode(out)).toBe("session_not_in_worktree")
+  })
+}, 30000)
+
+test("refuses organization-local continuation without dispatch", async () => {
+  process.env["KILO_ORG_ID"] = "11111111-1111-4111-8111-111111111111"
+  await using only = await tmpdir({ git: true })
+  await withInstance(only.path, async () => {
+    await boot()
+    const session = await newSession()
+    const capture = { bodies: [] }
+    const out = await attempt({
+      directory: only.path,
+      sessionIDs: [session.id],
+      activeSessionID: session.id,
+      operationKey: crypto.randomUUID(),
+      provider: provider(capture),
+    })
+    expect(failCode(out)).toBe("organization_mismatch")
+    expect(capture.bodies).toEqual([])
   })
 }, 30000)
 

@@ -1724,28 +1724,22 @@ export function provider(options: Options): Provider {
       })
     })
 
-  const continuationDefaultModel = (account: HostedAccount, organizationID?: string) =>
-    Effect.gen(function* () {
-      const base = yield* webOrigin
-      const response = organizationID
-        ? yield* dispatch({ account }, HostedScopes.organization, base, {
-            method: "GET",
-            path: `/api/organizations/${encodeURIComponent(organizationID)}/defaults`,
-          })
-        : yield* Effect.tryPromise({
-            try: () =>
-              (options.fetch ?? globalThis.fetch)(`${base}/api/defaults`, {
-                redirect: "error",
-                signal: AbortSignal.timeout(10_000),
-              }),
-            catch: () =>
-              new HostedFailure({ code: "unavailable", message: "Kilo model defaults are unavailable; try again", retryable: true }),
-          })
-      const value = yield* consume(response)
-      const model = z.object({ defaultModel: z.string().min(1) }).safeParse(value)
-      if (!model.success) return yield* invalid("Kilo Cloud returned unsupported model defaults")
-      return model.data.defaultModel
+  const continuationDefaultModel = Effect.gen(function* () {
+    const base = yield* webOrigin
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        (options.fetch ?? globalThis.fetch)(`${base}/api/defaults`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
+        }),
+      catch: () =>
+        new HostedFailure({ code: "unavailable", message: "Kilo model defaults are unavailable; try again", retryable: true }),
     })
+    const value = yield* consume(response)
+    const model = z.object({ defaultModel: z.string().min(1) }).safeParse(value)
+    if (!model.success) return yield* invalid("Kilo Cloud returned unsupported model defaults")
+    return model.data.defaultModel
+  })
 
   return {
     id: PROVIDER,

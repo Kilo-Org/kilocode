@@ -1,6 +1,7 @@
 import { Database } from "@opencode-ai/core/database/database"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { CloudRepository } from "@/kilocode/cloud/repository"
+import * as SessionVisibility from "@/kilocode/session/visibility"
 import { PROVIDER } from "@/kilocode/session-hosting/kilo-cloud"
 import {
   HostedFailure,
@@ -21,6 +22,7 @@ import { Question } from "@/question"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
+import { Storage } from "@/storage/storage"
 import { ContinuationIntentTable } from "@opencode-ai/core/kilocode/continuation/sql"
 import { EventV2 } from "@opencode-ai/core/event"
 import { SessionHostEvent } from "@opencode-ai/schema/kilocode/session-host-event"
@@ -361,6 +363,7 @@ export namespace Continuation {
     | Database.Service
     | EventV2Bridge.Service
     | InstanceStore.Service
+    | Storage.Service
   > =>
     Effect.gen(function* () {
       const session = yield* Session.Service
@@ -396,6 +399,16 @@ export namespace Continuation {
 
       const account = yield* input.provider.continuationAccount
       const accountID = account.userID
+      const storage = yield* Storage.Service
+      for (const id of input.sessionIDs) {
+        if (yield* SessionVisibility.organization(storage, SessionID.make(id))) {
+          return yield* failure(
+            "organization_mismatch",
+            "Only personal worktrees can currently be continued in Kilo Cloud. To work in an organization, create a hosted workspace there.",
+            false,
+          )
+        }
+      }
 
       const selectionJSON = JSON.stringify({
         directory: input.directory,
@@ -441,20 +454,9 @@ export namespace Continuation {
       const repository = yield* checkWorktree(git, input.directory)
       const before = yield* snap()
 
-      const orgs = new Map<string, string | undefined>()
-      for (const entry of before) {
-        if (orgs.has(entry.id)) continue
-        orgs.set(entry.id, yield* Effect.promise(() => KiloSessions.organizationForSession(entry.id)))
-      }
-      const defaults = new Map<string, string>()
-      for (const entry of before) {
-        const model = entry.agent.model
-        if (model?.providerID === "kilo") continue
-        const org = orgs.get(entry.id)
-        const key = org ?? ""
-        if (defaults.has(key)) continue
-        defaults.set(key, yield* input.provider.continuationDefaultModel(account, org))
-      }
+      const defaultModel = before.some((entry) => entry.agent.model?.providerID !== "kilo")
+        ? yield* input.provider.continuationDefaultModel
+        : undefined
 
       const sessions = before.map((entry) => {
         const model = entry.agent.model
@@ -466,7 +468,7 @@ export namespace Continuation {
           }
           return { sourceKiloSessionId: entry.id, agent }
         }
-        const agent: ContinuationAgent = { mode: entry.agent.mode, model: defaults.get(orgs.get(entry.id) ?? "") ?? "" }
+        const agent: ContinuationAgent = { mode: entry.agent.mode, model: defaultModel ?? "" }
         return { sourceKiloSessionId: entry.id, agent }
       })
 

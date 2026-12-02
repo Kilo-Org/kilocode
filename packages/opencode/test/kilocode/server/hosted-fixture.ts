@@ -103,7 +103,7 @@ export function provider(
         new HostedFailure({ code: "invalid_request", message: "continueWorkspace is not supported", retryable: false }),
       ),
     continuationAccount: Effect.fail(new HostedFailure({ code: "signed_out", message: "No fixture account", retryable: false })),
-    continuationDefaultModel: () => Effect.succeed("test/fake"),
+    continuationDefaultModel: Effect.succeed("test/fake"),
     startWorkspaceSession: () =>
       Effect.fail(
         new HostedFailure({

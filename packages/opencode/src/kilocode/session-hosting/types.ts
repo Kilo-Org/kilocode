@@ -1300,10 +1300,7 @@ export interface Provider {
     account?: HostedAccount,
   ) => Effect.Effect<ProviderContinueWorkspaceResult, HostedFailure>
   readonly continuationAccount: Effect.Effect<HostedAccount, HostedFailure>
-  readonly continuationDefaultModel: (
-    account: HostedAccount,
-    organizationID?: string,
-  ) => Effect.Effect<string, HostedFailure>
+  readonly continuationDefaultModel: Effect.Effect<string, HostedFailure>
   readonly startWorkspaceSession: (
     input: WorkspaceSessionStartInput,
   ) => Effect.Effect<WorkspaceSessionStartResult, HostedFailure>
