@@ -530,14 +530,14 @@ test.skipIf(process.platform !== "linux")("Gateway mint is shared across native 
   const retained = Promise.withResolvers<Response>()
   let mints = 0
   let sends = 0
-  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
     if (String(input) === `${issuer}/token`) {
       mints++
       return (await retained.promise).clone()
     }
     sends++
     return new Response(null, { status: 204 })
-  })
+  }, { preconnect: fetch.preconnect }))
   try {
     const first = await localAccount(async (_store, oauth) => oauth)
     const next = await localAccount(async (_store, oauth) => oauth)
