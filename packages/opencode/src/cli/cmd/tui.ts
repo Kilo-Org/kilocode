@@ -6,7 +6,7 @@ import { fileURLToPath } from "url"
 import { UI } from "@/cli/ui"
 import { errorMessage } from "@opencode-ai/tui/util/error"
 import { withTimeout } from "@/util/timeout"
-import { withNetworkOptions, resolveNetworkOptionsNoConfig, hasArg } from "@/cli/network"
+import { withNetworkOptions, resolveNetworkOptionsNoConfig, hasArg, explicitNetworkOptions } from "@/cli/network" // kilocode_change
 import { Filesystem } from "@/util/filesystem"
 import type { GlobalEvent } from "@kilocode/sdk/v2"
 import type { EventSource } from "@opencode-ai/tui/context/sdk"
@@ -25,6 +25,7 @@ import {
 import type { RemoteExitBridgeClient } from "@/kilocode/cli/cmd/tui/remote-exit-bridge" // kilocode_change - runtime import deferred
 import type { Exit } from "@opencode-ai/tui/context/exit" // kilocode_change
 import { KiloRpc } from "@/kilocode/util/rpc" // kilocode_change - gates requests on worker readiness
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 
 declare global {
   const KILO_WORKER_PATH: string
@@ -219,6 +220,14 @@ export const TuiThreadCommand = cmd({
         hidden: true,
       }),
   handler: async (args) => {
+    // kilocode_change start - managed sign-in needs the full TUI and a private loopback peer
+    const managedAccount = usesManagedKiloAccount()
+    if (managedAccount && (args.mini || explicitNetworkOptions().length > 0)) {
+      UI.error("Managed Kilo sign-in requires the full TUI without network options.")
+      process.exitCode = 1
+      return
+    }
+    // kilocode_change end
     if (args.replay === true) {
       UI.error("--replay is not supported; replay is enabled by default")
       process.exitCode = 1
@@ -314,10 +323,12 @@ export const TuiThreadCommand = cmd({
         return
       }
       const cwd = Filesystem.resolve(process.cwd())
-      // kilocode_change start - default TUI sessions attach to the daemon unless explicitly disabled
-      if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start })) return
+      // kilocode_change start - managed sign-in must not attach implicitly to a potentially legacy daemon
+      if (!managedAccount && (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start }))) {
+        return
+      }
       // kilocode_change end
-      const auth = KiloTuiThreadDaemon.workerAuth() // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
+      const auth = KiloTuiThreadDaemon.workerAuth(managedAccount) // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
       // kilocode_change start - propagate stable run metadata and an explicit worker role
       const env = sanitizedProcessEnv({
         [KILO_PROCESS_ROLE]: "worker",
@@ -434,12 +445,14 @@ export const TuiThreadCommand = cmd({
       const network = resolveNetworkOptionsNoConfig(args)
       const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
 
-      const transport = external
+      // kilocode_change start - use the existing authenticated listener for managed account peer checks
+      const transport = external || managedAccount
         ? {
-            url: (await client.call("server", network)).url,
+            url: (await client.call("server", managedAccount ? { port: 0, hostname: "127.0.0.1" } : network)).url,
             fetch: undefined,
             headers: auth.headers, // kilocode_change
-            events: undefined,
+            events: managedAccount ? createEventSource(client) : undefined,
+            // kilocode_change end
           }
         : {
             url: "http://kilo.internal",

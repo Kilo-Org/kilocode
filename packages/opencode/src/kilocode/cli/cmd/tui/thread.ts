@@ -54,8 +54,9 @@ export namespace KiloTuiThreadDaemon {
   // Protect TUI-owned HTTP routes from unauthenticated local callers: derive
   // worker credentials once so the spawned worker server and the TUI's SDK
   // clients share the same Basic auth material.
-  export function workerAuth() {
-    const password = Flag.KILO_SERVER_PASSWORD ?? randomUUID()
+  export function workerAuth(requirePassword = false) {
+    const configured = Flag.KILO_SERVER_PASSWORD
+    const password = configured === undefined || (requirePassword && configured === "") ? randomUUID() : configured
     const username = Flag.KILO_SERVER_USERNAME ?? "kilo"
     return {
       env: { KILO_SERVER_USERNAME: username, KILO_SERVER_PASSWORD: password },

@@ -371,3 +371,22 @@ async function fenced() {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+linux("managed TUI opt-in does not enable explicit binds, mini mode or other commands", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-tui-scope-"))
+  const env = { KILO_CLI_TOKEN_ISSUER: "uts", KILO_CLI_MANAGED_ACCOUNT_WIRE: "1" }
+  try {
+    for (const [args, message] of [
+      [["--hostname", "127.0.0.1"], "requires the full TUI without network options"],
+      [["--mini"], "requires the full TUI without network options"],
+      [["run", "fixture"], "UTS is available for the personal account commands and serve"],
+    ] as const) {
+      const child = cli(root, [...args], env)
+      const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(exit, args.join(" ")).toBe(1)
+      expect(stderr, args.join(" ")).toContain(message)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)

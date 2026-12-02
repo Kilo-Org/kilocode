@@ -180,11 +180,18 @@ export function createDialogProviderOptions() {
                 inputs = value
               }
 
+              const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined // kilocode_change
               const result = await sdk.client.provider.oauth.authorize({
                 providerID,
                 method: index,
                 inputs,
               })
+              // kilocode_change start - discard and cancel a managed attempt if the user left while it was starting
+              if (kiloDialog && dialog.stack.at(-1) !== kiloDialog) {
+                if (result.data?.attemptID) KiloProvider.cancelKiloDeviceAuthorization(sdk.client, result.data.attemptID)
+                return
+              }
+              // kilocode_change end
               if (result.error) {
                 toast.show({
                   variant: "error",
