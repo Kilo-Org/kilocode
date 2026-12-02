@@ -685,7 +685,7 @@ const rows: Row[] = [
       expect(site.reads).toHaveLength(2) // the superseded snapshot is replaced by a fresh guarded read
       site.reads[1].resolve({ data: versioned("a", "grant-a") })
       expect(await publish).toBe("published")
-      expect(profiles(site.posted)).toEqual([{ type: "profileData", data: versioned("a", "grant-a") }])
+      expect(profiles(site.broadcasts)).toEqual([{ type: "profileData", data: versioned("a", "grant-a") }])
       expect(has(site.posted, "deviceAuthComplete")).toBe(false) // the reconnect card owns its terminal message
       expect(cliAccountVersionIs("grant-a")).toBe(true)
       expect(accountPhase().kind).toBe("signed-in")
@@ -695,6 +695,11 @@ const rows: Row[] = [
     "reconnect publish: a profile whose version is not the one the flow proved publishes nothing",
     async () => {
       const site = surface()
+      site.ctx.disposeGlobal = async (canPublish) => {
+        await site.dispose.promise
+        if (canPublish?.() !== false)
+          site.ctx.broadcastProfile?.({ type: "profileData", data: versioned("a", "grant-b") })
+      }
       const publish = publishConfirmedAccount(site.ctx, site.ctx.client!, "grant-a")
       await tick() // claimed under an unchanged phase; disposal held
       site.dispose.resolve(undefined)
@@ -702,6 +707,7 @@ const rows: Row[] = [
       site.reads[0].resolve({ data: versioned("a", "grant-b") }) // the CLI's record is a different grant now
       expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
+      expect(profiles(site.broadcasts)).toEqual([])
       expect(cliAccountVersionIs("grant-b")).toBe(false)
     },
   ],
@@ -723,6 +729,7 @@ const rows: Row[] = [
       site.reads[1].resolve({ data: versioned("b", "grant-b") }) // B replaced A before the repair read landed
       expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
+      expect(profiles(site.broadcasts)).toEqual([])
       expect(cliAccountVersionIs("grant-b")).toBe(false)
       expect(accountPhase().kind).toBe("signed-in")
     },
@@ -738,6 +745,7 @@ const rows: Row[] = [
       site.reads[0].resolve({ data: { ...versioned("other", "grant-a") } })
       expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
+      expect(profiles(site.broadcasts)).toEqual([])
     },
   ],
   [
@@ -757,6 +765,7 @@ const rows: Row[] = [
       site.reads[0].resolve({ data: versioned("a", "grant-a") })
       expect(await publish).toBe("cancelled")
       expect(profiles(site.posted)).toEqual([])
+      expect(profiles(site.broadcasts)).toEqual([])
       expect(cliAccountVersionIs("grant-a")).toBe(false)
       expect(accountPhase().kind).toBe("signed-out")
     },

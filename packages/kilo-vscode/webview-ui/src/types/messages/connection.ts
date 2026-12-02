@@ -21,7 +21,7 @@ export interface ServerInfo {
 // and a failure's only on the error it belongs to.
 export type DeviceAuthState =
   | { status: "idle"; kind?: "reconnect" }
-  | { status: "initiating"; kind?: "reconnect" }
+  | { status: "initiating"; kind?: "reconnect"; attemptID?: string }
   | {
       status: "pending"
       kind?: "reconnect"

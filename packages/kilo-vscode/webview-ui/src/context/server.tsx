@@ -243,8 +243,6 @@ export const ServerProvider: ParentComponent = (props) => {
           setReconnectConfirm(undefined)
           nextFlow()
           setDeviceAuth(initialDeviceAuth)
-          // Ending an attempt can leave the account eligible again; the card must reflect the CLI now.
-          vscode.postMessage({ type: "requestReconnectAvailability" })
           break
 
         case "reconnectAvailability":
@@ -317,7 +315,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const confirmReconnect = (attemptID: string) => {
     nextFlow()
     setReconnectConfirm(undefined)
-    setDeviceAuth({ status: "initiating", kind: "reconnect" })
+    setDeviceAuth({ status: "initiating", kind: "reconnect", attemptID })
     vscode.postMessage({ type: "confirmReconnect", attemptID })
   }
 

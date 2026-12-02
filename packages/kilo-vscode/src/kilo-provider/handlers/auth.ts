@@ -273,10 +273,8 @@ async function commitLogin(
   await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
 }
 
-/** Claim the account from the phase the proof began on; undefined when a Cancel or newer flow retired it. */
-function claimForProof(ctx: AuthContext, basis: unknown) {
-  const from = (basis as AccountPhaseSnapshot | undefined) ?? ctx.accountPhaseSnapshot?.()
-  if (ctx.claimFrom !== undefined && from !== undefined) return ctx.claimFrom(from)
+function claimForProof(ctx: AuthContext, basis: AccountPhaseSnapshot | undefined) {
+  if (ctx.claimFrom !== undefined && basis !== undefined) return ctx.claimFrom(basis)
   return ctx.claimAccount?.() ?? ctx.accountGeneration?.() ?? 0
 }
 
@@ -299,44 +297,48 @@ function provenRecord(profile: unknown, expectedVersion: string, expectedEmail?:
  * CLI account version the flow proved for its attempt. A same-identity replacement between the proof and the
  * read fails that comparison rather than publishing the wrong account.
  *
- * The caller's card keeps its own terminal message; returns true only when the account is signed in under
- * this version and the publication landed.
+ * The reconnect flow owns the terminal card message.
  */
 export async function publishConfirmedAccount(
   ctx: AuthContext,
   client: KiloClient,
   expectedVersion: string,
   expectedEmail?: string,
-  basis?: unknown,
+  basis = ctx.accountPhaseSnapshot?.(),
+  ownsFlow = () => true,
 ): Promise<"published" | "cancelled" | "failed"> {
   await ctx.awaitSignOuts?.()
+  if (!ownsFlow()) return "cancelled"
   // Claim only from the phase this flow's proof began on (when the caller has it): a Cancel or newer flow
   // that ran while the replay was in flight retires the receipt instead of letting it claim afterwards.
   const claimed = claimForProof(ctx, basis)
   if (claimed === undefined) return "cancelled"
   const generation = claimed
   const signOutEpoch = ctx.signOutEpoch?.() ?? 0
-  const current = () => ctx.accountCurrent?.(generation) !== false
-  // One guard for every publication this reconcile makes (fresh read and disposal broadcast): the claim
-  // still owns the account and the CLI still reports the record this flow proved.
-  const owns = () => current() && (ctx.cliAccountVersion?.() ?? expectedVersion) === expectedVersion
+  const accountCurrent = (value: number) => ownsFlow() && ctx.accountCurrent?.(value) !== false
+  const publishingContext: AuthContext = {
+    ...ctx,
+    accountCurrent,
+    postMessage: ctx.broadcastProfile ?? ctx.postMessage,
+  }
   try {
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
-    await ctx.disposeGlobal(owns)
+    await ctx.disposeGlobal(() => false)
+    if (!ownsFlow()) return "cancelled"
     // Even when a sign-out began during disposal, read the CLI's record: the exact version check decides
     // whether that grant is still the one proved, and finishCommit repairs a failed sign-out's supersession.
     const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
     if (!provenRecord(profile, expectedVersion, expectedEmail)) return "cancelled"
     const posted = await finishCommit(
-      ctx,
+      publishingContext,
       client,
       0,
       () => -1,
       generation,
       ctx.signOutSerial?.() ?? 0,
       signOutEpoch,
-      current,
+      () => accountCurrent(generation),
       profile,
       expectedVersion,
     )
@@ -491,7 +493,11 @@ async function publishCommitted(
     const capturedCurrent = ctx.accountCurrent?.(captured) !== false
     if (shouldRereadCommitted(ctx, capturedCurrent, signOutEpoch, completedSignOut, signOutRequest)) continue
     // A recovery read is only this flow's record when it carries the version the flow proved.
-    if (expectedVersion !== undefined && profileAccountVersion(committed.data) !== expectedVersion) return "stale"
+    if (
+      expectedVersion !== undefined &&
+      (!capturedCurrent || profileAccountVersion(committed.data) !== expectedVersion)
+    )
+      return "stale"
     postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)
     return "published"
   }

@@ -5406,18 +5406,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private cancelLogin(attemptID?: string): void {
     if (attemptID !== undefined) {
       this.reconnectFlow?.cancel(attemptID)
-      // Ending the attempt can leave the account eligible again; the action must reflect the CLI now.
-      void this.sendReconnectAvailability()
       return
     }
     this.loginAttempt++
     const managed = this.managedAttempt
     this.managedAttempt = undefined
     void this.cancelManagedLogin(managed)
-    if (this.reconnectFlow) {
-      this.reconnectFlow.cancel()
-      void this.sendReconnectAvailability()
-    } else this.postMessage({ type: "deviceAuthCancelled" })
+    if (!this.reconnectFlow?.cancel()) this.postMessage({ type: "deviceAuthCancelled" })
   }
 
   /**
@@ -5496,9 +5491,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.postMessage({ type: "reconnectAvailability", available: false })
       return
     }
+    const generation = accountGeneration()
     const { data: status } = await client.kilo
       .authStatus(undefined, { throwOnError: true })
       .catch(() => ({ data: undefined as unknown }))
+    if (this.client !== client || !accountCurrent(generation)) return
     this.postMessage({ type: "reconnectAvailability", available: reconnectRefusal(status) === undefined })
   }
 
@@ -5529,8 +5526,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.reconnectFlow?.cancel()
       const host: ReconnectHost = {
         post: (message) => this.postMessage(message),
-        commit: async (_attemptID, accountVersion, accountEmail, basis) => {
-          const outcome = await publishConfirmedAccount(this.authCtx, client, accountVersion, accountEmail, basis)
+        refreshAvailability: () => void this.sendReconnectAvailability(),
+        commit: async (_attemptID, accountVersion, accountEmail, basis, ownsFlow) => {
+          const current = () => this.client === client && ownsFlow()
+          const context = {
+            ...this.authCtx,
+            disposeGlobal: (canPublish?: () => boolean) => this.disposeGlobal(canPublish, client),
+          }
+          const outcome = await publishConfirmedAccount(context, client, accountVersion, accountEmail, basis, current)
           // A landed publication means this account is on the managed sign-in: stop offering Reconnect.
           if (outcome === "published") this.postMessage({ type: "reconnectAvailability", available: false })
           return outcome
@@ -5558,10 +5561,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.postMessage({ type: "providerUsageLoaded", reset: true })
   }
 
-  private async disposeGlobal(canPublishProfile?: () => boolean): Promise<void> {
-    if (!this.client) return
+  private async disposeGlobal(canPublishProfile?: () => boolean, client = this.client): Promise<void> {
+    if (!client) return
 
-    await this.client.global
+    await client.global
       .dispose()
       .catch((e: unknown) => console.warn("[Kilo New] KiloProvider: global.dispose() after org switch failed:", e))
 
@@ -5570,7 +5573,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const generation = accountGeneration()
     const publish = () => accountCurrent(generation) && canPublishProfile?.() !== false
     if (publish()) {
-      await sendProfile(this.client, (msg) => this.connectionService.notifyProfileChanged(msg), undefined, publish)
+      await sendProfile(client, (msg) => this.connectionService.notifyProfileChanged(msg), undefined, publish)
     }
     try {
       await this.fetchAndSendProviders()

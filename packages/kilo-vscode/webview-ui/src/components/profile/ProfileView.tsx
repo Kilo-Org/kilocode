@@ -207,7 +207,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const handleCancelLogin = () => {
     setReconnectOpen(false)
-    const attemptID = props.reconnectConfirm?.attemptID ?? pendingAuth()?.attemptID
+    const auth = props.deviceAuth
+    const attemptID = props.reconnectConfirm?.attemptID ?? ("attemptID" in auth ? auth.attemptID : undefined)
     vscode.postMessage(attemptID === undefined ? { type: "cancelLogin" } : { type: "cancelLogin", attemptID })
   }
 

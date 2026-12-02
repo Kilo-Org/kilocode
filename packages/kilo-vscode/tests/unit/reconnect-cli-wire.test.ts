@@ -86,9 +86,9 @@ function flowFor(origin: string) {
       post: (message) => posted.push(message),
       commit: async (_attemptID, version) => {
         const { data } = await client.kilo.profile(undefined, { throwOnError: true })
-        if (data.accountVersion !== version) return false
+        if (data.accountVersion !== version) return "cancelled"
         committed.push(data.profile.email)
-        return true
+        return "published"
       },
     },
   )

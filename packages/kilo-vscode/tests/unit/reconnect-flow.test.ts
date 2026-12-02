@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   createReconnect,
   failureReason,
@@ -33,6 +33,8 @@ interface Standin {
   committed: number[]
   versions: string[]
   emails: string[]
+  callbackEntered: Promise<void>
+  availabilityRefreshed: Promise<void>
 }
 
 function standin(options: {
@@ -40,20 +42,29 @@ function standin(options: {
   completion?: unknown
   completeError?: unknown
   confirmError?: unknown
-  hold?: { start?: Deferred<ReconnectChallenge>; complete?: Deferred<unknown>; confirm?: Deferred<void> }
+  expiresIn?: number
+  hold?: {
+    start?: Deferred<ReconnectChallenge>
+    complete?: Deferred<unknown>
+    confirm?: Deferred<void>
+    cancel?: Deferred<void>
+  }
 }): Standin {
   const started: number[] = []
   const completed: (string | undefined)[] = []
   const confirmed: string[] = []
   const cancelled: (string | undefined)[] = []
+  const callbackEntered = deferred<void>()
+  const availabilityRefreshed = deferred<void>()
   const transport: ReconnectTransport = {
     start: async () => {
       started.push(started.length + 1)
       if (options.hold?.start) return options.hold.start.promise
-      return options.challenge ?? { attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: 600 }
+      return { attemptID: "attempt-1", verificationUrl: "https://example.test", expiresIn: options.expiresIn ?? 600 }
     },
     complete: async (attemptID) => {
       completed.push(attemptID)
+      callbackEntered.resolve()
       if (options.completeError) throw options.completeError
       if (options.hold?.complete) return options.hold.complete.promise
       // The CLI's replay answers for the state it is in now: once confirm committed, the terminal projection.
@@ -68,6 +79,7 @@ function standin(options: {
     },
     cancel: async (attemptID) => {
       cancelled.push(attemptID)
+      if (options.hold?.cancel) await options.hold.cancel.promise
     },
     status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
   }
@@ -78,6 +90,7 @@ function standin(options: {
   let confirmedYet = false
   const flow = createReconnect(transport, {
     post: (message) => posted.push(message),
+    refreshAvailability: () => availabilityRefreshed.resolve(),
     commit: async (_attemptID, version, email) => {
       versions.push(version)
       emails.push(email ?? "")
@@ -86,7 +99,19 @@ function standin(options: {
       return "published"
     },
   })
-  return { flow, started, completed, confirmed, cancelled, posted, committed, versions, emails }
+  return {
+    flow,
+    started,
+    completed,
+    confirmed,
+    cancelled,
+    posted,
+    committed,
+    versions,
+    emails,
+    callbackEntered: callbackEntered.promise,
+    availabilityRefreshed: availabilityRefreshed.promise,
+  }
 }
 
 function types(posted: unknown[]) {
@@ -176,12 +201,11 @@ describe("Reconnect Kilo keeps the same account", () => {
     const complete = deferred<unknown>()
     const site = standin({ hold: { complete } })
     const running = site.flow.start()
-    for (let i = 0; i < 5; i++) await Promise.resolve()
+    await site.callbackEntered
 
     site.flow.cancel()
     complete.resolve(PROJECTION)
     await running
-    while (site.cancelled.length === 0) await Promise.resolve() // the revoke is fire-and-forget
 
     expect(site.cancelled).toEqual(["attempt-1"])
     expect(site.committed).toHaveLength(0)
@@ -200,6 +224,68 @@ describe("Reconnect Kilo keeps the same account", () => {
     expect(site.cancelled).toEqual(["attempt-late"])
     expect(types(site.posted)).toEqual(["deviceAuthCancelled"])
     expect(site.committed).toHaveLength(0)
+  })
+
+  test("an authorize timed out by the host still cancels the exact ID when its response arrives", async () => {
+    const start = deferred<ReconnectChallenge>()
+    const site = standin({ hold: { start } })
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback) => schedule(callback, 0))
+    let running: Promise<void>
+    try {
+      running = site.flow.start()
+    } finally {
+      deadline.mockRestore()
+    }
+    await running
+    expect(types(site.posted)).toEqual(["deviceAuthFailed"])
+    start.resolve({ attemptID: "attempt-late", verificationUrl: "https://example.test", expiresIn: 600 })
+    await site.availabilityRefreshed
+    expect(site.cancelled).toEqual(["attempt-late"])
+    expect(site.completed).toEqual([])
+    expect(types(site.posted)).toEqual(["deviceAuthFailed"])
+  })
+
+  test("a confirm response delivered after exact cancel cannot claim or reopen the chooser", async () => {
+    const confirm = deferred<void>()
+    const site = standin({ completion: HELD, hold: { confirm } })
+    await site.flow.start()
+    const confirming = site.flow.confirm("attempt-1")
+    expect(site.confirmed).toEqual(["attempt-1"])
+    expect(site.flow.cancel("attempt-1")).toBe(true)
+    confirm.resolve()
+    await confirming
+    expect(site.completed).toEqual(["attempt-1"])
+    expect(site.committed).toEqual([])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "reconnectConfirmRequired", "deviceAuthCancelled"])
+  })
+
+  test("exact cancel refreshes eligibility only when the held DELETE settles", async () => {
+    const cancel = deferred<void>()
+    const site = standin({ completion: HELD, hold: { cancel } })
+    let refreshed = false
+    void site.availabilityRefreshed.then(() => {
+      refreshed = true
+    })
+    await site.flow.start()
+    expect(site.flow.cancel("stale")).toBe(false)
+    expect(site.flow.cancel("attempt-1")).toBe(true)
+    await Promise.resolve()
+    expect(site.cancelled).toEqual(["attempt-1"])
+    expect(refreshed).toBe(false)
+    cancel.resolve()
+    await site.availabilityRefreshed
+    expect(refreshed).toBe(true)
+  })
+
+  test("a callback past the challenge deadline cancels the known attempt and ends the card", async () => {
+    const complete = deferred<unknown>()
+    const site = standin({ expiresIn: 0, hold: { complete } })
+    await site.flow.start()
+    expect(site.cancelled).toEqual(["attempt-1"])
+    complete.resolve(PROJECTION)
+    expect(site.committed).toEqual([])
+    expect(types(site.posted)).toEqual(["deviceAuthStarted", "deviceAuthFailed"])
   })
 
   test("a publication superseded by sign-out settles the card as cancelled, not complete", async () => {
@@ -307,6 +393,7 @@ describe("Reconnect Kilo keeps the same account", () => {
     const commitGate = deferred<boolean>()
     let starts = 0
     let commits = 0
+    const approved = new Set<string>()
     const flow = createReconnect(
       {
         start: async () => ({
@@ -314,9 +401,10 @@ describe("Reconnect Kilo keeps the same account", () => {
           verificationUrl: "https://example.test",
           expiresIn: 600,
         }),
-        complete: async () => HELD,
+        complete: async (id) => (approved.has(id) ? PROJECTION : HELD),
         confirm: async (attemptID) => {
           confirmed.push(attemptID)
+          approved.add(attemptID)
         },
         cancel: async () => undefined,
         status: async () => ({ state: "signed_in", uts: { state: "signed_in", displayName: "Igor", version: "v-1" } }),
