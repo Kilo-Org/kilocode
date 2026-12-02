@@ -328,8 +328,8 @@ test("the next account lock removes an interrupted file publication without touc
 
     await withAccountStore(dir, "development", async (store) => {
       expect(await store.read()).toEqual({ phase: "active", grant })
-      expect(await readdir(root)).toEqual([`${live}.json`])
     }, undefined, "file")
+    expect(await readdir(root)).toEqual([`${live}.json`])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

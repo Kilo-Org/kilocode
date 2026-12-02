@@ -127,13 +127,9 @@ export async function withAccountStore<T>(
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
     }
     const store = credentialStore(metadata, env, dir, backend, keys)
-    const files = Retired.parse(metadata.query("SELECT handle, backend FROM retired WHERE backend = 'file'").all())
-    for (const { handle } of files) {
-      // File writes are synchronous with respect to this lock; nothing can publish an abandoned handle later.
-      await fileKeyring(dir, env, handle).clear()
-      metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
-    }
-    return await fn(store)
+    const result = await fn(store)
+    await store.retryRetiredFiles().catch(() => undefined)
+    return result
   } finally {
     lock.run("ROLLBACK")
   }
@@ -165,6 +161,16 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
     else metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), handle])
   }
 
+  async function cleanupRetired(retired: z.infer<typeof Retired>, signal?: AbortSignal) {
+    for (const { handle, backend } of retired) {
+      signal?.throwIfAborted()
+      await cleanup(handle, backend, true, signal).catch(() => {
+        metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), handle])
+        signal?.throwIfAborted()
+      })
+    }
+  }
+
   async function cleanupUncertain(signal?: AbortSignal) {
     const [first] = Retired.parse(
       metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 AND backend = 'keyring' ORDER BY checked LIMIT 1").all(),
@@ -176,6 +182,10 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
   }
 
   return {
+    async retryRetiredFiles() {
+      const rows = metadata.query("SELECT handle, backend FROM retired WHERE backend = 'file' ORDER BY checked, handle LIMIT 8").all()
+      await cleanupRetired(Retired.parse(rows))
+    },
     async metadata(): Promise<AccountMetadata> {
       const parsed = Metadata.parse(pointer.get())
       return { handle: parsed.handle, revoking: parsed.revoking === 1, accountId: parsed.verified_sub }
@@ -213,7 +223,8 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
         if (previous?.backend === "file") await cleanup(previous.handle, previous.backend, true).catch(() => undefined)
         return handle
       }
-      // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
+      if (record.phase === "revoking") return handle
+      // Keep failed retirement records for the next operation.
       if (previous) await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
@@ -232,10 +243,10 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
         metadata.run("UPDATE account SET handle = NULL, revoking = 0 WHERE id = 1")
       }
       const retired = Retired.parse(
-        metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 LIMIT 8").all(),
+        metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 OR backend = 'file' ORDER BY checked, handle LIMIT 8").all(),
       )
-      for (const { handle, backend } of retired) await cleanup(handle, backend, true, signal)
-      if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 LIMIT 1").get()) {
+      await cleanupRetired(retired, signal)
+      if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 OR backend = 'file' LIMIT 1").get()) {
         throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")
       }
       await cleanupUncertain(signal)

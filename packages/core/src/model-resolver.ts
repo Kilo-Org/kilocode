@@ -553,7 +553,9 @@ export const layer = Layer.effect(
     const fallback = Effect.fn("ModelResolver.fallback")(function* () {
       const model = yield* models.default()
       if (model && hasPackage(model)) return model
-      return (yield* models.available()).find((model) => hasPackage(model) && Model.supportsText(model))
+      const usable = (model: Info) => hasPackage(model) && Model.supportsText(model)
+      const ready = (yield* models.available()).find(usable)
+      return ready ?? (yield* models.available(["chat"], Provider.ID.make("kilo"))).find(usable)
     })
     return Service.of({
       resolve: Effect.fn("ModelResolver.resolve")(function* (requested) {

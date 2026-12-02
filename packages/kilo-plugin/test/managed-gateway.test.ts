@@ -5,6 +5,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Model as ModelService } from "@opencode/core/model"
+import { ModelResolver } from "@opencode/core/model-resolver"
 import { Project } from "@opencode/core/project"
 import { Rpc } from "@opencode/core/rpc"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -342,6 +343,33 @@ it.live("explicit Kilo resolution awaits discovery without blocking unrelated mo
     }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
+)
+
+it.live("a no-model request waits for cold Kilo when there is no ordinary fallback", () =>
+  Effect.acquireUseRelease(Effect.sync(fixture), (site) => Effect.gen(function* () {
+    site.state.signedIn = false
+    yield* site.start
+    yield* Effect.promise(() => site.state.firstStatus.promise)
+    const models = yield* ModelService.Service
+    yield* models.transform((editor) => {
+      for (const model of editor.list()) if (model.providerID !== "kilo") editor.remove(model.providerID, model.id)
+    })
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    site.state.beforeCatalog = () => { entered.resolve(); return release.promise }
+    site.state.signedIn = true
+    const reading = yield* Effect.gen(function* () {
+      const resolver = yield* ModelResolver.Service
+      return yield* resolver.resolve()
+    }).pipe(Effect.provide(ModelResolver.layer), Effect.forkScoped({ startImmediately: true }))
+    try {
+      yield* Effect.promise(() => entered.promise).pipe(Effect.timeout("1 second"))
+      expect(yield* models.available().pipe(Effect.timeout("200 millis"))).toEqual([])
+    } finally {
+      release.resolve()
+    }
+    expect((yield* Fiber.join(reading))?.ref).toMatchObject({ providerID: "kilo", id: storeFixture.id })
+  }), ({ server }) => Effect.sync(() => server.stop(true))),
 )
 
 it.live("refuses compressed managed inference without a training restriction and attributes valid turns", () =>

@@ -111,6 +111,7 @@ export const KiloPlugins = [
   KiloBackgroundJobs.Plugin,
   // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)
   KiloSessionDrain.Plugin,
+  KiloSessionSync.plugin,
   KiloRecallPlugin,
   // Codebase indexing keeps its engine and `semantic_search` for every non-Kilo embedder; only the legacy Kilo
   // embedder credential path is disabled in this client.

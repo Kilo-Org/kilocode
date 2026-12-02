@@ -15,7 +15,7 @@ export function send(
     const response = yield* Effect.tryPromise({
       try: (signal) => fetch(url, {
         method, headers: outbound.headers, body: outbound.body, signal,
-        redirect: "error", verbose: false, tls: { rejectUnauthorized: true },
+        redirect: "error", timeout: false, verbose: false, tls: { rejectUnauthorized: true },
       }),
       catch: (error) => error instanceof Error ? error : new Error("Managed Gateway fetch failed"),
     })

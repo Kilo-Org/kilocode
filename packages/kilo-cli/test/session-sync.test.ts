@@ -12,12 +12,18 @@ import { SessionProjector } from "@opencode/core/session/projector"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Context, Effect, Layer } from "effect"
+import { OpenCode } from "@opencode/client"
+import { createRoutes } from "@opencode/server/routes"
+import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
+import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { testEffect } from "../../core/test/lib/effect"
 import { SessionSync } from "../src/session-sync"
 import { Store } from "../src/session-sync/store"
+import { KiloHost } from "../src/host"
+import { loadPlugins } from "./lib/plugins"
 
 const it = testEffect(Layer.empty)
 
@@ -89,5 +95,42 @@ it.live("an upgraded opted-in database stops capturing new sessions and can pers
       expect(yield* sync.disable({ directory: root })).toMatchObject({ enabled: false })
       expect(JSON.parse(yield* Effect.promise(() => readFile(path.join(root, "config", "kilo2.jsonc"), "utf8")))).toMatchObject({ session_sync: false })
     }))
+  }),
+)
+
+it.live("the shipped sync RPC saves opt-out without enabling transport", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(
+      Effect.promise(async () => realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-sync-rpc-")))),
+      (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
+    )
+    const config = path.join(root, "config")
+    const paths = Object.fromEntries(
+      ["home", "data", "cache", "config", "state", "tmp", "bin", "log", "repos"].map((name) => [name, path.join(root, name)]),
+    )
+    const context = yield* Layer.build(createRoutes({
+      password: "fixture",
+      database: { path: ":memory:" },
+      models: { fetch: false },
+      fs: { filewatcher: false },
+      config: { directory: config, project: false },
+    }, () => [], [...KiloHost.overrides, Global.node.replace(Global.layerWith(paths))]).pipe(Layer.provide(HttpServer.layerServices)))
+    const request = Context.get(context, HttpRouter.HttpRouter).asHttpEffect().pipe(HttpEffect.toWebHandlerWith(context))
+    const client = OpenCode.make({
+      baseUrl: "http://127.0.0.1",
+      headers: { authorization: "Basic " + btoa("opencode:fixture") },
+      fetch: Object.assign(async (input: Request | string | URL, options?: RequestInit) =>
+        request(input instanceof Request ? input : new Request(input, options)), { preconnect: fetch.preconnect }),
+    }).rpc(KiloSessionSyncRpc.Definition)
+    yield* loadPlugins(context, root)
+    yield* Effect.promise(async () => {
+      const input = { directory: root }
+      const options = { location: input }
+      expect(await client.status(input, options)).toMatchObject({ enabled: false })
+      expect(await client.disable(input, options)).toMatchObject({ enabled: false })
+      expect(JSON.parse(await readFile(path.join(config, "kilo2.jsonc"), "utf8"))).toMatchObject({ session_sync: false })
+      await expect(client.enable({ ...input, organizationID: null }, options)).rejects.toMatchObject({ data: { code: "sync_disabled" } })
+      await expect(client.flush(input, options)).rejects.toMatchObject({ data: { code: "sync_disabled" } })
+    })
   }),
 )

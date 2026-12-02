@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -728,6 +729,43 @@ function memoryKeyring(log: string[] = [], beforeWrite?: (value: string) => Prom
     },
   }
 }
+
+test("a failed retired file does not block a keyring grant or its issuer revocation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-retired-file-failure-"))
+  const keys = memoryKeyring()
+  const fake = fakeClient()
+  const account = createManagedAccount(locked(dir, keys, fake.oauth))
+  try {
+    const grant = grantFor(fake.client.subject)
+    const live = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory)
+    const old = randomUUID()
+    const retiredPath = join(dir, "development.secrets", old + ".json")
+    await mkdir(retiredPath, { recursive: true, mode: 0o700 })
+    using metadata = new Database(join(dir, "development.keyring.sqlite"))
+    metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, 'file')", [old])
+    expect(await withAccountStore(dir, "development", (store) => store.read(), keys.factory)).toEqual({ phase: "active", grant })
+    expect((await accountMetadata(dir, "development")).handle).toBe(live)
+    expect(metadata.query("SELECT handle FROM retired").get()).toEqual({ handle: old })
+
+    const issuerEntered = fake.holdRevoke()
+    const logout = account.logout(signal)
+    const result = logout.catch((error: unknown) => error)
+    const first = await Promise.race([issuerEntered.then(() => "issuer"), result.then(() => "cleanup")])
+    fake.releaseRevoke()
+    expect(first).toBe("issuer")
+    expect(await result).toMatchObject({ reason: "revocation_pending" })
+    expect(fake.revoked).toEqual([grant.refresh])
+    expect((await accountMetadata(dir, "development")).handle).toBeNull()
+    expect(metadata.query("SELECT handle FROM retired").get()).toEqual({ handle: old })
+
+    await rm(retiredPath, { recursive: true })
+    await account.logout(signal)
+    expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+    expect(fake.revoked).toEqual([grant.refresh])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test("another process clearing the live metadata pointer invalidates the cached status", async () => {
   const { store, fake, account } = setup()

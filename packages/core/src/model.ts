@@ -317,11 +317,19 @@ const layer = Layer.effect(
       ),
       default: Effect.fn("Model.default")(function* () {
         const initial = yield* read()
-        yield* discover(initial.data.defaultModel?.providerID)
-        const value = initial.data.defaultModel?.providerID === "kilo" ? yield* read() : initial
-        const requested = value.data.defaultModel
-        const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
-        return model?.enabled ? model : value.available.find(supportsText)
+        const choose = (value: typeof initial) => {
+          const requested = value.data.defaultModel
+          const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
+          return model?.enabled ? model : value.available.find(supportsText)
+        }
+        if (initial.data.defaultModel?.providerID !== "kilo") {
+          const ready = choose(initial)
+          if (ready) return ready
+        }
+        const discovery = ManagedGatewayTransport.discover(location)
+        if (!discovery) return choose(initial)
+        yield* discovery
+        return choose(yield* read())
       }),
       small: Effect.fn("Model.small")(function* (providerID) {
         const value = yield* read()
