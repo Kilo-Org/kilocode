@@ -23,7 +23,7 @@ export type CatalogModelStatus = Core.CatalogModelStatus
 
 export type Member =
   | { status: "personal" }
-  | { status: "unavailable" }
+  | { status: "unavailable"; message?: string }
   | { status: "member"; scope: string; stamp: string; models: Provider["models"] }
   | UtsGateway.ManagedCatalog
 

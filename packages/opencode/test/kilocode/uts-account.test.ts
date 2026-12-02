@@ -1,8 +1,12 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
 import { client } from "../../src/kilocode/account/uts"
+import { mkdtemp, rm } from "node:fs/promises"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { localAccount } from "../../src/kilocode/account/local"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
@@ -503,6 +507,54 @@ test("does not send a profile-scoped token to the Gateway", async () => {
   }))
   await rejects(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {}))
   expect(called).toEqual([`${issuer}/token`])
+})
+
+test("a stored profile-only grant gives a sign-out and sign-in remedy without sending to the Gateway", async () => {
+  const targets: string[] = []
+  const oauth = client("development", transport((request) => {
+    targets.push(request.url)
+    return failure("invalid_scope")
+  }))
+  await expect(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})).rejects.toThrow(
+    "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+  )
+  expect(targets).toEqual([`${issuer}/token`])
+})
+
+test.skipIf(process.platform !== "linux")("Gateway mint is shared across native account read leases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-lease-"))
+  const priorDir = process.env.XDG_DATA_HOME
+  const priorEnv = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.XDG_DATA_HOME = root
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  const retained = Promise.withResolvers<Response>()
+  let mints = 0
+  let sends = 0
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input) === `${issuer}/token`) {
+      mints++
+      return (await retained.promise).clone()
+    }
+    sends++
+    return new Response(null, { status: 204 })
+  })
+  try {
+    const first = await localAccount(async (_store, oauth) => oauth)
+    const next = await localAccount(async (_store, oauth) => oauth)
+    const send = (oauth: typeof first) => oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})
+    const both = Promise.all([send(first), send(next)])
+    retained.resolve(tokens(undefined, {}, "kilo-gateway"))
+    expect((await both).map((reply) => reply.status)).toEqual([204, 204])
+    expect(mints).toBe(1)
+    expect(sends).toBe(2)
+  } finally {
+    fetchFixture.mockRestore()
+    if (priorDir === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = priorDir
+    if (priorEnv === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = priorEnv
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test("does not replay an ambiguous browser exchange failure", async () => {

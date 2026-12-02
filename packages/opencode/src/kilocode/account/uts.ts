@@ -45,6 +45,12 @@ export class AccountError extends Error {
   }
 }
 
+export class GatewayReauthorizationRequired extends AccountError {
+  constructor() {
+    super("Sign out of Kilo and sign in again to authorize Kilo Gateway.")
+  }
+}
+
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -221,6 +227,7 @@ export type AccountClient = {
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
+  forget: () => void
 }
 
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
@@ -234,7 +241,15 @@ export function client(
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
-  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
+  let scoped: { grant: Grant; entries: Map<Destination, ScopedEntry> } | undefined
+
+  function forget() {
+    const entries = scoped?.entries
+    scoped = undefined
+    if (!entries) return
+    for (const entry of entries.values()) if (entry.state === "minting") entry.cancel.abort()
+    entries.clear()
+  }
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
@@ -242,9 +257,11 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
+      verbose: false,
+      tls: { rejectUnauthorized: true },
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
-    })
+    } satisfies BunFetchRequestInit)
     if (!response.ok) {
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       const code = parsed.success ? parsed.data.error : "request_failed"
@@ -394,6 +411,9 @@ export function client(
     const target = destination === "gateway" ? gatewayTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
+      if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new GatewayReauthorizationRequired()
+      }
       if (error instanceof OAuthError && error.code === "invalid_grant")
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
       throw error
@@ -412,12 +432,11 @@ export function client(
 
   async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal) {
     signal.throwIfAborted()
-    let binding = scoped.get(grant.sid)
-    if (!binding || binding.grant.refresh !== grant.refresh || binding.grant.key !== grant.key || binding.grant.sub !== grant.sub) {
-      binding = { grant, entries: new Map() }
-      scoped.set(grant.sid, binding)
+    if (!scoped || scoped.grant.refresh !== grant.refresh || scoped.grant.key !== grant.key || scoped.grant.sub !== grant.sub) {
+      forget()
+      scoped = { grant, entries: new Map() }
     }
-    const { entries } = binding
+    const { entries } = scoped
     const previous = entries.get(destination)
     if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
     let mint: Mint
@@ -449,16 +468,19 @@ export function client(
   }
 
   async function personalReceiver(grant: Grant, destination: "profile" | "balance", signal: AbortSignal, check?: () => void) {
+    check?.()
     const token = await scopedToken(grant, destination, signal)
     signal.throwIfAborted()
     check?.()
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
+      verbose: false,
+      tls: { rejectUnauthorized: true },
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-    })
+    } satisfies BunFetchRequestInit)
     if (!response.ok) {
-      const entries = scoped.get(grant.sid)?.entries
+      const entries = scoped?.entries
       const current = entries?.get(destination)
       if (current?.state === "ready" && current.token === token) entries?.delete(destination)
       const challenge = response.headers.get("WWW-Authenticate")
@@ -503,7 +525,9 @@ export function client(
     headers.delete("proxy-authorization")
     headers.delete("cookie")
     headers.set("Authorization", `Bearer ${token.access}`)
-    const response = await request(url.href, { ...init, headers, redirect: "error", signal })
+    const response = await request(url.href, {
+      ...init, headers, redirect: "error", signal, verbose: false, tls: { rejectUnauthorized: true },
+    } satisfies BunFetchRequestInit)
     try {
       check()
     } catch (error) {
@@ -511,14 +535,14 @@ export function client(
       throw error
     }
     if (response.status === 401 || response.status === 403) {
-      const entries = scoped.get(grant.sid)?.entries
+      const entries = scoped?.entries
       const current = entries?.get("gateway")
       if (current?.state === "ready" && current.token === token) entries?.delete("gateway")
     }
     return response
   }
 
-  return { acquire, status, revoke, profile, balance, gateway }
+  return { acquire, status, revoke, profile, balance, gateway, forget }
 }
 
 export type Display = (

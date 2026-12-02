@@ -49,13 +49,9 @@ const command = () =>
     alias: { help: ["h"], version: ["v"] },
     configuration: { "populate--": true },
   }).argv._[0]
-if (
-  !process.env.KILO_CLI_TOKEN_ISSUER &&
-  process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" &&
-  process.platform === "linux" &&
-  command() === "serve"
-) {
-  process.env.KILO_CLI_TOKEN_ISSUER = (await probeSecretService()) ? "uts" : "legacy"
+if (command() === "serve") {
+  const capable = process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && process.platform === "linux"
+  process.env.KILO_CLI_TOKEN_ISSUER = capable && await probeSecretService() ? "uts" : "legacy"
 }
 const issuer = process.env.KILO_CLI_TOKEN_ISSUER
 if (issuer !== undefined && issuer !== "legacy") {
