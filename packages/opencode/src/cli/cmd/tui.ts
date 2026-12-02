@@ -451,10 +451,12 @@ export const TuiThreadCommand = cmd({
           try {
             listener = await client.call("managedAccountServer", undefined)
           } catch (error) {
-            // A listener that never bound must leave the user with a retry, not a dead TUI.
+            // A listener that never bound must leave the user with a retry, not a dead TUI. Set the
+            // exit code and return: the finally below awaits the worker teardown once, then the
+            // normal process exit honors this code.
             UI.error("Kilo sign-in could not start its local listener. Retry the command.")
             console.error("Kilo managed listener failed to start", error)
-            shutdownAndExit({ reason: "managed-listener-failed", code: 1 })
+            process.exitCode = 1
             return
           }
         } else if (external) {

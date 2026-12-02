@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */ // kilocode_change - new file
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui"
 import { testRender, useRenderer } from "@opentui/solid"
-import { afterEach, expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { onCleanup, onMount, Show } from "solid-js"
 import { DialogProvider as ConnectDialog } from "../../src/component/dialog-provider"
 import { TuiConfigProvider } from "../../src/config"
@@ -23,7 +23,9 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { createFetch, directory, eventSource, json } from "../fixture/tui-sdk"
 
-afterEach(() => {
+// The managed guards must follow the response, not this process's opt-in: an attached legacy TUI
+// can talk to a managed server. Every case runs with the client flag unset.
+beforeEach(() => {
   delete process.env.KILO_CLI_TOKEN_ISSUER
   delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
 })
@@ -35,20 +37,17 @@ for (const outcome of [
   "dismissed before challenge",
   "legacy after dismissing the picker",
   "second refusal before the challenge",
+  "managed dismissal without the client opt-in",
+  "managed refusal without the client opt-in",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
     await Bun.write(`${tmp.path}/kv.json`, JSON.stringify({ animations_enabled: false }))
-    // The dialog only takes the managed path when the CLI opt-in is on; the legacy case proves
-    // that flag off keeps the exact legacy sign-in behavior.
     const legacy = outcome === "legacy after dismissing the picker"
-    if (legacy) {
-      delete process.env.KILO_CLI_TOKEN_ISSUER
-      delete process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE
-    } else {
-      process.env.KILO_CLI_TOKEN_ISSUER = "uts"
-      process.env.KILO_CLI_MANAGED_ACCOUNT_WIRE = "1"
-    }
+    const dismissal =
+      outcome === "dismissed before challenge" || outcome === "managed dismissal without the client opt-in"
+    const refusal =
+      outcome === "second refusal before the challenge" || outcome === "managed refusal without the client opt-in"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
@@ -157,11 +156,11 @@ for (const outcome of [
       app.mockInput.pressEnter()
       await wait(() => wire.length === 1)
       expect(wire[0]).toMatchObject({ path: "/provider/kilo/oauth/authorize", method: "POST", body: { method: 0 } })
-      if (outcome === "dismissed before challenge" || legacy) {
+      if (dismissal || legacy) {
         app.mockInput.pressEscape()
         await wait(() => !app.captureCharFrame().includes("Connect a provider"))
       }
-      if (outcome === "second refusal before the challenge") {
+      if (refusal) {
         // A second selection is refused while the first attempt is still starting.
         app.mockInput.pressEnter()
         await wait(() => wire.filter((item) => item.path.endsWith("/authorize")).length === 2)
@@ -190,7 +189,7 @@ for (const outcome of [
         expect(wire[1].body).toEqual({ method: 0 })
         return
       }
-      if (outcome === "second refusal before the challenge") {
+      if (refusal) {
         await wait(() => app.captureCharFrame().includes("Waiting for authorization"))
         expect(wire.find((item) => item.path.endsWith("/callback"))).toMatchObject({
           path: "/provider/kilo/oauth/callback",
@@ -202,7 +201,7 @@ for (const outcome of [
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         return
       }
-      if (outcome !== "dismissed before challenge") {
+      if (!dismissal) {
         await wait(() => wire.length === 2 && app.captureCharFrame().includes("Waiting for authorization"))
         expect(wire[1]).toMatchObject({
           path: "/provider/kilo/oauth/callback",
@@ -222,7 +221,7 @@ for (const outcome of [
           await wait(() => app.captureCharFrame().includes("Kilo sign-in failed."))
         }
         if (outcome === "dismissed") app.mockInput.pressEscape()
-        const expected = outcome === "dismissed before challenge" ? ["POST", "DELETE"] : ["POST", "POST", "DELETE"]
+        const expected = dismissal ? ["POST", "DELETE"] : ["POST", "POST", "DELETE"]
         await wait(() => wire.length === expected.length)
         expect(wire.map((item) => item.method)).toEqual(expected)
         expect(wire.at(-1)).toMatchObject({ path: "/provider/kilo/oauth", query: attemptID })

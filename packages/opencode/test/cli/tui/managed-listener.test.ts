@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import http from "node:http"
 import * as Log from "@opencode-ai/core/util/log"
 import { Server, type Listener } from "../../../src/server/server"
 
@@ -16,18 +17,49 @@ function fake(name: string, stopped: string[]): Listener {
   }
 }
 
-test("managed listener binds an OS-assigned loopback port without the legacy fixed-port probe", async () => {
-  const start = Server.listenEphemeralLoopback
-  expect(typeof start).toBe("function")
-  const listener = await start()
+function requestedPort(value: unknown) {
+  if (typeof value === "number") return value
+  if (typeof value === "object" && value !== null && "port" in value) return value.port
+  return undefined
+}
+
+// Records every `http.Server.listen` request, so the test sees the bind the listener actually
+// asks for rather than only the port the OS assigned afterwards.
+function captureBinds() {
+  const proto = http.Server.prototype
+  const original = proto.listen
+  const requests: unknown[] = []
+  const patched = function (this: http.Server, ...args: unknown[]) {
+    requests.push(args[0])
+    return Reflect.apply(original, this, args)
+  }
+  Object.defineProperty(proto, "listen", { configurable: true, writable: true, value: patched })
+  return {
+    requests,
+    restore() {
+      Object.defineProperty(proto, "listen", { configurable: true, writable: true, value: original })
+    },
+  }
+}
+
+test("managed listener's first bind requests an OS-assigned loopback port", async () => {
+  const bind = captureBinds()
   try {
-    expect(listener.hostname).toBe("127.0.0.1")
-    expect(listener.port).toBeGreaterThan(0)
-    // The legacy port-0 preference probes 4096 first; the private managed listener must never take it.
-    expect(listener.port).not.toBe(4096)
-    expect(listener.url.hostname).toBe("127.0.0.1")
+    const start = Server.listenEphemeralLoopback
+    expect(typeof start).toBe("function")
+    const listener = await start()
+    try {
+      // A regression to the legacy fixed-port preference asks for 4096 before falling back.
+      expect(bind.requests.length).toBeGreaterThan(0)
+      expect(requestedPort(bind.requests[0])).toBe(0)
+      expect(listener.hostname).toBe("127.0.0.1")
+      expect(listener.port).toBeGreaterThan(0)
+      expect(listener.url.hostname).toBe("127.0.0.1")
+    } finally {
+      await listener.stop(true)
+    }
   } finally {
-    await listener.stop(true)
+    bind.restore()
   }
 })
 

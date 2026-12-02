@@ -13,7 +13,6 @@ import { DialogModel } from "./dialog-model"
 import { useToast } from "../ui/toast"
 import { isConsoleManagedProvider } from "../util/provider-origin"
 import * as KiloProvider from "@/kilocode/cli/cmd/tui/component/dialog-provider" // kilocode_change
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { useConnected } from "./use-connected"
 import { useBindings } from "../keymap"
 import { errorMessage } from "@/util/error" // kilocode_change
@@ -81,7 +80,6 @@ export function createDialogProviderOptions() {
   const toast = useToast()
   const { theme } = useTheme()
   const onboarded = useConnected()
-  const managed = usesManagedKiloAccount() // kilocode_change - the opt-in managed wire is the only path this changes
 
   async function promptCustomProviderID(): Promise<string | undefined> {
     const value = await DialogPrompt.show(dialog, "Other", {
@@ -182,22 +180,26 @@ export function createDialogProviderOptions() {
                 inputs = value
               }
 
-              // kilocode_change start - only the opt-in managed wire changes the legacy sign-in path
-              const kiloDialog = managed && providerID === "kilo" ? dialog.stack.at(-1) : undefined
+              // kilocode_change start - a managed server is recognizable from its own response, even
+              // when this client was not started with the opt-in (a legacy TUI attached to it).
+              const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined
               const result = await sdk.client.provider.oauth.authorize({ providerID, method: index, inputs })
-              if (managed && providerID === "kilo") {
+              if (providerID === "kilo") {
                 const attemptID = result.data?.attemptID
-                const current = dialog.stack.at(-1) === kiloDialog
-                // Cancel exactly the attempt this request produced; never the dialog of another one.
-                if (attemptID && !current) {
-                  KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
-                  return
-                }
-                // A refusal names no attempt and belongs only to the request that was refused:
-                // it must not clear the dialog owned by the attempt already running.
-                if (result.error && (!current || KiloProvider.isSignInInProgress(result.error))) {
-                  toast.show({ variant: "error", message: errorMessage(result.error) })
-                  return
+                const refusal = result.error !== undefined && KiloProvider.isSignInInProgress(result.error)
+                if (attemptID !== undefined || refusal) {
+                  const current = dialog.stack.at(-1) === kiloDialog
+                  // Cancel exactly the attempt this request produced; never the dialog of another one.
+                  if (attemptID !== undefined && !current) {
+                    KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
+                    return
+                  }
+                  // A refusal names no attempt and belongs only to the request that was refused:
+                  // it must not clear the dialog owned by the attempt already running.
+                  if (result.error && (refusal || !current)) {
+                    toast.show({ variant: "error", message: errorMessage(result.error) })
+                    return
+                  }
                 }
               }
               // kilocode_change end
