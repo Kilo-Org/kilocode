@@ -21,7 +21,10 @@ test("serve exposes the managed account document with no legacy transform", asyn
   const payload = ["post", "requestBody", "content", media, "schema", "properties"]
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "legacyAccount", "type"], "boolean")
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf"])
-  expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 1, "properties", "version", "type"], "string")
+  expect(uts.paths[authStatus]).toHaveProperty(
+    [...schema, "uts", "anyOf", 1, "properties", "version", "type"],
+    "string",
+  )
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 2, "properties", "version", "type"], "null")
   expect(uts.paths[profile]).toHaveProperty([...schema, "accountVersion", "anyOf"])
   expect(uts.paths[authorize]).toHaveProperty([...payload, "flow", "enum"], ["device", "loopback"])

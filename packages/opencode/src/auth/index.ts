@@ -66,7 +66,8 @@ const layer = Layer.effect(
         try {
           const content = JSON.parse(process.env.KILO_AUTH_CONTENT) // kilocode_change
           if (!usesManagedKiloAccount()) return content // kilocode_change
-          if (content && typeof content === "object" && !Array.isArray(content)) // kilocode_change
+          if (content && typeof content === "object" && !Array.isArray(content))
+            // kilocode_change
             return Record.filterMap(content, decodeEntry) // kilocode_change
         } catch (err) {}
       }
@@ -104,7 +105,8 @@ const layer = Layer.effect(
 
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
       const norm = key.replace(/\/+$/, "")
-      if (usesManagedKiloAccount() && isKiloAuthKey(norm)) // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(norm))
+        // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
       if (norm !== key) delete data[key]
@@ -116,7 +118,8 @@ const layer = Layer.effect(
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
       const norm = key.replace(/\/+$/, "")
-      if (usesManagedKiloAccount() && isKiloAuthKey(norm)) // kilocode_change
+      if (usesManagedKiloAccount() && isKiloAuthKey(norm))
+        // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
       delete data[key]

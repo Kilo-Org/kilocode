@@ -1,7 +1,15 @@
 import { generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
-import { AccountError, client, environment, type AccountClient, type Display, type Environment, type Grant } from "./uts"
+import {
+  AccountError,
+  client,
+  environment,
+  type AccountClient,
+  type Display,
+  type Environment,
+  type Grant,
+} from "./uts"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "./store"
 import { keyringFor, type KeyringFactory } from "./keyring"
 import { windowsLocalAppData } from "./windows-shell"
@@ -56,7 +64,10 @@ export async function enroll<T>(
     throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
   }
   if (record?.phase === "active") {
-    throw new AccountError("A Kilo grant already exists; run account logout before signing in again", "already_signed_in")
+    throw new AccountError(
+      "A Kilo grant already exists; run account logout before signing in again",
+      "already_signed_in",
+    )
   }
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
     .privateKey.export({ type: "pkcs8", format: "der" })
@@ -118,7 +129,11 @@ async function revokeGrant(
   if (persistence) throw persistence.cause
 }
 
-export async function revokeAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal): Promise<LogoutOutcome> {
+export async function revokeAccount(
+  store: AccountStore,
+  oauth: AccountClient,
+  signal: AbortSignal,
+): Promise<LogoutOutcome> {
   let record: AccountRecord | undefined
   try {
     record = await store.read(signal, "logout")

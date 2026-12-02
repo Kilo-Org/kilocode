@@ -19,10 +19,7 @@ function unavailable(detail: string) {
 export function fileCredentials(dir: string): (env: string, handle: string) => NativeCredentials {
   if (process.platform === "win32") {
     return () => {
-      throw new AccountError(
-        "Kilo needs an available system credential store on Windows",
-        "store_prerequisite_absent",
-      )
+      throw new AccountError("Kilo needs an available system credential store on Windows", "store_prerequisite_absent")
     }
   }
   return (env, handle) => {
@@ -58,10 +55,7 @@ export function fileCredentials(dir: string): (env: string, handle: string) => N
       const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
         const stat = await fd.stat()
-        if (
-          !stat.isFile() ||
-          (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
-        )
+        if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)))
           throw unavailable("not private")
         const value = await fd.readFile("utf8")
         if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) throw unavailable("too large")
@@ -75,10 +69,13 @@ export function fileCredentials(dir: string): (env: string, handle: string) => N
       read,
       async write(value, signal) {
         signal?.throwIfAborted()
-        if (!value.isWellFormed() || Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES)
-          throw unavailable("too large")
+        if (!value.isWellFormed() || Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) throw unavailable("too large")
         const temporary = join(dir, "." + env + "." + handle + "." + randomUUID() + ".tmp")
-        const fd = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600)
+        const fd = await open(
+          temporary,
+          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
+          0o600,
+        )
         try {
           await fd.writeFile(value, "utf8")
           await fd.sync()

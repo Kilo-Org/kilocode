@@ -182,7 +182,7 @@ function credentialStore(metadata: Database, env: Environment, native: typeof ke
         const [previous] = Retired.parse(
           metadata.query("SELECT handle FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
         )
-        const retained = previous && await readRecord(previous.handle, signal)
+        const retained = previous && (await readRecord(previous.handle, signal))
         if (retained?.phase === "verifying" && (verified_sub === null || retained.grant.sub === verified_sub)) {
           record = retained
         }
