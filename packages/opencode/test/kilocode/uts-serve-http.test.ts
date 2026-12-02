@@ -206,7 +206,7 @@ async function hostCompatibility() {
         basic(password),
       )
       expect(callback.status).toBe(400)
-      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "reconnect_required" } })
+      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
       const doc = await request(base, root, "/doc", "GET", undefined, basic(password))
       expect(doc.status).toBe(200)
       expect((await doc.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
@@ -355,7 +355,7 @@ async function fenced() {
       code: "must-stay-private",
     })
     expect(callback.status).toBe(400)
-    expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "reconnect_required" } })
+    expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
     for (const [path, method, payload] of [
       ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
       ["/kilo/organization", "POST", { organizationId: "test-org" }],
