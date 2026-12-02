@@ -5509,7 +5509,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const active = enrollment.kind === "login" || enrollment.kind === "reconnect"
     if (pending && active && !(enrollment.kind === "login" && enrollment.attemptID !== undefined)) {
       // The gate stays registered until authoritative settlement; a UI timeout below ends only the user's wait.
-      claimGate(serverGate(server), "settlement", pending.then(() => this.awaitEnrollmentSettled(server)))
+      claimGate(
+        serverGate(server),
+        "settlement",
+        pending.then(() => this.awaitEnrollmentSettled(server)),
+      )
     }
     this.retireEnrollment()
     this.postMessage({ type: "deviceAuthCancelled" })
