@@ -329,6 +329,8 @@ import type {
   PermissionAllowEverythingResponses,
   PermissionListErrors,
   PermissionListResponses,
+  PermissionPolicyErrors,
+  PermissionPolicyResponses,
   PermissionReplyErrors,
   PermissionReplyResponses,
   PermissionRespondErrors,
@@ -403,6 +405,8 @@ import type {
   SessionAbortResponses,
   SessionChildrenErrors,
   SessionChildrenResponses,
+  SessionCloudVisibilityErrors,
+  SessionCloudVisibilityResponses,
   SessionCommandErrors,
   SessionCommandResponses,
   SessionCreateErrors,
@@ -512,6 +516,8 @@ import type {
   SessionUpdateResponses,
   SessionViewedErrors,
   SessionViewedResponses,
+  SessionVisibilityErrors,
+  SessionVisibilityResponses,
   SubtaskPartInput,
   SuggestionAcceptErrors,
   SuggestionAcceptResponses,
@@ -4056,6 +4062,36 @@ export class Permission extends HeyApiClient {
   }
 
   /**
+   * Get managed permission policy state
+   *
+   * Get the effective organization permission policy status without rules or credentials.
+   */
+  public policy<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<PermissionPolicyResponses, PermissionPolicyErrors, ThrowOnError>({
+      url: "/permission/policy",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Save always-allow/deny permission rules
    *
    * Save approved/denied always-rules for a pending permission request, and delete the rules named in removedAlways.
@@ -4327,30 +4363,17 @@ export class Oauth extends HeyApiClient {
   }
 
   /**
-   * Confirm a held managed reconnect
+   * Confirm a held Kilo reconnect
    *
-   * Approve the grant the CLI verified for one exact managed attempt.
+   * Publish the issuer-verified account of one held reconnect attempt.
    */
   public confirmKilo<ThrowOnError extends boolean = false>(
     parameters: {
-      directory?: string
-      workspace?: string
       attemptID: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "query", key: "directory" },
-            { in: "query", key: "workspace" },
-            { in: "body", key: "attemptID" },
-          ],
-        },
-      ],
-    )
+    const params = buildClientParams([parameters], [{ args: [{ in: "body", key: "attemptID" }] }])
     return (options?.client ?? this.client).post<
       ProviderOauthConfirmKiloResponses,
       ProviderOauthConfirmKiloErrors,
@@ -5479,6 +5502,70 @@ export class Session2 extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get session dollar visibility
+   */
+  public visibility<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionVisibilityResponses, SessionVisibilityErrors, ThrowOnError>({
+      url: "/session/{sessionID}/visibility",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Cloud session dollar visibility
+   */
+  public cloudVisibility<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionCloudVisibilityResponses,
+      SessionCloudVisibilityErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-visibility/cloud/{sessionID}",
+      ...options,
+      ...params,
     })
   }
 }

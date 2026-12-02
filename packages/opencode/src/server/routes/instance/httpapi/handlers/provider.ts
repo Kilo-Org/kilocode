@@ -6,7 +6,8 @@ import { Provider } from "@/provider/provider"
 import { mapValues, pickBy } from "remeda" // kilocode_change
 import { ModelCache } from "@/provider/model-cache" // kilocode_change
 import { Auth } from "@/auth" // kilocode_change
-import { organization, recommend } from "@/kilocode/provider/catalog" // kilocode_change
+import { recommend } from "@/kilocode/provider/catalog" // kilocode_change
+import { sessionOrganization } from "@/kilocode/permission/managed-context" // kilocode_change
 import { ModelV2 } from "@opencode-ai/core/model" // kilocode_change
 import { Option } from "effect" // kilocode_change
 import {
@@ -75,7 +76,11 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       // kilocode_change start
       const info = yield* access.get("kilo").pipe(Effect.option)
       const unavailable = Option.isNone(info) && ("kilo" in filtered || "kilo" in connected)
-      if (Option.isNone(info) || organization(config.provider?.kilo?.options, info.value)) delete filtered.kilo
+      const org =
+        Option.isSome(info) && ("kilo" in filtered || "kilo" in connected)
+          ? yield* sessionOrganization(access, cfg)
+          : undefined
+      if (org !== null) delete filtered.kilo
       const providers = filterPromptTrainingModels(
         Object.assign(
           mapValues(filtered, (item) => Provider.fromModelsDevProvider(item)),
@@ -126,14 +131,9 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         })
       }
       const defaults = Provider.defaultModelIDs(pickBy(validProviders, (item) => Object.keys(item.models).length > 0))
-      if (connected[ProviderV2.ID.kilo] && defaults[ProviderV2.ID.kilo]) {
+      if (org !== undefined && Option.isSome(info) && connected[ProviderV2.ID.kilo] && defaults[ProviderV2.ID.kilo]) {
         const model = yield* Effect.promise(() =>
-          recommend(
-            validProviders.kilo.models,
-            config.provider?.kilo?.options,
-            Option.getOrUndefined(info),
-            Option.isSome(info),
-          ),
+          recommend(validProviders.kilo.models, config.provider?.kilo?.options, info.value, org),
         )
         if (model) defaults[ProviderV2.ID.kilo] = ModelV2.ID.make(model)
       }

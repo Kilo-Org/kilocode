@@ -2,6 +2,7 @@
 
 package ai.kilocode.backend.rpc
 
+import ai.kilocode.backend.app.AccountSuperseded
 import ai.kilocode.backend.app.KiloAppState
 import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.backend.telemetry.KiloBackendTelemetry
@@ -252,10 +253,25 @@ class KiloAppRpcApiImpl internal constructor(
         })
     }
 
-    override suspend fun startLogin(directory: String?): DeviceAuthDto = app.startLogin(directory)
+    override suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto = app.startLogin(directory, reconnect)
 
-    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto =
-        sync { app.completeLogin(directory, attemptID) }
+    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto = try {
+        val result = app.completeLogin(directory, attemptID)
+        val confirmation = result.confirmation
+        ProfileSyncDto(
+            profile = result.profile?.let(::profileDto),
+            confirmationRequired = confirmation?.required == true,
+            accountEmail = confirmation?.email,
+            accountName = confirmation?.name,
+        )
+    } catch (e: LoadFailure) {
+        ProfileSyncDto(error = error(e.error))
+    } catch (_: AccountSuperseded) {
+        ProfileSyncDto(superseded = true)
+    }
+
+    override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto =
+        sync { app.confirmLogin(attemptID) }
 
     override suspend fun cancelLogin(attemptID: String?): Boolean = app.cancelLogin(attemptID)
 
@@ -273,6 +289,8 @@ class KiloAppRpcApiImpl internal constructor(
         ProfileSyncDto(profile = step()?.let(::profileDto))
     } catch (e: LoadFailure) {
         ProfileSyncDto(error = error(e.error))
+    } catch (_: AccountSuperseded) {
+        ProfileSyncDto(superseded = true)
     }
 
     override suspend fun captureTelemetry(capture: TelemetryCaptureDto) {
@@ -309,6 +327,9 @@ internal fun appStateDto(state: KiloAppState, backgroundSubagents: Boolean = fal
             ),
             config = state.data.config,
             profile = state.data.profile?.let(::profileDto),
+            profileSignedOut = state.data.profileSignedOut,
+            managedAccount = state.data.managedAccount,
+            managedReconnectEligible = state.data.managedReconnectEligible,
             backgroundSubagents = backgroundSubagents,
         )
         is KiloAppState.Error -> KiloAppStateDto(

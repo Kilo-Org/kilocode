@@ -1,7 +1,7 @@
 import type { CodeIndexManager } from "@kilocode/kilo-indexing/engine"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { format } from "node:util"
-import type { Request, Result, Event, Log } from "./indexing-worker-protocol"
+import type { Request, Message, Authorization, Log } from "./indexing-worker-protocol"
 import { parseQdrantWarning } from "./indexing-warning"
 
 type Entry = {
@@ -13,8 +13,10 @@ type Entry = {
 const managers = new Map<string, Entry>()
 const context = new AsyncLocalStorage<string>()
 const queues = new Map<string, Promise<void>>()
+const pending = new Map<number, ReturnType<typeof Promise.withResolvers<void>>>()
+let next = 0
 
-function send(message: Result | Event) {
+function send(message: Message) {
   postMessage(message)
 }
 
@@ -53,6 +55,13 @@ async function init(request: Extract<Request, { method: "init" }>) {
     request.input.directory,
     request.input.root,
     request.input.baselineDirectory,
+    () => {
+      const id = next++
+      const gate = Promise.withResolvers<void>()
+      pending.set(id, gate)
+      send({ type: "authorize", id, key: request.key, generation: request.input.generation })
+      return gate.promise
+    },
   )
   const progress = manager.onProgressUpdate.on(() => {
     send({ type: "event", key: request.key, event: "status", data: status.normalizeIndexingStatus(manager) })
@@ -88,8 +97,15 @@ async function handle(request: Request) {
   }
 }
 
-onmessage = (event: MessageEvent<Request>) => {
+onmessage = (event: MessageEvent<Request | Authorization>) => {
   const request = event.data
+  if (request.type === "authorization") {
+    const gate = pending.get(request.id)
+    pending.delete(request.id)
+    if (request.error) gate?.reject(new Error(request.error))
+    else gate?.resolve()
+    return
+  }
   const prior = queues.get(request.key) ?? Promise.resolve()
   const task = prior.then(() => context.run(request.key, () => handle(request)))
   const queued = task.finally(() => {

@@ -41,6 +41,8 @@ import { KiloCustomRouter } from "@/kilocode/auto-routing/router"
 import { openaiMessages, openaiTools } from "@/kilocode/auto-routing/messages"
 import { organization, token } from "@/kilocode/provider/catalog"
 import { KiloRoutedModel } from "@/kilocode/session/routed-model"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { ModelsDev } from "@/provider/models"
 import { Identity } from "@kilocode/kilo-telemetry"
 // kilocode_change end
 import { EffectBridge } from "@/effect/bridge"
@@ -88,6 +90,7 @@ const live: Layer.Layer<
   | Auth.Service
   | Config.Service
   | Provider.Service
+  | ModelsDev.Service // kilocode_change
   | Plugin.Service
   | Permission.Service
   | EventV2Bridge.Service
@@ -107,15 +110,28 @@ const live: Layer.Layer<
 
     // kilocode_change start - ADR 0005: a custom auto router that this CLI can
     // serve asks the routing worker for a decision and dispatches it itself.
+    const models = yield* ModelsDev.Service
+    const checkInference = ManagedInference.check(auth, config)
     const route = Effect.fn("LLM.route")(function* (input: StreamInput) {
       if (!KiloCustomRouter.isCustomRouter({ providerID: input.model.providerID, modelID: input.model.id })) {
         return undefined
       }
       const item = yield* provider.getProvider(input.model.providerID)
       const info = yield* auth.get(input.model.providerID)
+      const key = token(item?.options, info)
+      const org = organization(item?.options, info)
+      const choice = input.model.api.id
+      const credential = ManagedInference.router(key, org)
+      const verify = ManagedInference.verify(models, choice)
+      const scope = yield* checkInference({
+        credential,
+        scope: ManagedInference.selected.get(input.model),
+        verify,
+      })
       const providers = yield* provider.list()
       const machineId = yield* Effect.promise(() => Identity.getMachineId().catch(() => undefined))
-      const pick = yield* Effect.promise(async () =>
+      const bridge = yield* EffectBridge.make()
+      const pick = yield* Effect.tryPromise(async () =>
         KiloCustomRouter.resolve({
           modelID: input.model.id,
           messages: openaiMessages(input.messages),
@@ -124,20 +140,33 @@ const live: Layer.Layer<
           requestID: input.user.id,
           mode: input.agent.name,
           machineId,
-          token: token(item.options, info),
-          organizationId: organization(item.options, info),
+          token: key,
+          organizationId: org,
           providers,
+          beforeDecide: () => bridge.promise(checkInference({ credential, scope, verify })),
         }),
-      )
+      ).pipe(Effect.mapError((error) => error.cause))
       if (!pick) return undefined
-      const model = KiloCustomRouter.routedModel({ pick, base: input.model, providers })
-      if (!model) throw new Error(KiloCustomRouter.errorMessage("custom_router_unavailable", input.model.id))
+      const target = KiloCustomRouter.routedModel({ pick, base: input.model, providers })
+      if (!target) throw new Error(KiloCustomRouter.errorMessage("custom_router_unavailable", input.model.id))
+      const model = { ...target }
+      ManagedInference.routed.set(model, { scope, choice })
       return { model, variant: pick.variant }
     })
     // kilocode_change end
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
       const l = log.clone().tag("providerID", input.model.providerID).tag("modelID", input.model.id) // kilocode_change
+      // kilocode_change start - a stale Kilo selection may no longer have a provider in the current picker
+      if (input.model.providerID === "kilo") {
+        const route = ManagedInference.routed.get(input.model)
+        yield* checkInference({
+          credential: { local: false },
+          scope: route?.scope ?? ManagedInference.selected.get(input.model),
+          verify: ManagedInference.verify(models, route?.choice ?? input.model.api.id),
+        })
+      }
+      // kilocode_change end
       yield* Effect.logInfo("stream", {
         providerID: input.model.providerID,
         modelID: input.model.id,
@@ -181,10 +210,7 @@ const live: Layer.Layer<
           : base.messages
       const preflight = input.preflight === true && KiloSessionOverflow.enabled({ cfg, model: input.model })
       const cap = KiloLLM.needsEstimate({ model: input.model, configured: base.params.maxOutputTokens })
-      const usage =
-        cap || preflight
-          ? KiloSessionOverflow.measure({ messages: estimated, tools })
-          : undefined
+      const usage = cap || preflight ? KiloSessionOverflow.measure({ messages: estimated, tools }) : undefined
       const maxOutputTokens = KiloLLM.capOutputTokens({
         model: input.model,
         messages: estimated,
@@ -382,9 +408,18 @@ const live: Layer.Layer<
             "llm.provider": input.model.providerID,
             "llm.model": input.model.id,
           })
+          const route = ManagedInference.routed.get(input.model) // kilocode_change
           return {
             type: "native" as const,
-            stream: native.stream,
+            // kilocode_change start - native dispatch bypasses the AI SDK model methods
+            stream: Stream.fromEffectDrain(
+              checkInference({
+                credential: { local: true },
+                scope: route?.scope,
+                verify: route ? ManagedInference.verify(models, route.choice) : undefined,
+              }),
+            ).pipe(Stream.concat(native.stream)),
+            // kilocode_change end
           }
         }
         yield* Effect.logInfo("llm runtime selected", {
@@ -513,8 +548,7 @@ const live: Layer.Layer<
 
             // kilocode_change start - ADR 0005: dispatch a custom auto router this CLI can serve
             const routing: { current?: { providerID: string; modelID: string } } = {}
-            const stamp = (event: LLMEvent) =>
-              routing.current ? KiloRoutedModel.stamp(event, routing.current) : event
+            const stamp = (event: LLMEvent) => (routing.current ? KiloRoutedModel.stamp(event, routing.current) : event)
             const mark = (events: Stream.Stream<LLMEvent, unknown>): Stream.Stream<LLMEvent, unknown> =>
               events.pipe(Stream.map(stamp))
             const routed = yield* route(input)
@@ -567,6 +601,7 @@ export const node = LayerNode.make({
   service: Service,
   layer: live,
   deps: [
+    ModelsDev.node, // kilocode_change
     Auth.node,
     Config.node,
     Provider.node,

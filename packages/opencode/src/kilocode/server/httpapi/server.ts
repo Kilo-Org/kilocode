@@ -31,6 +31,7 @@ import { remoteHandlers } from "./handlers/remote"
 import { sandboxHandlers } from "./handlers/sandbox"
 import { sessionHostHandlers } from "./handlers/session-host"
 import { sessionImportHandlers } from "./handlers/session-import"
+import { sessionVisibilityHandlers } from "./handlers/session-visibility"
 import { suggestionHandlers } from "./handlers/suggestion"
 import { telemetryHandlers } from "./handlers/telemetry"
 
@@ -55,6 +56,7 @@ export const provide = Layer.provide([
   sandboxHandlers,
   sessionHostHandlers.pipe(Layer.provide(SessionHost.layer())),
   sessionImportHandlers,
+  sessionVisibilityHandlers,
   suggestionHandlers,
   telemetryHandlers,
 ])

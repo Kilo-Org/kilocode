@@ -66,7 +66,7 @@ class KiloProviderService internal constructor(
 
     /** Cancel one exact managed OAuth attempt; legacy attempts cancel nothing. */
     suspend fun cancelOAuth(input: ProviderOAuthCancelDto): Boolean = try {
-        call("cancel oauth provider=${input.providerId}", OAUTH_RPC_TIMEOUT_MS) { cancelOAuth(input) }
+        call("cancel oauth attempt", OAUTH_RPC_TIMEOUT_MS) { cancelOAuth(input) }
     } catch (e: Exception) {
         LOG.warn("cancel oauth failed", e)
         false

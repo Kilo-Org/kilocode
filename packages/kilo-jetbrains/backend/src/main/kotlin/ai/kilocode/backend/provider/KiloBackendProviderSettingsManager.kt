@@ -18,6 +18,10 @@ import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
 import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import com.intellij.util.EnvironmentUtil
@@ -360,7 +364,11 @@ internal class KiloBackendProviderSettingsManager(
                 http.newCall(request.newBuilder().header("Accept", "application/json").build()).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     LOG.debug { "provider settings http: completed ${request.method} ${request.url.encodedPath} code=${response.code} bytes=${body.length} durationMs=${System.currentTimeMillis() - start}" }
-                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}: $body")
+                    if (!response.isSuccessful) {
+                        // Never carry the response body: a provider OAuth failure can embed codes
+                        // and tokens. Surface the status and, when typed, one bounded reason token.
+                        throw IllegalStateException("HTTP ${response.code}" + failureReason(body)?.let { " ($it)" }.orEmpty())
+                    }
                     body
                 }
             } catch (e: Exception) {
@@ -371,8 +379,17 @@ internal class KiloBackendProviderSettingsManager(
     }
 
     private fun url(path: String) = "http://127.0.0.1:${app.port}$path"
-
     private fun enc(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8)
+
+    /** One bounded typed reason from an error body; never the body itself. */
+    private fun failureReason(body: String): String? = runCatching {
+        val obj = Json.parseToJsonElement(body).jsonObject
+        (obj["error"]?.jsonPrimitive?.contentOrNull
+            ?: obj["reason"]?.jsonPrimitive?.contentOrNull
+            ?: obj["data"]?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull)
+            ?.takeIf { Regex("^[a-z_]{1,40}$").matches(it) }
+    }.getOrNull()
+
 
     private fun validate(input: CustomProviderSaveDto): String? {
         if (input.id.trim() == GATEWAY_PROVIDER_ID) return "Kilo Gateway cannot be saved as a custom provider."

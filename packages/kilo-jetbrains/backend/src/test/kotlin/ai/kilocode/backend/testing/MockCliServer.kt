@@ -45,6 +45,8 @@ class MockCliServer : AutoCloseable {
     @Volatile var profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":null}"""
     @Volatile var path = """{"home":"/tmp","state":"${createTempDirectory("kilo-model-state").toAbsolutePath()}","config":"/tmp","worktree":"/tmp","directory":"/tmp"}"""
     @Volatile var profileStatus = 200
+    @Volatile var profileEntered: CountDownLatch? = null
+    @Volatile var profileRelease: CountDownLatch? = null
     @Volatile var transcriptionModels = """[{"id":"openai/whisper-1","name":"Whisper"}]"""
     @Volatile var transcriptionModelsStatus = 200
     @Volatile var transcription = """{"text":"transcribed prompt"}"""
@@ -64,6 +66,10 @@ class MockCliServer : AutoCloseable {
     @Volatile var warningsStatus = 200
     @Volatile var notificationsStatus = 200
 
+    /** `GET /kilo/auth-status`; the managed projection lives in the optional `uts` member. */
+    @Volatile var authStatus = """{"authenticated":false}"""
+    @Volatile var authStatusStatus = 200
+
     // Auth / OAuth responses
     @Volatile var authorizeResponse = """{"url":"https://auth.kilo.ai/device","method":"code","instructions":"Open URL and enter code: TEST-1234"}"""
     @Volatile var authorizeStatus = 200
@@ -79,14 +85,27 @@ class MockCliServer : AutoCloseable {
     @Volatile var callbackRelease: java.util.concurrent.CountDownLatch? = null
     @Volatile var callbackDelayMs = 0L
 
+    /** Holds the global config PATCH open before it merges, for an independent probe mid-save. */
+    @Volatile var patchEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var patchRelease: java.util.concurrent.CountDownLatch? = null
+
     /** Last exact-cancel request (`DELETE /provider/kilo/oauth?attemptID=...`) and its status. */
     @Volatile var lastCancelPath: String? = null
     @Volatile var cancelStatus = 200
     @Volatile var cancelBody = "true"
+    @Volatile var cancelEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var cancelRelease: java.util.concurrent.CountDownLatch? = null
+
+    /** Last confirmation (`POST /provider/kilo/oauth/confirm`) and its status. */
+    @Volatile var lastConfirmBody: String? = null
+    @Volatile var confirmStatus = 200
+    @Volatile var confirmBody = "true"
     @Volatile var authRemoveStatus = 200
 
     /** Response body of `DELETE /auth/{id}`; `false` models a CLI that refused the removal. */
     @Volatile var authRemoveBody = "true"
+    @Volatile var authRemoveEntered: java.util.concurrent.CountDownLatch? = null
+    @Volatile var authRemoveRelease: java.util.concurrent.CountDownLatch? = null
     @Volatile var authPutStatus = 200
     @Volatile var disposeStatus = 200
     @Volatile var organizationSetStatus = 200
@@ -563,6 +582,8 @@ class MockCliServer : AutoCloseable {
                 bare == "/global/config" && method == "GET" -> respond(output, configStatus, config)
                 bare == "/global/config" && method == "PATCH" -> {
                     lastConfigPatchBody = body
+                    patchEntered?.countDown()
+                    patchRelease?.await()
                     config = mergeConfig(config, body)
                     respond(output, configStatus, config)
                 }
@@ -612,12 +633,15 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/config" -> respond(output, workspaceConfigStatus, workspaceConfig)
                 path.startsWith("/kilo/notifications") -> respond(output, notificationsStatus, notifications)
+                bare == "/kilo/auth-status" && method == "GET" -> respond(output, authStatusStatus, authStatus)
                 path.startsWith("/kilo/profile") && method == "GET" -> {
-                    if (profileStatus == 401) {
-                        respond(output, 401, """{"message":"Unauthorized"}""")
-                    } else {
-                        respond(output, profileStatus, profile)
+                    val status = profileStatus
+                    val body = if (status == 401) """{"message":"Unauthorized"}""" else profile
+                    profileRelease?.let { release ->
+                        profileEntered?.countDown()
+                        release.await()
                     }
+                    respond(output, status, body)
                 }
                 bare == "/kilo/models/transcriptions" && method == "GET" -> {
                     lastTranscriptionModelsPath = path
@@ -636,17 +660,28 @@ class MockCliServer : AutoCloseable {
                 }
                 path.matches(Regex("/provider/[^/]+/oauth/callback.*")) && method == "POST" -> {
                     lastCallbackBody = body
+                    val status = callbackStatus
+                    val reply = callbackBody
+                    val headers = callbackHeaders
                     callbackEntered?.countDown()
                     callbackRelease?.await(60, TimeUnit.SECONDS)
                     if (callbackDelayMs > 0) Thread.sleep(callbackDelayMs)
-                    respond(output, callbackStatus, callbackBody, callbackHeaders)
+                    respond(output, status, reply, headers)
                 }
                 bare == "/provider/kilo/oauth" && method == "DELETE" -> {
                     lastCancelPath = path
+                    cancelEntered?.countDown()
+                    cancelRelease?.await()
                     respond(output, cancelStatus, cancelBody)
+                }
+                bare == "/provider/kilo/oauth/confirm" && method == "POST" -> {
+                    lastConfirmBody = body
+                    respond(output, confirmStatus, confirmBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "DELETE" -> {
                     lastAuthDeletePath = bare
+                    authRemoveEntered?.countDown()
+                    authRemoveRelease?.await()
                     respond(output, authRemoveStatus, authRemoveBody)
                 }
                 bare.matches(Regex("/auth/[^/]+")) && method == "PUT" -> {
