@@ -955,7 +955,7 @@ export function PromptInput(props: {
   // A keyboard-activated button can receive a synthetic click without the held modifiers.
   const clickSend = (event: MouseEvent) => send(sendAction(event.detail === 0 ? held() : event))
 
-  registerComposer(props.onComposerReady, {
+  registerComposer(props.onComposerReady, () => props.disabled, {
     attach: (items) => {
       setAttachments((current) => mergeAttachments(current, items))
       window.dispatchEvent(new CustomEvent("focusPrompt", { detail: { force: true, restore: true } }))
