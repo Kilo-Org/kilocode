@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 170,
-    "markedLines": 3139,
+    "files": 172,
+    "markedLines": 3152,
     "unmarkedLines": 562,
     "deletedFiles": 0
   },
@@ -10,6 +10,14 @@
     "packages/core/src/config/plugin/skill.ts": {
       "rung": 3,
       "seam": "Allow a host to invalidate this location's cached manifest scan before its next config update. The public skill editor only reloads registered transforms; neither it nor the host controls the config plugin's cached source list. The Kilo removal RPC invalidates only after deleting the manifest, including when file watching is disabled. Other updates retain upstream's unchanged-source fast path."
+    },
+    "packages/tui/src/util/connected-provider.ts": {
+      "rung": 3,
+      "seam": "The host supplies an additional keyless provider ID for onboarding and model selection. A catalog of anonymous models does not prove a connection; actual integration connections still count first. Neither a server plugin nor the picker alone controls this shared TUI decision. Without a host override the upstream check is unchanged."
+    },
+    "packages/tui/test/util/connected-provider.test.ts": {
+      "rung": 4,
+      "seam": "Regression case for the host keyless-provider seam: a listed Kilo catalog alone is not connected, while a Gateway credential or an additional config-only provider still counts. Upstream cases are unchanged."
     },
     "packages/cli/src/run/run.ts": {
       "rung": 4,

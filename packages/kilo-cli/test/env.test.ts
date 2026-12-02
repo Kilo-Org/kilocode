@@ -17,6 +17,7 @@ test("KILO_ variables reach their OPENCODE_ name, and the Kilo name wins", () =>
   }
   translate(env)
   expect(env.OPENCODE_CLIENT).toBe("kilo")
+  expect(env.OPENCODE_TUI_KEYLESS_PROVIDER).toBe("kilo")
   expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1")
   expect(env.OPENCODE_MODELS_URL).toBe("https://models.example.test")
 })

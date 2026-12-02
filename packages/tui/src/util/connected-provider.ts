@@ -9,6 +9,8 @@ export function hasConnectedProvider(input: {
 }) {
   if (input.integrations.some((integration) => integration.connections.length > 0)) return true
   const providers = new Set(input.providers.map((provider) => provider.id))
+  const keyless = process.env.OPENCODE_TUI_KEYLESS_PROVIDER // kilocode_change(gateway) seam - the host's additional anonymous catalog
+  if (keyless) providers.delete(keyless) // kilocode_change(gateway) seam
   return input.models.some(
     (model) => model.providerID !== "opencode" && model.status !== "deprecated" && providers.has(model.providerID),
   )

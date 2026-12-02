@@ -10,7 +10,6 @@ import { useLocal } from "../context/local"
 import { useLocation } from "../context/location"
 import { useDialog } from "../ui/dialog"
 import type { DialogSelectOption } from "../ui/dialog-select"
-import { hasConnectedProvider } from "../util/connected-provider"
 import { ModelInfoPanel } from "./components/model-info-panel"
 import { buildModelPickerOptions, gatewayModel, KILO_PROVIDER_ID } from "./model-picker"
 
@@ -54,13 +53,6 @@ export function createKiloModelPicker(input: {
   )
   const metadata = createMemo(() => gateway.latest ?? new Map<string, KiloGatewayRpc.ModelEntry>())
 
-  // The keyless Gateway catalog alone is not a connection. Config-only providers still count.
-  const connected = createMemo(() => input.connected() && hasConnectedProvider({
-    integrations: data.location.integration.list() ?? [],
-    providers: (data.location.provider.list() ?? []).filter((item) => item.id !== KILO_PROVIDER_ID),
-    models: models(),
-  }))
-
   const options = createMemo(() =>
     buildModelPickerOptions({
       models: models().filter((model) => !local.model.isSpeed({ providerID: model.providerID, modelID: model.id })),
@@ -68,8 +60,8 @@ export function createKiloModelPicker(input: {
       gateway: metadata(),
       favorites: local.model.favorite(),
       recents: local.model.recent(),
-      connected: connected(),
-      showExtra: connected() && input.showExtra(),
+      connected: input.connected(),
+      showExtra: input.showExtra(),
       integrationID: input.integrationID,
       query: input.query(),
       onSelect: input.onSelect,

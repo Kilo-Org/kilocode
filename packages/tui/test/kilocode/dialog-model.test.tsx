@@ -4,6 +4,7 @@ import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { DialogModel } from "../../src/component/dialog-model"
 import { renderLocal } from "../fixture/local"
 import { directory, json } from "../fixture/tui-client"
+import { keylessGateway } from "./keyless-gateway"
 
 // The real upstream picker with the Kilo seam: Gateway sections, order and labels, and the model info panel.
 
@@ -53,9 +54,10 @@ const entries: KiloGatewayRpc.ModelEntry[] = [
   { id: "openai/gpt-5", name: "OpenAI: GPT-5", isFree: false },
 ]
 
-async function open(connected: boolean, recent?: { providerID: string; modelID: string }) {
+async function open(connected: boolean, recent?: { providerID: string; modelID: string }, newDesigns = false) {
   const rpc: unknown[] = []
   const setup = await renderLocal({
+    config: { experimental: { "new-designs": newDesigns } },
     models,
     fetch: (url, request) => {
       const location = { directory }
@@ -140,6 +142,7 @@ test("searching keeps the section headers and finds other providers", async () =
 })
 
 test("signed out picker lists Recommended Kilo models first without section headers", async () => {
+  using _host = keylessGateway()
   const { setup } = await open(false)
   await using _ = setup
   const frame = await setup.waitForFrame((frame) => frame.includes("Free · May train"))
@@ -149,6 +152,15 @@ test("signed out picker lists Recommended Kilo models first without section head
   expect(row("Claude Sonnet 4.5")).toBeLessThan(row("Grok Code Fast"))
   expect(row("Grok Code Fast")).toBeLessThan(row("OpenAI: GPT-5"))
   expect(row("OpenAI: GPT-5")).toBeLessThan(row("Zen Sonnet"))
+})
+
+test("the keyless Gateway opens the free-model picker under new designs", async () => {
+  using _host = keylessGateway()
+  const { setup } = await open(false, undefined, true)
+  await using _ = setup
+  const frame = await setup.waitForFrame((frame) => frame.includes("Free models") && frame.includes("Grok Code Fast"))
+  expect(frame).toContain("Connect a provider")
+  expect(frame).not.toContain("Zen Sonnet")
 })
 
 test("a recent model listed twice highlights and targets one row", async () => {
