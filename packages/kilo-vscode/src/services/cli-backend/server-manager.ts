@@ -1,5 +1,5 @@
 import { type ChildProcess } from "child_process"
-import { spawn } from "../../util/process"
+import { exec, spawn } from "../../util/process"
 import * as crypto from "crypto"
 import * as fs from "fs"
 import * as path from "path"
@@ -38,31 +38,48 @@ export function resolveManagedServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessE
   }
 }
 
-function linuxAccountIssuer(env: NodeJS.ProcessEnv, cwd: string): "uts" | "legacy" {
-  if (process.platform !== "linux") return "legacy"
-  if (!env.DBUS_SESSION_BUS_ADDRESS) {
-    const runtime = env.XDG_RUNTIME_DIR
-    if (!runtime || !path.isAbsolute(runtime)) return "legacy"
-    try {
-      if (!fs.statSync(path.join(runtime, "bus")).isSocket()) return "legacy"
-    } catch {
-      return "legacy"
-    }
-  }
+async function resolveAccountIssuer(env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
+  if (process.platform !== "linux") return env.KILO_CLI_TOKEN_ISSUER
+  const address = sessionBusAddress(env)
+  if (address === undefined) return "legacy"
   const dirs = (env.PATH ?? "/usr/bin:/bin").split(path.delimiter)
-  for (const command of ["gdbus", "secret-tool"]) {
-    const found = dirs.some((dir) => {
-      const file = path.resolve(cwd, dir, command)
-      try {
-        fs.accessSync(file, fs.constants.X_OK)
-        return fs.statSync(file).isFile()
-      } catch {
-        return false
-      }
-    })
-    if (!found) return "legacy"
+  const hasSecretTool = dirs.some((dir) => {
+    const file = path.resolve(cwd, dir, "secret-tool")
+    try {
+      fs.accessSync(file, fs.constants.X_OK)
+      return fs.statSync(file).isFile()
+    } catch {
+      return false
+    }
+  })
+  if (!hasSecretTool) return "legacy"
+  const bus = await exec(
+    "gdbus",
+    [
+      "call",
+      "--address",
+      address,
+      "--dest",
+      "org.freedesktop.DBus",
+      "--object-path",
+      "/org/freedesktop/DBus",
+      "--method",
+      "org.freedesktop.DBus.GetId",
+      "--timeout",
+      "1",
+    ],
+    { cwd, env, timeout: 1500, maxBuffer: 4096 },
+  ).catch(() => undefined)
+  return bus ? "uts" : "legacy"
+}
+
+function sessionBusAddress(env: NodeJS.ProcessEnv): string | undefined {
+  const address = env.DBUS_SESSION_BUS_ADDRESS
+  if (address) {
+    return address.split(";").every((value) => /^unix:(?:path|abstract)=/.test(value)) ? address : undefined
   }
-  return "uts"
+  const runtime = env.XDG_RUNTIME_DIR
+  return runtime && path.isAbsolute(runtime) ? `unix:path=${encodeURIComponent(path.join(runtime, "bus"))}` : undefined
 }
 
 export function resolveClaudeMigrationEnv(env: NodeJS.ProcessEnv, enabled: boolean): string {
@@ -123,19 +140,19 @@ export class ServerManager {
     console.log("[Kilo New] ServerManager: 📄 CLI mode (octal):", (stat.mode & 0o777).toString(8))
 
     const extraEnv = await this.env?.()
+    const folders = vscode.workspace.workspaceFolders
+    const spawnCwd = resolveServerCwd(folders, this.context.globalStorageUri.fsPath)
+    ensureServerCwd(spawnCwd)
+    const inheritedEnv = { ...process.env, ...extraEnv }
+    const accountIssuer = await resolveAccountIssuer(inheritedEnv, spawnCwd)
     return new Promise((resolve, reject) => {
       console.log("[Kilo New] ServerManager: 🎬 Spawning CLI process:", cliPath, ["serve", "--port", "0"])
       const cfg = vscode.workspace.getConfiguration("kilo-code.new")
       const claudeCompat = cfg.get<boolean>("claudeCodeCompat", false)
       const claudeMigration = resolveClaudeMigrationEnv(
-        { ...process.env, ...(extraEnv ?? {}) },
+        inheritedEnv,
         cfg.get<boolean>("experimental.claudeMigration", false),
       )
-      // Pin cwd so the CLI doesn't inherit the extension host's cwd ("/" under F5 debug)
-      // or "$HOME" in empty VS Code windows.
-      const folders = vscode.workspace.workspaceFolders
-      const spawnCwd = resolveServerCwd(folders, this.context.globalStorageUri.fsPath)
-      ensureServerCwd(spawnCwd)
       const indexingEnv = resolveIndexingEnv(folders)
       const localCli =
         this.context.extensionMode === vscode.ExtensionMode.Development ||
@@ -194,7 +211,7 @@ export class ServerManager {
           ...bwrapEnv,
           ...extraEnv,
           KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
-          KILO_CLI_TOKEN_ISSUER: linuxAccountIssuer(extraEnv ? { ...process.env, ...extraEnv } : process.env, spawnCwd),
+          KILO_CLI_TOKEN_ISSUER: accountIssuer,
           KILO_TELEMETRY_HOST_DISABLED: vscode.env.isTelemetryEnabled ? "0" : "1",
           KILO_EXPERIMENTAL_CLAUDE_MIGRATION: claudeMigration,
         },

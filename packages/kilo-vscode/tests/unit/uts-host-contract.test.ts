@@ -163,8 +163,8 @@ function isType(message: unknown, type: string): boolean {
 }
 
 describe("the VS Code backend selects the account issuer", () => {
-  for (const mode of ["supported", "no-bus", "no-tools"]) {
-    test.skipIf(process.platform === "win32")(`the real launcher chooses the correct issuer with ${mode}`, () => {
+  for (const mode of ["live-bus", "stale-bus", "no-bus", "no-tools", "macos", "windows"]) {
+    test.skipIf(process.platform !== "linux")(`the real launcher chooses the correct issuer with ${mode}`, () => {
       const child = Bun.spawnSync(
         [
           process.execPath,
