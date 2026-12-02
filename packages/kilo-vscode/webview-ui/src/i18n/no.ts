@@ -1323,7 +1323,7 @@ export const dict = {
 
   "settings.display.preview.title": "Forhåndsvisning",
   "settings.display.presets.title": "Visningsforhåndsinnstillinger",
-  "settings.display.presets.description": "Endrer visningsalternativene nedenfor, ikke tillatelser. Lagre for å bruke.",
+  "settings.display.presets.description": "Endrer visningsalternativene nedenfor, ikke tillatelser.",
   "settings.display.preview.model": "Eksempelmodell",
   "settings.display.preview.prompt": "Fjern overflødige mellomrom fra hilsenen, og kontroller testene.",
   "settings.display.preview.reasoning":

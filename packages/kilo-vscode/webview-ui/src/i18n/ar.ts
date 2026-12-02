@@ -1291,7 +1291,7 @@ export const dict = {
 
   "settings.display.preview.title": "معاينة",
   "settings.display.presets.title": "إعدادات العرض المسبقة",
-  "settings.display.presets.description": "يغيّر خيارات العرض أدناه، وليس الأذونات. احفظ للتطبيق.",
+  "settings.display.presets.description": "يغيّر خيارات العرض أدناه، وليس الأذونات.",
   "settings.display.preview.model": "نموذج تجريبي",
   "settings.display.preview.prompt": "أزل المسافات الزائدة من التحية وتحقق من الاختبارات.",
   "settings.display.preview.reasoning":
