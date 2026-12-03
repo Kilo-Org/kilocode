@@ -1,7 +1,7 @@
 # Semantic Change Graphs for Agentic Code Review
 
-**Status:** In Progress — Layer 1 + Vertical `/review` Slice Implemented & Dogfooded (97 passing tests)  
-**Scope:** Local `/review` vertical slice (2.5 days) + Unified Local / CI / Cloud architecture
+**Status:** Implemented & Dogfooded — Layer 1, Layer 2 (`SessionProvenance`), Track 1 (Structured Tools), and Track 2 (`/autoreview`) shipped (103 passing tests)  
+**Scope:** Local `/review` + `/autoreview` vertical slice + Unified Local / CI / Cloud architecture
 
 ---
 
@@ -73,9 +73,9 @@ The system works on **any** git diff (human edits, teammate PRs, CI) with zero s
    - **By-file symbol-less orphan coalescing (`same-file`):** Unconnected hunks with no defined/enclosing symbol (Markdown, JSON, comments, top-of-file imports) coalesce per file—and fold into a file's single connected component when unambiguous—without ever merging two distinct connected components or two distinct functions in the same file.
 5. **Unchanged Blast Radius (`graph-callers.ts`):** Queries `@opencode/core`'s managed `Ripgrep.Service` (auto-provisions ripgrep if missing from `PATH`) in chunked multi-symbol scans (`20` symbols/scan, `concurrency: 4`, `5s` timeout), then verifies every candidate with Tree-sitter (`verifyCallersWithTreeSitter`: AST identifier check + AST import linkage check) to eliminate comments, strings, and unrelated package collisions. Stores the complete verified set as first-class `ExternalCaller` nodes.
 
-### Layer 2: Optional Intent & Provenance Adapters (Additive) — _Outstanding_
+### Layer 2: Optional Intent & Provenance Adapters (Additive) — _Implemented (`graph-provenance.ts`)_
 
-- **Local Kilo Session (Zero-Storage Lazy Derivation — Harness Moat):** On `/review`, scan the current session's `edit`/`write` tool calls via `context.session` and join them to final diff hunks using `(filePath, hash(addedLine))` so matches survive line-number shifts across multiple edits. This bridges cross-cutting edits that static def-use analysis can never connect (e.g., code + test fixture + config edited in the same prompt), cleanly separates agent edits from manual human edits (`provenance: "manual"`), and exposes unrequested **agent drift**—all without extra storage or prompt overhead during coding.
+- **Local Kilo Session (Zero-Storage Lazy Derivation — Harness Moat):** On `/review`, lazily reads `ctx.session.context({ sessionID })`, decodes completed `edit` / `write` / `multiedit` / `apply_patch` tool calls through a tagged-union `FileToolCall` Effect Schema (`exhaustive switch`), and joins them to final diff hunks via `(relativeFile, hash(trimmedAddedLine))` (with `snapshot.files` fallback) so attribution survives line shifts across multiple edits. Tags agent-authored hunks `[P1]` / `[P2]` and human edits `[manual]`, emitting a factual `session-prompts` legend while degrading cleanly to `{}` when no session history exists (CI/PRs).
 - **CI / PR / Branch:** Commit messages, PR title/description, and `REVIEW.md` populate the same intent context slot when no local session history exists.
 
 ### Layer 3: Dispatch Packing, Structured Tool I/O & Consumers
@@ -83,16 +83,18 @@ The system works on **any** git diff (human edits, teammate PRs, CI) with zero s
 - **Consumer A — Primary (Implemented): `/review` Plugin & Vertical Batch Fan-Out (`index.ts`, `graph-format.ts`, `prompt.ts`):**
   - Plugs into `packages/kilo-plugin/src/review/` between `initScope` and `generatePrompt` (skipped on `--quick`; surfaces defects via `Effect.catchCause` error toast; falls back cleanly to per-track prompts when `Scope` omits `patches`).
   - **Locality-aware bin-packing + wave concurrency:** `packReviewBatches(graph, { targetChars })` packs small same-directory/same-file components into vertical `ReviewBatch`es up to `targetChars` (`12_000` default; configurable for future downward scaling on smaller sub-agent context windows) and isolates pure-echo components into a `[PURE-ECHO]` batch. Concurrency is bounded separately via waves of at most `MAX_CONCURRENT_BATCHES = 5` sub-agents at a time (no forced merging past `targetChars`).
-  - **Tracks as lenses & tags:** Normal graph-backed reviews spawn 1 subagent per batch evaluating all applicable tracks (`security`, `performance`, `business logic`, `deploy safety`, `duplication`, `dead code`) as lenses and tagging each finding with its `track` (cutting redundant reads from `O(6 × diff)` to `O(1 × diff)`). Small-tier single-batch changes skip sub-agents; `--deep` runs per-track × batch waves.
-  - **Anti-Narrative-Bias Rule:** `<change-graph>` emits only deterministic structural facts (batches, hunks, echo classes, causal edges, verified external callers, `unindexed-files`)—no LLM prose intent summary.
+  - **Tracks as lenses & tags:** Normal graph-backed reviews spawn 1 subagent per batch evaluating all applicable tracks (`ReviewTrack.literals`, single source of truth) as lenses and tagging each finding with its `track` (cutting redundant reads from `O(6 × diff)` to `O(1 × diff)`). Small-tier single-batch changes skip sub-agents; `--deep` runs per-track × batch waves.
+  - **Anti-Narrative-Bias Rule:** `<change-graph>` emits only deterministic structural facts (batches, hunks, echo classes, causal edges, verified external callers, `unindexed-files`, factual prompt attribution)—no LLM prose intent summary.
   - **Trigger-agnostic design:** `buildChangeGraph` is decoupled from `/review`'s slash-command handler (`ctx.command.transform`), depending only on `FileDiff.Info[]` and Effect services (`Ripgrep.Service`).
-- **Next Evolution — Track 1: Tool-Mediated Structured I/O (Structured Data In → Structured Data Out):**
-  - Replace spraying large serialized blocks into prompts and parsing markdown back out with Effect-Schema-validated tools:
-    - **Pull tools** for heavy optional context (e.g., `review_get_callers(symbol)`, `review_get_hunk(hunkId)`) while keeping the compact batch scope upfront (0 extra read round-trips).
-    - **Structured submission tool** (`review_submit_batch({ batchId, tracks, risk, findings: [{ targetId, track, severity, confidence, problem, suggestion }] })`) that validates every `hunkId` / `externalCallerId` against the live `ChangeGraph` at call time—rejecting hallucinated anchors immediately and producing typed `ReviewFinding[]` ready for UI/CI/agent consumers.
-- **Next Evolution — Track 2: Opt-In Agent-in-the-Loop Auto-Review Cycle:**
-  - Triggered optionally at the end of a coding turn (when `vcs.diff` crosses a threshold), running the exact same `ChangeGraph` engine + Track 1 structured findings.
-  - Filters strictly to **high-confidence `CRITICAL` / `WARNING`** findings (drops `SUGGESTION`s to prevent nit churn), injects a structured fix directive back into the coding agent via `ctx.session.prompt`, and hard-caps at **1–2 cycles** before escalating anything unresolved to the user.
+- **Track 1 — Implemented: Tool-Mediated Structured I/O (`graph-tools.ts`, `index.ts`):**
+  - Lazy-loaded via `ctx.tool.transform` + `ctx.tool.reload()` only when `reviewStore.hasRuns()` (zero schema-token overhead on normal coding turns).
+  - **`review_get_callers`:** Paginated, filterable pull tool (`symbol`, `batchId`, `offset`, `limit`) for truncated external callers.
+  - **`review_submit_batch`:** Validates `batchId`, `targetId` (`hunkId` or `externalCallerId`), `file`, **line range / exact caller line**, and `confidence (1..100)` against the live `ChangeGraph`, rejecting hallucinated anchors with valid-ID lists.
+  - **`review_get_results`:** Returns merged, deduplicated, severity-sorted (`CRITICAL` → `WARNING` → `SUGGESTION`) findings + batch tags/risk + coverage (`submittedBatches` / `missingBatches`).
+- **Track 2 — Implemented: Opt-In Agent-in-the-Loop Auto-Review Cycle (`autoreview.ts`, `index.ts`):**
+  - Opt-in toggle command `/autoreview --enable` / `/autoreview --disable` / `/autoreview --status`, persisted in `ctx.storage` (`autoreview/enabled`) via Effect Schema `AutoReviewConfig`.
+  - Background `ctx.event.subscribe({ types: ["session.status", "session.deleted"] })` watcher triggers only on `busy → idle` transitions for root sessions (skips sub-agents via `session.parentID`), skips unchanged `contentHash` diffs, resets cycle count on new human prompts, and hard-caps at `MAX_AUTOREVIEW_CYCLES = 2` before escalating to the user.
+  - Feeds `ChangeGraph` + Track 1 structured tools back to the coding agent with an autonomous directive filtering strictly to high-confidence **`CRITICAL` and `WARNING`** findings (ignoring `SUGGESTION`s; never calling the `question` tool).
 - **Consumer B — Follow-Up (Falls Out of the IR for Free): Human-in-the-Loop Walkthrough UI:**
   - Renders the exact same `ChangeGraph` + typed `ReviewFinding[]` natively on `@pierre/diffs` in VS Code / webview (Roots first → External blast radius → Collapsed echoes → Flagged drift/orphans).
 
@@ -155,25 +157,24 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
   - Locality-aware `packReviewBatches(graph, { targetChars })` + wave concurrency (`MAX_CONCURRENT_BATCHES = 5`),
   - Pure-echo batch isolation, deletion-only hunk ranges, `unindexed-files` reporting,
   - `--quick` graph skip, `small`-tier single-batch bypass, `--deep` per-track × batch waves, `Effect.catchCause` error toast,
-  - Live dogfooding via `bun dev` `/review` on this branch caught and fixed 6 real issues.
-- [x] **Verification:** `bun typecheck` (0 errors), `bun test test/review*.test.ts` (**97 pass, 0 fail** across 8 files, 561 assertions), `bun script/kilocode/metrics/check.ts` (0 regressions).
+  - Live dogfooding via `bun dev` `/review` caught and fixed real issues across every milestone.
+- [x] **Layer 2 — Lazy `SessionProvenance` (`packages/kilo-plugin/src/review/graph-provenance.ts`):** Tagged-union `HunkProvenance` & `FileToolCall` Effect Schemas, exhaustive `switch` narrowing across `SessionMessage.Info` / `AssistantContent` / `ToolState`, line-shift-resilient `(file, hash(addedLine))` matching + `snapshot.files` fallback, `session-prompts` legend + `[P1]` / `[manual]` tags in `<change-graph>`.
+- [x] **Track 1 — Tool-Mediated Structured I/O (`packages/kilo-plugin/src/review/graph-tools.ts`):** Lazy-loaded `review_get_callers`, `review_submit_batch` (with `hunkId`/`externalCallerId`, file, line-range, and confidence validation), and `review_get_results` (deduplication, severity sorting, batch coverage), backed by LRU `createReviewStore()` and single-source-of-truth `ReviewTrack.literals`.
+- [x] **Track 2 — Opt-In `/autoreview` Cycle (`packages/kilo-plugin/src/review/autoreview.ts`):** `/autoreview --enable` / `--disable` / `--status` persisted in `ctx.storage`, `session.status` (`busy → idle`) root-session watcher, `createAutoReviewTracker` (unchanged-hash skip, 2-cycle cap, human-prompt reset), and `generateAutoReviewPrompt` (`CRITICAL`/`WARNING` only).
+- [x] **Verification:** `bun typecheck` (0 errors), `bun test test/review*.test.ts` (**103 pass, 0 fail** across 9 files, 613 assertions), `bun script/kilocode/metrics/check.ts` (0 regressions).
 
-### Outstanding (Known Gaps in Current Vertical Slice)
+### Outstanding (Known Gaps & Pre-Demo Polish)
 
+- [ ] **Formal A/B Proof & Recall Benchmark:** Capture concrete before/after token, latency, and findings deltas on a real 15–25 file diff + a known-buggy commit (Sentry Warden recall check) for the demo & PR `## Proof`.
 - [ ] **Active sub-agent model context-window scaling:** Wire `targetChars` downward scaling from the active sub-agent model's context limit (bookmarked; `packReviewBatches` already accepts `{ targetChars }`).
 - [ ] **Oversized single-component decomposition & file-body budgeting:** Today packing never splits a single connected component larger than `targetChars` and budgets by diff chars only. Add file-body size accounting + largest-first splitting (deterministic echo/test cut → narrow stateless LLM `split` op).
-- [ ] **Layer 2 — Lazy `SessionProvenance`:** Derive prompt-to-hunk attribution lazily from `context.session` edit/write calls matched by `(file, added-line hashes)` to bridge static blind spots and flag agent drift.
-- [ ] **Formal A/B Proof & Recall Benchmark:** Capture concrete before/after token, latency, and findings deltas on a real 15–25 file diff + a known-buggy commit (Sentry Warden recall check) for the demo.
 
-### What's Next (Tracks 1 & 2 + Future Horizon)
+### Future Horizon
 
-- [ ] **Track 1 — Tool-Mediated Structured I/O:** Introduce Effect-Schema-validated tools (`review_submit_batch` + on-demand pull tools like `review_get_callers`) so sub-agents consume and emit typed, `hunkId`-anchored `ReviewFinding[]` & track tags instead of serialized prompt blobs and markdown scraping.
-- [ ] **Track 2 — Opt-In Agent-in-the-Loop Auto-Review Cycle:** Hook the `ChangeGraph` engine + Track 1 structured findings into an opt-in end-of-turn coding loop that feeds high-confidence `CRITICAL` / `WARNING` directives back to the coding agent (hard-capped at 1–2 cycles) before escalating to the user.
-- [ ] **Future Horizon:**
-  - Human-in-the-loop walkthrough UI rendered natively on `@pierre/diffs` (VS Code / webview)
-  - Intra-file semantic noise pre-filtering (`@plannotator/sem-jiff` for Prettier/move/extract folding)
-  - Cross-machine content-addressed graph caching / `git notes` transport
-  - Full multi-language LSP integration
+- [ ] Human-in-the-loop walkthrough UI rendered natively on `@pierre/diffs` (VS Code / webview)
+- [ ] Intra-file semantic noise pre-filtering (`@plannotator/sem-jiff` for Prettier/move/extract folding)
+- [ ] Cross-machine content-addressed graph caching / `git notes` transport
+- [ ] Full multi-language LSP integration
 
 ---
 
@@ -183,17 +184,18 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 
 1. **Echo filter & symbol extraction baseline:** Adopt `thepartly/differential`'s echo filter + AST symbol extraction, backed by Kilo's `packages/kilo-indexing/src/tree-sitter/` (`SupportedGrammarExtension` single source of truth) and Tree-sitter AST leaf normalization (zero hardcoded keyword list).
 2. **`REVIEW.md` stays graph-agnostic:** `REVIEW.md` has zero awareness of `ChangeGraph`. Graph structuring and routing policies live strictly inside the review engine; `REVIEW.md` remains plain human/org guidance shared identically across local, CI, and cloud.
-3. **Store all verified external callers in the IR:** Never truncate external callers in the graph—a symbol with 200 unchanged callers is *more* important, not less. Apply sampling/windowing only at prompt-rendering time (or pull on demand via Track 1 tools).
+3. **Store all verified external callers in the IR:** Never truncate external callers in the graph—a symbol with 200 unchanged callers is *more* important, not less. Sample at prompt-render time and pull additional callers on demand via `review_get_callers`.
 4. **Vertical subgraph fan-out (tracks as lenses & tags):** Replace horizontal 6-track × whole-diff fan-out with vertical per-batch fan-out where each subagent evaluates all applicable tracks as lenses and tags findings by `track` (`O(1 × diff)` vs. `O(6 × diff)`).
 5. **Separate batch size budget from concurrency cap:** `targetChars` (`12_000` default) protects sub-agent attention quality; concurrency is bounded separately via parallel waves (`MAX_CONCURRENT_BATCHES = 5`) instead of force-merging batches past `targetChars`.
-6. **Effect Schemas + minimal types:** Express IR contracts and closed literal sets as Effect Schemas composing `FileDiff.Info.fields`; avoid standalone interfaces and duplicated extension/type tables.
+6. **Effect Schemas, exhaustive switches & minimal types:** Express IR contracts and closed literal sets as Effect Schemas composing `FileDiff.Info.fields`; narrow all discriminated unions via exhaustive `switch` statements that throw on `default`.
 7. **Symbol-less by-file orphan coalescing:** Coalesce unconnected symbol-less hunks (Markdown, JSON, comments, top-of-file imports) per file via `same-file` edges without merging distinct functions or distinct connected components in the same file.
+8. **Lazy-loaded review tools:** Gate `review_get_callers` / `review_submit_batch` / `review_get_results` on `reviewStore.hasRuns()` + `ctx.tool.reload()` so normal coding turns pay zero tool-schema token overhead.
+9. **Opt-in `/autoreview` toggle in `ctx.storage`:** Explicit `/autoreview --enable` / `--disable` persisted in `ctx.storage`, bounded to 2 cycles per user turn on `CRITICAL`/`WARNING` findings only.
 
 ### Open (To Settle Next)
 
-1. **Tool-mediated I/O shape (Track 1):** Exact schema for `review_submit_batch` + pull tools (`review_get_callers`, `review_get_hunk`) and whether lead synthesis runs purely in TypeScript (dedupe/sort/render) or via a lightweight LLM synthesis pass.
-2. **Auto-review trigger & cycle policy (Track 2):** Exact opt-in UX (config flag vs. mode toggle), minimum diff threshold to trigger, and whether `WARNING`s trigger a fix cycle or only `CRITICAL`s.
-3. **Model-aware `targetChars` scaling & oversized-component cutpoints:** How to resolve the sub-agent model's context limit at command time and when to invoke a narrow LLM `split` on mega-components.
+1. **Model-aware `targetChars` scaling & oversized-component cutpoints:** How to resolve the sub-agent model's context limit at command time and when to invoke a narrow LLM `split` on mega-components.
+2. **Minimum diff threshold for `/autoreview`:** Whether `/autoreview` should skip trivial 1–2 line edits or always run whenever `totalHunks > 0` and `contentHash` changed.
 
 ---
 

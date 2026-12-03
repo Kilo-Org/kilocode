@@ -11,6 +11,7 @@ import os from "node:os"
 import path from "node:path"
 import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
 import { formatGraphForReview, packReviewBatches } from "../src/review/graph-format"
+import { createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import { generatePrompt } from "../src/review/prompt"
 import type { Scope } from "../src/review/scope"
 
@@ -528,7 +529,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     const batches = packReviewBatches(graph)
     expect(batches.length).toBeGreaterThanOrEqual(1)
     const rendered = formatGraphForReview(graph, batches)
-    expect(rendered).toContain("external-caller: src/legacy.ts:12 [checkAuth]")
+    expect(rendered).toContain("external-caller E1: src/legacy.ts:12 [checkAuth]")
 
     const scope: Scope = {
       target: "uncommitted",
@@ -730,6 +731,175 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     // Without messages (CI/PR), provenance is cleanly omitted (progressive enhancement)
     const noSession = buildDeterministicGraph({ patches })
     expect(Object.values(noSession.hunks).every((h) => h.provenance === undefined)).toBe(true)
+  })
+
+  test("Track 1 structured tools validate hunk/caller anchors, paginate callers, deduplicate & sort findings, and wire into prompt", async () => {
+    const patches: FileDiff.Info[] = [
+      makePatch(
+        "src/auth.ts",
+        "@@ -1,3 +1,3 @@\n-export function checkAuth(tok: string) {\n+export function checkAuth(tok: string, strict: boolean) {\n   return tok.length > 0\n }",
+      ),
+    ]
+    const graph = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "checkAuth", startLine: 1, endLine: 3, nameLine: 1, exported: true }],
+          references: [],
+        },
+      },
+      externalCallers: [
+        { id: "E1", file: "src/legacy-a.ts", line: 10, symbol: "checkAuth", snippet: "checkAuth(a)" },
+        { id: "E2", file: "src/legacy-b.ts", line: 20, symbol: "checkAuth", snippet: "checkAuth(b)" },
+      ],
+    })
+    const batches = packReviewBatches(graph)
+    const store = createReviewStore()
+    expect(store.hasRuns()).toBe(false)
+    const run = store.register({ graph, batches })
+    expect(store.hasRuns()).toBe(true)
+    const [getCallers, submitBatch, getResults] = makeReviewTools(store)
+    const toolCtx = {} as never
+
+    // 1. review_get_callers supports filtering and pagination
+    const callersRes = JSON.parse(
+      (
+        await Effect.runPromise(
+          getCallers.execute({ reviewId: run.reviewId, symbol: "checkAuth", offset: 1, limit: 1 }, toolCtx),
+        )
+      ).output!,
+    )
+    expect(callersRes.ok).toBe(true)
+    expect(callersRes.total).toBe(2)
+    expect(callersRes.callers).toHaveLength(1)
+    expect(callersRes.callers[0].id).toBe("E2")
+
+    // 2. review_submit_batch rejects hallucinated targetId and mismatched file paths
+    const badRes = JSON.parse(
+      (
+        await Effect.runPromise(
+          submitBatch.execute(
+            {
+              reviewId: run.reviewId,
+              batchId: "B1",
+              tracksEvaluated: ["security"],
+              tags: ["security"],
+              risk: "high",
+              findings: [
+                {
+                  targetId: "H999",
+                  file: "src/auth.ts",
+                  line: 1,
+                  track: "security",
+                  severity: "CRITICAL",
+                  confidence: 95,
+                  title: "Bogus hunk",
+                  problem: "Does not exist",
+                  suggestion: "N/A",
+                },
+                {
+                  targetId: "E1",
+                  file: "src/wrong-file.ts",
+                  line: 10,
+                  track: "business logic",
+                  severity: "WARNING",
+                  confidence: 90,
+                  title: "Wrong file",
+                  problem: "Mismatched path",
+                  suggestion: "Fix path",
+                },
+                {
+                  targetId: "H1",
+                  file: "src/auth.ts",
+                  line: 999,
+                  track: "business logic",
+                  severity: "WARNING",
+                  confidence: 90,
+                  title: "Out of range line",
+                  problem: "Line 999 is not in H1 (1-3)",
+                  suggestion: "Use line 1-3",
+                },
+              ],
+            },
+            toolCtx,
+          ),
+        )
+      ).output!,
+    )
+    expect(badRes.ok).toBe(false)
+    expect(badRes.errors).toHaveLength(3)
+    expect(badRes.validHunkIds).toEqual(["H1"])
+    expect(badRes.validExternalCallerIds).toEqual(["E1", "E2"])
+
+    // 3. review_submit_batch accepts valid hunkId + externalCallerId findings; review_get_results sorts CRITICAL first
+    const goodRes = JSON.parse(
+      (
+        await Effect.runPromise(
+          submitBatch.execute(
+            {
+              reviewId: run.reviewId,
+              batchId: "B1",
+              tracksEvaluated: ["security", "business logic"],
+              tags: ["security", "business logic"],
+              risk: "high",
+              findings: [
+                {
+                  targetId: "H1",
+                  file: "src/auth.ts",
+                  line: 2,
+                  track: "business logic",
+                  severity: "WARNING",
+                  confidence: 85,
+                  title: "Missing strict check",
+                  problem: "strict flag is ignored in body",
+                  suggestion: "Check strict before returning",
+                },
+                {
+                  targetId: "E1",
+                  file: "src/legacy-a.ts",
+                  line: 10,
+                  track: "security",
+                  severity: "CRITICAL",
+                  confidence: 95,
+                  title: "Unchanged caller omits strict arg",
+                  problem: "legacy-a.ts calls checkAuth with 1 arg",
+                  suggestion: "Pass strict: true",
+                },
+              ],
+            },
+            toolCtx,
+          ),
+        )
+      ).output!,
+    )
+    expect(goodRes.ok).toBe(true)
+    expect(goodRes.acceptedFindings).toBe(2)
+
+    const results = JSON.parse(
+      (await Effect.runPromise(getResults.execute({ reviewId: run.reviewId }, toolCtx))).output!,
+    )
+    expect(results.ok).toBe(true)
+    expect(results.submittedBatches).toEqual(["B1"])
+    expect(results.missingBatches).toEqual([])
+    expect(results.findings.map((f: { severity: string }) => f.severity)).toEqual(["CRITICAL", "WARNING"])
+
+    // 4. generatePrompt wires reviewId and structured tool instructions when reviewId is supplied
+    const scope: Scope = {
+      target: "uncommitted",
+      files: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+      size: { lines: 120, files: 1, tier: "medium" },
+      patches,
+    }
+    const prompt = generatePrompt(
+      { target: { kind: "uncommitted" }, effort: "normal", guidance: "" },
+      scope,
+      graph,
+      run.reviewId,
+    )
+    expect(prompt).toContain(`reviewId=${run.reviewId}`)
+    expect(prompt).toContain("review_submit_batch")
+    expect(prompt).toContain("review_get_callers")
+    expect(prompt).toContain("review_get_results")
   })
 
   test("generatePrompt keeps the small-tier rule for one batch, fans out per track on deep, and lists unindexed files", () => {

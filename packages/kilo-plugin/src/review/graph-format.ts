@@ -94,10 +94,11 @@ function estimateComponentChars(graph: ChangeGraph, comp: GraphComponent) {
  * Formats a `ChangeGraph` + packed `ReviewBatch`es for injection into `/review`'s prompt.
  * Emits only deterministic structural facts (no prose intent summary) to avoid narrative bias in bug-finding.
  */
-export function formatGraphForReview(graph: ChangeGraph, batches: readonly ReviewBatch[]): string {
+export function formatGraphForReview(graph: ChangeGraph, batches: readonly ReviewBatch[], reviewId?: string): string {
   const s = graph.stats
+  const idPart = reviewId ? `reviewId=${reviewId} ` : ""
   const lines = [
-    `summary: files=${s.totalFiles} hunks=${s.totalHunks} collapsedEchoHunks=${s.collapsedEchoHunks} batches=${batches.length} externalCallers=${s.externalCallerCount}`,
+    `summary: ${idPart}files=${s.totalFiles} hunks=${s.totalHunks} collapsedEchoHunks=${s.collapsedEchoHunks} batches=${batches.length} externalCallers=${s.externalCallerCount}`,
   ]
 
   const echoes = Object.values(graph.shapeClasses).filter((cls) => cls.isEcho)
@@ -146,11 +147,11 @@ function formatBatchLines(graph: ChangeGraph, batch: ReviewBatch): string[] {
   if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
   for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
     const c = graph.externalCallers[callerId]!
-    lines.push(`  external-caller: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
+    lines.push(`  external-caller ${c.id}: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
   }
   if (batch.externalCallerIds.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
     lines.push(
-      `  ... +${batch.externalCallerIds.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${batch.externalCallerIds.length})`,
+      `  ... +${batch.externalCallerIds.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${batch.externalCallerIds.length}; use review_get_callers to inspect more)`,
     )
   }
   return lines

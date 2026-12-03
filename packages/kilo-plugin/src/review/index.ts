@@ -8,8 +8,11 @@ import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect } from "effect"
 import { help, parseArgs } from "./args"
+import { registerAutoReview } from "./autoreview"
 import { initEnv } from "./env"
 import { buildChangeGraph } from "./graph"
+import { packReviewBatches } from "./graph-format"
+import { createReviewStore, makeReviewTools } from "./graph-tools"
 import { initScope } from "./scope"
 import { generatePrompt } from "./prompt"
 
@@ -21,6 +24,22 @@ export const Plugin = define({
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service
     const env = yield* initEnv(ctx, bus)
+    const reviewStore = createReviewStore()
+
+    if (ctx.tool) {
+      yield* ctx.tool
+        .transform((editor) => {
+          if (!reviewStore.hasRuns()) return
+          for (const tool of makeReviewTools(reviewStore)) editor.add(tool)
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Could not register /review structured graph tools", { cause: Cause.pretty(cause) }),
+          ),
+        )
+    }
 
     yield* ctx.command.transform((editor) =>
       editor.add({
@@ -65,7 +84,20 @@ export const Plugin = define({
                     }),
                   )
                 : undefined
-            const text = generatePrompt(args, scope, graph)
+            const run =
+              graph && graph.stats.totalHunks > 0
+                ? reviewStore.register({ graph, batches: packReviewBatches(graph) })
+                : undefined
+            if (run && ctx.tool) {
+              yield* ctx.tool.reload().pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Could not reload /review structured graph tools", { cause: Cause.pretty(cause) }),
+                ),
+              )
+            }
+            const text = generatePrompt(args, scope, graph, run?.reviewId)
 
             yield* ctx.session
               .prompt({
@@ -79,5 +111,6 @@ export const Plugin = define({
           }),
       }),
     )
+    yield* registerAutoReview({ ctx, bus, env, reviewStore })
   }),
 })
