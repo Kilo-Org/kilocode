@@ -91,6 +91,118 @@ describe("share ingest queue", () => {
     expect(uploads).toEqual(["https://ingest.test/api/session/second-account/ingest?v=2"])
   })
 
+  // A continuation's transcript merges into the session's batch; its retirement must not take background work along.
+  const notice = (id: string) => ({ type: "agent_notification", data: { id, message: id } }) as const
+  const idle = { type: "session_status", data: { status: "idle" } } as const
+  const busy = { type: "session_status", data: { status: "busy" } } as const
+  const link = { type: "session_pr_link", data: { platform: "github", prUrl: null, prNumber: null } } as const
+
+  test("drops only a retired continuation's own items from a mixed queued batch", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          sent.push(JSON.parse(String(init?.body)).data)
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [notice("background"), idle])).toBe(true)
+    // The continuation overwrites the background status and adds items only it wants.
+    expect(await q.sync("s1", [busy, link, notice("continuation")], lease.signal)).toBe(true)
+    lease.abort()
+    clock.now = 1000
+    sched.run()
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toEqual([[notice("background"), busy]])
+  })
+
+  test("requeues the background items of a mixed upload stopped by a retired continuation", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const started = Promise.withResolvers<void>()
+    let attempts = 0
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (attempts++ > 0) {
+            sent.push(JSON.parse(String(init?.body)).data)
+            return new Response("{}", { status: 200 })
+          }
+          // The first upload is held until the continuation's lease stops it.
+          started.resolve()
+          const { promise, reject } = Promise.withResolvers<Response>()
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+          return promise
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [notice("background")])).toBe(true)
+    expect(await q.sync("s1", [link], lease.signal)).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await started.promise
+    lease.abort()
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(attempts).toBe(2)
+    expect(sent).toEqual([[notice("background")]])
+  })
+
+  test("keeps a continuation's newer value when a failed background upload of the same key retries", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const started = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<Response>()
+    let attempts = 0
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (attempts++ === 0) {
+            started.resolve()
+            return held.promise
+          }
+          sent.push(JSON.parse(String(init?.body)).data)
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [idle])).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await started.promise
+    // While the background status uploads, the continuation queues a newer status under the same key.
+    expect(await q.sync("s1", [busy], lease.signal)).toBe(true)
+    held.resolve(new Response(null, { status: 500 }))
+    // Let the failed upload requeue its status before the lease retires and the retry is due.
+    await Bun.sleep(0)
+    lease.abort()
+    clock.now = 10_000
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toEqual([[busy]])
+  })
+
   test("throttles flush scheduling: later sync does not reschedule", async () => {
     const calls: unknown[] = []
     const sched = scheduler(() => clock.now)

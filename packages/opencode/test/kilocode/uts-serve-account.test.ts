@@ -23,6 +23,9 @@ import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, client, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
+import type { Provider } from "../../src/kilocode/session-hosting/types"
+import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
 import { RemoteWS } from "../../src/kilo-sessions/remote-ws"
 import { Server } from "../../src/server/server"
 import { tmpdir as workspaceFixture } from "../fixture/fixture"
@@ -102,6 +105,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async hostedCredential() { throw new Error("unexpected hosted credential mint") },
     async liveConnectCredential() { throw new Error("unexpected relay mint") },
     async registerRelaySession() { throw new Error("unexpected relay registration") },
     async ingestCredential() {
@@ -558,6 +562,215 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
 })
 
+test.each(["logout", "replace"] as const)("retires a held hosted response and open stream on %s", async (action) => {
+  const { account, issued, issuer, storeState } = fixture()
+  issuer.hostedCredential = async () => "fixture-hosted-bearer"
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname === "/kilo/event") {
+        return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode("data: connected\n\n")) },
+        }), { headers: { "content-type": "text/event-stream" } })
+      }
+      held.resolve()
+      await release.promise
+      return Response.json([{ id: "old-account" }])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  const response = await Effect.runPromise(cloud.route!({
+    session: { providerID: PROVIDER, sessionID: "ses_00000000000000000000000001" },
+    method: "GET",
+    path: "/event",
+    query: new URLSearchParams(),
+    headers: new Headers(),
+  }))
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error("Expected event stream")
+  try {
+    expect(await reader.read()).toMatchObject({ done: false })
+    const old = Effect.runPromise(Effect.flip(cloud.list()))
+    await held.promise
+    const tail = reader.read().then((event) => event.done, () => true)
+    if (action === "logout") await account.logout()
+    else storeState.version = randomUUID()
+    expect(await old).toMatchObject({ code: "signed_out" })
+    expect(await tail).toBe(true)
+  } finally {
+    release.resolve()
+    await reader.cancel().catch(() => undefined)
+  }
+})
+
+test("a stored organization selection refuses hosted work before any issuer or Worker call, but not personal work", async () => {
+  const { account, issued, issuer, storeState, counts } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const mints: string[] = []
+  issuer.hostedCredential = async (_grant, scope) => {
+    mints.push(scope)
+    return "fixture-hosted-bearer"
+  }
+  const paths: string[] = []
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname)
+      return Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
+    },
+  })
+  // `kilo account select-organization` in another process stores the selection with the account.
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.version = randomUUID()
+  const before = { ...counts }
+  const env = testHostedEnv(peer.url.origin)
+  expect(env.KILO_ORG_ID).toBeUndefined()
+  const cloud = provider({ env, account: account.hostedAccount })
+
+  expect(await Effect.runPromise(Effect.flip(cloud.list()))).toMatchObject({
+    code: "organization_sign_in_required",
+    message: expect.stringContaining("Clear the selected organization"),
+  })
+  expect({ status: counts.status, profile: counts.profile, mints, paths }).toEqual({
+    status: before.status,
+    profile: before.profile,
+    mints: [],
+    paths: [],
+  })
+
+  expect(await Effect.runPromise(cloud.listWorkspaceRepositoryCatalog!({ personal: true }))).toMatchObject({
+    repositories: [],
+  })
+  expect(mints).toEqual(["kilo-api:cloud-agent.repositories.read"])
+  expect(paths).toHaveLength(1)
+})
+
+test("an organization selection published while the account is validated refuses hosted work", async () => {
+  const { account, issued, issuer, storeState, clock } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const mints: string[] = []
+  issuer.hostedCredential = async (_grant, scope) => {
+    mints.push(scope)
+    return "fixture-hosted-bearer"
+  }
+  const introspecting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  issuer.status = async () => {
+    introspecting.resolve()
+    await release.promise
+    return true
+  }
+  const paths: string[] = []
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname)
+      return Response.json([])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  // The validated profile has expired, so the hosted request re-validates the account with the issuer.
+  clock.now = 1_000
+  const listed = Effect.runPromise(Effect.flip(cloud.list()))
+  await introspecting.promise
+  // `kilo account select-organization` in another process publishes a selection during introspection.
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.version = randomUUID()
+  release.resolve()
+  expect(await listed).toMatchObject({ code: "organization_sign_in_required" })
+  expect({ mints, paths }).toEqual({ mints: [], paths: [] })
+})
+
+test("polls the account store only while hosted work is in flight", async () => {
+  const { create, issued, issuer, store } = fixture()
+  const polls = spyOn(store, "version")
+  const account = create()
+  issuer.hostedCredential = async () => "fixture-hosted-bearer"
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      held.resolve()
+      await release.promise
+      return Response.json([])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  const listed = Effect.runPromise(cloud.list())
+  await held.promise
+  // The poll is a real 500 ms interval and the provider runs on Effect's scheduler, so fake timers cannot drive this.
+  const inFlight = polls.mock.calls.length
+  while (polls.mock.calls.length - inFlight < 2) await Bun.sleep(25)
+  release.resolve()
+  expect(await listed).toEqual({ items: [] })
+  const settled = polls.mock.calls.length
+  // Proving the absence of a poll needs one full interval of silence.
+  await Bun.sleep(700)
+  expect(polls.mock.calls.length).toBe(settled)
+})
+
+// Provider discovery and request dispatch share the credential mint, so both retire with the account.
+for (const [operation, outcome] of [
+  ["dispatch", (cloud: Provider) => Effect.runPromise(Effect.flip(cloud.list())).then((e) => e.code)],
+  [
+    "discovery",
+    (cloud: Provider) =>
+      Effect.runPromise(cloud.availability).then((a) => (a.state === "unavailable" ? a.reason : a.state)),
+  ],
+] as const) {
+  test(`replacing the account retires a ${operation} mint held at the issuer`, async () => {
+    const { account, issued, issuer, storeState } = fixture()
+    const minting = Promise.withResolvers<void>()
+    issuer.hostedCredential = (_grant, _scope, signal) => {
+      minting.resolve()
+      const { promise, reject } = Promise.withResolvers<string>()
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      return promise
+    }
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await account.complete(challenge.attemptID)
+    let workerRequests = 0
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        workerRequests++
+        return Response.json([])
+      },
+    })
+    const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+    const settled = outcome(cloud)
+    await minting.promise
+    const replaced = performance.now()
+    storeState.version = randomUUID()
+    expect(await settled).toBe("signed_out")
+    // The held mint is watched by the twice-a-second lease poll, not left to the issuer deadline.
+    expect(performance.now() - replaced).toBeLessThan(2_000)
+    expect(workerRequests).toBe(0)
+  })
+}
 test("a managed account generation cannot request tickets after logout", async () => {
   const { account, issued, counts } = fixture()
   const base = "http://127.0.0.1:8809"
