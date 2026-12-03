@@ -30,7 +30,10 @@ function accountVersion(row: unknown): string | null {
   return handle && revoking ? `revoking:${handle}` : handle
 }
 const Backend = z.enum(["native", "file"])
-const Retired = z.array(z.object({ handle: Handle, backend: Backend.nullable() }))
+const Custody = z.object({ handle: Handle, backend: Backend.nullable() })
+const Retired = z.array(Custody)
+const Revocations = z.array(Custody.extend({ stored: z.literal([0, 1]) }))
+type PolicyRecovery = "complete" | "incomplete" | "missing"
 export type AccountStore = {
   version: () => string | null
   /** The custody backend recorded with this account, so a restart resolves the same store after a keyring outage. */
@@ -49,8 +52,8 @@ export type AccountStore = {
   revokePolicies: (
     revoke: (refresh: string, sid: string) => Promise<void>,
     signal: AbortSignal,
-    keep?: string,
-  ) => Promise<void>
+    fallback?: PolicyGrant,
+  ) => Promise<PolicyRecovery>
   fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
 }
@@ -140,7 +143,7 @@ export async function withAccountStore<T>(
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
-        "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -156,6 +159,9 @@ export async function withAccountStore<T>(
       // One statement: an interrupted upgrade cannot add the column and then skip the backfill. The shipping base
       // wrote every retired handle to native custody before rows recorded their backend.
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT DEFAULT 'native'")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'stored'").get()) {
+      metadata.run("ALTER TABLE policy_revocations ADD COLUMN stored INTEGER NOT NULL DEFAULT 0")
     }
     let factory = native
     let backendName: AccountBackend | null = null
@@ -298,23 +304,52 @@ function credentialStore(
       return record
     },
     async rememberPolicy({ sid, refresh }) {
-      // Index the item before writing it; a native write can complete after its caller exits.
-      metadata.run("INSERT INTO policy_revocations (handle, backend) VALUES (?, ?)", [sid, backendName])
-      await native(env, sid).write(refresh)
+      const existing = metadata.query("SELECT 1 FROM policy_revocations WHERE handle = ?").get(sid)
+      if (!existing) {
+        // Index the write before it starts; an interrupted native write can still complete.
+        metadata.run("INSERT INTO policy_revocations (handle, backend) VALUES (?, ?)", [sid, backendName])
+      }
+      const item = native(env, sid)
+      if (!existing || (await item.read()) !== refresh) await item.write(refresh)
+      metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
     },
     async acknowledgePolicy(sid) {
       if (acknowledge(sid)) await cleanup(sid, false).catch(() => undefined)
     },
-    async revokePolicies(revoke, signal, keep) {
-      const pending = Retired.parse(metadata.query("SELECT handle, backend FROM policy_revocations ORDER BY rowid").all())
-      for (const { handle, backend } of pending) {
-        if (handle === keep) continue
-        const raw = await (await resolve(backend))(env, handle).read(signal)
-        const refresh = RefreshToken.safeParse(raw)
-        if (!refresh.success) throw new AccountError("Kilo organization revocation is pending", "revocation_pending")
-        await revoke(refresh.data, handle)
-        if (acknowledge(handle)) await cleanup(handle, false, signal).catch(() => undefined)
+    async revokePolicies(revoke, signal, fallback) {
+      const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())
+      let recovery: PolicyRecovery = "complete"
+      let failed = false
+      let active = fallback
+      const attempt = async (refresh: string, sid: string) => {
+        try {
+          await revoke(refresh, sid)
+          if (acknowledge(sid)) await cleanup(sid, false, signal).catch(() => undefined)
+        } catch {
+          failed = true
+        }
       }
+      for (const { handle, backend, stored } of pending) {
+        if (active?.sid === handle) {
+          await attempt(active.refresh, handle)
+          active = undefined
+          continue
+        }
+        let refresh: string | undefined
+        try {
+          const raw = await (await resolve(backend))(env, handle).read(signal)
+          refresh = RefreshToken.safeParse(raw).data
+          if (refresh && !stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
+        } catch {
+          failed = true
+          continue
+        }
+        if (refresh) await attempt(refresh, handle)
+        else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
+      }
+      if (active) await attempt(active.refresh, active.sid)
+      if (failed) throw new AccountError("Kilo organization revocation is pending", "revocation_pending")
+      return recovery
     },
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()
@@ -340,9 +375,6 @@ function credentialStore(
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
-      if (metadata.query("SELECT 1 FROM policy_revocations LIMIT 1").get()) {
-        throw new AccountError("Kilo organization revocation is pending", "revocation_pending")
-      }
       const retired = Retired.parse(
         metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 LIMIT 8").all(),
       )

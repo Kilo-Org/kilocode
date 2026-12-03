@@ -29,24 +29,23 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
+    if (org) {
+      await selectPolicyOrganization(
+        localAccount,
+        org,
+        () => console.log("Complete organization selection in your browser."),
+        openAccountBrowser,
+        signal,
+      )
+      console.log("Selected Kilo organization " + org)
+      return 0
+    }
     return await localAccount(async (store, oauth) => {
-      if (org) {
-        await selectPolicyOrganization(
-          store,
-          oauth,
-          org,
-          () => console.log("Complete organization selection in your browser."),
-          openAccountBrowser,
-          signal,
-        )
-        console.log("Selected Kilo organization " + org)
-        return 0
-      }
       if (action === "logout") {
         const result = await revokeAccount(store, oauth, signal)
         if (result === "local_reset") {
           console.log(
-            "Removed local Kilo account metadata. The old session could not be revoked because its credential was missing.",
+            "Removed the local Kilo account. A missing credential prevented confirmation of all remote revocations.",
           )
         } else {
           console.log("Signed out of the Kilo personal account")

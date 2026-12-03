@@ -108,14 +108,17 @@ export async function enroll<T>(
 }
 
 export async function selectPolicyOrganization(
-  store: AccountStore,
-  oauth: AccountClient,
+  run: LocalAccount,
   org: string,
   display: Display,
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
 ) {
-  const record = await store.read(signal)
+  const { record, oauth, version } = await run(async (store, oauth) => ({
+    record: await store.read(signal),
+    version: store.version(),
+    oauth,
+  }))
   if (record?.phase !== "active" || !(await oauth.status(record.grant, signal))) {
     throw new AccountError("Sign in to your Kilo account before selecting an organization")
   }
@@ -123,28 +126,48 @@ export async function selectPolicyOrganization(
   try {
     const policy = await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant) => {
       issued = grant
-      await store.rememberPolicy(grant)
+      await run((store) => store.rememberPolicy(grant))
     })
-    await revokePolicies(store, oauth, signal, policy.sid)
-    store.verify(record.grant.sub)
-    await store.write({ ...record, policy }, signal)
+    await run(async (store) => {
+      signal.throwIfAborted()
+      if (store.version() !== version) {
+        throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
+      }
+      if (record.policy) await store.rememberPolicy(record.policy)
+      store.verify(record.grant.sub)
+      await store.write({ ...record, policy }, signal)
+    })
   } catch (error) {
     if (issued) {
+      const { sid } = issued
       await oauth.revoke(issued.refresh, AbortSignal.timeout(10_000)).catch(() => {
         throw new AccountError("Kilo organization revocation is pending; run account logout", "revocation_pending")
       })
-      oauth.forget(issued.sid)
-      await store.acknowledgePolicy(issued.sid)
+      oauth.forget(sid)
+      await run((store) => store.acknowledgePolicy(sid))
     }
     throw error
   }
+  if (record.policy) {
+    const previous = record.policy
+    try {
+      await oauth.revoke(previous.refresh, signal)
+      oauth.forget(previous.sid)
+      await run((store) => store.acknowledgePolicy(previous.sid))
+    } catch {
+      throw new AccountError(
+        "Organization selected; revocation of the previous organization is pending. Run account logout to retry.",
+        "revocation_pending",
+      )
+    }
+  }
 }
 
-async function revokePolicies(store: AccountStore, oauth: AccountClient, signal: AbortSignal, keep?: string) {
-  await store.revokePolicies(async (refresh, sid) => {
+async function revokePolicies(store: AccountStore, oauth: AccountClient, signal: AbortSignal, fallback?: PolicyGrant) {
+  return store.revokePolicies(async (refresh, sid) => {
     await oauth.revoke(refresh, signal)
     oauth.forget(sid)
-  }, signal, keep)
+  }, signal, fallback)
 }
 
 async function revokeGrant(
@@ -153,7 +176,8 @@ async function revokeGrant(
   refresh: string,
   signal: AbortSignal,
   durable: boolean,
-) {
+  policy?: PolicyGrant,
+): Promise<LogoutOutcome> {
   let persistence: { cause: unknown } | undefined
   try {
     if (durable) store.fenceRevocation()
@@ -162,10 +186,11 @@ async function revokeGrant(
     if (durable) throw cause
     persistence = { cause }
   }
-  try {
-    await revokePolicies(store, oauth, signal)
-    await oauth.revoke(refresh, signal)
-  } catch {
+  const [personal, organizations] = await Promise.allSettled([
+    oauth.revoke(refresh, signal),
+    revokePolicies(store, oauth, signal, policy),
+  ])
+  if (personal.status === "rejected" || organizations.status === "rejected") {
     if (persistence) throw new AccountError("Kilo could not persist the pending revocation", "store_unavailable")
     throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
   }
@@ -175,6 +200,7 @@ async function revokeGrant(
     throw new AccountError("Kilo sign-out cleanup is pending; run account logout again", "revocation_pending")
   }
   if (persistence) throw persistence.cause
+  return organizations.value === "complete" ? "signed_out" : "local_reset"
 }
 
 export async function revokeAccount(
@@ -195,18 +221,19 @@ export async function revokeAccount(
   }
   if (record && record.phase !== "enrolling") {
     try {
-      await revokeGrant(
+      return await revokeGrant(
         store,
         oauth,
         record.phase === "revoking" ? record.refresh : record.grant.refresh,
         signal,
         true,
+        record.phase === "active" || record.phase === "revoking" ? record.policy : undefined,
       )
     } finally {
       oauth.forget(record.phase === "revoking" ? undefined : record.grant.sid)
     }
-  } else {
-    await store.clear(signal)
   }
-  return "signed_out"
+  const recovery = await revokePolicies(store, oauth, signal)
+  await store.clear(signal)
+  return recovery === "complete" ? "signed_out" : "local_reset"
 }
