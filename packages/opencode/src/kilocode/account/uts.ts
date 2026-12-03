@@ -31,11 +31,14 @@ const EVENT_SCOPE = "event-service:events.subscribe"
 const EVENT_AUDIENCE = "event-service"
 const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
 const RELAY_SCOPE = `${LIVE_SCOPE} ${INGEST_SCOPE}`
+const ROSTER_SCOPE = "session-ingest:live.register"
+const ROSTER_GRANT_SCOPE = `${ROSTER_SCOPE} ${INGEST_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const policyTarget = { scope: POLICY_SCOPE, audience: PROFILE_AUDIENCE }
 const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
 const liveTarget = { scope: LIVE_SCOPE, audience: INGEST_AUDIENCE }
+const rosterTarget = { scope: ROSTER_SCOPE, audience: INGEST_AUDIENCE }
 const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
 type Target =
   | typeof profileTarget
@@ -43,6 +46,7 @@ type Target =
   | typeof policyTarget
   | typeof ingestTarget
   | typeof liveTarget
+  | typeof rosterTarget
   | typeof eventTarget
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
@@ -169,7 +173,16 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, INGEST_SCOPE, EVENT_SCOPE, LIVE_SCOPE, ...hostedScopes]),
+  scope: z.enum([
+    PROFILE_SCOPE,
+    GATEWAY_SCOPE,
+    POLICY_SCOPE,
+    INGEST_SCOPE,
+    EVENT_SCOPE,
+    LIVE_SCOPE,
+    ROSTER_SCOPE,
+    ...hostedScopes,
+  ]),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
@@ -366,6 +379,14 @@ export type AccountClient = {
   ) => Promise<void>
   ingestCredential: (grant: Grant, signal: AbortSignal) => Promise<string>
   eventTicket: (grant: Grant, base: string, signal: AbortSignal, check: () => void) => Promise<Response>
+  acquireRoster: (
+    key: string,
+    accountId: string,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+  ) => Promise<Grant>
+  liveRosterCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -619,7 +640,7 @@ export function client(
 
   async function mintScopedToken(
     grant: Grant,
-    destination: Destination | "events" | HostedScope,
+    destination: Destination | "events" | "roster" | HostedScope,
     signal: AbortSignal,
   ): Promise<ScopedToken> {
     const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
@@ -630,16 +651,18 @@ export function client(
           ? ingestTarget
           : destination === "live"
             ? liveTarget
-            : destination === "gateway"
-              ? gatewayTarget
-              : destination === "events"
-                ? eventTarget
-                : destination === "profile" || destination === "balance"
-                  ? profileTarget
-                  : {
-                      scope: destination,
-                      audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
-                    }
+            : destination === "roster"
+              ? rosterTarget
+              : destination === "gateway"
+                ? gatewayTarget
+                : destination === "events"
+                  ? eventTarget
+                  : destination === "profile" || destination === "balance"
+                    ? profileTarget
+                    : {
+                        scope: destination,
+                        audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
+                      }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
@@ -662,7 +685,13 @@ export function client(
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-        if ((destination === "live" || destination === "registration") && error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429)
+        if (
+          (destination === "live" || destination === "roster" || destination === "registration") &&
+          error instanceof OAuthError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 429
+        )
           throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
         throw scopedRequestFailure(error)
       },
@@ -886,6 +915,36 @@ export function client(
     return (await scopedToken(grant, "ingest", signal)).access
   }
 
+  /**
+   * A separate personal grant for the selected-tenant roster socket: it holds only the roster
+   * registration and session registration scopes, never `live.connect`.
+   */
+  async function acquireRoster(
+    key: string,
+    accountId: string,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+  ) {
+    if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
+    const device = signer(key)
+    const code = await loopback(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
+    if (!code) throw new AccountError("Kilo callback listener unavailable")
+    const { answer, sub, sid, org } = await redeem(code, device, signal, rosterTarget)
+    if (sub !== accountId || org !== undefined || !answer.refresh_token_expires_in)
+      throw new AccountError("Unexpected Kilo roster account")
+    const grant = Grant.safeParse({ sub, sid, refresh: answer.refresh_token, key })
+    if (!grant.success) throw new AccountError("Unexpected Kilo roster grant binding")
+    return grant.data
+  }
+
+  /** Mint for exactly one roster socket attempt; never cached. */
+  async function liveRosterCredential(grant: Grant, signal: AbortSignal) {
+    if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
+    const token = await mintScopedToken(grant, "roster", signal)
+    return { token: token.access, expiresAt: token.expiresAt }
+  }
+
   return {
     acquire,
     acquirePolicy,
@@ -899,6 +958,8 @@ export function client(
     hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,
     liveConnectCredential,
     registerRelaySession,
+    acquireRoster,
+    liveRosterCredential,
     forget,
     async policy(grant, signal) {
       return { ...(await scopedToken(grant, "policy", signal)), origin: new URL(where.profile).origin }

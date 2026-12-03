@@ -9511,6 +9511,7 @@ export class Remote extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
+      tenant?: "personal"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -9521,6 +9522,7 @@ export class Remote extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "tenant" },
           ],
         },
       ],
