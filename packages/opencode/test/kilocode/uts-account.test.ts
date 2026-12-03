@@ -1,11 +1,16 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
 import { client } from "../../src/kilocode/account/uts"
+import { mkdtemp, rm } from "node:fs/promises"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { localAccount } from "../../src/kilocode/account/local"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
+const gatewayScope = "kilo-gateway:inference"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -16,23 +21,24 @@ const refreshOf = (id: string) =>
 const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
-function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
+function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
+  const tokenScope = audience === "kilo-gateway" ? gatewayScope : scope
   const claims = {
     iss: issuer,
     env: "development",
     client_id: "kilo-cli",
     sub,
     sid,
-    aud: "kilo-api",
-    scope,
+    aud: audience,
+    scope: tokenScope,
     exp: Math.floor(Date.now() / 1000) + 600,
     ...extra,
   }
   const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
-  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope }
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: tokenScope }
   return Response.json({
     ...standard,
-    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    issued_tokens: [{ ...standard, audience }],
     ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
   })
 }
@@ -130,6 +136,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -153,6 +160,19 @@ test("validates callback origin and state, then retries an explicit issuer outag
   expect(waits).toEqual([3000])
 })
 
+test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("temporarily_unavailable", 503)
+  }))
+  await rejects(
+    oauth.acquire("browser", key, () => {}, async () => { throw new Error("no browser handler") }, signal),
+    /Could not open the browser; run account login --device instead/,
+  )
+  expect(requests).toEqual([])
+})
+
 test("backs off pending, slowdown and explicit temporary device responses; uses a fresh signing proof each time", async () => {
   const waits: number[] = []
   const proofs = new Set<string>()
@@ -160,7 +180,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")).toBe(scope)
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -467,6 +487,88 @@ test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }
     expect(called).toEqual([issuer + "/token"])
   },
 )
+
+test("the Gateway receives only its own scoped token and a denial is not retried anonymously", async () => {
+  const requests: string[] = []
+  const answer = tokens(undefined, {}, "kilo-gateway")
+  const { access_token: access } = await answer.clone().json()
+  const oauth = client("development", transport(async (request) => {
+    requests.push(request.url)
+    if (request.url === `${issuer}/token`) {
+      proof(request)
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe(gatewayScope)
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-gateway")
+      return answer.clone()
+    }
+    expect(request.headers.get("Authorization")).toBe(`Bearer ${access}`)
+    expect(request.redirect).toBe("error")
+    return new Response(null, { status: 401 })
+  }))
+  const target = "http://localhost:3010/api/v1/models"
+  await rejects(oauth.gateway(grant, "https://foreign.invalid/api/v1/models", {}, signal, () => {}))
+  const result = await oauth.gateway(grant, target, { headers: { Authorization: "Bearer legacy-fixture" } }, signal, () => {})
+  expect(result.status).toBe(401)
+  expect(requests).toEqual([`${issuer}/token`, target])
+})
+
+test("does not send a profile-scoped token to the Gateway", async () => {
+  const called: string[] = []
+  const oauth = client("development", transport((request) => {
+    called.push(request.url)
+    return tokens()
+  }))
+  await rejects(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {}))
+  expect(called).toEqual([`${issuer}/token`])
+})
+
+test("a stored profile-only grant gives a sign-out and sign-in remedy without sending to the Gateway", async () => {
+  const targets: string[] = []
+  const oauth = client("development", transport((request) => {
+    targets.push(request.url)
+    return failure("invalid_scope")
+  }))
+  await expect(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})).rejects.toThrow(
+    "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+  )
+  expect(targets).toEqual([`${issuer}/token`])
+})
+
+test.skipIf(process.platform !== "linux")("Gateway mint is shared across native account read leases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-lease-"))
+  const priorDir = process.env.XDG_DATA_HOME
+  const priorEnv = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.XDG_DATA_HOME = root
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  const retained = Promise.withResolvers<Response>()
+  let mints = 0
+  let sends = 0
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    if (String(input) === `${issuer}/token`) {
+      mints++
+      return (await retained.promise).clone()
+    }
+    sends++
+    return new Response(null, { status: 204 })
+  }, { preconnect: fetch.preconnect }))
+  try {
+    const first = await localAccount(async (_store, oauth) => oauth)
+    const next = await localAccount(async (_store, oauth) => oauth)
+    const send = (oauth: typeof first) => oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})
+    const both = Promise.all([send(first), send(next)])
+    retained.resolve(tokens(undefined, {}, "kilo-gateway"))
+    expect((await both).map((reply) => reply.status)).toEqual([204, 204])
+    expect(mints).toBe(1)
+    expect(sends).toBe(2)
+  } finally {
+    fetchFixture.mockRestore()
+    if (priorDir === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = priorDir
+    if (priorEnv === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = priorEnv
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test("does not replay an ambiguous browser exchange failure", async () => {
   let exchanges = 0

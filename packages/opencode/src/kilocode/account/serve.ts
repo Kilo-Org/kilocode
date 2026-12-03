@@ -1,13 +1,16 @@
 import { createHash, randomUUID } from "node:crypto"
-import { enroll, localAccount, localAccountVersion, revokeAccount, type LocalAccount } from "./local"
-import type { AccountStore } from "./store"
-import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import {
-  MAX_RETRY_AFTER_SECONDS,
-  type AccountFailureReason,
-  type AccountState,
-  type ReconnectCompletion,
-} from "./wire"
+  enroll,
+  localAccount,
+  localAccountVersion,
+  revokeAccount,
+  type LocalAccount,
+  type LogoutOutcome,
+} from "./local"
+import type { AccountStore } from "./store"
+import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
+import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
+import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
@@ -41,7 +44,7 @@ type FlowState =
       reconnect?: Waiting
     }
   | { phase: "cancelling"; attemptID: string; finished: Promise<void> }
-  | { phase: "logging_out"; finished: Promise<void> }
+  | { phase: "logging_out"; finished: Promise<LogoutOutcome> }
   | { phase: "cooldown"; retryNotBefore: number }
 
 type Lease = { version: string | null; oauth: AccountClient; grant: Grant }
@@ -149,9 +152,10 @@ export function managedAccount(
                 attemptID,
                 url: value.url,
                 method: "auto",
-                instructions: value.kind === "device"
-                  ? `Open URL and enter code: ${value.code}`
-                  : "Open URL to sign in to your Kilo account.",
+                instructions:
+                  value.kind === "device"
+                    ? `Open URL and enter code: ${value.code}`
+                    : "Open URL to sign in to your Kilo account.",
               })
             },
             async () => {},
@@ -219,12 +223,13 @@ export function managedAccount(
         challenge.reject(fail(result.reason, result.retryAfterSeconds))
       }
       if (state === owner) {
-        state = result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
-          ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
-          : {
-              phase: "idle",
-              settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
-            }
+        state =
+          result.reason === "rate_limited" && result.retryAfterSeconds !== undefined
+            ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
+            : {
+                phase: "idle",
+                settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
+              }
       }
       return result
     })
@@ -246,9 +251,13 @@ export function managedAccount(
     while (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
     if (owner !== state) throw staleRead
     const reading = run(async (store, oauth) => ({
-      record: await store.read(signal), version: store.version(), oauth,
+      record: await store.read(signal),
+      version: store.version(),
+      oauth,
     }))
-    const clear = () => { storeReadReleased = undefined }
+    const clear = () => {
+      storeReadReleased = undefined
+    }
     storeReadReleased = reading.then(clear, clear)
     const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
@@ -264,6 +273,9 @@ export function managedAccount(
     check()
     if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
     check()
+    // Only a grant the issuer still proves active, and that still owns this read, may retire a leftover legacy
+    // credential from a publish whose cleanup failed.
+    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth },
@@ -289,12 +301,15 @@ export function managedAccount(
       try {
         stamp = version()
         let snapshot = cached
+        if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
           cached = undefined
           if (refreshing?.owner !== owner || refreshing.version !== stamp) {
             const current = { owner, version: stamp, result: load(owner) }
             refreshing = current
-            const clear = () => { if (refreshing === current) refreshing = undefined }
+            const clear = () => {
+              if (refreshing === current) refreshing = undefined
+            }
             void current.result.then(clear, clear)
           }
           const loaded = await refreshing.result
@@ -369,8 +384,7 @@ export function managedAccount(
     const owner = state
     if (owner.phase === "idle" && owner.settled?.attemptID === attemptID && owner.settled.expiredHold)
       throw fail("expired")
-    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect)
-      throw fail("account_busy")
+    if (owner.phase !== "enrolling" || owner.attemptID !== attemptID || !owner.reconnect) throw fail("account_busy")
     const { reconnect } = owner
     const { hold } = reconnect
     if (!hold) throw fail("account_busy")
@@ -405,6 +419,21 @@ export function managedAccount(
     return finished
   }
 
+  async function gateway(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    const owner = state
+    const { state: status } = await read()
+    const snapshot = cached
+    if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
+    const { grant, oauth, version: stamp } = snapshot.lease
+    const check = () => {
+      if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
+        throw fail("inactive")
+      }
+    }
+    check()
+    return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
@@ -414,8 +443,12 @@ export function managedAccount(
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        await run((store, oauth) => revokeAccount(store, oauth, signal))
+        const outcome = await run((store, oauth) => {
+          oauth.forget()
+          return revokeAccount(store, oauth, signal)
+        })
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
+        return outcome
       } catch (error) {
         const failure = accountFailure(error)
         state = { phase: "idle", failure }
@@ -440,6 +473,7 @@ export function managedAccount(
       return start(flow, reconnect)
     },
     read,
+    gateway,
     complete,
     confirm,
     cancelEnrollment,

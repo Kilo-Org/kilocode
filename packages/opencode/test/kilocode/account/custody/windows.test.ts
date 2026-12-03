@@ -6,6 +6,7 @@ import {
   windowsSystem32,
   type WindowsBindings,
 } from "../../../../src/kilocode/account/custody/windows"
+import { CredentialFacilityAbsent } from "../../../../src/kilocode/account/custody/types"
 
 const NAME = "kilo.uts.ci.key.00000000-0000-4000-8000-000000000001"
 const TARGET = "kilo.uts.ci.refresh.00000000-0000-4000-8000-000000000001"
@@ -472,6 +473,14 @@ describe("Windows custody bindings", () => {
     expect(() => backend.readRefresh(TARGET)).toThrow("invalid UTF-8 refresh data")
     expect(state.refresh.subarray(80)).toEqual(Buffer.alloc(1))
     expect(events.at(-1)).toBe("free credential")
+  })
+
+  test("only an absent Windows credential set is a missing prerequisite", () => {
+    const { backend, state } = fake()
+    state.lastError = 1312 // ERROR_NO_SUCH_LOGON_SESSION
+    expect(() => backend.readRefresh(TARGET)).toThrow(CredentialFacilityAbsent)
+    state.lastError = 5 // ERROR_ACCESS_DENIED
+    expect(() => backend.readRefresh(TARGET)).toThrow("CredReadW failed with Windows status 0x5")
   })
 
   test("distinguishes missing credentials from permission errors and rejects oversized writes", () => {

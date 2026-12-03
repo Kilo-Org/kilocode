@@ -2,10 +2,11 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withAccountStore } from "../../src/kilocode/account/store"
 
+import { secretServiceTools } from "../fixture/uts-process"
 const entry = join(import.meta.dir, "../../src/index.ts")
 const compiled = process.env.KILO_MANAGED_ACCOUNT_TEST_BINARY
-const baseline = process.env.KILO_MANAGED_ACCOUNT_TEST_BASE_BINARY
 const persisted = { kilo: { type: "api", key: "test-persisted-canary" } }
 const password = "test-host-basic"
 const basic = (value: string) => `Basic ${Buffer.from(`kilo:${value}`).toString("base64")}`
@@ -24,7 +25,11 @@ async function listening(stdout: ReadableStream<Uint8Array>) {
 
 function cli(root: string, args: string[], env: Record<string, string>, binary = compiled) {
   const cmd = binary ? [binary, ...args] : [process.execPath, "--conditions=browser", entry, ...args]
-  return Bun.spawn(cmd, {
+  const tools =
+    env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1" && env.DBUS_SESSION_BUS_ADDRESS === undefined
+      ? secretServiceTools()
+      : undefined
+  const child = Bun.spawn(cmd, {
     cwd: root,
     env: {
       PATH: process.env.PATH,
@@ -39,11 +44,14 @@ function cli(root: string, args: string[], env: Record<string, string>, binary =
       KILO_DISABLE_DEFAULT_PLUGINS: "true",
       KILO_DISABLE_MODELS_FETCH: "1",
       KILO_TELEMETRY_LEVEL: "off",
+      ...tools?.env,
       ...env,
     },
     stdout: "pipe",
     stderr: "pipe",
   })
+  if (tools) void child.exited.then(tools.dispose)
+  return child
 }
 
 function serve(root: string, env: Record<string, string>, binary?: string) {
@@ -63,24 +71,77 @@ function request(base: string, root: string, path: string, method = "GET", paylo
   })
 }
 
+linux(
+  "serves managed status with only trusted Secret Service helpers and a minimal probe environment",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-host-default-"))
+    const workspace = join(root, "workspace")
+    const trust = join(root, "trust")
+    const relativeProbeRan = join(root, "relative-ran")
+    const trustedProbe = join(root, "trusted-ran")
+    await mkdir(workspace)
+    await mkdir(trust)
+    for (const tool of ["gdbus", "secret-tool"]) {
+      await writeFile(join(workspace, tool), `#!/bin/sh\nprintf unexpected > '${relativeProbeRan}'\n`, { mode: 0o700 })
+    }
+    await writeFile(join(trust, "secret-tool"), "#!/bin/sh\nexit 1\n", { mode: 0o700 })
+    try {
+      for (const available of [true, false]) {
+        await writeFile(
+          join(trust, "gdbus"),
+          [
+            "#!/bin/sh",
+            `printf '%s:%s:%s' "$PWD" "\${KILO_BROWSER_BROKER_TOKEN-unset}" "$*" > '${trustedProbe}'`,
+            available ? `printf "(objectpath '/org/freedesktop/secrets/collection/login',)\\n"` : "exit 1",
+            "",
+          ].join("\n"),
+          { mode: 0o700 },
+        )
+        const child = serve(workspace, {
+          PATH: `.:${workspace}:${trust}:/usr/bin:/bin`,
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
+          // Contradictory inherited selectors must not choose a protocol; the managed store is already chosen.
+          KILO_CLI_TOKEN_ISSUER: "legacy",
+          KILO_CLI_MANAGED_ACCOUNT_WIRE: "0",
+          KILO_BROWSER_BROKER_TOKEN: "synthetic-marker",
+          KILO_SERVER_PASSWORD: password,
+        })
+        try {
+          const base = await listening(child.stdout)
+          const reply = await request(base, workspace, "/kilo/auth-status", "GET", undefined, basic(password))
+          expect(reply.status).toBe(200)
+          // Both a usable Secret Service and its absence take the managed store; absence uses the file backend.
+          expect(await reply.json()).toMatchObject({
+            authenticated: false,
+            uts: { state: "signed_out" },
+            legacyAccount: false,
+          })
+          expect(await Bun.file(relativeProbeRan).exists()).toBe(false)
+          expect(await readFile(trustedProbe, "utf8")).toMatch(/^\/:unset:.*Secret.Service.ReadAlias default$/)
+          expect(await Bun.file(join(workspace, "data", "kilo-uts", "development.keyring.sqlite")).exists()).toBe(true)
+        } finally {
+          child.kill()
+          await child.exited
+        }
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  20_000,
+)
+
 linux("managed serve refuses account routes without a configured password", passwordless, 20_000)
 
 async function passwordless() {
-  for (const [mode, configured] of [["uts"], ["uts", ""], []] as const) {
+  for (const configured of [undefined, ""] as const) {
     const root = await mkdtemp(join(tmpdir(), "kilo-uts-passwordless-"))
     const child = serve(root, {
-      ...(mode !== undefined && { KILO_CLI_TOKEN_ISSUER: mode, KILO_CLI_MANAGED_ACCOUNT_WIRE: "1" }),
+      KILO_CLI_TOKEN_ISSUER: "legacy",
       ...(configured !== undefined && { KILO_SERVER_PASSWORD: configured }),
     })
     try {
       const base = await listening(child.stdout)
-      if (mode === undefined) {
-        const status = await request(base, root, "/kilo/auth-status")
-        expect(status.status).toBe(200)
-        expect(await status.json()).toEqual({ authenticated: false })
-        expect((await request(base, root, "/provider/kilo/oauth", "DELETE")).status).toBe(404)
-        continue
-      }
       const auth = configured === undefined ? undefined : basic("")
       for (const [path, method, payload] of [
         ["/kilo/auth-status", "GET"],
@@ -105,23 +166,15 @@ async function passwordless() {
   }
 }
 
-linux(
-  "serve activates managed account only for a matched host, with byte-identical legacy docs",
-  hostCompatibility,
-  60_000,
-)
+linux("serve is managed for every host and ignores inherited selectors", hostCompatibility, 60_000)
 
 async function hostCompatibility() {
-  const modes: { label: string; issuer?: string; capability?: string; managed?: true; binary?: string }[] = [
-    ...(baseline ? [{ label: "pre-PR default", binary: baseline }] : []),
-    { label: "default" },
-    { label: "explicit legacy", issuer: "legacy", capability: "1" },
-    { label: "old host", issuer: "uts" },
-    { label: "non-matching capability", issuer: "uts", capability: "true" },
-    { label: "matched host", issuer: "uts", capability: "1", managed: true },
+  const inherited: Record<string, string>[] = [
+    {},
+    { KILO_CLI_TOKEN_ISSUER: "legacy", KILO_CLI_MANAGED_ACCOUNT_WIRE: "1" },
+    { KILO_CLI_TOKEN_ISSUER: "uts" },
   ]
-  let defaultDoc: string | undefined
-  for (const mode of modes) {
+  for (const selectors of inherited) {
     const root = await mkdtemp(join(tmpdir(), "kilo-uts-host-"))
     const oldAuth = join(root, ".kilocode", "cli")
     const auth = join(root, "data", "kilo", "auth.json")
@@ -134,50 +187,32 @@ async function hostCompatibility() {
         JSON.stringify({ providers: [{ id: "synthetic", provider: "kilocode", kilocodeToken: persisted.kilo.key }] }),
         { mode: 0o600 },
       )
-      child = serve(
-        root,
-        {
-          ...(mode.issuer !== undefined && { KILO_CLI_TOKEN_ISSUER: mode.issuer }),
-          ...(mode.capability !== undefined && { KILO_CLI_MANAGED_ACCOUNT_WIRE: mode.capability }),
-          ...(mode.managed && { KILO_SERVER_PASSWORD: password }),
-        },
-        mode.binary,
-      )
+      child = serve(root, { ...selectors, KILO_SERVER_PASSWORD: password })
       const base = await listening(child.stdout)
-      const authorization = mode.managed ? basic(password) : undefined
-      const status = await request(base, root, "/kilo/auth-status", "GET", undefined, authorization)
-      expect(status.status, mode.label).toBe(200)
-      const statusBody: unknown = await status.json()
-      const callback = await request(base, root, "/provider/kilo/oauth/callback", "POST", { method: 0 }, authorization)
-      expect(callback.status, mode.label).toBe(400)
-      const callbackBody: unknown = await callback.json()
-      const doc =
-        mode.capability === "true"
-          ? undefined
-          : await request(base, root, "/doc", "GET", undefined, authorization).catch((cause) => {
-              throw new Error(`${mode.label}: could not read /doc`, { cause })
-            })
-      if (doc) expect(doc.status, mode.label).toBe(200)
-      if (mode.managed) {
-        expect(statusBody).toEqual({ authenticated: false, uts: { state: "signed_out", version: null }, legacyAccount: false })
-        expect(callbackBody).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
-        expect(await Bun.file(auth).exists()).toBe(false)
-        expect(await Bun.file(utsStore).exists()).toBe(true)
-        expect((await doc?.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
-      } else {
-        expect(statusBody, mode.label).toEqual({ authenticated: true, type: "api" })
-        expect(callbackBody, mode.label).toEqual({
-          name: "ProviderAuthOauthMissing",
-          data: { providerID: "kilo" },
-        })
-        expect(JSON.parse(await readFile(auth, "utf8")), mode.label).toEqual(persisted)
-        expect(await Bun.file(utsStore).exists(), mode.label).toBe(false)
-        if (doc) {
-          const body = await doc.text()
-          defaultDoc ??= body
-          expect(body === defaultDoc, mode.label).toBe(true)
-        }
-      }
+      expect((await request(base, root, "/kilo/auth-status")).status, "unauthenticated").toBe(401)
+      const status = await request(base, root, "/kilo/auth-status", "GET", undefined, basic(password))
+      expect(status.status).toBe(200)
+      expect(await status.json()).toEqual({
+        authenticated: false,
+        uts: { state: "signed_out", version: null },
+        legacyAccount: true,
+      })
+      const callback = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/callback",
+        "POST",
+        { method: 0 },
+        basic(password),
+      )
+      expect(callback.status).toBe(400)
+      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+      const doc = await request(base, root, "/doc", "GET", undefined, basic(password))
+      expect(doc.status).toBe(200)
+      expect((await doc.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
+      // No legacy row is read, migrated or sent: the persisted token stays only in its old file.
+      expect(await Bun.file(auth).exists()).toBe(false)
+      expect(await Bun.file(utsStore).exists()).toBe(true)
     } finally {
       child?.kill()
       await child?.exited
@@ -236,17 +271,6 @@ linux(
         await rm(root, { recursive: true, force: true })
       }
     }
-    if (baseline) {
-      const root = await mkdtemp(join(tmpdir(), "kilo-uts-prefix-baseline-"))
-      try {
-        const child = cli(root, ["--print-logs", "serve", "--hostname", "127.0.0.1", "--port", "0"], env, baseline)
-        const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
-        expect(exit).toBe(1)
-        expect(stderr).toContain("UTS is available for the personal account commands and serve")
-      } finally {
-        await rm(root, { recursive: true, force: true })
-      }
-    }
   },
   60_000,
 )
@@ -265,14 +289,9 @@ linux(
       const root = await mkdtemp(join(tmpdir(), "kilo-uts-serve-value-"))
       try {
         const child = cli(root, args, { KILO_CLI_TOKEN_ISSUER: "uts" })
-        const [exit, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ])
+        const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()])
         expect(exit, args.join(" ")).toBe(1)
         expect(stdout, args.join(" ")).not.toContain("listening on")
-        expect(stderr, args.join(" ")).toContain("UTS is available for the personal account commands and serve")
       } finally {
         await rm(root, { recursive: true, force: true })
       }
@@ -322,7 +341,11 @@ async function fenced() {
     const authenticated = (path: string, method = "GET", payload?: object) =>
       request(base, root, path, method, payload, basic(password))
     const status = await authenticated("/kilo/auth-status")
-    expect(await status.json()).toEqual({ authenticated: false, uts: { state: "signed_out", version: null }, legacyAccount: true })
+    expect(await status.json()).toEqual({
+      authenticated: false,
+      uts: { state: "signed_out", version: null },
+      legacyAccount: true,
+    })
     expect((await authenticated("/kilo/profile")).status).toBe(401)
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
     expect(invalid.status).toBe(400)
@@ -371,3 +394,62 @@ async function fenced() {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+linux(
+  "managed logout reports local reset to the host when no credential is available",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-reset-"))
+    const dir = join(root, "data", "kilo-uts")
+    let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+    try {
+      await writeFile(join(root, "gdbus"), "#!/bin/sh\nprintf '(@ao [], @ao [])\\n'\n", { mode: 0o700 })
+      await withAccountStore(
+        dir,
+        "development",
+        (store) => store.write({ phase: "enrolling", key: "fixture-key" }),
+        () => ({
+          async read() {
+            return undefined
+          },
+          async write() {},
+          async clear() {
+            return false
+          },
+        }),
+        async () => ({
+          name: "file" as const,
+          factory: () => ({
+            async read() {
+              return undefined
+            },
+            async write() {},
+            async clear() {
+              return false
+            },
+          }),
+        }),
+      )
+      child = serve(root, {
+        PATH: root + ":" + process.env.PATH,
+        KILO_CLI_TOKEN_ISSUER: "uts",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_SERVER_PASSWORD: password,
+      })
+      const base = await listening(child.stdout)
+      const host = (path: string, method?: string) => request(base, root, path, method, undefined, basic(password))
+      const before = await (await host("/kilo/auth-status")).json()
+      expect(before.uts).toEqual({ state: "failed", reason: "store_inconsistent" })
+      const reset = await host("/auth/kilo", "DELETE")
+      expect(reset.status).toBe(200)
+      expect(await reset.json()).toBe("local_reset")
+      expect(await (await host("/auth/kilo", "DELETE")).json()).toBe(true)
+      const after = await (await host("/kilo/auth-status")).json()
+      expect(after.uts).toEqual({ state: "signed_out", version: null })
+    } finally {
+      child?.kill()
+      await child?.exited
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)

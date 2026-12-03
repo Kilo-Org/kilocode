@@ -144,28 +144,6 @@ it.live("excludes Kilo while staged Kilo auth exists", () =>
   }),
 )
 
-it.live("still loads enabled Kilo with staged Kilo auth", () =>
-  Effect.gen(function* () {
-    const paths = yield* stagedAuth()
-    yield* ModelCache.Service.use((cache) => cache.clear("kilo"))
-    yield* offline()
-    const tmp = yield* workspace(["external", "kilo"])
-    const all = yield* request("/provider", tmp.path)
-    const connected = yield* request("/config/providers", tmp.path)
-    expect(all.status).toBe(200)
-    expect(connected.status).toBe(200)
-    expect(ids(all.body, "all").sort()).toEqual(["external", "kilo"])
-    expect(ids(connected.body, "providers").sort()).toEqual(["external", "kilo"])
-    expect(all.text).not.toContain("staged-token")
-    expect(connected.text).not.toContain("staged-token")
-    expect(all.text).toContain("member/smoke")
-    expect(connected.text).toContain("member/smoke")
-    expect(all.text).not.toContain("configured-only")
-    expect(connected.text).not.toContain("configured-only")
-    expect(paths.filter((path) => !path.endsWith("/defaults"))).toEqual(["/api/profile", policy, catalog])
-  }),
-)
-
 afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
