@@ -798,6 +798,12 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.12] - 2026-12-03
+
+### Added
+
+- Voice input now shows a live microphone waveform and a Stop button above the prompt in chat and Agent Manager. After you stop recording, the prompt shows when transcription is in progress and inserts the transcript into your draft without sending it.
+
 ## [7.2.1-rc.11] - 2026-12-02
 
 ### Fixed
