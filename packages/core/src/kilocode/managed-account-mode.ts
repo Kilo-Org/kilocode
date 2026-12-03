@@ -1,5 +1,7 @@
-export function usesManagedKiloAccount(env: Readonly<Record<string, string | undefined>> = process.env) {
-  return env.KILO_CLI_TOKEN_ISSUER === "uts" && env.KILO_CLI_MANAGED_ACCOUNT_WIRE === "1"
+// Kilo's managed account wire is the only account protocol this client speaks. The function stays a named seam so
+// the credential fences below it can be read as one rule: no Kilo bearer is ever read, stored or sent outside UTS.
+export function usesManagedKiloAccount() {
+  return true
 }
 
 export function isKiloAuthKey(key: string) {
