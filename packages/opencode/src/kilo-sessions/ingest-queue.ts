@@ -86,6 +86,13 @@ export namespace IngestQueue {
 
   type Timer = ReturnType<typeof setTimeout>
 
+  /**
+   * One flush of a session's batch. `leases` are the account leases of the
+   * acknowledged work that claimed the batch; when one retires, `stop` aborts the
+   * upload and the batch is dropped instead of retried.
+   */
+  type Flight = { sessionId: string; leases: Set<AbortSignal>; stop: AbortController; release: (() => void)[] }
+
   export type Options = {
     getShare: (sessionId: string) => Promise<Share | undefined>
     getClient: (sessionId: string) => Promise<Client | undefined>
@@ -109,7 +116,10 @@ export namespace IngestQueue {
     // `due` is the earliest time we should flush; it is also used to respect backoff when retries are
     // active. A later `due` always wins over an earlier one for non-terminal batches. Terminal batches
     // (`session_close`) may pull the flush earlier.
-    const queue = new Map<string, { timeout: Timer; due: number; data: Map<string, Data>; client: Client }>()
+    const queue = new Map<
+      string,
+      { timeout: Timer; due: number; data: Map<string, Data>; client: Client; leases: Set<AbortSignal> }
+    >()
 
     // Per-session retry state.
     //
@@ -119,9 +129,9 @@ export namespace IngestQueue {
     // - Store `until` so sync() can avoid scheduling a flush before backoff expires
     const retry = new Map<string, { count: number; until: number }>()
 
-    // In-flight flush promises. flush() deletes the queue entry before I/O, so an empty queue is not
+    // In-flight flushes. flush() deletes the queue entry before I/O, so an empty queue is not
     // quiescence — drain must join these too.
-    const inflight = new Map<Promise<void>, string>()
+    const inflight = new Map<Promise<void>, Flight>()
 
     // Retain only unsuccessful outcomes. Successful sessions need no entry;
     // settle also joins their in-flight work and checks their pending queue.
@@ -197,7 +207,14 @@ export namespace IngestQueue {
       return models.length > 0 ? `model:${models}` : ulid()
     }
 
-    function schedule(sessionId: string, due: number, data: Map<string, Data>, client: Client, terminal: boolean) {
+    function schedule(
+      sessionId: string,
+      due: number,
+      data: Map<string, Data>,
+      client: Client,
+      terminal: boolean,
+      leases: Set<AbortSignal>,
+    ) {
       const existing = queue.get(sessionId)
       if (existing) {
         existing.client = client
@@ -211,7 +228,7 @@ export namespace IngestQueue {
       const timeout = set(() => {
         void flush(sessionId)
       }, wait)
-      queue.set(sessionId, { timeout, due, data, client })
+      queue.set(sessionId, { timeout, due, data, client, leases })
     }
 
     function enqueue(
@@ -221,6 +238,7 @@ export namespace IngestQueue {
       mode: "overwrite" | "fill",
       due: number,
       terminal = false,
+      leases: Set<AbortSignal> = new Set(),
     ) {
       const existing = queue.get(sessionId)
       if (existing) {
@@ -231,7 +249,8 @@ export namespace IngestQueue {
           if (mode === "fill" && existing.data.has(k)) continue
           existing.data.set(k, item)
         }
-        schedule(sessionId, due, existing.data, mode === "fill" ? existing.client : client, terminal)
+        for (const lease of leases) existing.leases.add(lease)
+        schedule(sessionId, due, existing.data, mode === "fill" ? existing.client : client, terminal, existing.leases)
         return
       }
 
@@ -240,12 +259,22 @@ export namespace IngestQueue {
         data.set(key(item), item)
       }
 
-      schedule(sessionId, due, data, client, terminal)
+      schedule(sessionId, due, data, client, terminal, new Set(leases))
     }
 
-    function requeue(sessionId: string, items: Data[], client: Client, delay: number) {
+    function requeue(flight: Flight, items: Data[], client: Client, delay: number) {
       if (shutting) return
-      enqueue(sessionId, items, client, "fill", now() + delay)
+      enqueue(flight.sessionId, items, client, "fill", now() + delay, false, flight.leases)
+    }
+
+    /** Binds `flight` to `lease`: once the lease retires, the flight's upload stops. */
+    function claim(flight: Flight, lease: AbortSignal) {
+      if (flight.leases.has(lease)) return
+      flight.leases.add(lease)
+      if (lease.aborted) return flight.stop.abort()
+      const stop = () => flight.stop.abort()
+      lease.addEventListener("abort", stop, { once: true })
+      flight.release.push(() => lease.removeEventListener("abort", stop))
     }
 
     async function flush(sessionId: string) {
@@ -259,13 +288,16 @@ export namespace IngestQueue {
       clear(queued.timeout)
       queue.delete(sessionId)
 
+      const flight: Flight = { sessionId, leases: new Set(), stop: new AbortController(), release: [] }
+      for (const lease of queued.leases) claim(flight, lease)
       const items = Array.from(queued.data.values())
-      const done = run(sessionId, items, queued.client)
-      inflight.set(done, sessionId)
+      const done = run(flight, items, queued.client)
+      inflight.set(done, flight)
       try {
         await done
       } finally {
         inflight.delete(done)
+        for (const release of flight.release) release()
       }
     }
 
@@ -285,7 +317,18 @@ export namespace IngestQueue {
       return fresh ?? (shutting ? fallback : undefined)
     }
 
-    async function run(sessionId: string, items: Data[], fallback: Client) {
+    async function run(flight: Flight, items: Data[], fallback: Client) {
+      const { sessionId } = flight
+      const stopped = flight.stop.signal
+      // A batch whose claiming lease retired is dropped, never retried: its
+      // acknowledged work has already failed and the account no longer owns it.
+      const retired = () => {
+        if (!stopped.aborted) return false
+        options.log.error("share sync stopped", { sessionId, reason: "account lease retired" })
+        retry.delete(sessionId)
+        outcome.set(sessionId, "failed")
+        return true
+      }
       try {
         const client = await resolveClient(sessionId, fallback)
         if (!client) {
@@ -312,14 +355,17 @@ export namespace IngestQueue {
           })
         }
 
+        if (retired()) return
         const response = await client
           .fetch(`${client.url}${share.ingestPath}?v=2`, {
             method: "POST",
             body: JSON.stringify({
               data: payload,
             }),
+            signal: stopped,
           })
           .catch(() => undefined)
+        if (!response?.ok && retired()) return
 
         if (!response) {
           // Network failures are assumed transient; retry with backoff and a small budget.
@@ -341,7 +387,7 @@ export namespace IngestQueue {
           retry.set(sessionId, { count, until: now() + delay })
           outcome.set(sessionId, "retry")
           options.log.error("share sync failed", { sessionId, error: "network", attempt: count, retryInMs: delay })
-          requeue(sessionId, items, client, delay)
+          requeue(flight, items, client, delay)
           return
         }
 
@@ -406,7 +452,7 @@ export namespace IngestQueue {
           attempt: count,
           retryInMs: delay,
         })
-        requeue(sessionId, items, client, delay)
+        requeue(flight, items, client, delay)
       } catch (error) {
         outcome.set(sessionId, "failed")
         options.log.error("share sync failed", { sessionId, error })
@@ -450,29 +496,51 @@ export namespace IngestQueue {
      * flushed early, so backoff is not burned in milliseconds) until the
      * timeout; a permanent failure fails at once. Unlike `drain`, this never
      * switches the queue into shutdown mode.
+     *
+     * `lease` is the account lease of the acknowledged work. The requested
+     * sessions' queued and in-flight batches are bound to it: once it retires,
+     * their uploads stop, they are dropped rather than retried, and settlement
+     * fails at once. Batches of other sessions are untouched.
      */
-    async function settle(sessionIds: string[], timeoutMs = 15_000) {
+    async function settle(sessionIds: string[], timeoutMs = 15_000, lease?: AbortSignal) {
       const ids = [...new Set(sessionIds)]
       const deadline = now() + timeoutMs
-      const sleep = (ms: number) =>
-        new Promise<void>((resolve) => {
-          set(() => resolve(), ms)
-        })
-      // Race in-flight work against a bounded wait, and always clear the timer
-      // so a settled race does not leak a pending fake/real timer.
-      const waitWork = async (ms: number, work: Promise<unknown>) => {
+      const retired = Promise.withResolvers<void>()
+      const onRetired = () => retired.resolve()
+      if (lease?.aborted) onRetired()
+      lease?.addEventListener("abort", onRetired, { once: true })
+      // Race work against a bounded wait and the lease, and always clear the
+      // timer so a settled race does not leak a pending fake/real timer.
+      const wait = async (ms: number, work?: Promise<unknown>) => {
         let timer: Timer | undefined
         const timeout = new Promise<void>((resolve) => {
           timer = set(() => resolve(), ms)
         })
-        await Promise.race([work, timeout])
+        await Promise.race([timeout, retired.promise, ...(work ? [work] : [])])
         if (timer !== undefined) clear(timer)
+      }
+      const claimAll = () => {
+        if (!lease) return
+        for (const flight of inflight.values()) if (ids.includes(flight.sessionId)) claim(flight, lease)
+        for (const id of ids) queue.get(id)?.leases.add(lease)
+      }
+      const cancel = () => {
+        for (const id of ids) {
+          const queued = queue.get(id)
+          if (!lease || !queued?.leases.has(lease)) continue
+          clear(queued.timeout)
+          queue.delete(id)
+          retry.delete(id)
+          outcome.set(id, "failed")
+        }
+        return { ok: false as const, reason: "cancelled" as const }
       }
       const due = (id: string) => retry.get(id)?.until ?? 0
       // Only flush a session whose backoff window has elapsed. Flushing a
       // backed-off session resets its timer and would spend the whole retry
       // budget within the settle timeout.
       const kick = () => {
+        claimAll()
         for (const id of ids) {
           if (!queue.has(id)) continue
           if (now() < due(id)) continue
@@ -480,39 +548,44 @@ export namespace IngestQueue {
         }
       }
 
-      kick()
+      try {
+        kick()
 
-      while (true) {
-        // Join the selected sessions' flushes before reading an outcome, so a stale
-        // `failed`/`retry` value from a prior attempt is never judged.
-        const pending = Array.from(inflight)
-          .filter(([, id]) => ids.includes(id))
-          .map(([work]) => work)
-        if (pending.length > 0) {
+        while (true) {
+          if (lease?.aborted) return cancel()
+          // Join the selected sessions' flushes before reading an outcome, so a stale
+          // `failed`/`retry` value from a prior attempt is never judged.
+          const pending = Array.from(inflight)
+            .filter(([, flight]) => ids.includes(flight.sessionId))
+            .map(([work]) => work)
+          if (pending.length > 0) {
+            const left = deadline - now()
+            if (left <= 0) return { ok: false as const, reason: "timeout" as const }
+            await wait(left, Promise.allSettled(pending))
+            kick()
+            continue
+          }
+
+          if (ids.some((id) => outcome.get(id) === "failed")) return { ok: false as const, reason: "failed" as const }
+          if (ids.every((id) => !queue.has(id) && (outcome.get(id) ?? "ok") === "ok")) return { ok: true as const }
+
           const left = deadline - now()
           if (left <= 0) return { ok: false as const, reason: "timeout" as const }
-          await waitWork(left, Promise.allSettled(pending))
+
+          // Wait until the earliest backoff window elapses, or a scheduled flush
+          // timer fires, then re-kick.
+          const next = ids.reduce<number | undefined>((min, id) => {
+            if (!queue.has(id)) return min
+            const until = due(id)
+            return min === undefined || until < min ? until : min
+          }, undefined)
+          if (next === undefined) return { ok: false as const, reason: "failed" as const }
+
+          await wait(Math.max(0, Math.min(next, deadline) - now()))
           kick()
-          continue
         }
-
-        if (ids.some((id) => outcome.get(id) === "failed")) return { ok: false as const, reason: "failed" as const }
-        if (ids.every((id) => !queue.has(id) && (outcome.get(id) ?? "ok") === "ok")) return { ok: true as const }
-
-        const left = deadline - now()
-        if (left <= 0) return { ok: false as const, reason: "timeout" as const }
-
-        // Wait until the earliest backoff window elapses, or a scheduled flush
-        // timer fires, then re-kick.
-        const next = ids.reduce<number | undefined>((min, id) => {
-          if (!queue.has(id)) return min
-          const until = due(id)
-          return min === undefined || until < min ? until : min
-        }, undefined)
-        if (next === undefined) return { ok: false as const, reason: "failed" as const }
-
-        await sleep(Math.max(0, Math.min(next, deadline) - now()))
-        kick()
+      } finally {
+        lease?.removeEventListener("abort", onRetired)
       }
     }
 

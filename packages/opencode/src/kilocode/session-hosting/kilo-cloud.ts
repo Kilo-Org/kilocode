@@ -512,16 +512,16 @@ export function provider(options: Options): Provider {
   })
 
   const dispatch = (auth: CloudAuth.Hosted, scope: HostedScope, origin: string, req: BearerRequest) =>
-    Effect.gen(function* () {
-      const token = yield* CloudAuth.hostedBearer(auth, scope).pipe(Effect.mapError(authFailure))
-      return yield* Effect.tryPromise({
-        try: async (signal) => {
-          const release = auth.account.hold()
-          let response: Response | undefined
-          try {
+    Effect.suspend(() => {
+      // The account stays watched from the mint until the response body is read, fails, or is cancelled.
+      const release = auth.account.hold()
+      return Effect.gen(function* () {
+        const token = yield* CloudAuth.hostedBearer(auth, scope).pipe(Effect.mapError(authFailure))
+        const response = yield* Effect.tryPromise({
+          try: async (signal) => {
             auth.account.check()
             const fetcher = options.fetch ?? globalThis.fetch
-            response = await createBearerHttpClient({
+            const response = await createBearerHttpClient({
               origin,
               apiKey: token,
               fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
@@ -530,24 +530,25 @@ export function provider(options: Options): Provider {
                 ...utsFetchOptions,
               }), { preconnect: fetcher.preconnect }),
             }).request(req)
-            auth.account.check()
-          } catch (error) {
-            release()
-            void response?.body?.cancel().catch(() => undefined)
-            throw error
-          }
-          // The account stays watched until the body is read, fails, or is cancelled.
-          const held = heldUntilConsumed(response, release)
-          responseAccounts.set(held, auth.account)
-          return held
-        },
-        catch: (error) =>
-          auth.account.signal.aborted
-            ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
-            : error instanceof AccountError
-              ? authFailure(CloudAuth.hostedFailure(error))
-              : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
-      })
+            try {
+              auth.account.check()
+            } catch (error) {
+              void response.body?.cancel().catch(() => undefined)
+              throw error
+            }
+            return response
+          },
+          catch: (error) =>
+            auth.account.signal.aborted
+              ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
+              : error instanceof AccountError
+                ? authFailure(CloudAuth.hostedFailure(error))
+                : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
+        })
+        const held = heldUntilConsumed(response, release)
+        responseAccounts.set(held, auth.account)
+        return held
+      }).pipe(Effect.onError(() => Effect.sync(release)))
     })
 
   const request = (auth: CloudAuth.Hosted, req: BearerRequest, retryable = true) =>

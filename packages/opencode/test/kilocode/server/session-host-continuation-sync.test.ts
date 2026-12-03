@@ -34,7 +34,7 @@ import { afterAll, expect, spyOn } from "bun:test"
 import { $ } from "bun"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { tmpdir as systemTmpdir } from "node:os"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
 import { NodeHttpServer } from "@effect/platform-node"
@@ -71,6 +71,8 @@ interface Relay {
   ingestStatus: number
   /** Runs before the defaults answer, so a test can hold preparation before the sync. */
   defaults?: () => Promise<void>
+  /** While set, an ingest request is recorded and then held until it resolves. */
+  ingestHold?: Promise<void>
 }
 
 const relay: Relay = { ingest: new Map(), order: [], body: undefined, sessionStatus: 200, ingestStatus: 200 }
@@ -150,6 +152,7 @@ const server = Bun.serve({
       expect(ingestToken).toBeDefined()
       expect(request.headers.get("authorization")).toBe(`Bearer ${ingestToken}`)
       relay.order.push(`ingest:${id}`)
+      await relay.ingestHold
       if (relay.ingestStatus !== 200) return new Response(null, { status: relay.ingestStatus })
       relay.ingest.set(id, JSON.parse(text || "{}") as { data: { type: string }[] })
       return new Response("{}", { status: 200 })
@@ -491,6 +494,45 @@ it.live(
         expect(relay.body).toBeUndefined()
       } finally {
         relay.defaults = undefined
+        yield* Effect.promise(() => activate(primary))
+        yield* Effect.promise(() => repo[Symbol.asyncDispose]())
+      }
+    }),
+  30000,
+)
+
+it.live(
+  "stops a held acknowledged upload when the account is replaced, without retry or dispatch",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Effect.promise(() => worktree())
+      const hold = Promise.withResolvers<void>()
+      try {
+        const ctx = yield* Effect.promise(() => context(repo.path))
+        const seeded = yield* Effect.promise(() => seed(ctx))
+        yield* Effect.promise(() => settleWatchers([seeded.session]))
+
+        relay.ingestHold = hold.promise
+        const pending = yield* continueRoute(repo.path, [seeded.session], seeded.session).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Effect.promise(async () => {
+          while (!relay.order.includes(`ingest:${seeded.session}`)) await Bun.sleep(10)
+        })
+        const replaced = Date.now()
+        yield* Effect.promise(() => activate(other))
+        const response = yield* Fiber.join(pending)
+        expect(response.status).toBe(401)
+        // The lease is polled twice a second, so the 15 s sync deadline is never reached.
+        expect(Date.now() - replaced).toBeLessThan(5_000)
+        hold.resolve()
+        // A retry of the stopped upload would follow its 1 s backoff; give it the time to show.
+        yield* Effect.promise(() => Bun.sleep(1_500))
+        expect(relay.order).toEqual([`ingest:${seeded.session}`])
+        expect(relay.body).toBeUndefined()
+      } finally {
+        hold.resolve()
+        relay.ingestHold = undefined
         yield* Effect.promise(() => activate(primary))
         yield* Effect.promise(() => repo[Symbol.asyncDispose]())
       }

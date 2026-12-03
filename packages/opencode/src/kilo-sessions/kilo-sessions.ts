@@ -408,7 +408,7 @@ export namespace KiloSessions {
       }
     }
 
-    const settled = await ingest.settle(unique, Math.max(0, deadline - Date.now()))
+    const settled = await ingest.settle(unique, Math.max(0, deadline - Date.now()), signal)
     if (!settled.ok) {
       log.warn("continuation sync did not settle", { sessions: unique.length, reason: settled.reason })
       return { ok: false, reason: "failed" }
