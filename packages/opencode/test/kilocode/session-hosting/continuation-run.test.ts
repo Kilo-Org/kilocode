@@ -4,33 +4,68 @@
 // acknowledged sync, the durable body, and ordered progress. Ingest is enabled
 // in `beforeEach`; the module must not mutate process-level flags at import.
 
-import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test"
+import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { memoMap } from "@opencode-ai/core/effect/memo-map"
 import { Database } from "@opencode-ai/core/database/database"
 import { ContinuationIntentTable } from "@opencode-ai/core/kilocode/continuation/sql"
 import { eq } from "drizzle-orm"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, ManagedRuntime } from "effect"
 import { Auth } from "../../../src/auth"
 import { Bus } from "../../../src/bus"
 import { GlobalBus } from "../../../src/bus/global"
 import type { Config } from "../../../src/config/config"
-import { AppRuntime } from "../../../src/effect/app-runtime"
+import { AppNodeBuilderV1 } from "../../../src/effect/app-node-builder-v1"
+import { attach } from "../../../src/effect/run-service"
+import { EventV2Bridge } from "../../../src/event-v2-bridge"
 import { Git } from "../../../src/git"
 import { clearInFlightCache } from "../../../src/kilo-sessions/inflight-cache"
+import { serveAccount } from "../../../src/kilocode/account/serve"
 import { provide } from "../../../src/kilocode/instance"
+import * as SessionVisibility from "../../../src/kilocode/session/visibility"
 import { Continuation } from "../../../src/kilocode/session-hosting/continuation"
 import { HostedFailure } from "../../../src/kilocode/session-hosting/types"
+import { Permission } from "../../../src/permission"
+import { InstanceStore } from "../../../src/project/instance-store"
 import { Question } from "../../../src/question"
 import { MessageID, PartID } from "../../../src/session/schema"
 import { Session } from "../../../src/session/session"
 import { SessionStatus } from "../../../src/session/status"
+import { Storage } from "../../../src/storage/storage"
 import { TestConfig } from "../../fixture/config"
 import { tmpdir } from "../../fixture/fixture"
 
 const { KiloSessions } = await import("../../../src/kilo-sessions/kilo-sessions")
 
+// The services Continuation.run and the seeds use, built on the process-wide memo map so they are the same
+// instances the production session sync resolves.
+const shared = ManagedRuntime.make(
+  AppNodeBuilderV1.build(
+    LayerNode.group([
+      Session.node,
+      SessionStatus.node,
+      Question.node,
+      Permission.node,
+      Git.node,
+      Database.node,
+      EventV2Bridge.node,
+      InstanceStore.node,
+      Storage.node,
+    ]),
+  ),
+  { memoMap },
+)
+const services = {
+  runPromise: <A, E>(effect: Effect.Effect<A, E, ManagedRuntime.ManagedRuntime.Services<typeof shared>>) =>
+    shared.runPromise(attach(effect)),
+}
+
 const token = "continuation-run-token"
-const ORG = "11111111-1111-4111-8111-111111111111"
+const INGEST_ORIGIN = "http://localhost:8821"
+const INGEST_OWNER = "a".repeat(64)
+const INGEST_TOKEN = "scoped-continuation-ingest"
+let restoreIngest = () => {}
 const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const LOOPBACK = "http://127.0.0.1:1"
 
@@ -53,9 +88,7 @@ function layer(overrides: Partial<Config.Interface> = {}) {
 }
 
 function reset() {
-  clearInFlightCache("kilo-sessions:token")
   clearInFlightCache("kilo-sessions:client")
-  clearInFlightCache(`kilo-sessions:token-valid:${token}`)
   clearInFlightCache("kilo-sessions:org")
 }
 
@@ -88,6 +121,7 @@ const ENV_KEYS = [
   "KILO_API_KEY",
   "KILO_API_URL",
   "KILO_SESSION_INGEST_URL",
+  "KILO_CLI_UTS_ENVIRONMENT",
   "KILO_ORG_ID",
   "KILO_DISABLE_SESSION_INGEST",
 ] as const
@@ -105,17 +139,24 @@ beforeEach(() => {
     unexpected: [],
   }
   for (const key of ENV_KEYS) if (!envSnap.has(key)) envSnap.set(key, process.env[key])
-  process.env["KILO_API_KEY"] = token
   process.env["KILO_API_URL"] = LOOPBACK
-  process.env["KILO_SESSION_INGEST_URL"] = LOOPBACK
-  process.env["KILO_ORG_ID"] = ORG
+  process.env["KILO_SESSION_INGEST_URL"] = INGEST_ORIGIN
+  process.env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
+  delete process.env["KILO_API_KEY"]
+  delete process.env["KILO_ORG_ID"]
+  const capture = spyOn(serveAccount, "captureSessionIngestOwner").mockReturnValue(async () => INGEST_OWNER)
+  const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async (owner) =>
+    owner === INGEST_OWNER ? { owner, token: INGEST_TOKEN, isCurrent: () => true } : undefined,
+  )
+  restoreIngest = () => {
+    capture.mockRestore()
+    mint.mockRestore()
+  }
   process.env["KILO_DISABLE_SESSION_INGEST"] = "0"
   reset()
 
   globalThis.fetch = mock(async (input, init) => {
     const url = String(input)
-    if (url.endsWith("/api/profile")) return Response.json({ user: { id: "oauth/account-1" } })
-    if (url.endsWith("/api/user")) return new Response(null, { status: 200 })
     if (url.includes("ai-gateway.kilo.ai") && url.includes("/models")) {
       // The Kilo catalog, so a `kilo` model reference resolves offline.
       return Response.json({
@@ -134,19 +175,17 @@ beforeEach(() => {
         },
       })
     }
-    if (url.includes("/defaults")) {
-      relay.defaults += 1
-      return Response.json({ defaultModel: relay.defaultModel })
-    }
     if (url.endsWith("/api/session")) {
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${INGEST_TOKEN}`)
       if (relay.sessionStatus !== 200) return new Response(null, { status: relay.sessionStatus })
       const body = JSON.parse(String(init?.body ?? "{}")) as { sessionId?: string }
       const sessionId = body.sessionId ?? "unknown"
-      return Response.json({ id: `share-${sessionId}`, ingestPath: `/ingest/${sessionId}` })
+      return Response.json({ id: `share-${sessionId}`, ingestPath: `/api/session/${sessionId}/ingest` })
     }
-    if (url.includes("/ingest/")) {
+    const sessionId = new URL(url).pathname.match(/^\/api\/session\/([^/]+)\/ingest$/)?.[1]
+    if (sessionId !== undefined) {
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${INGEST_TOKEN}`)
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
-      const sessionId = url.split("/ingest/")[1]?.split("?")[0]
       if (relay.gateIngest && sessionId === relay.gateSession) {
         relay.ingestStarted = true
         await new Promise<void>((resolve) => (relay.releaseIngest = resolve))
@@ -162,6 +201,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setSystemTime()
+  restoreIngest()
   // Restore only the fetch this file replaced; mock.restore() would also wipe
   // stubs other files in the same batch installed.
   globalThis.fetch = realFetch
@@ -174,7 +214,7 @@ afterEach(() => {
 })
 
 // Keep every KiloSessions runtime alive for the file: disposing one disposes the
-// shared memo map that also backs AppRuntime, which would break fullSync.
+// shared memo map that also backs the application runtime, which would break fullSync.
 const runtimes: unknown[] = []
 
 async function boot() {
@@ -211,6 +251,11 @@ interface Capture {
 
 function provider(capture: Capture) {
   return {
+    continuationAccount: Effect.succeed({ userID: "oauth/account-1", ingestOwner: INGEST_OWNER, signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: async () => token }),
+    continuationDefaultModel: Effect.sync(() => {
+      relay.defaults += 1
+      return relay.defaultModel
+    }),
     continueWorkspace: (body: unknown) => {
       capture.bodies.push(body)
       if (capture.fail === "transport")
@@ -236,7 +281,7 @@ function attempt(input: {
   git?: unknown
   timeoutMs?: number
 }) {
-  return AppRuntime.runPromise(
+  return services.runPromise(
     Continuation.run({
       provider: input.provider as never,
       operationKey: input.operationKey,
@@ -245,11 +290,10 @@ function attempt(input: {
       activeSessionID: input.activeSessionID,
       timeoutMs: input.timeoutMs ?? 8000,
       env: {
-        KILO_API_KEY: token,
+        KILO_CLI_UTS_ENVIRONMENT: "development",
         KILO_API_URL: LOOPBACK,
         KILO_WEB_APP_URL: LOOPBACK,
         CLOUD_AGENT_NEXT_BASE_URL: LOOPBACK,
-        KILO_ORG_ID: ORG,
       },
     }).pipe(
       Effect.provideService(Git.Service, (input.git ?? git) as never),
@@ -264,7 +308,7 @@ function attempt(input: {
 type Attempt = Awaited<ReturnType<typeof attempt>>
 
 const newSession = (options: { agent?: string; parentID?: string } = {}) =>
-  AppRuntime.runPromise(
+  services.runPromise(
     Session.Service.use((svc) =>
       svc.create({
         agent: options.agent ?? "code",
@@ -275,7 +319,7 @@ const newSession = (options: { agent?: string; parentID?: string } = {}) =>
 
 const addAssistant = async (sessionID: string, directory: string) => {
   const id = MessageID.ascending()
-  await AppRuntime.runPromise(
+  await services.runPromise(
     Session.Service.use((svc) =>
       svc.updateMessage({
         id,
@@ -293,7 +337,7 @@ const addAssistant = async (sessionID: string, directory: string) => {
       } as never),
     ),
   )
-  await AppRuntime.runPromise(
+  await services.runPromise(
     Session.Service.use((svc) =>
       svc.updatePart({
         id: PartID.ascending(),
@@ -308,7 +352,7 @@ const addAssistant = async (sessionID: string, directory: string) => {
 }
 
 const rowCount = (operationKey: string) =>
-  AppRuntime.runPromise(
+  services.runPromise(
     Database.Service.use((db) =>
       db.db
         .select()
@@ -342,6 +386,29 @@ test("rejects a selected session that is not in the requested worktree", async (
   })
 }, 30000)
 
+test("refuses organization-local continuation without dispatch", async () => {
+  await using only = await tmpdir({ git: true })
+  await withInstance(only.path, async () => {
+    await boot()
+    const session = await newSession()
+    await services.runPromise(
+      Storage.Service.use((storage) =>
+        SessionVisibility.remember(storage, session.id, "11111111-1111-4111-8111-111111111111"),
+      ),
+    )
+    const capture = { bodies: [] }
+    const out = await attempt({
+      directory: only.path,
+      sessionIDs: [session.id],
+      activeSessionID: session.id,
+      operationKey: crypto.randomUUID(),
+      provider: provider(capture),
+    })
+    expect(failCode(out)).toBe("organization_mismatch")
+    expect(capture.bodies).toEqual([])
+  })
+}, 30000)
+
 test("rejects a child session", async () => {
   await using only = await tmpdir({ git: true })
   await withInstance(only.path, async () => {
@@ -367,7 +434,7 @@ test("rejects a busy session in the requested worktree, not the launching instan
     const session = await withInstance(inner.path, () => newSession())
     // The session is busy in the requested instance only.
     await withInstance(inner.path, () =>
-      AppRuntime.runPromise(SessionStatus.Service.use((svc) => svc.set(session.id as never, { type: "busy" }))),
+      services.runPromise(SessionStatus.Service.use((svc) => svc.set(session.id as never, { type: "busy" }))),
     )
     const out = await attempt({
       directory: inner.path,
@@ -388,7 +455,7 @@ test("rejects a session with a pending question in the requested worktree", asyn
     const session = await withInstance(inner.path, () => newSession())
     // Ask a question in the requested instance and leave it pending.
     const pending = withInstance(inner.path, () =>
-      AppRuntime.runPromise(
+      services.runPromise(
         Question.Service.use((svc) =>
           svc.ask({
             sessionID: session.id as never,
@@ -402,7 +469,7 @@ test("rejects a session with a pending question in the requested worktree", asyn
       await new Promise<void>((resolve, reject) => {
         const start = Date.now()
         const timer = setInterval(async () => {
-          const list = await AppRuntime.runPromise(Question.Service.use((svc) => svc.list()))
+          const list = await services.runPromise(Question.Service.use((svc) => svc.list()))
           if (list.length > 0) {
             clearInterval(timer)
             resolve()
@@ -422,9 +489,9 @@ test("rejects a session with a pending question in the requested worktree", asyn
     })
     expect(failCode(out)).toBe("session_busy")
     await withInstance(inner.path, async () => {
-      const list = await AppRuntime.runPromise(Question.Service.use((svc) => svc.list()))
+      const list = await services.runPromise(Question.Service.use((svc) => svc.list()))
       for (const request of list) {
-        await AppRuntime.runPromise(Question.Service.use((svc) => svc.reject(request.id)))
+        await services.runPromise(Question.Service.use((svc) => svc.reject(request.id)))
       }
     })
   })
@@ -478,7 +545,7 @@ test("rejects an invalid prepared body without writing a row", async () => {
   })
 }, 30000)
 
-test("resolves the default model once per organization", async () => {
+test("resolves the default model once for multiple personal sessions", async () => {
   await using only = await tmpdir({ git: true })
   await withInstance(only.path, async () => {
     await boot()
@@ -677,7 +744,7 @@ test("rejects a hidden empty-string mode without writing a row", async () => {
 
 /** A user message drives the captured agent mode/model; `variant` may be empty. */
 const addUser = (sessionID: string, model: { providerID: string; modelID: string; variant?: string }) =>
-  AppRuntime.runPromise(
+  services.runPromise(
     Session.Service.use((svc) =>
       svc.updateMessage({
         id: MessageID.ascending(),
