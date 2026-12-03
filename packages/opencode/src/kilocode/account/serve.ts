@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import {
+  accountVersionStamp,
   enroll,
   localAccount,
   localAccountVersion,
@@ -72,7 +73,7 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
 function project(profile: PersonalProfile, stamp: string | null): Snapshot["projection"] {
   if (stamp === null) throw fail("store_unavailable")
   // Keep the native record handle private; the public version is only for equality checks.
-  const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
+  const version = accountVersionStamp(stamp)
   return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
 }
 

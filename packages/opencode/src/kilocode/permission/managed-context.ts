@@ -5,7 +5,7 @@ import { ProfileIdentity } from "@/kilocode/cloud/profile-identity"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
 import { capture } from "@/kilocode/instance"
 import { token } from "@/kilocode/provider/catalog"
-import { localAccount, localAccountVersion } from "@/kilocode/account/local"
+import { accountVersionStamp, localAccount, localAccountVersion } from "@/kilocode/account/local"
 import { DEFAULT_KILO_AI_GATEWAY_URL, HEADER_ORGANIZATIONID, getKiloUrlFromToken } from "@kilocode/kilo-gateway"
 import type { AccountRecord } from "@/kilocode/account/store"
 import { AccountError, managedFetch, type AccountClient } from "@/kilocode/account/uts"
@@ -358,7 +358,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     stamp: state.stamp,
     unrestricted: unrestricted(policy),
     expiresAt,
-    ...(managed && { managedVersion: managed.version }),
+    ...(managed && { managedVersion: accountVersionStamp(managed.version) }),
     matchesBearer: state.matchesBearer,
   }
   return policy.managed ? { ...snapshot, status: "active", policy } : { ...snapshot, status: "disabled", policy }

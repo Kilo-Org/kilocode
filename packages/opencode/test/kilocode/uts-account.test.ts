@@ -8,6 +8,10 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { localAccount } from "../../src/kilocode/account/local"
 import { Auth } from "@/auth"
+import { Config } from "@/config/config"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { ModelsDev } from "@/provider/models"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { resolve } from "@/kilocode/permission/managed-context"
 import { Effect } from "effect"
 import { TestConfig } from "../fixture/config"
@@ -641,8 +645,23 @@ test.skipIf(process.platform !== "linux")("policy checks share an issuer mint an
   let release = Promise.withResolvers<void>()
   let mints = 0
   let requests = 0
-  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === `${issuer}/introspect`) {
+      return Response.json({
+        active: true, iss: issuer, sub, sid, client_id: "kilo-cli", token_type: "refresh_token",
+        scope, exp: Math.floor(Date.now() / 1000) + 600,
+      })
+    }
+    if (String(input) === "http://localhost:3000/api/profile") {
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: "Fixture" } })
+    }
+    if (String(input) === "http://localhost:3010/api/v1/models") {
+      return Response.json({ data: [{ id: "fixture/model", name: "Fixture", context_length: 4_096 }] })
+    }
     if (String(input) === `${issuer}/token`) {
+      const requested = init?.body instanceof URLSearchParams ? init.body.get("scope") : undefined
+      if (requested === scope) return tokens()
+      if (requested === gatewayScope) return tokens(undefined, {}, "kilo-gateway")
       mints++
       entered.resolve()
       await release.promise
@@ -671,6 +690,20 @@ test.skipIf(process.platform !== "linux")("policy checks share an issuer mint an
     expect((await Promise.all([first, second])).map(({ status }) => status)).toEqual(["disabled", "disabled"])
     expect(mints).toBe(1)
     expect(requests).toBe(1)
+
+    const checkInference = ManagedInference.check(auth, config)
+    const verifyCatalog = Effect.gen(function* () {
+      const models = yield* ModelsDev.Service
+      yield* checkInference({ credential: { local: false }, verify: ManagedInference.verify(models, "fixture/model") })
+      const denied = yield* checkInference({
+        credential: { local: false },
+        verify: ManagedInference.verify(models, "fixture/unknown"),
+      }).pipe(Effect.flip)
+      expect(denied.reason).toBe("catalog")
+    })
+    await Effect.runPromise(verifyCatalog.pipe(
+      Effect.provide(AppNodeBuilder.build(ModelsDev.node, [[Config.node, TestConfig.layer()]])),
+    ))
 
     await localAccount(async (_store, oauth) => oauth.forget(policySid))
     entered = Promise.withResolvers<void>()

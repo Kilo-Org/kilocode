@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import {
@@ -50,6 +50,10 @@ export const localAccount: LocalAccount = async (run) => {
 export function localAccountVersion() {
   const { dir, env } = accountLocation()
   return accountStoreVersion(dir, env)
+}
+
+export function accountVersionStamp(version: string) {
+  return createHash("sha256").update("kilo-managed-account:v1:").update(version).digest("base64url")
 }
 
 export async function enroll<T>(
