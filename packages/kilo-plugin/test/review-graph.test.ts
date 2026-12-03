@@ -9,16 +9,24 @@ import { Effect, Layer, Schema } from "effect"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
+import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape, type ChangeGraph } from "../src/review/graph"
 import {
   computeBatchTargetChars,
   formatExpandableGraphSummary,
   formatGraphForReview,
+  MAX_CONCURRENT_BATCHES,
+  MAX_EDGES_PER_BATCH,
   packReviewBatches,
   ReviewBatch,
 } from "../src/review/graph-format"
-import { BatchHunkPayload, createReviewStore, makeReviewTools } from "../src/review/graph-tools"
-import { formatCleanApprovalReport, formatManualReviewSynthesisPrompt } from "../src/review/graph-runner"
+import { BatchHunkPayload, createReviewStore, makeReviewTools, summarizeReviewRun } from "../src/review/graph-tools"
+import {
+  formatBatchSubAgentPrompt,
+  formatCleanApprovalReport,
+  formatManualReviewSynthesisPrompt,
+  MIN_SYNTHESIS_SUGGESTION_CONFIDENCE,
+} from "../src/review/graph-runner"
+import { buildBatchSummaries } from "../src/review/graph-summary"
 import { generatePrompt } from "../src/review/prompt"
 import type { Scope } from "../src/review/scope"
 
@@ -579,8 +587,8 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     const graph = buildDeterministicGraph({ patches })
     const batches = packReviewBatches(graph)
 
-    // 13 large batches (+ src/gone.ts) + 1 pure-echo batch -> exceeds MAX_CONCURRENT_BATCHES (12), never force-merged
-    const more = Array.from({ length: 13 }, (_, idx) => {
+    // 17 large batches (+ src/gone.ts) + 1 pure-echo batch -> exceeds MAX_CONCURRENT_BATCHES (16), never force-merged
+    const more = Array.from({ length: 17 }, (_, idx) => {
       const lines = Array.from({ length: 20 + idx }, (__, lineIdx) => `+export const item_${idx}_${lineIdx} = "${"x".repeat(520)}"`)
       return makePatch(`src/big${idx}/mod.ts`, `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`)
     })
@@ -593,7 +601,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     ]
     const bigGraph = buildDeterministicGraph({ patches: bigPatches })
     const bigBatches = packReviewBatches(bigGraph)
-    expect(bigBatches.length).toBeGreaterThan(12)
+    expect(bigBatches.length).toBeGreaterThan(MAX_CONCURRENT_BATCHES)
     expect(bigBatches.filter((batch) => batch.isPureEcho)).toHaveLength(1)
     expect(bigBatches.at(-1)!.isPureEcho).toBe(true)
     expect(bigBatches.flatMap((batch) => batch.hunkIds).sort()).toEqual(Object.keys(bigGraph.hunks).sort())
@@ -606,7 +614,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       patches: bigPatches,
     }
     const prompt = generatePrompt({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, scope, bigGraph)
-    expect(prompt).toContain("in parallel waves of at most 12 at a time")
+    expect(prompt).toContain(`in parallel waves of at most ${MAX_CONCURRENT_BATCHES} at a time`)
   })
 
   test("buildChangeGraph prefers Ripgrep.Service from Effect context (no PATH rg needed) and verifies matches with Tree-sitter", async () => {
@@ -963,6 +971,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     // 4b. Post-fan-out synthesis prompt & zero-token clean approval formatter
     const synthesis = formatManualReviewSynthesisPrompt({
       scope,
+      graph,
       summary: results,
       unindexed: ["assets/logo.png"],
       guidance: "Focus on auth",
@@ -1040,6 +1049,154 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(variantRes.hunks.every((h: { added?: string[]; echoOf?: string }) => Array.isArray(h.added) && !h.echoOf)).toBe(
       true,
     )
+  })
+
+  test("harness child prompts inline the batch payload, synthesis inlines bounded snippets and drops weak suggestions, and RPC summaries cap edges", async () => {
+    const patches: FileDiff.Info[] = [
+      makePatch(
+        "src/auth.ts",
+        "@@ -1,3 +1,3 @@\n-export function checkAuth(tok: string) {\n+export function checkAuth(tok: string, strict: boolean) {\n   return tok.length > 0\n }",
+      ),
+    ]
+    const graph = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "checkAuth", startLine: 1, endLine: 3, nameLine: 1, exported: true }],
+          references: [],
+        },
+      },
+      externalCallers: [{ id: "E1", file: "src/legacy-a.ts", line: 10, symbol: "checkAuth", snippet: "checkAuth(a)" }],
+    })
+    const batches = packReviewBatches(graph)
+    const store = createReviewStore()
+    const run = store.register({ graph, batches })
+    const scope: Scope = {
+      target: "uncommitted",
+      files: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+      size: { lines: 3, files: 1, tier: "small" },
+      patches,
+    }
+
+    // 1. The child prompt carries the parsed diff and callers inline, so no `review_get_batch` turn is required.
+    const prompt = formatBatchSubAgentPrompt({ reviewId: run.reviewId, run, batch: batches[0]!, scope })
+    expect(prompt).toContain("already parsed from memory")
+    expect(prompt).toContain("- export function checkAuth(tok: string) {")
+    expect(prompt).toContain("+ export function checkAuth(tok: string, strict: boolean) {")
+    expect(prompt).toContain("E1 src/legacy-a.ts:10 [checkAuth]")
+    expect(prompt).toContain("review_submit_batch")
+    expect(prompt).not.toContain("1. Call `review_get_batch`")
+
+    // Only callers beyond the inline limit fall back to `review_get_callers`.
+    const manyCallers = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "checkAuth", startLine: 1, endLine: 3, nameLine: 1, exported: true }],
+          references: [],
+        },
+      },
+      externalCallers: Array.from({ length: 12 }, (_, idx) => ({
+        id: `E${idx + 1}`,
+        file: `src/caller-${idx + 1}.ts`,
+        line: idx + 1,
+        symbol: "checkAuth",
+        snippet: `checkAuth(${idx + 1})`,
+      })),
+    })
+    const manyRun = store.register({ graph: manyCallers, batches: packReviewBatches(manyCallers) })
+    const overflowPrompt = formatBatchSubAgentPrompt({
+      reviewId: manyRun.reviewId,
+      run: manyRun,
+      batch: manyRun.batches[0]!,
+      scope,
+    })
+    expect(overflowPrompt).toContain("remaining 2")
+    expect(overflowPrompt).toContain("review_get_callers")
+
+    // 2. Synthesis inlines a bounded snippet per candidate and drops SUGGESTION findings below the floor.
+    const [, , submitBatch] = makeReviewTools(store)
+    const submit = (findings: readonly Record<string, unknown>[]) =>
+      submitBatch.execute(
+        {
+          reviewId: run.reviewId,
+          batchId: batches[0]!.id,
+          tracksEvaluated: ["security"],
+          tags: [],
+          risk: "low",
+          findings,
+        } as never,
+        {} as never,
+      )
+    await Effect.runPromise(
+      submit([
+        {
+          targetId: "H1",
+          file: "src/auth.ts",
+          line: 1,
+          track: "security",
+          severity: "SUGGESTION",
+          confidence: 80,
+          title: "Keep high suggestion",
+          problem: "Real but optional",
+          suggestion: "Consider it",
+        },
+        {
+          targetId: "H1",
+          file: "src/auth.ts",
+          line: 1,
+          track: "business logic",
+          severity: "SUGGESTION",
+          confidence: MIN_SYNTHESIS_SUGGESTION_CONFIDENCE - 25,
+          title: "Drop weak suggestion",
+          problem: "Speculative",
+          suggestion: "Ignore",
+        },
+        {
+          targetId: "H1",
+          file: "src/auth.ts",
+          line: 1,
+          track: "business logic",
+          severity: "WARNING",
+          confidence: 30,
+          title: "Keep low-confidence warning",
+          problem: "Still worth surfacing",
+          suggestion: "Inspect",
+        },
+        {
+          targetId: "E1",
+          file: "src/legacy-a.ts",
+          line: 10,
+          track: "security",
+          severity: "CRITICAL",
+          confidence: 95,
+          title: "Caller contract break",
+          problem: "Legacy caller misses strict",
+          suggestion: "Update caller",
+        },
+      ]),
+    )
+    const summary = summarizeReviewRun(run)
+    const synthesis = formatManualReviewSynthesisPrompt({ scope, graph, summary, unindexed: [] })
+    expect(synthesis).toContain("Keep high suggestion")
+    expect(synthesis).not.toContain("Drop weak suggestion")
+    expect(synthesis).toContain("Keep low-confidence warning")
+    expect(synthesis).toContain("1 SUGGESTION finding(s) below 65% confidence were omitted")
+    expect(synthesis).toContain("**Diff snippet** (`src/auth.ts`)")
+    expect(synthesis).toContain("- export function checkAuth(tok: string) {")
+    expect(synthesis).toContain("**Caller snippet** (`src/legacy-a.ts:10` [checkAuth])")
+    expect(synthesis).toContain("checkAuth(a)")
+
+    // 3. Live graph summaries cap per-batch edges so `graphUpdated` SSE payloads stay bounded.
+    const hunkId = Object.keys(graph.hunks)[0]!
+    const extraEdges = Array.from({ length: MAX_EDGES_PER_BATCH + 5 }, (_, idx) => ({
+      fromId: hunkId,
+      toId: `H${idx + 2}`,
+      kind: "def-use" as const,
+    }))
+    const cappedGraph: ChangeGraph = { ...graph, edges: [...graph.edges, ...extraEdges] }
+    const [batchSummary] = buildBatchSummaries(cappedGraph, batches)
+    expect(batchSummary!.edges).toHaveLength(MAX_EDGES_PER_BATCH)
   })
 
   test("generatePrompt keeps the small-tier rule for one batch, fans out per track on deep, and lists unindexed files", () => {

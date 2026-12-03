@@ -644,7 +644,10 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             yield* drain()
             expect(createdChildren).toHaveLength(1)
             expect(createdChildren[0]!.parentID).toBe(rootSessionID)
-            expect(childPrompts[0]!.text).toContain("review_get_batch")
+            // Batch payload is inlined in the initial prompt: inspect diff -> submit, no `review_get_batch` round-trip.
+            expect(childPrompts[0]!.text).toContain("- export const strict = false")
+            expect(childPrompts[0]!.text).toContain("+ export const strict = true")
+            expect(childPrompts[0]!.text).not.toContain("1. Call `review_get_batch`")
             expect(syntheticCalls).toHaveLength(0)
             expect(notices.some((n) => n.includes("APPROVE (0 blocking issues"))).toBe(true)
             const startNotice = noticePayloads.find((n) => n.description?.startsWith("Auto-review cycle 1/2:"))

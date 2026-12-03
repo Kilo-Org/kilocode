@@ -264,6 +264,7 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
 
   const synthesis = formatManualReviewSynthesisPrompt({
     scope,
+    graph,
     summary,
     unindexed,
     guidance: args.guidance,

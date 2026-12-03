@@ -4,7 +4,7 @@ import { indexCallersByHunk, type CausalEdge, type ChangeGraph, type GraphCompon
 
 const DEFAULT_BATCH_TARGET_CHARS = 12_000
 const MIN_BATCH_TARGET_CHARS = 4_000
-export const MAX_CONCURRENT_BATCHES = 12
+export const MAX_CONCURRENT_BATCHES = 16
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 export const MAX_EDGES_PER_BATCH = 16
 const SUMMARY_EDGE_KINDS = new Set<CausalEdge["kind"]>(["def-use", "same-function", "rename"])

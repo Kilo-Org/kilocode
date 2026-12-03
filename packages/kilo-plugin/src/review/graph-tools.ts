@@ -1,7 +1,7 @@
 import { FileDiff } from "@opencode/schema/file-diff"
 import type { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
-import type { ChangeGraph } from "./graph"
+import type { CausalEdge, ChangeGraph, ExternalCaller } from "./graph"
 import type { ReviewBatch } from "./graph-format"
 import { HunkProvenance } from "./graph-provenance"
 
@@ -177,6 +177,53 @@ export function makeReviewTools(store: ReviewStore) {
   ] as const
 }
 
+export type BatchPayload =
+  | { readonly ok: false; readonly error: string; readonly validBatchIds?: readonly string[] }
+  | {
+      readonly ok: true
+      readonly reviewId: string
+      readonly batchId: string
+      readonly isPureEcho: boolean
+      readonly files: readonly string[]
+      readonly symbols: readonly string[]
+      readonly hunks: readonly BatchHunkPayload[]
+      readonly edges: readonly CausalEdge[]
+      readonly externalCallerTotal: number
+      readonly externalCallers: readonly ExternalCaller[]
+    }
+
+/**
+ * Single source of truth for a batch's parsed payload, shared by `review_get_batch` and harness child prompts so a
+ * preloaded batch and a tool-fetched batch never drift.
+ */
+export function buildBatchPayload(run: ReviewRun, batchId: string): BatchPayload {
+  const batch = run.batches.find((b) => b.id === batchId)
+  if (!batch) {
+    return { ok: false, error: `Unknown batchId: ${batchId}`, validBatchIds: run.batches.map((b) => b.id) }
+  }
+
+  const hunkSet = new Set(batch.hunkIds)
+  const batchEchoReps = new Map<string, string>()
+  const hunks = batch.hunkIds.map((hunkId) => formatHunkPayload(run.graph, hunkId, batchEchoReps))
+  const edges = run.graph.edges.filter(
+    (e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)),
+  )
+  const allCallers = batch.externalCallerIds.map((id) => run.graph.externalCallers[id]).filter((c) => c !== undefined)
+
+  return {
+    ok: true,
+    reviewId: run.reviewId,
+    batchId: batch.id,
+    isPureEcho: batch.isPureEcho,
+    files: batch.files,
+    symbols: batch.symbols,
+    hunks,
+    edges,
+    externalCallerTotal: allCallers.length,
+    externalCallers: allCallers.slice(0, DEFAULT_CALLER_LIMIT),
+  }
+}
+
 function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, typeof Schema.String> {
   return {
     name: "review_get_batch",
@@ -188,42 +235,7 @@ function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, t
       Effect.sync(() => {
         const run = store.get(params.reviewId)
         if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
-
-        const batch = run.batches.find((b) => b.id === params.batchId)
-        if (!batch) {
-          return {
-            output: JSON.stringify({
-              ok: false,
-              error: `Unknown batchId: ${params.batchId}`,
-              validBatchIds: run.batches.map((b) => b.id),
-            }),
-          }
-        }
-
-        const hunkSet = new Set(batch.hunkIds)
-        const batchEchoReps = new Map<string, string>()
-        const hunks = batch.hunkIds.map((hunkId) => formatHunkPayload(run.graph, hunkId, batchEchoReps))
-        const edges = run.graph.edges.filter(
-          (e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)),
-        )
-        const allCallers = batch.externalCallerIds
-          .map((id) => run.graph.externalCallers[id])
-          .filter((c) => c !== undefined)
-
-        return {
-          output: JSON.stringify({
-            ok: true,
-            reviewId: run.reviewId,
-            batchId: batch.id,
-            isPureEcho: batch.isPureEcho,
-            files: batch.files,
-            symbols: batch.symbols,
-            hunks,
-            edges,
-            externalCallerTotal: allCallers.length,
-            externalCallers: allCallers.slice(0, DEFAULT_CALLER_LIMIT),
-          }),
-        }
+        return { output: JSON.stringify(buildBatchPayload(run, params.batchId)) }
       }),
   }
 }
