@@ -1,22 +1,27 @@
 import { expect, test } from "bun:test"
-import { afterAll, beforeAll } from "bun:test" // kilocode_change
+import { afterAll, beforeAll, spyOn } from "bun:test" // kilocode_change
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import * as AccountMode from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { Deferred, Effect, Latch, Option, Schema, Stream } from "effect"
 import type { OpenCodeEvent } from "../src"
 
 // kilocode_change start - use a signed-out host for real session admission
 const env = new Map<string, string | undefined>()
+let mode: ReturnType<typeof spyOn<typeof AccountMode, "usesManagedKiloAccount">>
 beforeAll(() => {
-  for (const key of ["KILO_AUTH_CONTENT", "KILO_API_KEY", "KILO_ORG_ID", "KILO_CLI_MANAGED_ACCOUNT_WIRE"]) {
+  for (const key of ["KILO_AUTH_CONTENT", "KILO_API_KEY", "KILO_ORG_ID"]) {
     env.set(key, process.env[key])
     delete process.env[key]
   }
   process.env.KILO_AUTH_CONTENT = "{}"
+  // Exercise the signed-out provider path without weakening standalone managed admission.
+  mode = spyOn(AccountMode, "usesManagedKiloAccount").mockReturnValue(false)
 })
 afterAll(() => {
+  mode.mockRestore()
   for (const [key, value] of env) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

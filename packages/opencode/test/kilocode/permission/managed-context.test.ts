@@ -1,10 +1,16 @@
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
+import { fileCredentials } from "@/kilocode/account/file"
+import { accountLocation, accountVersionStamp } from "@/kilocode/account/local"
+import { withAccountStore } from "@/kilocode/account/store"
 import { admit, catalog, context, resolve, sessionOrganization } from "@/kilocode/permission/managed-context"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import * as mode from "@opencode-ai/core/kilocode/managed-account-mode"
 import { expect, spyOn } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs/promises"
+import * as os from "node:os"
 import path from "node:path"
 import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { TestConfig } from "../../fixture/config"
@@ -43,6 +49,13 @@ const env = (values: Record<string, string | undefined>) =>
         }
       }),
   )
+
+// Exercise the preserved selector in isolation without adding a production legacy-mode switch.
+const legacy = (values: Parameters<typeof env>[0]) =>
+  Effect.acquireRelease(
+    Effect.sync(() => spyOn(mode, "usesManagedKiloAccount").mockReturnValue(false)),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  ).pipe(Effect.andThen(env(values)))
 
 const serve = (handler: (pathname: string, bearer: string | null, request: Request) => Response | Promise<Response>) =>
   Effect.acquireRelease(
@@ -89,7 +102,7 @@ it.live("keeps the selected organization on a third-party model and invalidates 
       expect(new URL(request.url).search).toBe(`?os=${backend.get(process.platform) ?? "other"}`)
       return response()
     })
-    yield* env({
+    yield* legacy({
       KILO_API_URL: server.url.origin,
       KILO_ORG_ID: org.toUpperCase(),
       KILO_API_KEY: "first",
@@ -140,7 +153,7 @@ it.live("rejects conflicting scoped organization IDs and mismatched accounts on 
         ? profile(`oauth/${bearer === "Bearer original" ? "selected" : "other"}`)
         : response()
     })
-    yield* env({
+    yield* legacy({
       KILO_API_URL: server.url.origin,
       KILO_ORG_ID: other,
       KILO_API_KEY: "override",
@@ -181,7 +194,7 @@ it.live(
         return response()
       })
       const key = `${server.url.origin}/api/organizations/${org}:exact-key`
-      yield* env({
+      yield* legacy({
         KILO_API_URL: server.url.origin,
         KILO_ORG_ID: undefined,
         KILO_API_KEY: key,
@@ -211,6 +224,8 @@ it.live("reports unavailable reason codes without treating a rejected policy as 
           return response({ ...policy, organization_id: other })
         case "Bearer update-required":
           return response({ ...policy, schema_version: 2 })
+        case "Bearer contradictory":
+          return response({ ...policy, managed: false })
         case "Bearer neutral":
           return response()
         case "Bearer legacy-client-access":
@@ -226,7 +241,7 @@ it.live("reports unavailable reason codes without treating a rejected policy as 
           return new Response(null, { status: 503 })
       }
     })
-    yield* env({
+    yield* legacy({
       KILO_API_URL: server.url.origin,
       KILO_ORG_ID: org,
       KILO_API_KEY: "",
@@ -242,6 +257,8 @@ it.live("reports unavailable reason codes without treating a rejected policy as 
     }
     process.env.KILO_API_KEY = "legacy-client-access"
     expect(yield* resolve(auth, cfg)).toMatchObject({ status: "unavailable", organization: org, reason: "invalid" })
+    process.env.KILO_API_KEY = "contradictory"
+    expect(yield* admit(auth, cfg).pipe(Effect.flip)).toMatchObject({ reason: "policy_invalid" })
     process.env.KILO_API_KEY = "neutral"
     const first = yield* resolve(auth, cfg)
     if (first.status !== "active") throw new Error(JSON.stringify(first))
@@ -267,7 +284,12 @@ it.live("rejects a late policy result after a selection switch without caching i
       return response({ ...policy, organization_id: other })
     })
     yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
-    yield* env({ KILO_API_URL: server.url.origin, KILO_ORG_ID: org, KILO_API_KEY: "pinned", KILO_AUTH_CONTENT: "{}" })
+    yield* legacy({
+      KILO_API_URL: server.url.origin,
+      KILO_ORG_ID: org,
+      KILO_API_KEY: "pinned",
+      KILO_AUTH_CONTENT: "{}",
+    })
     const auth = yield* Auth.Service
     const cfg = TestConfig.make()
     const pending = yield* resolve(auth, cfg).pipe(Effect.forkChild)
@@ -296,7 +318,7 @@ it.live("authorizes an explicit session org with the same account without changi
       if (url === route(denied)) return new Response(null, { status: 403 })
       return response()
     })
-    yield* env({
+    yield* legacy({
       KILO_API_URL: server.url.origin,
       KILO_ORG_ID: org,
       KILO_API_KEY: "override",
@@ -359,7 +381,7 @@ it.live("does not use legacy account configuration or credentials in UTS persona
     })
     yield* env({
       KILO_API_URL: server.url.origin,
-      KILO_ORG_ID: org,
+      KILO_ORG_ID: undefined,
       KILO_API_KEY: "legacy",
       KILO_CLI_TOKEN_ISSUER: "uts",
       KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
@@ -369,6 +391,134 @@ it.live("does not use legacy account configuration or credentials in UTS persona
     expect(yield* sessionOrganization(auth, cfg)).toBeNull()
     expect(yield* resolve(auth, cfg)).toEqual({ status: "personal" })
     expect(yield* resolve(auth, cfg, org)).toEqual({ status: "unavailable", organization: org, reason: "unauthorized" })
+    process.env.KILO_ORG_ID = org
+    expect(yield* resolve(auth, cfg)).toEqual({ status: "unavailable", organization: org, reason: "unauthorized" })
+  }),
+)
+
+const portable = process.platform === "linux" || process.platform === "darwin" ? it.instance : it.instance.skip
+
+portable("uses the scoped UTS grant only for policy reads and caps its policy lease", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(os, "homedir").mockReturnValue(test.directory)),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    )
+    const sub = "fixture-account"
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+      .privateKey.export({ type: "pkcs8", format: "der" })
+      .toString("base64url")
+    const grant = () => {
+      const sid = randomUUID()
+      const refresh = `kilo_rt_${Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url")}${randomBytes(32).toString("base64url")}`
+      return { key, sid, sub, refresh }
+    }
+    const personal = grant()
+    const scoped = { ...grant(), org }
+    const scope = "kilo-api:permission-policy.read"
+    const requests: string[] = []
+    const ready = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve()))
+    let waiting = false
+    let bearer = ""
+    let clock = Math.ceil(Date.now() / 1000) * 1000
+    yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(Date, "now").mockImplementation(() => clock)),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    )
+    const server = yield* serve(async (url, auth, req) => {
+      requests.push(url)
+      if (url === "/token") {
+        const form = new URLSearchParams(await req.text())
+        expect(form.get("scope")).toBe(scope)
+        expect(form.get("refresh_token")).toBe(scoped.refresh)
+        expect(req.headers.has("DPoP")).toBe(true)
+        const body = Buffer.from(
+          JSON.stringify({
+            iss: new URL(req.url).origin,
+            env: "development",
+            client_id: "kilo-cli",
+            sid: scoped.sid,
+            sub,
+            org,
+            aud: "kilo-api",
+            scope,
+            exp: clock / 1000 + 20,
+          }),
+        ).toString("base64url")
+        bearer = `eyJ9.${body}.fixture`
+        const access = { access_token: bearer, expires_in: 20, token_type: "Bearer", scope }
+        return Response.json({ ...access, issued_tokens: [{ ...access, audience: "kilo-api" }] })
+      }
+      expect(url).toBe(route(org))
+      expect(auth).toBe(`Bearer ${bearer}`)
+      expect(req.headers.get("if-none-match")).toBeNull()
+      if (waiting) {
+        ready.resolve()
+        await release.promise
+      }
+      return response()
+    })
+    yield* env({
+      XDG_DATA_HOME: test.directory,
+      KILO_CLI_TOKEN_ISSUER: "uts",
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+      KILO_CLI_UTS_ENVIRONMENT: "development",
+      KILO_CLI_UTS_DEV_ISSUER: server.url.origin,
+      KILO_CLI_UTS_DEV_PROFILE: new URL("/api/profile", server.url).href,
+      KILO_API_URL: server.url.origin,
+      KILO_API_KEY: "legacy-canary",
+      KILO_ORG_ID: undefined,
+    })
+    const location = accountLocation()
+    expect(location.dir.startsWith(test.directory + path.sep)).toBe(true)
+    const store = <T>(run: Parameters<typeof withAccountStore<T>>[2]) =>
+      withAccountStore(location.dir, location.env, run, undefined, async () => ({
+        name: "file",
+        factory: fileCredentials(location.dir),
+      }))
+    const publish = () =>
+      store(async (store) => {
+        store.verify(sub)
+        await store.write({ phase: "active", grant: personal, policy: scoped })
+        return accountVersionStamp(store.version()!)
+      })
+    const auth = yield* Auth.Service
+    const cfg = TestConfig.make()
+    const version = yield* Effect.promise(publish)
+    expect(yield* admit(auth, cfg)).toBeUndefined()
+    expect(yield* context(auth, cfg)).toEqual({})
+    expect(yield* catalog(auth, cfg)).toEqual({ status: "personal" })
+    expect(yield* resolve(auth, cfg, other)).toMatchObject({ status: "unavailable", reason: "unauthorized" })
+    expect(requests).toEqual([])
+
+    const first = yield* resolve(auth, cfg)
+    if (first.status !== "active") throw new Error(JSON.stringify(first))
+    expect(first).toMatchObject({ organization: org, managedVersion: version, expiresAt: clock + 20_000 })
+    expect(first.binding).toBeUndefined()
+    expect(first.matchesBearer(bearer)).toBe(false)
+    expect(requests).toEqual(["/token", route(org)])
+
+    clock += 20_000
+    expect(yield* resolve(auth, cfg)).toEqual({ ...first, expiresAt: clock + 20_000 })
+    expect(requests).toEqual(["/token", route(org), "/token"])
+
+    const next = yield* Effect.promise(publish)
+    expect(next).not.toBe(version)
+    waiting = true
+    const pending = yield* resolve(auth, cfg).pipe(Effect.forkChild)
+    yield* Effect.promise(() => ready.promise)
+    const current = yield* Effect.promise(publish)
+    release.resolve()
+    expect(yield* Fiber.join(pending)).toMatchObject({ status: "unavailable", denial: { reason: "context_changed" } })
+
+    const second = yield* resolve(auth, cfg)
+    expect(second).toMatchObject({ status: "active", managedVersion: current })
+    if (second.status !== "active") throw new Error(JSON.stringify(second))
+    expect(second.stamp).not.toBe(first.stamp)
+    expect(requests).toEqual(["/token", route(org), "/token", route(org), route(org)])
   }),
 )
 
@@ -390,7 +540,12 @@ it.live(
           clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
         })
       })
-      yield* env({ KILO_API_URL: server.url.origin, KILO_ORG_ID: org, KILO_API_KEY: "member", KILO_AUTH_CONTENT: "{}" })
+      yield* legacy({
+        KILO_API_URL: server.url.origin,
+        KILO_ORG_ID: org,
+        KILO_API_KEY: "member",
+        KILO_AUTH_CONTENT: "{}",
+      })
       const auth = yield* Auth.Service
       const cfg = TestConfig.make()
       for (const [name, reason] of [
@@ -438,7 +593,7 @@ it.live("rechecks stale account decisions and preserves blocked lock and conflic
         },
       })
     })
-    yield* env({
+    yield* legacy({
       KILO_API_URL: server.url.origin,
       KILO_ORG_ID: undefined,
       KILO_API_KEY: "member",
@@ -504,7 +659,7 @@ it.live("revalidates the pinned BYOK clear with opaque ETags and fails closed af
               snapshot.etag,
             )
           })
-          yield* env({
+          yield* legacy({
             KILO_API_URL: server.url.origin,
             KILO_ORG_ID: org,
             KILO_API_KEY: "pinned-member",

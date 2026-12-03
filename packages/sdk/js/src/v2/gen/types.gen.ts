@@ -287,11 +287,14 @@ export type KiloManagedAccountError = {
     | "inactive"
     | "invalid_request"
     | "revocation_pending"
+    | "store_inconsistent"
+    | "store_prerequisite_absent"
     | "store_unavailable"
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
     | "rate_limited"
+    | "reconnect_required"
     | "pending"
   retryAfterSeconds?: number
 }
@@ -3373,6 +3376,10 @@ export type ProviderAuthAuthorization = {
   method: "auto" | "code"
   instructions: string
   attemptID?: string
+  /**
+   * Managed reconnect device deadline as Unix milliseconds
+   */
+  expiresAt?: number
 }
 
 export type ProviderAuthError1 = {
@@ -3397,11 +3404,14 @@ export type ProviderAuthError1 = {
       | "inactive"
       | "invalid_request"
       | "revocation_pending"
+      | "store_inconsistent"
+      | "store_prerequisite_absent"
       | "store_unavailable"
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
       | "rate_limited"
+      | "reconnect_required"
   }
 }
 
@@ -11838,7 +11848,7 @@ export type AuthRemoveResponses = {
   /**
    * Successfully removed authentication credentials
    */
-  200: boolean
+  200: boolean | "local_reset"
 }
 
 export type AuthRemoveResponse = AuthRemoveResponses[keyof AuthRemoveResponses]
@@ -17668,11 +17678,14 @@ export type KiloAuthStatusResponses = {
             | "inactive"
             | "invalid_request"
             | "revocation_pending"
+            | "store_inconsistent"
+            | "store_prerequisite_absent"
             | "store_unavailable"
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
             | "rate_limited"
+            | "reconnect_required"
           retryAfterSeconds?: number
           version?: null
         }

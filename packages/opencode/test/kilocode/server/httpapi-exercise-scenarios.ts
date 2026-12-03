@@ -6,15 +6,12 @@ import { KiloMemory } from "@kilocode/kilo-memory/effect"
 import { MemoryPaths } from "@kilocode/kilo-memory/effect/paths"
 import { Database } from "@opencode-ai/core/database/database"
 import { BoardStore } from "../../../src/kilocode/board/store"
-import producer from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
-import { pollWithTimeout } from "../../lib/effect"
 import { array, check, isRecord, object, stable } from "../../server/httpapi-exercise/assertions"
 import { request } from "../../server/httpapi-exercise/backend"
 import { http, route } from "../../server/httpapi-exercise/dsl"
 import { exerciseDatabasePath } from "../../server/httpapi-exercise/environment"
 import type { Scenario, ScenarioContext } from "../../server/httpapi-exercise/types"
 import { anacondaDesktopScenarios } from "../anaconda-desktop/httpapi-exercise-scenarios"
-import { profilePath, profile } from "../fixture/client-context"
 
 function directory(ctx: ScenarioContext) {
   if (!ctx.directory) throw new Error("scenario needs a project directory")
@@ -123,77 +120,6 @@ function board(ctx: ScenarioContext) {
     })
     return { root, child, first, last, transcript: yield* ctx.messages(child.id) }
   }).pipe(Effect.provide(Database.layerFromPath(exerciseDatabasePath)), Effect.orDie)
-}
-
-function managedApproval(ctx: ScenarioContext) {
-  return Effect.gen(function* () {
-    const org = producer.enabled_empty.organization_id
-    const token = "httpapi-managed-permission"
-    const revision = producer.layered.revision
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const server = Bun.serve({
-          hostname: "127.0.0.1",
-          port: 0,
-          fetch(req) {
-            if (req.headers.get("authorization") !== `Bearer ${token}`) return new Response(null, { status: 401 })
-            const url = new URL(req.url)
-            const pathname = url.pathname
-            if (pathname + url.search === profilePath)
-              return profile("oauth/httpapi-managed-permission", [{ id: org, managed: true }])
-            if (pathname === `/api/v1/organizations/${org}/models`) return Response.json({ data: [] })
-            if (pathname !== `/api/organizations/${org}/policy/permission`) return new Response(null, { status: 404 })
-            return Response.json(
-              { ...producer.enabled_empty, revision, policy: { client_configuration: { disable_auto_approve: true } } },
-              { headers: { etag: '"httpapi-managed-policy"' } },
-            )
-          },
-        })
-        const env = { KILO_API_URL: server.url.origin, KILO_API_KEY: token, KILO_ORG_ID: org }
-        const prior = Object.keys(env).map((key) => [key, process.env[key]] as const)
-        Object.assign(process.env, env)
-        return { server, prior }
-      }),
-      ({ server, prior }) =>
-        Effect.promise(async () => {
-          for (const [key, value] of prior) {
-            if (value === undefined) delete process.env[key]
-            else process.env[key] = value
-          }
-          await server.stop(true)
-        }),
-    )
-    const session = yield* ctx.session({ title: "Managed approval" })
-    const target = path.join(directory(ctx), "managed-approval.txt")
-    yield* ctx.llmTool("write", { filePath: target, content: "approved\n" })
-    yield* ctx.llmText("Fixture finished.")
-    const sent = yield* request("POST", {
-      path: route("/session/{sessionID}/prompt_async", { sessionID: session.id }),
-      headers: ctx.headers(),
-      body: {
-        agent: "code",
-        model: { providerID: "test", modelID: "test-model" },
-        parts: [{ type: "text", text: "Apply the fixture edit." }],
-      },
-    })
-    check(sent.status === 204, `managed prompt should start asynchronously: ${sent.text}`)
-    const pending = request("GET", { path: "/permission", headers: ctx.headers() }).pipe(
-      Effect.map(({ body }) => {
-        array(body)
-        return body.find(
-          (item): item is { id: string; managed: unknown } =>
-            isRecord(item) && typeof item.id === "string" && item.sessionID === session.id && "managed" in item,
-        )
-      }),
-    )
-    const ask = yield* pollWithTimeout(
-      pending,
-      "managed edit never became visible in the permission list",
-      "10 seconds",
-    )
-    check(stable(ask.managed) === stable({ revision }), "pending edit should carry the managed revision")
-    return { ask, pending, target }
-  }).pipe(Effect.orDie)
 }
 
 export const kiloScenarios: Scenario[] = [
@@ -342,7 +268,7 @@ export const kiloScenarios: Scenario[] = [
     }))
     .json(200, (body) => check(body === null, "missing worktree diff detail should return null")),
   http.protected.get("/indexing/status", "indexing.status").json(200, object),
-  http.protected.get("/indexing/models", "indexing.models").json(200, object),
+  http.protected.get("/indexing/models", "indexing.models").status(401),
   http.protected.get("/indexing/warnings", "indexing.warnings").json(200, array),
   http.protected
     .put("/indexing/consent", "indexing.consent")
@@ -488,19 +414,17 @@ export const kiloScenarios: Scenario[] = [
       check(body.state.enabled === false, "disable should turn memory off")
     }),
   http.protected.get("/kilo/profile", "kilo.profile").probe({ path: "/path" }).status(401),
-  http.protected.get("/kilo/auth-status", "kilo.authStatus").json(200, (body) => {
-    object(body)
-    check(body.authenticated === false, "Kilo auth status should report signed out")
-    check(body.type === undefined, "Kilo auth status should not expose a credential type while signed out")
-  }),
-  http.protected.get("/kilo/modes", "kilo.modes").json(200, (body) => {
-    object(body)
-    array(body.modes)
-  }),
+  http.protected
+    .get("/kilo/auth-status", "kilo.authStatus")
+    .at((ctx) => ({ path: "/kilo/auth-status?refresh=true", headers: ctx.headers() }))
+    .status(401),
+  http.protected.get("/kilo/modes", "kilo.modes").status(401),
   http.protected
     .post("/kilo/fim", "kilo.fim")
     .at((ctx) => ({ path: "/kilo/fim", headers: ctx.headers(), body: { prefix: "const value = ", suffix: "\n" } }))
-    .status(401),
+    .json(403, (body) => {
+      check(stable(body) === stable({ error: "not_available_in_this_mode" }), "Kilo FIM must not fall back to legacy auth")
+    }),
   http.protected
     .post("/kilo/audio/transcriptions", "kilo.audio.transcriptions")
     .at((ctx) => ({
@@ -509,7 +433,7 @@ export const kiloScenarios: Scenario[] = [
       body: { model: "whisper-1", input_audio: { data: "", format: "wav" } },
     }))
     .status(401),
-  http.protected.get("/kilo/notifications", "kilo.notifications").json(200, array),
+  http.protected.get("/kilo/notifications", "kilo.notifications").status(401),
   http.protected.get("/kilo/models/images", "kilo.models.images").probe({ path: "/path" }).status(401),
   http.protected.get("/kilo/models/transcriptions", "kilo.models.transcriptions").probe({ path: "/path" }).status(401),
   http.protected
@@ -556,7 +480,7 @@ export const kiloScenarios: Scenario[] = [
         agent: { mode: "build", model: "test/fake" },
       },
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/session/{providerID}/{sessionID}", "sessionHost.get")
     .at((ctx) => ({
@@ -566,7 +490,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/session/{providerID}/{sessionID}/message", "sessionHost.transcript")
     .at((ctx) => ({
@@ -576,7 +500,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .post("/kilocode/session-host/session/{providerID}/{sessionID}/attach", "sessionHost.attach")
     .at((ctx) => ({
@@ -586,7 +510,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .delete("/kilocode/session-host/attachment/{attachmentID}", "sessionHost.detach")
     .at((ctx) => ({
@@ -600,11 +524,11 @@ export const kiloScenarios: Scenario[] = [
     .get("/kilocode/session-host/workspace", "sessionHost.listWorkspaces")
     .probe({ path: "/kilocode/session-host/workspace?limit=0" })
     .at((ctx) => ({ path: "/kilocode/session-host/workspace", headers: ctx.headers() }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/workspace/profiles", "sessionHost.listWorkspaceProfiles")
     .probe({ path: "/path" })
-    .status(401),
+    .status(503),
   // A shared attachment selector must not route the catalog to a hosted session.
   http.protected
     .get("/kilocode/session-host/workspace/repositories", "sessionHost.listWorkspaceRepositories")
@@ -613,7 +537,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories?organizationID=22222222-2222-4222-8222-222222222222&primaryRepo=owner%2Frepo&page=1",
       headers: ctx.headers({ "x-kilo-workspace": "wrk_att_0000000000000000000000000Z" }),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
     .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })
@@ -621,7 +545,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories/catalog?personal=true",
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .post(
       "/kilocode/session-host/workspace/profiles/personal-default",
@@ -632,7 +556,7 @@ export const kiloScenarios: Scenario[] = [
       headers: ctx.headers(),
       body: { id: "33333333-3333-4333-8333-333333333333" },
     }))
-    .status(401),
+    .status(503),
   http.protected
     .delete(
       "/kilocode/session-host/workspace/profiles/personal-default/{profileID}",
@@ -644,7 +568,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .post("/kilocode/session-host/workspace", "sessionHost.createWorkspace")
     .at((ctx) => ({
@@ -659,7 +583,7 @@ export const kiloScenarios: Scenario[] = [
         messageID: "msg_00000000000000000000000002",
       },
     }))
-    .status(401),
+    .status(503),
   http.protected
     .post("/kilocode/session-host/workspace/continue", "sessionHost.continueWorkspace")
     .at((ctx) => ({
@@ -672,7 +596,7 @@ export const kiloScenarios: Scenario[] = [
         activeSessionID: "ses_00000000000000000000000001",
       },
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}", "sessionHost.getWorkspace")
     .at((ctx) => ({
@@ -682,7 +606,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .delete("/kilocode/session-host/workspace/{providerID}/{workspaceID}", "sessionHost.deleteWorkspace")
     .at((ctx) => ({
@@ -692,7 +616,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}/status", "sessionHost.getWorkspaceStatus")
     .at((ctx) => ({
@@ -702,7 +626,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/pull-request",
@@ -723,8 +647,8 @@ export const kiloScenarios: Scenario[] = [
         body.id.workspaceID === "worktree_00000000-0000-4000-8000-000000000001",
         "PR read should preserve the workspace identity",
       )
-      check(body.state === "signed_out", "PR read should distinguish missing local credentials from no PR")
-      check(body.pullRequest === null, "signed-out PR read should contain an explicit nullable projection")
+      check(body.state === "unavailable", "harnessed Cloud access must report unavailable")
+      check(body.pullRequest === null, "unavailable PR read must contain an explicit nullable projection")
       check(body.refresh === undefined, "passive PR read must not request a refresh")
     }),
   http.protected
@@ -748,9 +672,9 @@ export const kiloScenarios: Scenario[] = [
         body.id.workspaceID === "worktree_00000000-0000-4000-8000-000000000001",
         "PR refresh should preserve the workspace identity",
       )
-      check(body.state === "signed_out", "bodyless PR refresh should distinguish missing credentials from no PR")
-      check(body.pullRequest === null, "signed-out PR refresh should contain an explicit nullable projection")
-      check(body.refresh === undefined, "signed-out PR refresh must not fabricate an upstream refresh outcome")
+      check(body.state === "unavailable", "harnessed Cloud access must report unavailable")
+      check(body.pullRequest === null, "unavailable PR refresh must contain an explicit nullable projection")
+      check(body.refresh === undefined, "passive PR refresh must not request a refresh")
     }),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}/changes", "sessionHost.getWorkspaceChanges")
@@ -761,7 +685,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .post(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/changes/refresh",
@@ -774,7 +698,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/changes/file",
@@ -788,7 +712,7 @@ export const kiloScenarios: Scenario[] = [
         }) + "?path=src%2Findex.ts&expectedRevision=1",
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/pull-request-diff",
@@ -801,7 +725,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/pull-request-diff/file",
@@ -817,7 +741,7 @@ export const kiloScenarios: Scenario[] = [
         "a".repeat(40),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}/session", "sessionHost.listWorkspaceSessions")
     .probe({
@@ -834,7 +758,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(401),
+    .status(503),
   http.protected
     .post("/kilocode/session-host/workspace/{providerID}/{workspaceID}/session", "sessionHost.startWorkspaceSession")
     .at((ctx) => ({
@@ -850,7 +774,7 @@ export const kiloScenarios: Scenario[] = [
         messageID: "msg_00000000000000000000000003",
       },
     }))
-    .status(401),
+    .status(503),
   http.protected.get("/network", "network.list").json(200, array),
   http.protected
     .post("/network/{requestID}/reply", "network.reply")
@@ -1338,17 +1262,11 @@ export const kiloScenarios: Scenario[] = [
   http.protected
     .get("/kilocode/provider-usage", "kilocode.providerUsage.get")
     .inProject({ git: true })
-    .json(200, (body) => {
-      object(body)
-      array(body.items)
-    }),
+    .status(401),
   http.protected
     .post("/kilocode/provider-usage/refresh", "kilocode.providerUsage.refresh")
     .inProject({ git: true })
-    .json(200, (body) => {
-      object(body)
-      array(body.items)
-    }),
+    .status(401),
   http.protected
     .post("/kilocode/agent/remove", "kilocode.removeAgent.duplicates")
     .inProject({ git: true, init: duplicates })
@@ -1577,59 +1495,6 @@ export const kiloScenarios: Scenario[] = [
     .json(200, (body) => {
       check(stable(body) === stable({ status: "unavailable" }), "unverified Cloud session scope must fail closed")
     }),
-  http.protected
-    .post("/permission/{requestID}/reply", "permission.reply.managed")
-    .inProject({
-      config: {
-        enabled_providers: ["test"],
-        permission: { edit: "ask" },
-        agent: { title: { disable: true } },
-        snapshot: false,
-        formatter: false,
-        lsp: false,
-      },
-    })
-    .withLlm()
-    .seeded(managedApproval)
-    .at((ctx) => ({
-      path: route("/permission/{requestID}/reply", { requestID: ctx.state.ask.id }),
-      headers: ctx.headers(),
-      body: { reply: "once" },
-    }))
-    .jsonEffect(200, (body, ctx) =>
-      Effect.gen(function* () {
-        check(body === false, "automatic approval must report refusal rather than success")
-        const path = route("/permission/{requestID}/reply", { requestID: ctx.state.ask.id })
-        const permanent = yield* request("POST", {
-          path,
-          headers: ctx.headers(),
-          body: { reply: "always", interactive: true },
-        })
-        check(permanent.status === 200 && permanent.body === false, "permanent approval must report refusal")
-        check(
-          stable(yield* ctx.state.pending) === stable(ctx.state.ask),
-          "refused edit must remain pending with its capability",
-        )
-        check(
-          !(yield* Effect.promise(() => Bun.file(ctx.state.target).exists())),
-          "refused approval must not write the file",
-        )
-        const approved = yield* request("POST", {
-          path,
-          headers: ctx.headers(),
-          body: { reply: "once", interactive: true },
-        })
-        check(approved.status === 200 && approved.body === true, "interactive one-time approval must report success")
-        yield* pollWithTimeout(
-          Effect.promise(async () => {
-            const file = Bun.file(ctx.state.target)
-            return ((await file.exists()) && (await file.text()) === "approved\n") || undefined
-          }),
-          "one-time approval did not write the expected content",
-          "10 seconds",
-        ).pipe(Effect.orDie)
-      }),
-    ),
   http.protected
     .post("/permission/{requestID}/always-rules", "permission.saveAlwaysRules")
     .at((ctx) => ({

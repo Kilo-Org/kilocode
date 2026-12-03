@@ -1,9 +1,12 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { InstanceRef } from "@/effect/instance-ref"
+import { accountVersionStamp, localAccount, localAccountVersion } from "@/kilocode/account/local"
+import type { AccountRecord } from "@/kilocode/account/store"
+import { AccountError, managedFetch, type AccountClient } from "@/kilocode/account/uts"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
 import { capture } from "@/kilocode/instance"
-import { loopbackGateway, signed, token } from "@/kilocode/provider/catalog"
+import { loopbackGateway, resolveScope, signed, token } from "@/kilocode/provider/catalog"
 import {
   DEFAULT_KILO_AI_GATEWAY_URL,
   HEADER_ORGANIZATIONID,
@@ -16,7 +19,6 @@ import {
 import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
-import { localAccountVersion } from "@/kilocode/account/local"
 import { Context, Effect } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs/promises"
@@ -44,27 +46,39 @@ type Snapshot = {
   unrestricted: boolean
   expiresAt: number
   matchesBearer: (value: string) => boolean
-  binding: WorkBinding
+  binding?: WorkBinding
   locked: boolean
+  managedVersion?: string
 }
 export type PolicyState =
   | Personal
   | Unavailable
-  | (Snapshot & { status: "disabled" })
+  | (Snapshot & { status: "disabled"; policy?: Extract<MemberPolicy, { managed: false }> })
   | (Snapshot & { status: "active"; policy: Extract<MemberPolicy, { managed: true }> })
 
+type LegacySelection = {
+  status: "selected"
+  organization?: string
+  origin: string
+  bearer: string
+  incumbent?: string
+  scope?: string
+  mismatch: boolean
+  key: string
+}
 type Selection =
   | { status: "personal" }
   | Unavailable
+  | LegacySelection
   | {
-      status: "selected"
-      organization?: string
+      status: "managed"
+      organization: string
       origin: string
       bearer: string
-      incumbent?: string
-      scope?: string
-      mismatch: boolean
       key: string
+      account: string
+      version: string
+      expiresAt: number
     }
 
 const uuid = z.guid()
@@ -127,14 +141,6 @@ function refusal(organization: string | undefined, denial: WorkDenied, reason: R
   return { ...unavailable(organization ?? "unknown", reason), denial }
 }
 
-export const delegated = Effect.fnUntraced(function* () {
-  // UTS account custody is Linux-only. Never read or exchange a grant just to
-  // retry execution with a credential that was issued for a different receiver.
-  if (process.platform !== "linux") return
-  const version = yield* Effect.try({ try: localAccountVersion, catch: () => undefined }).pipe(Effect.result)
-  if (version._tag === "Failure" || version.success) return deny("execution_unavailable")
-})
-
 async function read(key: string, max: number): Promise<unknown> {
   const file = await fs.open(path.join(root, `${key}.json`), "r")
   try {
@@ -156,7 +162,11 @@ async function write(key: string, value: unknown) {
   }
 }
 
-const client = createPolicyClient({ now: () => Date.now(), storage: { read: (key) => read(key, 300 * 1024), write } })
+const client = createPolicyClient({
+  fetch: managedFetch,
+  now: () => Date.now(),
+  storage: { read: (key) => read(key, 300 * 1024), write },
+})
 
 function scoped(url?: URL | null) {
   const match = url?.pathname.match(/\/api\/(?:(?:gateway\/)?v1\/)?organizations(?:\/([^/]+))?(?:\/|$)/)
@@ -170,17 +180,77 @@ function header(headers: unknown) {
     .map(([, value]): unknown => value)
 }
 
-const select = Effect.fnUntraced(function* (
+type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
+const policyReads = new Map<string, Promise<PolicyRead>>()
+
+function readManagedPolicy(version: string) {
+  const pending = policyReads.get(version)
+  if (pending) return pending
+  const flight = localAccount(async (store, oauth) => {
+    if (store.version() !== version) return undefined
+    return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
+  }).finally(() => policyReads.delete(version))
+  policyReads.set(version, flight)
+  return flight
+}
+
+async function managedSelection(override?: string): Promise<Selection> {
+  let org = override ?? "unknown"
+  try {
+    const noSelection = override ? unavailable(override, "unauthorized") : ({ status: "personal" } as const)
+    const version = localAccountVersion()
+    if (!version) return noSelection
+    const snapshot = await readManagedPolicy(version)
+    if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
+    const { record, oauth } = snapshot
+    if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
+    if (record?.phase !== "active" || !record.policy) return noSelection
+    const { policy } = record
+    org = override ?? policy.org
+    if (policy.org !== org || policy.sub !== record.grant.sub) return unavailable(org, "unauthorized")
+    const { access: bearer, origin, expiresAt } = await oauth.policy(policy, AbortSignal.timeout(10_000))
+    if (localAccountVersion() !== version || Date.now() >= expiresAt) return unavailable(org, "unavailable")
+    return {
+      status: "managed",
+      organization: org,
+      origin,
+      bearer,
+      key: hash(origin, org, version, os),
+      account: policy.sub,
+      version,
+      expiresAt,
+    }
+  } catch (error) {
+    return unavailable(
+      org,
+      error instanceof AccountError && error.reason === "inactive" ? "unauthorized" : "unavailable",
+    )
+  }
+}
+
+const managedScope = Effect.fnUntraced(function* (config: Config.Interface, override?: string) {
+  const provider = (yield* config.get()).provider?.kilo
+  return resolveScope({
+    provider: provider
+      ? {
+          api: provider.api,
+          options: provider.options,
+          models:
+            provider.models &&
+            Object.fromEntries(Object.entries(provider.models).map(([id, model]) => [id, model ?? undefined])),
+        }
+      : undefined,
+    env: process.env.KILO_ORG_ID,
+    override,
+  })
+})
+
+const legacySelection = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
   options?: { organization: string | null; switching?: boolean },
-): Effect.fn.Return<Selection> {
+): Effect.fn.Return<LegacySelection | Personal | Unavailable> {
   const override = options?.organization
-  if (usesManagedKiloAccount()) {
-    const denial = yield* delegated()
-    if (denial) return refusal(override ?? undefined, denial)
-    return override ? unavailable(override, "unauthorized") : { status: "personal" }
-  }
   const provider = (yield* config.get()).provider?.kilo
   const saved = yield* auth.get("kilo").pipe(Effect.result)
   const env = process.env.KILO_ORG_ID || undefined
@@ -255,9 +325,31 @@ const select = Effect.fnUntraced(function* (
   }
 })
 
-export const sessionOrganization = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface) {
-  const selection = yield* select(auth, config)
+const select = Effect.fnUntraced(function* (
+  auth: Auth.Interface,
+  config: Config.Interface,
+  override?: string,
+): Effect.fn.Return<Selection> {
+  if (!usesManagedKiloAccount()) {
+    return yield* legacySelection(auth, config, override === undefined ? undefined : { organization: override })
+  }
+  const scope = yield* managedScope(config, override)
+  if (scope.kind === "unavailable") {
+    return unavailable(scope.organization ?? scope.current ?? "unknown", "unauthorized")
+  }
+  return yield* Effect.promise(() => managedSelection(normalize(scope.organization)))
+})
+
+export const sessionOrganization = Effect.fnUntraced(function* (
+  auth: Auth.Interface,
+  config: Config.Interface,
+  override?: unknown,
+) {
+  const org = normalize(override)
+  if (override !== undefined && !org) return undefined
+  const selection = yield* select(auth, config, org)
   if (selection.status === "personal") return null
+  if (selection.status === "managed") return selection.organization
   return selection.status === "selected" && !selection.mismatch ? (selection.organization ?? null) : undefined
 })
 
@@ -281,7 +373,7 @@ function observe(auth: Auth.Interface, selection: Selection) {
   observed.set(auth, next)
 }
 
-const lookup = Effect.fnUntraced(function* (selection: Extract<Selection, { status: "selected" }>, refresh?: boolean) {
+const lookup = Effect.fnUntraced(function* (selection: LegacySelection, refresh?: boolean) {
   return yield* Effect.promise(() =>
     resolveClientContext({
       origin: selection.origin,
@@ -292,18 +384,12 @@ const lookup = Effect.fnUntraced(function* (selection: Extract<Selection, { stat
   )
 })
 
-const fresh = Effect.fnUntraced(function* (
-  selection: Extract<Selection, { status: "selected" }>,
-  use: ClientContextResult,
-) {
+const fresh = Effect.fnUntraced(function* (selection: LegacySelection, use: ClientContextResult) {
   if (use.expiresAt <= Date.now()) return false
   return (yield* lookup(selection)) === use && use.expiresAt > Date.now()
 })
 
-const assess = Effect.fnUntraced(function* (
-  selection: Extract<Selection, { status: "selected" }>,
-  use: ClientContextResult,
-) {
+const assess = Effect.fnUntraced(function* (selection: LegacySelection, use: ClientContextResult) {
   const { state } = use
   const org = selection.organization
   if (state.status !== "available")
@@ -328,6 +414,7 @@ const assess = Effect.fnUntraced(function* (
     if (saved.state.status !== "available" || saved.account !== use.account)
       return deny("credential_scope_mismatch", state)
   }
+  return undefined
 })
 
 export const context = Effect.fn("ManagedPermission.context")(function* (
@@ -338,13 +425,16 @@ export const context = Effect.fn("ManagedPermission.context")(function* (
   const org = options?.organization == null ? options?.organization : normalize(options.organization)
   if (options?.organization != null && !org) return { denial: deny("credential_scope_mismatch") }
   const input = org === undefined ? undefined : { organization: org, switching: true }
-  const selection = yield* select(auth, config, input)
+  if (usesManagedKiloAccount()) {
+    return input ? { denial: deny("credential_scope_mismatch") } : {}
+  }
+  const selection = yield* legacySelection(auth, config, input)
   observe(auth, selection)
   if (selection.status === "personal") return input ? { denial: deny("credential_scope_mismatch") } : {}
   if (selection.status === "unavailable") return { denial: invalid(selection) }
   const use = yield* lookup(selection, options?.refresh)
   const denial = yield* assess(selection, use)
-  const current = yield* select(auth, config, input)
+  const current = yield* legacySelection(auth, config, input)
   if (
     current.status !== "selected" ||
     current.key !== selection.key ||
@@ -385,88 +475,109 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   const states = existing ?? new Map<string, Observation>()
   if (!existing) observations.set(config, states)
   const observeLane = (selection: Selection) => {
-    const key = selection.status === "selected" ? selection.key : hash(selection)
+    const key = selection.status === "selected" || selection.status === "managed" ? selection.key : hash(selection)
     const prior = states.get(lane)
     if (prior?.key === key) return prior
     const next: Observation = { key, epoch: randomUUID() }
     states.set(lane, next)
     return next
   }
-  const options = override === undefined ? undefined : { organization: override }
-  const selection = yield* select(auth, config, options)
+  const selection = yield* select(auth, config, override)
   observe(auth, selection)
   const state = observeLane(selection)
-  if (selection.status !== "selected") return selection
+  if (selection.status !== "selected" && selection.status !== "managed") return selection
   const { organization: org, origin, bearer } = selection
+  const managed = selection.status === "managed" ? selection : undefined
   const invalidate = (denial: WorkDenied, reason: Reason = "unavailable") => {
     delete state.stamp
     return refusal(org, denial, reason)
   }
   const current = Effect.gen(function* () {
     if (states.get(lane) !== state) return false
-    const selection = yield* select(auth, config, options)
+    if (managed) {
+      const scope = yield* managedScope(config, override)
+      if (
+        states.get(lane) !== state ||
+        !usesManagedKiloAccount() ||
+        scope.kind === "unavailable" ||
+        (scope.kind === "selected" && normalize(scope.organization) !== org)
+      )
+        return false
+      return yield* Effect.try({
+        try: () => Date.now() < managed.expiresAt && localAccountVersion() === managed.version,
+        catch: () => undefined,
+      }).pipe(Effect.orElseSucceed(() => false))
+    }
+    if (usesManagedKiloAccount()) return false
+    const selection = yield* select(auth, config, override)
     return states.get(lane) === state && observeLane(selection) === state
   })
-  const use = yield* lookup(selection)
-  const denial = yield* assess(selection, use)
-  if (denial) {
-    return invalidate(
-      denial,
-      denial.reason === "credential_rejected"
-        ? "unauthorized"
-        : denial.reason === "context_invalid" || denial.reason === "credential_scope_mismatch"
-          ? "invalid"
-          : "unavailable",
-    )
+  const use = selection.status === "selected" ? yield* lookup(selection) : undefined
+  if (selection.status === "selected" && use) {
+    const denial = yield* assess(selection, use)
+    if (denial) {
+      return invalidate(
+        denial,
+        denial.reason === "credential_rejected"
+          ? "unauthorized"
+          : denial.reason === "context_invalid" || denial.reason === "credential_scope_mismatch"
+            ? "invalid"
+            : "unavailable",
+      )
+    }
   }
-  if (!(yield* current) || !use.account || use.state.status !== "available" || use.expiresAt <= Date.now()) {
-    return invalidate(deny("context_changed"))
-  }
-  const { account } = use
-  const locked = !!use.state.lockedOrganizationId
-  const binding = { origin, account, organization: org ?? null, locked }
-  const scope = hash(selection.key, account)
-  const fingerprint = hash(bearer)
-  state.matchesBearer ??= (value) => hash(value) === fingerprint
+  if (!(yield* current)) return invalidate(deny("context_changed"))
+  const account = managed?.account ?? use?.account
+  const context = use?.state.status === "available" ? use.state : undefined
+  if (!account || (!managed && !context)) return invalidate(deny("context_changed"))
+  const locked = !!context?.lockedOrganizationId
+  const binding = managed ? undefined : { origin, account, organization: org ?? null, locked }
+  const scope = managed ? hash(state.epoch, state.key, account) : hash(selection.key, account)
+  const fingerprint = managed ? undefined : hash(bearer)
+  state.matchesBearer ??= (value) => fingerprint !== undefined && hash(value) === fingerprint
+  const valid = Effect.gen(function* () {
+    if (!(yield* current)) return false
+    // Explicit refresh supersedes even still-fresh context during a policy request.
+    return selection.status !== "selected" || (!!use && (yield* fresh(selection, use)))
+  })
   if (!org) {
-    if (!(yield* fresh(selection, use))) return invalidate(deny("context_changed"))
+    if (!(yield* valid)) return invalidate(deny("context_changed"))
     return { status: "personal", binding, scope, matchesBearer: state.matchesBearer }
   }
 
-  const enrolled = use.state.organizations.find((entry) => entry.id === org)
+  const enrolled = context?.organizations.some((entry) => entry.id === org && entry.managed)
   const ctx = yield* Effect.context()
-  const valid = Effect.gen(function* () {
-    if (!(yield* current) || use.expiresAt <= Date.now()) return false
-    // An explicit account refresh can supersede a still-fresh context during a policy request.
-    return yield* fresh(selection, use)
-  })
-  const result = enrolled?.managed
-    ? yield* Effect.promise(() =>
-        client.get({ origin, organization: org, account, token: bearer, os }, () => Effect.runPromiseWith(ctx)(valid)),
-      )
-    : undefined
+  const result =
+    managed || enrolled
+      ? yield* Effect.promise(() =>
+          client.get({ origin, organization: org, account, token: bearer, os, grantVersion: managed?.version }, () =>
+            Effect.runPromiseWith(ctx)(valid),
+          ),
+        )
+      : undefined
   if (!(yield* valid)) return invalidate(deny("context_changed"))
   if (result?.status === "unavailable") {
     switch (result.reason) {
       case "authorization":
-        return invalidate(deny("policy_unauthorized", use.state), "unauthorized")
+        return invalidate(deny("policy_unauthorized", context), "unauthorized")
       case "unsupported-version":
-        return invalidate(deny("policy_update_required", use.state), "update-required")
+        return invalidate(deny("policy_update_required", context), "update-required")
       case "invalid-response":
-        return invalidate(deny("policy_invalid", use.state), "invalid")
+        return invalidate(deny("policy_invalid", context), "invalid")
       default:
-        return invalidate(deny("policy_unavailable", use.state))
+        return invalidate(deny("policy_unavailable", context))
     }
   }
   const entry = result?.entry
   // Enrollment and the effective policy are independent reads. Do not weaken an
   // enrolled organization on a contradictory response from the policy endpoint.
-  if (enrolled?.managed && !entry?.policy.managed) return invalidate(deny("policy_invalid", use.state), "invalid")
-  const expiresAt = entry
-    ? Math.min(use.expiresAt, entry.validatedAt + entry.policy.max_age_seconds * 1000)
-    : use.expiresAt
+  if (enrolled && !entry?.policy.managed) return invalidate(deny("policy_invalid", context), "invalid")
+  const expiresAt = Math.min(
+    use?.expiresAt ?? managed?.expiresAt ?? 0,
+    entry ? entry.validatedAt + entry.policy.max_age_seconds * 1000 : Infinity,
+  )
   const now = Date.now()
-  if (now >= expiresAt || (entry && now < entry.validatedAt)) return invalidate(deny("policy_unavailable", use.state))
+  if (now >= expiresAt || (entry && now < entry.validatedAt)) return invalidate(deny("policy_unavailable", context))
   const representation = hash(state.epoch, scope, locked, entry?.etag, entry?.policy)
   // Revalidation of the same representation preserves pending requests; an
   // observed outage, scope switch, or superseded representation does not.
@@ -480,16 +591,18 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     stamp: state.stamp,
     unrestricted: !entry || unrestricted(entry.policy),
     expiresAt,
+    ...(managed ? { managedVersion: accountVersionStamp(managed.version) } : { binding }),
     matchesBearer: state.matchesBearer,
-    binding,
     locked,
   }
-  return entry?.policy.managed
-    ? { ...snapshot, status: "active", policy: entry.policy }
-    : { ...snapshot, status: "disabled" }
+  const policy = entry?.policy
+  if (policy?.managed) return { ...snapshot, status: "active", policy }
+  return { ...snapshot, status: "disabled", ...(policy && { policy }) }
 })
 
 export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
+  // UTS dispatch validates its own account version; the organization grant is policy-read only.
+  if (usesManagedKiloAccount()) return undefined
   const state = yield* resolve(auth, cfg)
   if (state.status === "unavailable") return yield* new AccountContextError(state.denial ?? invalid(state))
   return state.binding
@@ -505,12 +618,13 @@ export function matches(expected: WorkPin | null, current?: WorkPin) {
 }
 
 export const catalog = Effect.fn("ManagedPermission.catalog")(function* (auth: Auth.Interface, cfg: Config.Interface) {
-  const selection = yield* select(auth, cfg)
+  if (usesManagedKiloAccount()) return { status: "personal" as const }
+  const selection = yield* legacySelection(auth, cfg)
   observe(auth, selection)
   if (selection.status !== "selected") return selection
   const use = yield* lookup(selection)
   const denial = yield* assess(selection, use)
-  const current = yield* select(auth, cfg)
+  const current = yield* legacySelection(auth, cfg)
   if (
     current.status !== "selected" ||
     current.key !== selection.key ||

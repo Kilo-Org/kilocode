@@ -12,6 +12,7 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // ki
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { catalog } from "@/kilocode/permission/managed-context" // kilocode_change
 import { gatewayURL } from "@/kilocode/provider/managed-inference"
+import * as UtsGateway from "@/kilocode/provider/uts-gateway"
 
 export const Model = Core.Model
 export type Model = Core.Model
@@ -22,8 +23,9 @@ export type CatalogModelStatus = Core.CatalogModelStatus
 
 export type Member =
   | { status: "personal" }
-  | { status: "unavailable" }
+  | { status: "unavailable"; message?: string }
   | { status: "member"; scope: string; stamp: string; models: Provider["models"] }
+  | UtsGateway.ManagedCatalog
 
 export interface Interface extends Core.Interface {
   readonly get: (scoped?: Member) => ReturnType<Core.Interface["get"]>
@@ -51,13 +53,15 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
       const cache = yield* ModelCache.Service
 
       const member = Effect.fn("ModelsDev.member")(function* (): Effect.fn.Return<Member> {
-        if (usesManagedKiloAccount()) return { status: "personal" }
         const cfg = yield* config.get()
         if (
           cfg.disabled_providers?.includes("kilo") ||
           (cfg.enabled_providers && !cfg.enabled_providers.includes("kilo"))
         )
           return { status: "unavailable" }
+        if (usesManagedKiloAccount()) {
+          return (yield* Effect.promise(() => UtsGateway.readCatalog())) ?? { status: "unavailable" }
+        }
         // kilocode_change start - catalog authority is independent of permission-policy admission
         const selected = yield* catalog(auth, config)
         if (selected.status !== "member") return { status: selected.status }
@@ -86,7 +90,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
         const cfg = yield* config.get()
         const disabled = new Set(cfg.disabled_providers ?? [])
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : undefined
-        const allowed = !usesManagedKiloAccount() && (!enabled || enabled.has("kilo")) && !disabled.has("kilo")
+        const allowed = (!enabled || enabled.has("kilo")) && !disabled.has("kilo")
         const apt = cfg.provider?.apertis?.options
         const aptURL = apt?.baseURL ?? "https://api.apertis.ai/v1"
         const aptOpts = apt?.baseURL ? { baseURL: apt.baseURL } : {}
@@ -112,6 +116,19 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
         }
 
         const scoped = known ?? (yield* member())
+        if (usesManagedKiloAccount()) {
+          if (scoped.status === "managed")
+            providers.kilo = {
+              id: "kilo",
+              name: "Kilo Gateway",
+              env: [],
+              api: UtsGateway.gatewayBase(),
+              npm: "@kilocode/kilo-gateway",
+              models: scoped.models,
+            }
+          yield* addApertis()
+          return providers
+        }
         const models =
           scoped.status === "member"
             ? scoped.models

@@ -1,3 +1,5 @@
+export class CredentialFacilityAbsent extends Error {}
+
 export type PublicJwk = { crv: "P-256"; kty: "EC"; x: string; y: string }
 
 export type NativeBackend = {

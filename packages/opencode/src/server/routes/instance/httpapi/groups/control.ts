@@ -51,7 +51,12 @@ export const ControlApi = HttpApi.make("control").add(
       ),
       HttpApiEndpoint.delete("authRemove", ControlPaths.auth, {
         params: AuthParams,
-        success: described(Schema.Boolean, "Successfully removed authentication credentials"),
+        // kilocode_change start - report local-only Kilo recovery without claiming issuer revocation
+        success: described(
+          Schema.Union([Schema.Boolean, Schema.Literal("local_reset")]),
+          "Successfully removed authentication credentials",
+        ),
+        // kilocode_change end
         error: [HttpApiError.BadRequest, ManagedAccountApiError], // kilocode_change
       }).annotateMerge(
         OpenApi.annotations({

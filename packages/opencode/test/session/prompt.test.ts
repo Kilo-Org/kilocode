@@ -1314,6 +1314,7 @@ noLLMServer.instance("prompt tools replace matching rules and preserve existing 
     ])
     expect(Permission.evaluate("bash", "anything", reloaded.permission ?? []).action).toBe("deny")
   }),
+  { config: cfg }, // kilocode_change - the no-reply prompt needs an explicit provider
 )
 
 it.instance(
@@ -2309,6 +2310,30 @@ unixNoLLMServer(
     }),
   { config: cfg },
 )
+
+// kilocode_change start
+unixNoLLMServer(
+  "direct shell does not pass the account issuer to nested commands",
+  () =>
+    Effect.gen(function* () {
+      const { prompt, chat } = yield* boot()
+      const previous = process.env.KILO_CLI_TOKEN_ISSUER
+      process.env.KILO_CLI_TOKEN_ISSUER = "uts"
+      try {
+        const result = yield* prompt.shell({
+          sessionID: chat.id,
+          agent: "build",
+          command: 'printf "%s" "${KILO_CLI_TOKEN_ISSUER-unset}"',
+        })
+        expect(completedTool(result.parts)?.state.output).toBe("unset")
+      } finally {
+        if (previous === undefined) delete process.env.KILO_CLI_TOKEN_ISSUER
+        else process.env.KILO_CLI_TOKEN_ISSUER = previous
+      }
+    }),
+  { config: cfg },
+)
+// kilocode_change end
 
 unixNoLLMServer(
   "shell completes a fast command on the preferred shell",

@@ -250,14 +250,18 @@ export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
   })
 
 export const verify = (models: ModelsDev.Interface, choice: string) => (policy: Policy) =>
-  models
-    .member()
-    .pipe(
-      Effect.map(
-        (catalog) =>
-          catalog.status === "member" && catalog.scope === policy.scope && Object.hasOwn(catalog.models, choice),
-      ),
-    )
+  models.member().pipe(
+    Effect.map((catalog) => {
+      if (catalog.status === "managed")
+        return catalog.stamp === policy.managedVersion && Object.hasOwn(catalog.models, choice)
+      return (
+        policy.managedVersion === undefined &&
+        catalog.status === "member" &&
+        catalog.scope === policy.scope &&
+        Object.hasOwn(catalog.models, choice)
+      )
+    }),
+  )
 
 type Args = Parameters<LanguageModelV3["doGenerate"]>[0]
 

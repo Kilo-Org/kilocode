@@ -262,6 +262,43 @@ describe("member policy fetch and cache", () => {
     expect(seen).toEqual([null, tag])
   })
 
+  test("revalidates across managed bearer rotation with bounded, version-isolated retention", async () => {
+    const seen: Array<[string | null, string | null]> = []
+    using http = serve((req) => {
+      const conditional = req.headers.get("if-none-match")
+      seen.push([req.headers.get("authorization"), conditional])
+      return conditional === tag ? notModified(tag) : ok()
+    })
+    let clock = 1_000
+    const disk = new Map<string, PolicyEntry>()
+    const client = createPolicyClient({
+      now: () => clock,
+      maxAge: 10,
+      storage: {
+        async read(key) { return disk.get(key) },
+        async write(key, entry) { disk.set(key, entry) },
+      },
+    })
+    const original = { ...http.scope, grantVersion: "account-1" }
+    const rotated = { ...original, token: "rotated-token" }
+    expect((await client.get(original)).status).toBe("ok")
+    expect((await client.get(rotated)).status).toBe("ok")
+    expect(seen).toEqual([["Bearer fixture-token", null]])
+    clock += 10
+    expect((await client.get(rotated)).status).toBe("ok")
+    expect(seen.at(-1)).toEqual(["Bearer rotated-token", tag])
+
+    for (let i = 2; i <= 40; i++) {
+      expect((await client.get({ ...rotated, grantVersion: `account-${i}` })).status).toBe("ok")
+      expect(seen.at(-1)).toEqual(["Bearer rotated-token", null])
+    }
+    const before = seen.length
+    expect((await client.get(rotated)).status).toBe("ok")
+    expect(seen).toHaveLength(before + 1)
+    expect(seen.at(-1)).toEqual(["Bearer rotated-token", null])
+    expect(disk.size).toBe(0)
+  })
+
   test("isolates same-revision policy and validators by OS, including persisted entries, and requires a valid OS", async () => {
     const seen: Array<[string, string | null]> = []
     using http = serve((req) => {

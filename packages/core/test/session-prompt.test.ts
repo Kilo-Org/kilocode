@@ -19,6 +19,7 @@ import { SessionExecution } from "@opencode-ai/core/session/execution"
 import { SessionInput } from "@opencode-ai/core/session/input"
 import { SessionInputTable, SessionMessageTable, SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionStore } from "@opencode-ai/core/session/store"
+import { signedOutAdmission, signedOutCredentials } from "./kilocode/session-admission-fixture" // kilocode_change
 import { testEffect } from "./lib/effect"
 
 const executionCalls: SessionV2.ID[] = []
@@ -43,17 +44,16 @@ const execution = Layer.succeed(
       }),
   }),
 )
-const it = testEffect(
-  AppNodeBuilder.build(
-    LayerNode.group([Database.node, EventV2.node, SessionProjector.node, SessionStore.node, SessionV2.node]),
-    // kilocode_change start - no host auth import
-    [
-      [SessionExecution.node, execution],
-      [Credential.node, Credential.layer],
-    ],
-    // kilocode_change end
-  ),
+// kilocode_change start - ordinary tests use a signed-out adapter; standalone tests use production admission.
+const root = LayerNode.group([Database.node, EventV2.node, SessionProjector.node, SessionStore.node, SessionV2.node])
+const it = testEffect(AppNodeBuilder.build(root, [[SessionExecution.node, execution], signedOutAdmission]))
+const standalone = testEffect(
+  AppNodeBuilder.build(root, [
+    [SessionExecution.node, execution],
+    [Credential.node, signedOutCredentials],
+  ]),
 )
+// kilocode_change end
 const sessionID = SessionV2.ID.make("ses_prompt_test")
 const messageID = SessionMessage.ID.create()
 
@@ -106,6 +106,27 @@ const eventCount = (type: string) =>
 
 // kilocode_change - no durable interrupt lookup: released database readers cannot decode that event type.
 describe("SessionV2.prompt", () => {
+  // kilocode_change start
+  standalone.effect("denies prompt admission and resume without a managed adapter even when signed out", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      executionCalls.length = 0
+      wakeCalls.length = 0
+
+      expect(
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Blocked" }) }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "execution_unavailable" })
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toMatchObject({ reason: "execution_unavailable" })
+      expect(yield* admittedCount).toBe(0)
+      expect(yield* eventCount(EventV2.versionedType(SessionEvent.PromptAdmitted.type, 1))).toBe(0)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+      expect(executionCalls).toEqual([])
+      expect(wakeCalls).toEqual([])
+    }),
+  )
+  // kilocode_change end
+
   it.effect("exposes the execution registry", () =>
     Effect.gen(function* () {
       activeSessions.add(sessionID)

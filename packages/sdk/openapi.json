@@ -97,7 +97,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "boolean",
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["local_reset"]
+                    }
+                  ],
                   "description": "Successfully removed authentication credentials"
                 }
               }
@@ -14239,11 +14247,14 @@
                                 "inactive",
                                 "invalid_request",
                                 "revocation_pending",
+                                "store_inconsistent",
+                                "store_prerequisite_absent",
                                 "store_unavailable",
                                 "unavailable",
                                 "sign_in_in_progress",
                                 "not_available_in_this_mode",
-                                "rate_limited"
+                                "rate_limited",
+                                "reconnect_required"
                               ]
                             },
                             "retryAfterSeconds": {
@@ -32954,11 +32965,14 @@
               "inactive",
               "invalid_request",
               "revocation_pending",
+              "store_inconsistent",
+              "store_prerequisite_absent",
               "store_unavailable",
               "unavailable",
               "sign_in_in_progress",
               "not_available_in_this_mode",
               "rate_limited",
+              "reconnect_required",
               "pending"
             ]
           },
@@ -42562,6 +42576,10 @@
           },
           "attemptID": {
             "type": "string"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "description": "Managed reconnect device deadline as Unix milliseconds"
           }
         },
         "required": ["url", "method", "instructions"],
@@ -42607,11 +42625,14 @@
                   "inactive",
                   "invalid_request",
                   "revocation_pending",
+                  "store_inconsistent",
+                  "store_prerequisite_absent",
                   "store_unavailable",
                   "unavailable",
                   "sign_in_in_progress",
                   "not_available_in_this_mode",
-                  "rate_limited"
+                  "rate_limited",
+                  "reconnect_required"
                 ]
               }
             },

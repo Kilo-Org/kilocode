@@ -157,6 +157,8 @@ export type PolicyScope = {
   account: string
   token: string
   os: z.infer<typeof os>
+  /** A verified managed account version, stable across access token rotation. */
+  grantVersion?: string
 }
 export type PolicyResult =
   | { status: "ok"; entry: PolicyEntry }
@@ -165,7 +167,7 @@ export type PolicyResult =
 type Options = {
   /** Trusted persistence for opaque scope keys. Write each complete entry atomically. */
   storage?: { read(key: string): Promise<unknown>; write(key: string, entry: PolicyEntry): Promise<void> }
-  fetch?: typeof globalThis.fetch
+  fetch?: (url: URL, init: RequestInit) => Promise<Response>
   now?: () => number
   /** Optional lower freshness ceiling in milliseconds. */
   maxAge?: number
@@ -196,14 +198,25 @@ export function createPolicyClient(opts: Options = {}) {
   const cells = new Map<string, PolicyEntry>()
   const flights = new Map<string, Flight>()
 
+  function remember(key: string, value: PolicyEntry) {
+    cells.delete(key)
+    cells.set(key, value)
+    if (cells.size > 32) {
+      const first = cells.keys().next()
+      if (!first.done) cells.delete(first.value)
+    }
+  }
+
   async function load(
     key: string,
     org: string,
     url: URL,
     token: string,
     checks: Flight["checks"],
+    persistent: boolean,
   ): Promise<PolicyResult> {
     const disk = async () => {
+      if (!persistent) return undefined
       const value = await opts.storage?.read(key).catch(() => undefined)
       const parsed = entry.safeParse(value)
       return parsed.success && parsed.data.policy.organization_id.toLowerCase() === org ? parsed.data : undefined
@@ -213,7 +226,7 @@ export function createPolicyClient(opts: Options = {}) {
       const time = now()
       const prior = saved && saved.validatedAt <= time ? saved : undefined
       if (prior) {
-        cells.set(key, prior)
+        remember(key, prior)
         if (time - prior.validatedAt < Math.min(age, prior.policy.max_age_seconds * 1000)) {
           return { status: "ok", entry: prior }
         }
@@ -265,8 +278,8 @@ export function createPolicyClient(opts: Options = {}) {
         const valid = await Promise.all(Array.from(checks, (check) => check().catch(() => false)))
         if (!valid.some(Boolean)) return unavailable("transport")
       }
-      cells.set(key, fresh)
-      await opts.storage?.write(key, fresh).catch(() => undefined)
+      remember(key, fresh)
+      if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
       return { status: "ok", entry: fresh }
     } catch {
       return unavailable("transport")
@@ -288,15 +301,24 @@ export function createPolicyClient(opts: Options = {}) {
         !organization.safeParse(scope.organization).success ||
         !os.safeParse(scope.os).success ||
         !scope.account ||
-        !scope.token
+        !scope.token ||
+        scope.grantVersion === ""
       ) {
         return unavailable("invalid-response")
       }
       const org = scope.organization.toLowerCase()
       const url = new URL(`/api/organizations/${org}/policy/permission`, origin)
       url.searchParams.set("os", scope.os)
+      // Managed selections use a bounded in-memory cache; account changes need no disk cleanup.
+      const persistent = scope.grantVersion === undefined
       const key = createHash("sha256")
-        .update(JSON.stringify([origin.origin, org, scope.account, scope.token, scope.os]))
+        .update(
+          JSON.stringify(
+            persistent
+              ? [origin.origin, org, scope.account, scope.token, scope.os]
+              : [origin.origin, org, scope.account, scope.grantVersion, scope.os, "managed"],
+          ),
+        )
         .digest("hex")
       const pending = flights.get(key)
       if (pending) {
@@ -304,7 +326,7 @@ export function createPolicyClient(opts: Options = {}) {
         return pending.result
       }
       const checks = new Set([current])
-      const result = load(key, org, url, scope.token, checks).finally(() => flights.delete(key))
+      const result = load(key, org, url, scope.token, checks, persistent).finally(() => flights.delete(key))
       flights.set(key, { checks, result })
       return result
     },

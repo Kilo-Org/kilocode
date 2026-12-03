@@ -1,12 +1,15 @@
 import { Database as Sqlite } from "bun:sqlite"
-import { expect } from "bun:test"
+import { expect, spyOn } from "bun:test"
 import { ConfigProvider, Effect, Layer, Schema } from "effect"
-import { chmod, mkdir } from "node:fs/promises"
 import path from "node:path"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import * as AccountMode from "@opencode-ai/core/kilocode/managed-account-mode"
 import { SessionInput } from "@opencode-ai/core/session/input"
 import { SessionMessage } from "@opencode-ai/core/session/message"
+import * as LocalAccount from "@/kilocode/account/local"
+import { serveAccount } from "@/kilocode/account/serve"
+import { accountStoreVersion, withAccountStore } from "@/kilocode/account/store"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { TestInstance, tmpdirScoped } from "../../fixture/fixture"
@@ -43,14 +46,12 @@ const setup = Effect.gen(function* () {
     KILO_API_KEY: undefined,
     KILO_ORG_ID: undefined,
     KILO_AUTH_CONTENT: "{}",
-    KILO_CLI_TOKEN_ISSUER: undefined,
-    KILO_CLI_MANAGED_ACCOUNT_WIRE: undefined,
   })
   const instance = yield* TestInstance
   const create = yield* requestInDirectory("/api/session", instance.directory, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: "{}",
+    body: JSON.stringify({ model: { providerID: "openai", id: "gpt-4o" } }),
   })
   expect(create.status).toBe(200)
   const body = yield* Schema.decodeUnknownEffect(Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }))(
@@ -69,6 +70,11 @@ const setup = Effect.gen(function* () {
 
 it.instance("preserves signed-out enqueue and refuses a new or resumed prompt with a Kilo account", () =>
   Effect.gen(function* () {
+    // Legacy profile and billing-pin coverage is independent of the managed transport guard below.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(AccountMode, "usesManagedKiloAccount").mockReturnValue(false)),
+      (mode) => Effect.sync(() => mode.mockRestore()),
+    )
     const org = "3b359483-18de-4a46-adcf-ae11a609810c"
     const calls: string[] = []
     const server = yield* Effect.acquireRelease(
@@ -147,28 +153,42 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
   }),
 )
 
-it.instance("refuses delegated account work without minting a bearer", () =>
+it.instance("allows signed-out third-party enqueue but blocks a UTS pointer without minting a bearer", () =>
   Effect.gen(function* () {
-    const test = yield* setup
     const tmp = yield* tmpdirScoped()
     const dir = path.join(tmp, "kilo-uts")
-    const file = path.join(dir, "development.keyring.sqlite")
-    yield* Effect.promise(async () => {
-      await mkdir(dir, { mode: 0o700 })
-      using db = new Sqlite(file)
-      await chmod(file, 0o600)
-      db.exec("CREATE TABLE account (id INTEGER PRIMARY KEY, handle TEXT, revoking INTEGER)")
-      db.run("INSERT INTO account VALUES (1, ?, 0)", ["596b9169-8d7a-479c-9768-e73b922d3851"])
+    yield* Effect.promise(() => withAccountStore(dir, "development", async () => undefined))
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        spyOn(LocalAccount, "localAccountVersion").mockImplementation(() => accountStoreVersion(dir, "development")),
+      ),
+      (version) => Effect.sync(() => version.mockRestore()),
+    )
+    const gateway = yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(serveAccount, "gateway").mockRejectedValue(new Error("Unexpected UTS gateway request"))),
+      (gateway) => Effect.sync(() => gateway.mockRestore()),
+    )
+    const test = yield* setup
+    const queued = yield* test.prompt("msg_v2_third_party", false)
+    expect(queued.status).toBe(200)
+    expect(yield* test.input("msg_v2_third_party")).toBeDefined()
+
+    // Publish only a local metadata pointer. Admission must not need a stored grant.
+    yield* Effect.sync(() => {
+      using db = new Sqlite(path.join(dir, "development.keyring.sqlite"))
+      db.run("UPDATE account SET handle = ? WHERE id = 1", ["596b9169-8d7a-479c-9768-e73b922d3851"])
     })
-    yield* env({
-      KILO_CLI_TOKEN_ISSUER: "uts",
-      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
-      KILO_CLI_UTS_ENVIRONMENT: "development",
-      XDG_DATA_HOME: tmp,
-    })
-    const response = yield* test.prompt("msg_v2_delegated", true)
-    expect(response.status).toBe(409)
-    expect(yield* response.json).toMatchObject({ reason: "execution_unavailable" })
+    const resumed = yield* test.prompt("msg_v2_third_party", true)
+    const blocked = yield* test.prompt("msg_v2_delegated", false)
+    for (const response of [resumed, blocked]) {
+      expect(response.status).toBe(409)
+      expect(yield* response.json).toMatchObject({
+        _tag: "KiloPromptAccountContextError",
+        reason: "execution_unavailable",
+      })
+    }
+    expect((yield* test.input("msg_v2_third_party"))?.promotedSeq).toBeUndefined()
     expect(yield* test.input("msg_v2_delegated")).toBeUndefined()
+    expect(gateway).not.toHaveBeenCalled()
   }),
 )

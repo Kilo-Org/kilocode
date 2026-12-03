@@ -10,7 +10,6 @@ import {
   type LLMRequest,
 } from "@opencode-ai/llm"
 import * as OpenAIChat from "@opencode-ai/llm/protocols/openai-chat"
-import { Credential } from "@opencode-ai/core/credential" // kilocode_change
 import { Database } from "@opencode-ai/core/database/database"
 import { makeLocationNode } from "@opencode-ai/core/effect/app-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
@@ -59,6 +58,7 @@ import { Location } from "@opencode-ai/core/location"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Ref, Schema, Stream } from "effect" // kilocode_change
 import { asc, eq } from "drizzle-orm"
+import { signedOutAdmission } from "./kilocode/session-admission-fixture" // kilocode_change
 import { testEffect } from "./lib/effect"
 
 const requests: LLMRequest[] = []
@@ -278,7 +278,7 @@ const it = testEffect(
     ]),
     [
       [LayerNodePlatform.llmClient, client],
-      [Credential.node, Credential.layer], // kilocode_change - no host auth import
+      signedOutAdmission, // kilocode_change
       [PermissionV2.node, permission],
       [SessionRunnerModel.node, models],
       [SystemContextRegistry.node, systemContext],

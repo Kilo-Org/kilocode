@@ -51,6 +51,8 @@ import { Config } from "@/config/config"
 import { Storage } from "@/storage/storage"
 import * as SandboxPolicy from "@/kilocode/sandbox/policy"
 import { carryForkDiff } from "@/kilocode/session-portability/cumulative-diff" // kilocode_change
+import { bindIngestOwner } from "@/kilocode/session/ingest-owner" // kilocode_change
+import { serveAccount } from "@/kilocode/account/serve" // kilocode_change
 // kilocode_change end
 import { Effect, Layer, Option, Context, Schema, Types } from "effect"
 import { NonNegativeInt, optionalOmitUndefined } from "@opencode-ai/core/schema"
@@ -614,7 +616,6 @@ export const layer: Layer.Layer<
 
     // kilocode_change start - inherited sandbox policy source
     const createNext = Effect.fn("Session.createNext")(function* (input: {
-      id?: SessionID
       title?: string
       agent?: string
       model?: Schema.Schema.Type<typeof Model>
@@ -628,10 +629,11 @@ export const layer: Layer.Layer<
       sourceID?: SessionID // kilocode_change - inherited sandbox policy source
       sourceDirectory?: string
       sandboxFallback?: SandboxPolicy.Snapshot // kilocode_change - confinement to seed when source state lives in another directory
+      captureOwner?: () => Promise<string | undefined>
     }) {
       const ctx = yield* InstanceState.context
       const result: Info = {
-        id: SessionID.descending(input.id),
+        id: SessionID.descending(),
         slug: Slug.create(),
         version: InstallationVersion,
         projectID: ctx.project.id,
@@ -679,6 +681,9 @@ export const layer: Layer.Layer<
         : SessionVisibility.capture(auth, config)
       yield* SessionVisibility.remember(storage, result.id, org)
       yield* billing.create(result.id, source)
+      if (org === null && input.captureOwner) {
+        yield* bindIngestOwner(storage, result.id, source, input.captureOwner)
+      }
       // kilocode_change end
 
       result.metadata = GoalState.project(result.id, result.metadata) // kilocode_change
@@ -837,6 +842,7 @@ export const layer: Layer.Layer<
       workspaceID?: WorkspaceV2.ID
       sandboxInheritanceToken?: string
     }) {
+      const captureOwner = input?.metadata?.orgId === undefined ? serveAccount.captureSessionIngestOwner() : undefined
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
       const grant = SandboxInheritance.consume(input?.sandboxInheritanceToken)
@@ -856,12 +862,14 @@ export const layer: Layer.Layer<
         sourceID: grant?.sessionID, // kilocode_change
         sourceDirectory: grant?.directory, // kilocode_change
         workspaceID: input?.workspaceID ?? workspace,
+        captureOwner,
       })
       // kilocode_change end
       return session
     })
 
     const fork = Effect.fn("Session.fork")(function* (input: { sessionID: SessionID; messageID?: MessageID }) {
+      const captureOwner = serveAccount.captureSessionIngestOwner() // kilocode_change
       const ctx = yield* InstanceState.context
       const original = yield* get(input.sessionID)
       const title = getForkedTitle(original.title)
@@ -895,6 +903,7 @@ export const layer: Layer.Layer<
         sourceID: input.sessionID, // kilocode_change - forks preserve initialized confinement
         sandboxFallback, // kilocode_change - seed confinement from the source session's original directory
         platform: KiloSession.resolvePlatform(original.id), // kilocode_change - inherit platform telemetry attribution
+        captureOwner: original.metadata?.orgId === undefined ? captureOwner : undefined, // kilocode_change
       })
       const idMap = new Map<string, MessageID>()
       const target = input.messageID ? msgs.findIndex((msg) => msg.info.id === input.messageID) : msgs.length

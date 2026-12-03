@@ -4,7 +4,8 @@ import { MessageID, SessionID } from "@/session/schema"
 import { Storage } from "@/storage/storage"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
-import { expect } from "bun:test"
+import * as AccountMode from "@opencode-ai/core/kilocode/managed-account-mode"
+import { expect, spyOn } from "bun:test"
 import { sql } from "drizzle-orm"
 import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import path from "node:path"
@@ -20,6 +21,11 @@ const other = "fa973648-1258-4037-907a-d99830df96b8"
 const check = () =>
   Effect.gen(function* () {
     const instance = yield* TestInstance
+    // These profile fixtures exercise billing pins with the legacy account protocol.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(AccountMode, "usesManagedKiloAccount").mockReturnValue(false)),
+      (mode) => Effect.sync(() => mode.mockRestore()),
+    )
     const server = yield* Effect.acquireRelease(
       Effect.sync(() =>
         Bun.serve({

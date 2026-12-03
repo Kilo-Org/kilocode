@@ -1,15 +1,16 @@
-import { afterEach, expect } from "bun:test"
+import { afterEach, expect, spyOn } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Effect, Layer } from "effect"
 import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { Auth } from "../../../src/auth"
+import { serveAccount } from "../../../src/kilocode/account/serve"
+import { readCatalog } from "../../../src/kilocode/provider/uts-gateway"
 import { ModelCache } from "../../../src/provider/model-cache"
 import { Server } from "../../../src/server/server"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
 import { resetDatabase } from "../../fixture/db"
 import { testEffectShared } from "../../lib/effect"
-import { profilePath, profile } from "../fixture/client-context"
 
 const it = testEffectShared(Layer.merge(AppNodeBuilder.build(ModelCache.node), AppNodeBuilder.build(Auth.node)))
 const org = fixtures.disabled.organization_id
@@ -55,12 +56,11 @@ const stagedAuth = Effect.fnUntraced(function* () {
         hostname: "127.0.0.1",
         port: 0,
         fetch(request) {
-          const url = new URL(request.url)
-          const path = url.pathname + url.search
+          const path = new URL(request.url).pathname
           paths.push(path)
           if (request.headers.get("authorization") !== "Bearer staged-token") return new Response(null, { status: 401 })
-          if (path === profilePath) return profile("oauth/staged", [{ id: org, managed: true }])
-          if (url.pathname === policy) return new Response(null, { status: 503 })
+          if (path === "/api/profile") return Response.json({ user: { id: "oauth/staged" } })
+          if (path === policy) return Response.json(fixtures.disabled, { headers: { etag: '"staged"' } })
           if (path === catalog)
             return Response.json({ data: [{ id: "member/smoke", name: "Smoke", context_length: 32000 }] })
           return new Response(null, { status: 404 })
@@ -146,25 +146,47 @@ it.live("excludes Kilo while staged Kilo auth exists", () =>
   }),
 )
 
-it.live("loads enabled Kilo with staged Kilo auth without consulting permission policy", () =>
+it.live("loads only the enabled managed catalog independently of legacy account and policy endpoints", () =>
   Effect.gen(function* () {
     const paths = yield* stagedAuth()
-    yield* ModelCache.Service.use((cache) => cache.clear("kilo"))
     yield* offline()
+    const version = "allowlist-account-version"
+    const calls: string[] = []
+    yield* Effect.acquireRelease(
+      Effect.sync(() => ({
+        read: spyOn(serveAccount, "read").mockResolvedValue({
+          state: { state: "signed_in", version, displayName: "Fixture" },
+          profile: { email: "fixture@example.invalid", name: null },
+        }),
+        gateway: spyOn(serveAccount, "gateway").mockImplementation(async (stamp, url) => {
+          calls.push(new URL(url).pathname)
+          expect(stamp).toBe(version)
+          return Response.json({ data: [{ id: "managed/smoke", name: "Smoke", context_length: 32000 }] })
+        }),
+      })),
+      (spies) =>
+        Effect.promise(async () => {
+          spies.read.mockResolvedValue({ state: { state: "signed_out" } })
+          await readCatalog()
+          spies.read.mockRestore()
+          spies.gateway.mockRestore()
+        }),
+    )
     const tmp = yield* workspace(["external", "kilo"])
     const all = yield* request("/provider", tmp.path)
     const connected = yield* request("/config/providers", tmp.path)
     expect(all.status).toBe(200)
     expect(connected.status).toBe(200)
-    expect(ids(all.body, "all").sort()).toEqual(["external", "kilo"])
-    expect(ids(connected.body, "providers").sort()).toEqual(["external", "kilo"])
+    expect(new Set(ids(all.body, "all"))).toEqual(new Set(["external", "kilo"]))
+    expect(new Set(ids(connected.body, "providers"))).toEqual(new Set(["external", "kilo"]))
     expect(all.text).not.toContain("staged-token")
     expect(connected.text).not.toContain("staged-token")
-    expect(all.text).toContain("member/smoke")
-    expect(connected.text).toContain("member/smoke")
+    expect(all.text).toContain("managed/smoke")
+    expect(connected.text).toContain("managed/smoke")
     expect(all.text).not.toContain("configured-only")
     expect(connected.text).not.toContain("configured-only")
-    expect(paths.filter((path) => !path.endsWith("/defaults"))).toEqual([profilePath, catalog])
+    expect(paths).toEqual([])
+    expect(calls).toEqual(["/api/v1/models"])
   }),
 )
 

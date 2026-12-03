@@ -33,7 +33,7 @@ import { Config } from "@/config/config"
 import { EffectBridge } from "@/effect/bridge"
 import { token as catalogToken } from "@/kilocode/provider/catalog"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
-import { context, delegated } from "@/kilocode/permission/managed-context"
+import { context } from "@/kilocode/permission/managed-context"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Storage } from "@/storage/storage"
@@ -44,6 +44,7 @@ import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
+import { legacyKiloPresent } from "@/kilocode/account/legacy"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
 const FIM_TIMEOUT_MS = 30_000
@@ -99,7 +100,6 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           kiloPass: null,
           currentOrgId: null,
           accountVersion: result.state.version,
-          workDenied: yield* delegated(),
         }
       }
       const result = yield* context(auth, config, { refresh: ctx.query.refresh })
@@ -133,10 +133,8 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
         )
         // Presence only: never decode or read the legacy entry; the host uses it to gate the reconnect CTA.
-        const legacyAccount = yield* auth.present("kilo").pipe(Effect.orElseSucceed(() => false))
-        if (uts.state === "signed_in") {
-          return { authenticated: true, type: "oauth" as const, uts, legacyAccount, workDenied: yield* delegated() }
-        }
+        const legacyAccount = legacyKiloPresent()
+        if (uts.state === "signed_in") return { authenticated: true, type: "oauth" as const, uts, legacyAccount }
         const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
         return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
       }
