@@ -11,8 +11,8 @@ import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { RemoteSender } from "../../../src/kilo-sessions/remote-sender"
 import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
 import { tmpdir } from "../../fixture/fixture"
-import { AppRuntime } from "../../../src/effect/app-runtime"
-import { Session } from "../../../src/session/session"
+import { Server } from "../../../src/server/server"
+import z from "zod"
 
 const account = {
   mints: 0,
@@ -147,7 +147,13 @@ describe("KiloSessions.enableRemote managed credential", () => {
       directory: tmp.path,
       fn: async () => {
         await KiloSessions.enableRemote()
-        const { id } = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create({})))
+        const created = await Server.Default().app.request("/session", {
+          method: "POST",
+          headers: { "x-kilo-directory": tmp.path, "Content-Type": "application/json" },
+          body: "{}",
+        })
+        expect(created.status).toBe(200)
+        const { id } = z.object({ id: z.string() }).parse(await created.json())
         account.registrationError = new Error("Relay registration refused")
         await expect(KiloSessions.attachRemoteSession(id)).rejects.toThrow("Relay registration refused")
         expect(KiloSessions.hasRemoteSession(id)).toBe(false)
