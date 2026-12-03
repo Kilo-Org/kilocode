@@ -4,15 +4,15 @@ import { constants, lstatSync } from "node:fs"
 import { lstat, mkdir, open } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
+import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
 import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({ phase: z.literal("active"), grant: Grant }),
-  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken }),
+  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
+  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
 ])
 type Record = z.infer<typeof Record>
 /** A credential record as stored for one Kilo account; consumers use this instead of an inferred helper type. */
@@ -30,7 +30,15 @@ function accountVersion(row: unknown): string | null {
   return handle && revoking ? `revoking:${handle}` : handle
 }
 const Backend = z.enum(["native", "file"])
-const Retired = z.array(z.object({ handle: Handle, backend: Backend.nullable() }))
+const Custody = z.object({ handle: Handle, backend: Backend.nullable() })
+const Retired = z.array(Custody)
+const Revocations = z.array(Custody.extend({ stored: z.literal([0, 1]), publication_version: z.string().nullable() }))
+type PolicyRecovery = "complete" | "incomplete" | "missing"
+export type PolicyRevocations = {
+  grants: { sid: string; refresh: string }[]
+  recovery: PolicyRecovery
+  failed: boolean
+}
 export type AccountStore = {
   version: () => string | null
   /** The custody backend recorded with this account, so a restart resolves the same store after a keyring outage. */
@@ -44,6 +52,12 @@ export type AccountStore = {
   verify: (subject: string) => void
   read: (signal?: AbortSignal, operation?: "logout") => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
+  rememberPolicy: (policy: PolicyGrant, publicationVersion?: string) => Promise<void>
+  acknowledgePolicy: (sid: string) => Promise<void>
+  policyRevocations: (
+    signal: AbortSignal,
+    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+  ) => Promise<PolicyRevocations>
   fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
 }
@@ -129,10 +143,11 @@ export async function withAccountStore<T>(
     await privateMetadata(metadataPath)
     await protect(metadataPath)
     using metadata = new Database(metadataPath)
-    metadata.exec("PRAGMA synchronous = EXTRA")
+    metadata.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
+        "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -148,6 +163,12 @@ export async function withAccountStore<T>(
       // One statement: an interrupted upgrade cannot add the column and then skip the backfill. The shipping base
       // wrote every retired handle to native custody before rows recorded their backend.
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT DEFAULT 'native'")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'stored'").get()) {
+      metadata.run("ALTER TABLE policy_revocations ADD COLUMN stored INTEGER NOT NULL DEFAULT 0")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()) {
+      metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
     }
     let factory = native
     let backendName: AccountBackend | null = null
@@ -172,7 +193,7 @@ export async function withAccountStore<T>(
         if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
       } else if (row.backend === null) chosenBackend = chosen.name
     }
-    return await fn(credentialStore(metadata, env, factory, backendName, chosenBackend, resolve))
+    return await fn(credentialStore(metadata, metadataPath, env, factory, backendName, chosenBackend, resolve))
   } finally {
     lock.run("ROLLBACK")
   }
@@ -180,6 +201,7 @@ export async function withAccountStore<T>(
 
 function credentialStore(
   metadata: Database,
+  metadataPath: string,
   env: Environment,
   native: typeof keyring,
   backendName: AccountBackend | null,
@@ -237,6 +259,14 @@ function credentialStore(
     return parsed.data
   }
 
+  const acknowledge = metadata.transaction((sid: string) => {
+    metadata.run(
+      "INSERT INTO retired (handle, confirmed, backend) SELECT handle, 0, backend FROM policy_revocations WHERE handle = ?",
+      [sid],
+    )
+    return metadata.run("DELETE FROM policy_revocations WHERE handle = ?", [sid]).changes !== 0
+  })
+
   return {
     version: () => accountVersion(pointer.get()),
     backend: () => Metadata.parse(pointer.get()).backend,
@@ -259,7 +289,10 @@ function credentialStore(
           metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
         )
         const retained = previous && (await readRecord(previous.handle, signal))
-        if (retained?.phase === "verifying" && (verified_sub === null || retained.grant.sub === verified_sub)) {
+        if (
+          (retained?.phase === "verifying" || retained?.phase === "active") &&
+          (verified_sub === null || retained.grant.sub === verified_sub)
+        ) {
           record = retained
         }
       }
@@ -270,9 +303,58 @@ function credentialStore(
         )
       }
       if (revoking && (record.phase === "verifying" || record.phase === "active")) {
-        return { phase: "revoking", refresh: record.grant.refresh }
+        return {
+          phase: "revoking",
+          refresh: record.grant.refresh,
+          ...(record.phase === "active" && record.policy && { policy: record.policy }),
+        }
       }
       return record
+    },
+    async rememberPolicy({ sid, refresh }, publicationVersion) {
+      // The credential journal uses short metadata writes, independent of the lifetime account lock.
+      await privateMetadata(metadataPath)
+      using journal = new Database(metadataPath, { readwrite: true, create: false })
+      journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
+      const inserted = journal.run(
+        "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
+        [sid, backendName, publicationVersion ?? null],
+      ).changes
+      const item = native(env, sid)
+      if (inserted || (await item.read()) !== refresh) await item.write(refresh)
+      journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
+    },
+    async acknowledgePolicy(sid) {
+      if (acknowledge(sid)) await cleanup(sid, false).catch(() => undefined)
+    },
+    async policyRevocations(signal, { fallback, except, retiring } = {}) {
+      const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())
+      const grants: PolicyRevocations["grants"] = []
+      let recovery: PolicyRecovery = "complete"
+      let failed = false
+      let active = fallback
+      const version = retiring ? accountVersion(pointer.get()) : null
+      for (const { handle, backend, stored, publication_version } of pending) {
+        // A grant can still be published only by the account generation that began its acquisition.
+        if (handle === except || (version !== null && publication_version === version)) continue
+        if (handle === active?.sid) {
+          grants.push(active)
+          active = undefined
+          continue
+        }
+        try {
+          const raw = await (await resolve(backend))(env, handle).read(signal)
+          const refresh = RefreshToken.safeParse(raw).data
+          if (refresh) {
+            if (!stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
+            grants.push({ refresh, sid: handle })
+          } else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
+        } catch {
+          failed = true
+        }
+      }
+      if (active) grants.push(active)
+      return { grants, recovery, failed }
     },
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()
@@ -291,7 +373,7 @@ function credentialStore(
       const previous = publish(handle, subject, pendingBackend)
       pendingBackend = undefined
       // Keep the preceding verifying grant so logout can still revoke if the published item disappears.
-      if (record.phase === "active") return
+      if (record.phase === "active" && !record.policy) return
       // A failed deletion stays in the retired table, without delaying issuer revocation beyond the helper deadline.
       if (previous) await cleanup(previous, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)

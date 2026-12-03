@@ -23,6 +23,7 @@ export const OAuthCallbackInput = Schema.Struct({
 const OAuthAuthorization = Schema.Struct({
   ...ProviderAuth.Authorization.fields,
   attemptID: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.Int.annotate({ description: "Managed reconnect device deadline as Unix milliseconds" })),
 }).annotate({ identifier: "ProviderAuthAuthorization" })
 
 export const KiloAuthorizeRateLimited = Schema.Struct({

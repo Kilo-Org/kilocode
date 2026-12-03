@@ -1,5 +1,5 @@
 import path from "path"
-import type { IVectorStore, VectorStoreSearchResult } from "./interfaces"
+import type { EmbeddingTransport, IVectorStore, VectorStoreSearchResult } from "./interfaces"
 import type { IndexingState } from "./interfaces/manager"
 import type { IndexingTelemetryEvent, IndexingTelemetryMeta, IndexingTelemetryTrigger } from "./interfaces/telemetry"
 import { CodeIndexConfigManager, type IndexingConfigInput } from "./config-manager"
@@ -61,7 +61,7 @@ export class CodeIndexManager {
     public readonly workspacePath: string,
     private readonly cacheDirectory: string,
     public readonly baselinePath?: string,
-    private readonly beforeEmbedding?: () => Promise<void>,
+    private readonly embeddingTransport?: EmbeddingTransport,
   ) {
     this._stateManager = new CodeIndexStateManager()
   }
@@ -281,7 +281,10 @@ export class CodeIndexManager {
     if (this._disposed) return { requiresRestart: false }
 
     if (!this._configManager) {
-      this._configManager = new CodeIndexConfigManager(input)
+      this._configManager = new CodeIndexConfigManager(
+        input,
+        !!this.embeddingTransport && "managed" in this.embeddingTransport,
+      )
       log.info("created indexing config manager", { workspacePath: this.workspacePath })
     }
 
@@ -565,7 +568,7 @@ export class CodeIndexManager {
       this._cacheManager!,
       this.cacheDirectory,
       (event) => this.handleTelemetry(event),
-      this.beforeEmbedding,
+      this.embeddingTransport,
     )
     const ignoreInstance = await loadIgnore(this.workspacePath)
     const config = this._configManager!.getConfig()

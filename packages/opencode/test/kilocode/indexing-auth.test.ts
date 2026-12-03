@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import {
   hasKiloIndexingAuth,
+  indexingWithKiloDefault,
   resolveKiloIndexingAuth,
   shouldDefaultIndexingToKilo,
 } from "../../src/kilocode/indexing-auth"
 
 describe("Kilo indexing auth resolution", () => {
-  // The managed account speaks UTS, so no legacy Kilo indexing credential is ever resolved.
-  test("never resolves legacy Kilo indexing auth", () => {
+  test("never resolves legacy Kilo indexing auth in managed mode", () => {
     const inputs = [
       { config: { indexing: { kilo: { apiKey: "idx-token", baseUrl: "https://idx.test", organizationId: "org_idx" } } } },
       { config: { provider: { kilo: { options: { apiKey: "cfg-token" } } } } },
@@ -16,15 +16,16 @@ describe("Kilo indexing auth resolution", () => {
       { env: { KILO_API_KEY: "env-token", KILO_ORG_ID: "org_env" } },
     ]
     for (const input of inputs) {
-      expect(resolveKiloIndexingAuth(input)).toEqual({})
-      expect(hasKiloIndexingAuth(input)).toBe(false)
+      expect(resolveKiloIndexingAuth(input)).toEqual({ managed: true })
+      expect(hasKiloIndexingAuth(input)).toBe(true)
     }
   })
 
-  test("defaults to Kilo only when no provider or other embedder config is present", () => {
-    const auth = { apiKey: "kilo-token" }
+  test("defaults embedding to managed Kilo only when no other embedder is configured", () => {
+    const auth = { managed: true }
 
     expect(shouldDefaultIndexingToKilo({}, auth)).toBe(true)
+    expect(indexingWithKiloDefault({}, auth)).toEqual({ provider: "kilo" })
     expect(shouldDefaultIndexingToKilo({ provider: "openai" }, auth)).toBe(false)
     expect(shouldDefaultIndexingToKilo({ openai: { apiKey: "openai-key" } }, auth)).toBe(false)
     expect(shouldDefaultIndexingToKilo({ ollama: { baseUrl: "http://localhost:11434" } }, auth)).toBe(false)

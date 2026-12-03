@@ -3,20 +3,25 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileCredentials } from "../../src/kilocode/account/file"
+import { withAccountStore } from "../../src/kilocode/account/store"
 
 const linux = test.skipIf(process.platform !== "linux")
 const entry = join(import.meta.dir, "../../src/index.ts")
 let issuer = ""
 let profile = ""
 const PROFILE_SCOPE = "kilo-api:profile.read"
+const POLICY_SCOPE = "kilo-api:permission-policy.read"
+const policyTokens = new Map<string, string>()
+let authorizing: PromiseWithResolvers<void> | undefined
 
-const grants = new Map<string, { sub: string; sid: string }>()
+const grants = new Map<string, { sub: string; sid: string; org?: string }>()
 const subjects = new Map<string, string>()
 const emails = new Map<string, string>()
 let revokes = 0
 let inactive = false
 
-function token(sub: string, sid: string) {
+function token(sub: string, sid: string, org?: string) {
   const jwt =
     "eyJ9." +
     Buffer.from(
@@ -27,18 +32,20 @@ function token(sub: string, sid: string) {
         sub,
         sid,
         aud: "kilo-api",
-        scope: PROFILE_SCOPE,
+        scope: org ? POLICY_SCOPE : PROFILE_SCOPE,
+        ...(org && { org }),
         exp: Math.floor(Date.now() / 1000) + 600,
       }),
     ).toString("base64url") +
     ".c2ln"
   subjects.set(jwt, sub)
+  if (org) policyTokens.set(jwt, org)
   return jwt
 }
 
-function access(sub: string, sid: string) {
-  const jwt = token(sub, sid)
-  const data = { access_token: jwt, expires_in: 600, token_type: "Bearer", scope: PROFILE_SCOPE }
+function access(sub: string, sid: string, org?: string) {
+  const jwt = token(sub, sid, org)
+  const data = { access_token: jwt, expires_in: 600, token_type: "Bearer", scope: org ? POLICY_SCOPE : PROFILE_SCOPE }
   return { ...data, issued_tokens: [{ ...data, audience: "kilo-api" }] }
 }
 
@@ -51,6 +58,10 @@ function startIssuer() {
     port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname
+      if (path === "/authorize" && authorizing) {
+        authorizing.resolve()
+        return new Response("Awaiting organization approval")
+      }
       const form = new URLSearchParams(await req.text())
       if (path === "/device_authorization")
         return Response.json({
@@ -80,8 +91,8 @@ function startIssuer() {
       }
       expect(path).toBe("/token")
       expect(req.headers.get("DPoP")).toBeTruthy()
-      expect(form.get("scope")).toBe(PROFILE_SCOPE)
       if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+        expect(form.get("scope")).toBe(PROFILE_SCOPE)
         const sid = randomUUID()
         const sub = "synthetic-" + randomUUID()
         emails.set(sub, sub + "@example.invalid")
@@ -98,7 +109,8 @@ function startIssuer() {
       }
       const grant = grants.get(form.get("refresh_token") ?? "")
       expect(grant).toBeDefined()
-      return Response.json(access(grant!.sub, grant!.sid))
+      expect(form.get("scope")).toBe(grant?.org ? POLICY_SCOPE : PROFILE_SCOPE)
+      return Response.json(access(grant!.sub, grant!.sid, grant!.org))
     },
   })
   servers.push(server)
@@ -110,8 +122,17 @@ function startProfile() {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
-      expect(new URL(req.url).pathname).toBe("/api/profile")
-      const sub = subjects.get((req.headers.get("Authorization") ?? "").replace(/^Bearer /, ""))
+      const path = new URL(req.url).pathname
+      const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "")
+      const org = policyTokens.get(bearer)
+      if (org && path === `/api/organizations/${org}/policy/permission`) {
+        return Response.json(
+          { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+          { headers: { etag: '"policy"' } },
+        )
+      }
+      expect(path).toBe("/api/profile")
+      const sub = subjects.get(bearer)
       expect(sub).toBeDefined()
       return Response.json({ user: { id: sub, email: emails.get(sub!), name: "Synthetic" } })
     },
@@ -232,6 +253,58 @@ function seedOldConfig(home: string) {
   })
   return file
 }
+
+linux("a CLI process can read the selected policy while another waits for browser approval", async () => {
+  const dir = home("kilo-cli-policy-browser-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+  const browser = join(dir, "xdg-open")
+  writeFileSync(browser, '#!/bin/sh\nexec curl --fail --silent --output /dev/null "$1"\n', { mode: 0o700 })
+  const env = environment(dir)
+  const opened = Promise.withResolvers<void>()
+  authorizing = opened
+  const selection = Bun.spawn(command(["account", "select-organization", randomUUID()]), {
+    cwd: dir,
+    env: { ...env, PATH: `${dir}:${env.PATH}` },
+    stdout: "ignore",
+    stderr: "ignore",
+  })
+  try {
+    expect(await Promise.race([opened.promise.then(() => true), selection.exited.then(() => false)])).toBe(true)
+    const reader = Bun.spawn([process.execPath, "--conditions=browser", "-e", `
+      import { Effect } from "effect"
+      import { Auth } from "./src/auth"
+      import { resolve } from "./src/kilocode/permission/managed-context"
+      import { TestConfig } from "./test/fixture/config"
+      const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+      const policy = await Effect.runPromise(resolve(auth, TestConfig.make()))
+      if (policy.status !== "active" || policy.organization !== ${JSON.stringify(org)}) process.exit(1)
+    `], {
+      cwd: join(import.meta.dir, "../.."),
+      env,
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    expect(await reader.exited).toBe(0)
+    expect(selection.exitCode).toBeNull()
+  } finally {
+    selection.kill("SIGTERM")
+    await selection.exited
+    authorizing = undefined
+  }
+}, 20_000)
 
 linux(
   "a fresh non-interactive device login signs in without an approval prompt",
