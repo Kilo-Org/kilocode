@@ -6,8 +6,6 @@
 // This drives the real handler, the real syncForContinuation/fullSync, and a
 // local fake ingest/Cloud boundary, and asserts every message/part/diff is
 // acknowledged before the provider dispatch (and never on failure).
-process.env["KILO_DISABLE_SESSION_INGEST"] = "0"
-delete process.env["KILO_DISABLE_SHARE"]
 
 import { SessionHostApi, SessionHostPaths } from "@/kilocode/server/httpapi/groups/session-host"
 import { sessionHostHandlers } from "@/kilocode/server/httpapi/handlers/session-host"
@@ -15,20 +13,24 @@ import { Authorization } from "@/server/routes/instance/httpapi/middleware/autho
 import { schemaErrorLayer } from "@/server/routes/instance/httpapi/middleware/schema-error"
 import { InstanceRef } from "@/effect/instance-ref"
 import { AppRuntime } from "@/effect/app-runtime"
+import { accountLocation, localAccount } from "@/kilocode/account/local"
+import { serveAccount } from "@/kilocode/account/serve"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionHost } from "@/kilocode/session-hosting"
-import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
+import { testHostedEnv } from "../session-hosting/hosted-account-fixture"
 import { CloudRepository } from "@/kilocode/cloud/repository"
 import type { InstanceContext } from "@/project/instance-context"
 import { context as instanceContext } from "@/project/instance-context"
 import { InstanceStore } from "@/project/instance-store"
-import { MessageID, PartID, SessionID } from "@/session/schema"
+import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { Storage } from "@/storage/storage"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
 import { afterAll, expect, spyOn } from "bun:test"
 import { $ } from "bun"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
+import { tmpdir as systemTmpdir } from "node:os"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
@@ -38,9 +40,18 @@ import path from "path"
 import { testEffect } from "../../lib/effect"
 import { tmpdir } from "../../fixture/fixture"
 
-const TOKEN = "continuation-route-token"
 const ACCOUNT = "oauth/route-account"
-const ORG = "11111111-1111-4111-8111-111111111111"
+const sid = randomUUID()
+const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  .privateKey.export({ type: "pkcs8", format: "der" })
+  .toString("base64url")
+const refresh =
+  "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+const PROFILE_SCOPE = "kilo-api:profile.read"
+const INGEST_SCOPE = "session-ingest:sessions.write"
+const HOSTED_SCOPE = "cloud-agent-next:sessions.write"
+let ingestToken: string | undefined
+let hostedToken: string | undefined
 
 interface Relay {
   ingest: Map<string, { data: { type: string }[] }>
@@ -58,22 +69,71 @@ const server = Bun.serve({
   async fetch(request) {
     const url = new URL(request.url)
     const text = request.method === "POST" ? await request.text() : ""
-    if (url.pathname === "/api/user") return new Response(null, { status: 200 })
+    if (url.pathname === "/introspect") {
+      if (!request.headers.has("dpop") || new URLSearchParams(text).get("token") !== refresh) {
+        return Response.json({ active: false })
+      }
+      return Response.json({
+        active: true,
+        sub: ACCOUNT,
+        sid,
+        iss: server.url.origin,
+        client_id: "kilo-cli",
+        token_type: "refresh_token",
+        scope: PROFILE_SCOPE,
+        exp: Math.floor(Date.now() / 1000) + 600,
+      })
+    }
+    if (url.pathname === "/token") {
+      const form = new URLSearchParams(text)
+      const scope = form.get("scope")
+      const audience =
+        scope === PROFILE_SCOPE ? "kilo-api" : scope === INGEST_SCOPE ? "session-ingest"
+        : scope === HOSTED_SCOPE ? "cloud-agent-next"
+        : undefined
+      if (!audience || !request.headers.has("dpop") || form.get("refresh_token") !== refresh) {
+        return Response.json({ error: "invalid_grant" }, { status: 400 })
+      }
+      const claims = {
+        iss: server.url.origin,
+        env: "development",
+        aud: audience,
+        scope,
+        sub: ACCOUNT,
+        sid,
+        client_id: "kilo-cli",
+        exp: Math.floor(Date.now() / 1000) + 600,
+      }
+      const access_token = `eyJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.fixture`
+      if (scope === INGEST_SCOPE) ingestToken = access_token
+      if (scope === HOSTED_SCOPE) hostedToken = access_token
+      const access = { access_token, expires_in: 600, token_type: "Bearer", scope }
+      return Response.json({ ...access, issued_tokens: [{ ...access, audience }] })
+    }
+    if (url.pathname === "/api/profile") {
+      return Response.json({ user: { id: ACCOUNT, email: "fixture@example.invalid", name: "Continuation fixture" } })
+    }
     if (url.pathname === "/api/defaults") return Response.json({ defaultModel: "test/fake" })
     if (url.pathname === "/api/session") {
+      expect(ingestToken).toBeDefined()
+      expect(request.headers.get("authorization")).toBe(`Bearer ${ingestToken}`)
       if (relay.sessionStatus !== 200) return new Response(null, { status: relay.sessionStatus })
       const body = JSON.parse(text || "{}") as { sessionId?: string }
       const id = body.sessionId ?? "unknown"
-      return Response.json({ id: `share-${id}`, ingestPath: `/ingest/${id}` })
+      return Response.json({ id: `share-${id}`, ingestPath: `/api/session/${id}/ingest` })
     }
-    if (url.pathname.startsWith("/ingest/")) {
-      const id = url.pathname.split("/ingest/")[1]!
+    const id = /^\/api\/session\/([^/]+)\/ingest$/.exec(url.pathname)?.[1]
+    if (id !== undefined) {
+      expect(ingestToken).toBeDefined()
+      expect(request.headers.get("authorization")).toBe(`Bearer ${ingestToken}`)
       relay.order.push(`ingest:${id}`)
       if (relay.ingestStatus !== 200) return new Response(null, { status: relay.ingestStatus })
       relay.ingest.set(id, JSON.parse(text || "{}") as { data: { type: string }[] })
       return new Response("{}", { status: 200 })
     }
     if (url.pathname === "/trpc/continueHostedWorkspace") {
+      expect(hostedToken).toBeDefined()
+      expect(request.headers.get("authorization")).toBe(`Bearer ${hostedToken}`)
       const body = JSON.parse(text || "{}") as {
         sessions: { sourceKiloSessionId: string }[]
         activeSourceKiloSessionId: string
@@ -96,32 +156,48 @@ const server = Bun.serve({
   },
 })
 
-process.env["KILO_API_KEY"] = TOKEN
-process.env["KILO_SESSION_INGEST_URL"] = server.url.origin
-process.env["KILO_API_URL"] = server.url.origin
-process.env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
-process.env["CLOUD_AGENT_NEXT_BASE_URL"] = server.url.origin
-process.env["KILO_WEB_APP_URL"] = server.url.origin
-process.env["KILO_ORG_ID"] = ORG
+const accountRoot = await fs.mkdtemp(path.join(systemTmpdir(), "kilo-continuation-account-"))
+const ingestOrigin = "http://localhost:8821"
+const inputs = {
+  HOME: accountRoot,
+  XDG_DATA_HOME: accountRoot,
+  KILO_CLI_UTS_ENVIRONMENT: "development",
+  KILO_CLI_UTS_DEV_ISSUER: server.url.origin,
+  KILO_CLI_UTS_DEV_PROFILE: `${server.url.origin}/api/profile`,
+  KILO_SESSION_INGEST_URL: ingestOrigin,
+  KILO_DISABLE_SESSION_INGEST: "0",
+  KILO_DISABLE_SHARE: undefined,
+  KILO_ORG_ID: undefined,
+}
+const saved = new Map(Object.keys(inputs).map((name) => [name, process.env[name]]))
+for (const [name, value] of Object.entries(inputs)) {
+  if (value === undefined) delete process.env[name]
+  else process.env[name] = value
+}
+const relative = path.relative(accountRoot, accountLocation().dir)
+if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Account fixture must use an isolated store")
+await localAccount(async (store) => {
+  store.verify(ACCOUNT)
+  await store.write({ phase: "active", grant: { sub: ACCOUNT, sid, key, refresh } })
+})
 
-// The Kilo API base is captured at module load from KILO_API_URL, so auth checks
-// may still target the default origin. Map that origin onto the local server.
 const realFetch = globalThis.fetch
-globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-  if (raw.startsWith("https://api.kilo.ai")) {
-    return realFetch(`${server.url.origin}${raw.slice("https://api.kilo.ai".length)}`, init)
-  }
-  return realFetch(input, init)
-}) as unknown as typeof fetch
-
+globalThis.fetch = Object.assign(
+  (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    const url = new URL(raw)
+    if (url.origin === ingestOrigin) return realFetch(new URL(url.pathname + url.search, server.url), init)
+    return realFetch(input, init)
+  },
+  { preconnect: realFetch.preconnect },
+)
 
 const TestHttpApi = HttpApi.make("opencode-instance").addHttpApi(SessionHostApi)
 
 function layer(url: string) {
   const host = SessionHost.layer({
     env: testHostedEnv(url),
-    account: testAccount(TOKEN, ACCOUNT),
+    account: serveAccount.hostedAccount,
   })
   return HttpRouter.serve(
     HttpApiBuilder.layer(TestHttpApi).pipe(
@@ -345,7 +421,13 @@ it.live(
   40000,
 )
 
-afterAll(() => {
+afterAll(async () => {
   parser.mockRestore()
+  globalThis.fetch = realFetch
+  for (const [name, value] of saved) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  await fs.rm(accountRoot, { recursive: true, force: true })
   void server.stop(true)
 })

@@ -450,6 +450,7 @@ export function provider(options: Options): Provider {
   const env = options.env ?? process.env
   const clock = options.clock ?? Date.now
   const transport: { current: Transport } = { current: { state: "unknown" } }
+  const responseAccounts = new WeakMap<Response, HostedAccount>()
 
   const resolveRaw = (orgID?: string, personal = false) => CloudAuth.hosted({ orgID, env, personal }, options.account)
 
@@ -532,6 +533,7 @@ export function provider(options: Options): Provider {
             void response.body?.cancel().catch(() => undefined)
             throw error
           }
+          responseAccounts.set(response, auth.account)
           return response
         },
         catch: (error) =>
@@ -570,14 +572,30 @@ export function provider(options: Options): Provider {
 
   const decodeBody = (response: Response) =>
     Effect.tryPromise({
-      try: () => readBoundedJson(response),
-      catch: () =>
-        new HostedFailure({
-          code: "invalid_response",
-          message: "Kilo Cloud returned an invalid response",
-          retryable: false,
-        }),
+      try: async () => {
+        const account = responseAccounts.get(response)
+        try {
+          return await readBoundedJson(response)
+        } finally {
+          account?.check()
+        }
+      },
+      catch: (error) =>
+        error instanceof AccountError
+          ? authFailure(CloudAuth.hostedFailure(error))
+          : new HostedFailure({
+              code: "invalid_response",
+              message: "Kilo Cloud returned an invalid response",
+              retryable: false,
+            }),
     })
+
+  const decodeErrorBody = (response: Response) =>
+    decodeBody(response).pipe(
+      Effect.catch((error) =>
+        error.code === "invalid_response" ? Effect.succeed(undefined) : Effect.fail(error),
+      ),
+    )
 
   const failure = (response: Response, body: unknown) => {
     const code = errorCode(body)
@@ -622,7 +640,7 @@ export function provider(options: Options): Provider {
   const consume = (response: Response) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response)
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       return yield* Effect.fail(failure(response, body))
     })
 
@@ -682,7 +700,7 @@ export function provider(options: Options): Provider {
   const consumeContinuation = (response: Response) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response)
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       return yield* Effect.fail(continuationFailure(response, body))
     })
 
@@ -861,7 +879,7 @@ export function provider(options: Options): Provider {
   const repositoryResponse = (response: Response, catalog = false) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response).pipe(Effect.flatMap(data))
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       for (const candidate of errorCandidates(body)) {
         if (
           Schema.is(WorkspaceRepositoryFailureCode)(candidate) &&
@@ -1732,7 +1750,7 @@ export function provider(options: Options): Provider {
       }
       for (const [key, value] of input.headers.entries()) headers[key] = value
       const query = mapped.query.toString()
-      return yield* request(auth, {
+      const response = yield* request(auth, {
         method: mapped.method,
         path: query.length === 0 ? mapped.remote : `${mapped.remote}?${query}`,
         headers,
@@ -1740,6 +1758,11 @@ export function provider(options: Options): Provider {
         // Both native event streams are long-lived; every other call keeps the default bound.
         ...(mapped.remote === "/kilo/event" || mapped.remote === "/kilo/cloud-agent/event" ? { timeoutMs: 0 } : {}),
       })
+      if (response.status === 401 || response.status === 403) {
+        void response.body?.cancel().catch(() => undefined)
+        return yield* failure(response, undefined)
+      }
+      return response
     })
 
   const continuationDefaultModel = Effect.gen(function* () {
