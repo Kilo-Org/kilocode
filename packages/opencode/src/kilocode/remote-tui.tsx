@@ -37,7 +37,7 @@ export function RemoteIndicator(props: {
       .catch(() => undefined)
     const off = props.event.on("kilo-sessions.remote-status-changed", ({ properties }) => {
       setStatus(properties)
-      if ("notice" in properties && typeof properties.notice === "string") {
+      if (properties.notice) {
         toast.show({ message: properties.notice, variant: "error" })
       }
     })

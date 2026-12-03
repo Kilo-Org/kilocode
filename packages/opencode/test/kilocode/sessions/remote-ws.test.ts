@@ -718,41 +718,29 @@ describe("RemoteWS", () => {
     })
   })
 
-  test("AC2c: getToken() resolving undefined schedules a bounded retry and later succeeds", async () => {
+  test("a missing account stops the relay without retrying", async () => {
     await withFakeWebSocket(async (clock) => {
-      let attempt = 0
-      const getToken = async () => {
-        attempt++
-        if (attempt === 1) return undefined
-        return "tok"
-      }
-
+      const attempts = { count: 0 }
+      const closed = Promise.withResolvers<string | undefined>()
       conn = RemoteWS.connect({
         url: "ws://example.test",
-        getToken,
+        getToken: async () => {
+          attempts.count++
+          return undefined
+        },
         getSessions: async () => ({ sessions: [] }),
         log: nolog(),
-        heartbeat: 60_000,
         timers: clock,
         now: () => clock.now,
-        timeout: 300_000,
-        tokenTimeout: 1000,
+        onClose: (_code, _reason, failure) => closed.resolve(failure?.outcome),
       })
 
-      // First token attempt resolves to undefined before the deadline.
+      await expect(closed.promise).resolves.toBe("signed_out")
+      clock.advance(60_000)
       await flush()
-      expect(attempt).toBe(1)
+      expect(attempts.count).toBe(1)
       expect(FakeWebSocket.instances.length).toBe(0)
-
-      // The undefined result schedules a retry at the initial backoff.
-      clock.advance(1000)
-      await flush()
-      expect(attempt).toBe(2)
-      expect(FakeWebSocket.instances.length).toBe(1)
-
-      const socket = FakeWebSocket.instances[0]
-      socket.open()
-      expect(conn.connected).toBe(true)
+      expect(conn.connected).toBe(false)
     })
   })
 

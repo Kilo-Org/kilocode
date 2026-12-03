@@ -441,7 +441,7 @@ export function managedAccount(
   function checkLiveConnectBinding(binding: RelayBinding) {
     if (state.phase === "logging_out") throw fail("inactive")
     const stamp = version()
-    if (environment(process.env.KILO_CLI_UTS_ENVIRONMENT) !== binding.environment || stamp === null || publishedVersion(stamp) !== binding.accountVersion)
+    if ((process.env.KILO_CLI_UTS_ENVIRONMENT ?? "production") !== binding.environment || stamp === null || publishedVersion(stamp) !== binding.accountVersion)
       throw fail("inactive")
   }
 

@@ -88,6 +88,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
   }
 
   test("connects with a minted token for the pinned relay host", async () => {
+    process.env.KILO_CLI_UTS_ENVIRONMENT = "production"
     const status = await enable()
 
     expect(options?.url).toBe("wss://ingest.kilosessions.ai")

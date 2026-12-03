@@ -169,7 +169,8 @@ function matchLegacyOpenApi(input: Record<string, unknown>) {
         // metadata, so the legacy SDK should not expose auth schemes or
         // generated 401 error unions.
         delete operation.security
-        delete operation.responses?.["401"]
+        // Remote enable has a typed business refusal, separate from middleware auth.
+        if (path !== "/remote/enable" || method !== "post") delete operation.responses?.["401"]
         normalizeLegacyErrorResponses(operation)
       }
       normalizeLegacyOperation(operation, path, method)

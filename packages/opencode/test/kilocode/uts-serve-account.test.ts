@@ -14,8 +14,9 @@ import { Server } from "../../src/server/server"
 import { tmpdir as workspaceFixture } from "../fixture/fixture"
 
 const sid = randomUUID()
+const sub = "fixture-subject"
 const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
-const grant = { sub: "fixture-subject", sid, refresh, key: "fixture-key" }
+const grant = { sub, sid, refresh, key: "fixture-key" }
 const profile = { email: "fixture@example.invalid", name: "Fixture" }
 const signedIn = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
 

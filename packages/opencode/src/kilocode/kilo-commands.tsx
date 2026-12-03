@@ -71,8 +71,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             } else {
               const result = await sdk.client.remote.enable()
               if (result.error) {
-                const err = result.error as { message?: string }
-                const msg = err?.message ?? "Failed to enable remote."
+                const msg = typeof result.error.message === "string" ? result.error.message : "Failed to enable remote."
                 dialog.replace(() => <DialogAlert title="Error" message={msg} />)
                 return
               }

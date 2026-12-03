@@ -16,14 +16,19 @@ export const RemoteStatus = Schema.Struct({
   connected: Schema.Boolean,
 })
 
-const remoteEnableError = ([
-  ["signed_out", 401],
-  ["reconnect_required", 403],
-  ["rate_limited", 429],
-  ["unavailable", 503],
-] as const).map(([error, httpApiStatus]) =>
-  Schema.Struct({ error: Schema.Literal(error), message: Schema.String, retryAfterSeconds: Schema.optionalKey(RetryAfterSeconds) })
-    .annotate({ httpApiStatus }),
+const remoteEnableError = (
+  [
+    ["signed_out", 401],
+    ["reconnect_required", 403],
+    ["rate_limited", 429],
+    ["unavailable", 503],
+  ] as const
+).map(([error, httpApiStatus]) =>
+  Schema.Struct({
+    error: Schema.Literal(error),
+    message: Schema.String,
+    retryAfterSeconds: Schema.optionalKey(RetryAfterSeconds),
+  }).annotate({ httpApiStatus }),
 )
 
 export const RemotePaths = {

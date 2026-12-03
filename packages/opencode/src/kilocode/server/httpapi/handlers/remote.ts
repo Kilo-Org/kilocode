@@ -16,10 +16,13 @@ export const remoteHandlers = HttpApiBuilder.group(InstanceHttpApi, "remote", (h
         } catch (error) {
           const { outcome, message, retryAfterSeconds } = remoteAccessError(error)
           const status = { signed_out: 401, reconnect_required: 403, rate_limited: 429, unavailable: 503 }[outcome]
-          return HttpServerResponse.jsonUnsafe({ error: outcome, message, retryAfterSeconds }, {
-            status,
-            ...(retryAfterSeconds === undefined ? {} : { headers: { "Retry-After": String(retryAfterSeconds) } }),
-          })
+          return HttpServerResponse.jsonUnsafe(
+            { error: outcome, message, retryAfterSeconds },
+            {
+              status,
+              ...(retryAfterSeconds === undefined ? {} : { headers: { "Retry-After": String(retryAfterSeconds) } }),
+            },
+          )
         }
       })
     })

@@ -2,6 +2,12 @@ import { RemoteProtocol } from "@/kilo-sessions/remote-protocol"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { RemoteAccessError, remoteAccessError } from "./remote-access"
 
+// lib.dom's constructor hides the upgrade header overload implemented by the Bun CLI runtime.
+declare const WebSocket: {
+  readonly OPEN: number
+  new (url: string, options: { headers: Record<string, string> }): WebSocket
+}
+
 export namespace RemoteWS {
   export type SessionInfo = RemoteProtocol.SessionInfo
 
@@ -417,7 +423,7 @@ export namespace RemoteWS {
     }
 
     function stop(code: number, reason: string, failure?: RemoteAccessError) {
-      close()
+      close(new Error("remote-ws connection permanently closed"))
       void withContext(() => options.onClose?.(code, reason, failure))
     }
 
@@ -569,7 +575,7 @@ export namespace RemoteWS {
       if (buffer.length > 200) buffer.shift()
     }
 
-    function close() {
+    function close(error = new Error("remote-ws connection closed")) {
       closed = true
       buffer.length = 0
       lastGood = undefined
@@ -581,7 +587,7 @@ export namespace RemoteWS {
       if (ws) ws.close()
       const pending = waiters
       waiters = []
-      rejectWaiters(pending, new Error("remote-ws connection closed"))
+      rejectWaiters(pending, error)
     }
 
     void open()

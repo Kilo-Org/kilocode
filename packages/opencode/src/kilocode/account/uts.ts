@@ -93,15 +93,6 @@ export class GatewayReauthorizationRequired extends AccountError {
   }
 }
 
-export class LiveConnectReauthorizationRequired extends AccountError {
-  constructor() {
-    super(
-      "To reconnect remote access, run `kilo account logout` and `kilo account login`.",
-      "reconnect_required",
-    )
-  }
-}
-
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -510,11 +501,10 @@ export function client(
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
         }
-        if (destination === "live" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new LiveConnectReauthorizationRequired()
-        }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+        if (destination === "live" && error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429)
+          throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
         throw scopedRequestFailure(error)
       },
     )
