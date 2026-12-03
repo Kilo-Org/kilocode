@@ -3,6 +3,7 @@ export * as KiloReview from "./index"
 import { define, type Context } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
+import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
@@ -18,9 +19,16 @@ import {
   formatManualReviewSynthesisPrompt,
   runHarnessBatchFanOut,
 } from "./graph-runner"
+import {
+  createReviewGraphStore,
+  publishReviewGraphNotice,
+  stripUiOnlyReviewMessages,
+  type ReviewGraphStore,
+} from "./graph-summary"
 import { createReviewStore, makeReviewTools, type ReviewRun } from "./graph-tools"
 import { initScope, type Scope } from "./scope"
 import { generatePrompt } from "./prompt"
+import { readReviewSettings, writeReviewSettings } from "./settings"
 
 export const name = "review"
 export const description = "review changes; use --help for targets, effort, and guidance"
@@ -31,6 +39,53 @@ export const Plugin = define({
     const bus = yield* Bus.Service
     const env = yield* initEnv(ctx, bus)
     const reviewStore = createReviewStore()
+    const graphStore = createReviewGraphStore()
+    let emitSettings: (settings: KiloReviewRpc.ReviewSettings) => Effect.Effect<void, unknown> = () => Effect.void
+
+    yield* ctx.rpc
+      .register(KiloReviewRpc.Definition, {
+        getGraph: ({ sessionID }) => Effect.succeed(graphStore.get(sessionID)),
+        getSettings: () => readReviewSettings(ctx.storage),
+        setSettings: (patch) =>
+          writeReviewSettings(ctx.storage, patch).pipe(
+            Effect.tap((updated) =>
+              emitSettings(updated).pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Could not emit review settings RPC update", { cause: Cause.pretty(cause) }),
+                ),
+              ),
+            ),
+          ),
+      })
+      .pipe(
+        Effect.tap((registration) =>
+          Effect.sync(() => {
+            graphStore.setEmitter((event) => registration.events.emit("graphUpdated", event).pipe(Effect.asVoid))
+            emitSettings = (settings) => registration.events.emit("settingsUpdated", settings).pipe(Effect.asVoid)
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not register kilocode.review RPC", { cause: Cause.pretty(cause) }),
+        ),
+      )
+
+    for (const hookName of ["context", "compaction", "generate", "title"] as const) {
+      yield* ctx.session
+        .hook(hookName, (draft) => Effect.sync(() => stripUiOnlyReviewMessages(draft)))
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(`Could not register /review ${hookName} context filter`, {
+                  cause: Cause.pretty(cause),
+                }),
+          ),
+        )
+    }
 
     if (ctx.tool) {
       yield* ctx.tool
@@ -102,9 +157,15 @@ export const Plugin = define({
               args,
               graph,
               run,
+              graphStore,
               input,
             })
             if (handledByHarness) return
+
+            if (run && graph) {
+              const title = `Review graph: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)`
+              yield* graphStore.publish({ sessionID: input.sessionID, run, graph, title })
+            }
 
             if (run && ctx.tool) {
               yield* ctx.tool.reload().pipe(
@@ -129,7 +190,7 @@ export const Plugin = define({
           }),
       }),
     )
-    yield* registerAutoReview({ ctx, bus, env, reviewStore })
+    yield* registerAutoReview({ ctx, bus, env, reviewStore, graphStore })
   }),
 })
 
@@ -146,27 +207,32 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
   readonly args: Args
   readonly graph: ChangeGraph | undefined
   readonly run: ReviewRun | undefined
+  readonly graphStore: ReviewGraphStore
   readonly input: {
     readonly sessionID: SessionID
     readonly delivery: "steer" | "queue"
     readonly prompt: { readonly text: string } & Record<string, unknown>
   }
 }) {
-  const { ctx, bus, scope, args, graph, run, input } = params
+  const { ctx, bus, scope, args, graph, run, graphStore, input } = params
   if (!run || !graph || args.effort === "deep") return false
   const isSmallSingleBatch = "size" in scope && scope.size.tier === "small" && run.batches.length <= 1
   if (isSmallSingleBatch) return false
   if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") return false
 
   const statusText = `Running /review: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
-  yield* bus.publish(SessionEvent.Synthetic, {
+  yield* publishReviewGraphNotice({
+    bus,
+    graphStore,
     sessionID: input.sessionID,
-    text: statusText,
-    description: statusText,
+    run,
+    graph,
+    statusText,
   })
   const summary = yield* runHarnessBatchFanOut({
     ctx,
     bus,
+    graphStore,
     parentSessionID: input.sessionID,
     run,
     scope,

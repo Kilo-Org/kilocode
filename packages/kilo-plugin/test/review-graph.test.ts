@@ -10,7 +10,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
-import { computeBatchTargetChars, formatGraphForReview, packReviewBatches, ReviewBatch } from "../src/review/graph-format"
+import {
+  computeBatchTargetChars,
+  formatExpandableGraphSummary,
+  formatGraphForReview,
+  packReviewBatches,
+  ReviewBatch,
+} from "../src/review/graph-format"
 import { BatchHunkPayload, createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import { formatCleanApprovalReport, formatManualReviewSynthesisPrompt } from "../src/review/graph-runner"
 import { generatePrompt } from "../src/review/prompt"
@@ -573,21 +579,34 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     const graph = buildDeterministicGraph({ patches })
     const batches = packReviewBatches(graph)
 
-    // 8 large batches (+ src/gone.ts packed with one or its own) + 1 pure-echo batch -> exceeds 5, never force-merged
-    expect(batches.length).toBeGreaterThan(5)
-    expect(batches.filter((batch) => batch.isPureEcho)).toHaveLength(1)
-    expect(batches.at(-1)!.isPureEcho).toBe(true)
-    expect(batches.flatMap((batch) => batch.hunkIds).sort()).toEqual(Object.keys(graph.hunks).sort())
-    expect(formatGraphForReview(graph, batches)).toContain("src/gone.ts:1 (deletes old lines 1-3)")
+    // 13 large batches (+ src/gone.ts) + 1 pure-echo batch -> exceeds MAX_CONCURRENT_BATCHES (12), never force-merged
+    const more = Array.from({ length: 13 }, (_, idx) => {
+      const lines = Array.from({ length: 20 + idx }, (__, lineIdx) => `+export const item_${idx}_${lineIdx} = "${"x".repeat(520)}"`)
+      return makePatch(`src/big${idx}/mod.ts`, `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`)
+    })
+    const bigPatches: FileDiff.Info[] = [
+      ...more,
+      makePatch("src/e1.ts", "@@ -3,1 +3,1 @@\n-const result = legacyCall(request.tok)\n+const result = modernCall(request.tok, true)"),
+      makePatch("src/e2.ts", "@@ -4,1 +4,1 @@\n-const value = legacyCall(session.tok)\n+const value = modernCall(session.tok, true)"),
+      makePatch("src/e3.ts", "@@ -5,1 +5,1 @@\n-const output = legacyCall(payload.tok)\n+const output = modernCall(payload.tok, true)"),
+      makePatch("src/gone.ts", "@@ -1,3 +0,0 @@\n-export function gone() {\n-  return 1\n-}", { status: "deleted" }),
+    ]
+    const bigGraph = buildDeterministicGraph({ patches: bigPatches })
+    const bigBatches = packReviewBatches(bigGraph)
+    expect(bigBatches.length).toBeGreaterThan(12)
+    expect(bigBatches.filter((batch) => batch.isPureEcho)).toHaveLength(1)
+    expect(bigBatches.at(-1)!.isPureEcho).toBe(true)
+    expect(bigBatches.flatMap((batch) => batch.hunkIds).sort()).toEqual(Object.keys(bigGraph.hunks).sort())
+    expect(formatGraphForReview(bigGraph, bigBatches)).toContain("src/gone.ts:1 (deletes old lines 1-3)")
 
     const scope: Scope = {
       target: "uncommitted",
-      files: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
-      size: { lines: 200, files: patches.length, tier: "large" },
-      patches,
+      files: bigPatches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+      size: { lines: 300, files: bigPatches.length, tier: "large" },
+      patches: bigPatches,
     }
-    const prompt = generatePrompt({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, scope, graph)
-    expect(prompt).toContain("in parallel waves of at most 5 at a time")
+    const prompt = generatePrompt({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, scope, bigGraph)
+    expect(prompt).toContain("in parallel waves of at most 12 at a time")
   })
 
   test("buildChangeGraph prefers Ripgrep.Service from Effect context (no PATH rg needed) and verifies matches with Tree-sitter", async () => {
@@ -1048,7 +1067,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
 
     const deep = generatePrompt({ ...args, effort: "deep" }, scope, graph)
     expect(deep).toContain("2. Deep review: for each review batch in the Semantic Change Graph, spawn one sub-agent per track")
-    expect(deep).toContain("in parallel waves of at most 5 at a time")
+    expect(deep).toContain("in parallel when there is more than one")
     expect(deep).toContain("evaluate its batch for its assigned track only")
   })
 
@@ -1356,5 +1375,156 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(packReviewBatches(graph, { contextTokens: 16_000 })).toHaveLength(2)
     // Explicit targetChars takes precedence over contextTokens.
     expect(packReviewBatches(graph, { targetChars: 12_000, contextTokens: 16_000 })).toHaveLength(1)
+  })
+
+  test("formatExpandableGraphSummary renders per-batch <details><summary> with hunks, deletion ranges, provenance, cross-batch edges, and caller capping", () => {
+    const dir = "/repo"
+    const patches: FileDiff.Info[] = [
+      makePatch(
+        "src/auth.ts",
+        [
+          "@@ -1,2 +1,3 @@",
+          "-export function verifyToken(raw: string) {",
+          "+export function verifyToken(raw: string, strict: boolean) {",
+          `+  ${pad("authHead", 260)}`,
+          "   return raw.length > 0",
+          "@@ -20,1 +21,2 @@",
+          "-  return raw.trim().length > 0",
+          `+  ${pad("authTail", 260)}`,
+          "+  return strict ? raw.trim().length > 8 : raw.trim().length > 0",
+        ].join("\n"),
+      ),
+      makePatch(
+        "src/session.ts",
+        [
+          "@@ -1,1 +1,4 @@",
+          "-export function createSession(tok: string) {",
+          "+export function createSession(tok: string, strict: boolean) {",
+          `+  ${pad("sessionA", 260)}`,
+          `+  ${pad("sessionB", 260)}`,
+          "+  return verifyToken(tok, strict)",
+        ].join("\n"),
+      ),
+      makePatch(
+        "src/legacy.ts",
+        "@@ -1,3 +0,0 @@\n-export function legacyAuth() {\n-  return false\n-}",
+        { status: "deleted" },
+      ),
+      makePatch("src/e1.ts", "@@ -3,1 +3,1 @@\n-const result = verifyToken(request.token)\n+const result = verifyToken(request.token, true)"),
+      makePatch("src/e2.ts", "@@ -4,1 +4,1 @@\n-const output = verifyToken(context.token)\n+const output = verifyToken(context.token, true)"),
+      makePatch("src/e3.ts", "@@ -5,1 +5,1 @@\n-const answer = verifyToken(payload.token)\n+const answer = verifyToken(payload.token, true)"),
+    ]
+
+    const messages = [
+      { id: "msg_1", type: "user", text: "Require strict flag in verifyToken" },
+      {
+        id: "msg_2",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_1",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: {
+                path: "/repo/src/auth.ts",
+                oldString: "export function verifyToken(raw: string) {",
+                newString: `export function verifyToken(raw: string, strict: boolean) {\n  ${pad("authHead", 260)}`,
+              },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+    ] as unknown as SessionMessage.Info[]
+
+    const externalCallers = Array.from({ length: 12 }, (_, idx) => ({
+      id: `E${idx + 1}`,
+      file: `src/caller-${idx + 1}.ts`,
+      line: 10 + idx,
+      symbol: "verifyToken",
+      snippet: `verifyToken(tok_${idx + 1})`,
+    }))
+
+    const graph = buildDeterministicGraph({
+      patches,
+      directory: dir,
+      messages,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "verifyToken", startLine: 1, endLine: 30, nameLine: 1, exported: true }],
+          references: [],
+        },
+        "src/session.ts": {
+          definitions: [{ name: "createSession", startLine: 1, endLine: 10, nameLine: 1, exported: true }],
+          references: [{ name: "verifyToken", line: 4 }],
+        },
+      },
+      externalCallers,
+    })
+
+    const batches = packReviewBatches(graph, { targetChars: 900 })
+    const summary = formatExpandableGraphSummary(graph, batches)
+
+    // Pure & deterministic, empty batch list produces empty string
+    expect(formatExpandableGraphSummary(graph, batches)).toBe(summary)
+    expect(formatExpandableGraphSummary(graph, [])).toBe("")
+
+    // One <details><summary> block per batch
+    const blocks = summary.match(/<details>[\s\S]*?<\/details>/g) ?? []
+    expect(blocks).toHaveLength(batches.length)
+
+    // B1 (auth.ts): concise summary line, [P1] provenance tag, same-function + cross-batch def-use edges, capped external callers
+    const authBatch = batches.find((b) => b.files.includes("src/auth.ts"))!
+    const authBlock = blocks[batches.indexOf(authBatch)]!
+    expect(authBlock).toContain(`<summary>${authBatch.id} · 1 file · 2 hunks · 12 external callers</summary>`)
+    expect(authBlock).toContain("- H1 src/auth.ts:1-3 (verifyToken) [P1]")
+    expect(authBlock).toContain("- H2 src/auth.ts:21-22 (verifyToken) [P1]")
+    expect(authBlock).toContain("- H1 --same-function:verifyToken--> H2")
+    const sessionBatch = batches.find((b) => b.files.includes("src/session.ts"))!
+    expect(authBlock).toContain(`- H1 --def-use:verifyToken--> H3 (${sessionBatch.id}:src/session.ts)`)
+    // Capped at 10 external callers with +2 more suffix
+    expect(authBlock).toContain("- src/caller-1.ts:10 [verifyToken]")
+    expect(authBlock).toContain("- src/caller-10.ts:19 [verifyToken]")
+    expect(authBlock).not.toContain("src/caller-11.ts")
+    expect(authBlock).not.toContain("src/caller-12.ts")
+    expect(authBlock).toContain("- +2 more")
+
+    // Session batch shows [manual] provenance and reciprocal cross-batch edge pointing back to B1:src/auth.ts
+    const sessionBlock = blocks[batches.indexOf(sessionBatch)]!
+    expect(sessionBlock).toContain("- H3 src/session.ts:1-4 (createSession) [manual]")
+    expect(sessionBlock).toContain(`- H1 (${authBatch.id}:src/auth.ts) --def-use:verifyToken--> H3`)
+
+    // Deletion-only hunk renders its old deleted line range
+    const legacyBatch = batches.find((b) => b.files.includes("src/legacy.ts"))!
+    const legacyBlock = blocks[batches.indexOf(legacyBatch)]!
+    expect(legacyBlock).toContain("- H4 src/legacy.ts:1 (deletes old lines 1-3) [manual]")
+
+    // Pure-echo batch carries [PURE-ECHO] in <summary> and [echo x3] on hunks
+    const echoBatch = batches.find((b) => b.isPureEcho)!
+    const echoBlock = blocks[batches.indexOf(echoBatch)]!
+    expect(echoBlock).toContain(`<summary>${echoBatch.id} · 3 files · 3 hunks · 0 external callers [PURE-ECHO]</summary>`)
+    expect(echoBlock).toContain("- H5 src/e1.ts:3-3 [manual] [echo x3]")
+    expect(echoBlock).toContain("- H6 src/e2.ts:4-4 [manual] [echo x3]")
+    expect(echoBlock).toContain("- H7 src/e3.ts:5-5 [manual] [echo x3]")
+
+    // Rename causal edges render across batches
+    const renameGraph = buildDeterministicGraph({
+      patches: [
+        makePatch(
+          "src/newAuth.ts",
+          ["@@ -1,2 +1,4 @@", "-// oldAuth", "+// newAuth", `+${pad("renA", 260)}`, `+${pad("renB", 260)}`, " export const ok = true"].join(
+            "\n",
+          ),
+          { oldFile: "src/oldAuth.ts" },
+        ),
+        makePatch("src/importer.ts", '@@ -1,1 +1,1 @@\n-import { ok } from "./oldAuth"\n+import { ok } from "./newAuth"'),
+      ],
+    })
+    const renameBatches = packReviewBatches(renameGraph, { targetChars: 600 })
+    const renameSummary = formatExpandableGraphSummary(renameGraph, renameBatches)
+    expect(renameSummary).toContain("- H1 --rename:oldAuth--> H2 (B2:src/importer.ts)")
+    expect(renameSummary).toContain("- H1 (B1:src/newAuth.ts) --rename:oldAuth--> H2")
   })
 })

@@ -210,4 +210,10 @@ export const dict = {
   "session.recap.label": "回顧",
   "session.recap.generating": "正在總結上次進度…",
   "session.recap.dismiss": "忽略",
+
+  // Review change graph panel
+  "review.graph.title": "審查圖",
+  "review.graph.toggle": "切換審查圖",
+  "review.graph.empty": "目前工作階段尚無審查圖。執行 /review 以產生。",
+  "review.graph.close": "關閉",
 }

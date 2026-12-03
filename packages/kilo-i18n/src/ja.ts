@@ -226,4 +226,10 @@ export const dict = {
   "session.recap.label": "要約",
   "session.recap.generating": "前回の続きを要約しています…",
   "session.recap.dismiss": "閉じる",
+
+  // Review change graph panel
+  "review.graph.title": "レビューグラフ",
+  "review.graph.toggle": "レビューグラフを切り替え",
+  "review.graph.empty": "このセッションのレビューグラフはまだありません。/review を実行して生成してください。",
+  "review.graph.close": "閉じる",
 }

@@ -233,4 +233,10 @@ export const dict = {
   "session.recap.label": "Samenvatting",
   "session.recap.generating": "Samenvatten waar je gebleven was…",
   "session.recap.dismiss": "Negeren",
+
+  // Review change graph panel
+  "review.graph.title": "Reviewgrafiek",
+  "review.graph.toggle": "Reviewgrafiek schakelen",
+  "review.graph.empty": "Nog geen reviewgrafiek voor deze sessie. Voer /review uit om er een te genereren.",
+  "review.graph.close": "Sluiten",
 }

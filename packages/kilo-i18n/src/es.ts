@@ -230,4 +230,10 @@ export const dict = {
   "session.recap.label": "Resumen",
   "session.recap.generating": "Resumiendo dónde lo dejaste…",
   "session.recap.dismiss": "Descartar",
+
+  // Review change graph panel
+  "review.graph.title": "Grafo de revisión",
+  "review.graph.toggle": "Alternar grafo de revisión",
+  "review.graph.empty": "Todavía no hay un grafo de revisión para esta sesión. Ejecuta /review para generar uno.",
+  "review.graph.close": "Cerrar",
 }

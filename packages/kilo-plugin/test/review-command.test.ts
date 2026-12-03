@@ -514,4 +514,130 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(String(error)).toContain("No changes to review.")
     }),
   )
+
+  it.effect("manual /review harness fan-out publishes RPC review graph, UI-only notice, and strips it from model hooks", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const syntheticEvents: Array<{ text: string; description?: string; metadata?: Record<string, unknown> }> = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "session.synthetic") {
+            syntheticEvents.push(event.data as { text: string; description?: string; metadata?: Record<string, unknown> })
+          }
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const rpcHandlers = new Map<string, (input: unknown) => Effect.Effect<unknown>>()
+      const rpcEvents: Array<{ name: string; payload: unknown }> = []
+      const sessionHooks = new Map<string, (draft: { messages: Array<{ content: string; metadata?: Record<string, unknown> }> }) => Effect.Effect<void>>()
+      const pad = (prefix: string, len: number) => `${prefix}_${"x".repeat(Math.max(0, len - prefix.length - 1))}`
+      const makeLargePatch = (file: string, sym: string) =>
+        `--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,3 @@\n-export const ${sym} = 0\n+export const ${sym} = 1\n+// ${pad("a", 6500)}\n+// ${pad("b", 6500)}\n`
+
+      const patches = [
+        { file: "src/a.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/a.ts", "alpha") },
+        { file: "src/b.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/b.ts", "beta") },
+      ]
+
+      let childSeq = 0
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "feature", default: "main" } } }),
+          status: () =>
+            Effect.succeed({
+              location: publicLocation,
+              data: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+            }),
+          diff: () => Effect.succeed({ location: publicLocation, data: patches }),
+          base: () => Effect.succeed({ location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
+        },
+        rpc: Object.assign(
+          () => {
+            throw new Error("unused rpc.client")
+          },
+          {
+            register: (
+              definition: { id: string },
+              handlers: Record<string, (input: unknown) => Effect.Effect<unknown>>,
+            ) =>
+              Effect.sync(() => {
+                for (const [method, fn] of Object.entries(handlers)) {
+                  rpcHandlers.set(`${definition.id}.${method}`, fn)
+                }
+                return {
+                  events: {
+                    emit: (name: string, payload: unknown) =>
+                      Effect.sync(() => {
+                        rpcEvents.push({ name, payload })
+                      }),
+                  },
+                } as never
+              }),
+          },
+        ) as never,
+        command: {
+          list: () => Effect.die("unused command.list"),
+          transform: command.transform,
+          reload: command.reload,
+        },
+        session: {
+          hook: ((name: string, fn: (draft: { messages: Array<{ content: string; metadata?: Record<string, unknown> }> }) => Effect.Effect<void>) =>
+            Effect.sync(() => {
+              sessionHooks.set(name, fn)
+            })) as never,
+          context: () => Effect.succeed([]),
+          create: (() =>
+            Effect.sync(() => ({
+              id: Session.ID.make(`ses_child_${++childSeq}`),
+            }))) as never,
+          wait: (() => Effect.void) as never,
+          prompt: () => Effect.succeed({} as never),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_fanout")
+      yield* command.execute({
+        name: "review",
+        invocation: { sessionID, prompt: { text: "branch" }, delivery: "steer" },
+      })
+
+      // RPC graphUpdated emitted & queryable via getGraph
+      expect(rpcEvents.some((e) => e.name === "graphUpdated")).toBe(true)
+      const getGraph = rpcHandlers.get("kilocode.review.getGraph")!
+      const stored = (yield* getGraph({ sessionID })) as { markdown: string; mermaid: string; stats: { batches: number } } | null
+      expect(stored).not.toBeNull()
+      expect(stored!.mermaid).toContain("flowchart TD")
+      expect(stored!.markdown).toContain("```mermaid")
+      expect(stored!.stats.batches).toBeGreaterThanOrEqual(2)
+
+      // Start notice carries empty text + description + markdown metadata
+      const startNotice = syntheticEvents.find((e) => e.description?.startsWith("Running /review:"))
+      expect(startNotice).toBeDefined()
+      expect(startNotice!.text).toBe("")
+      expect(startNotice!.metadata?.uiOnly).toBe(true)
+      expect(startNotice!.metadata?.markdown).toContain("```mermaid")
+
+      // All 4 model-request hooks strip the UI-only notice so it never reaches LLM context
+      for (const hookName of ["context", "compaction", "generate", "title"]) {
+        const hook = sessionHooks.get(hookName)!
+        expect(hook).toBeDefined()
+        const draft = {
+          messages: [
+            { content: "user prompt" },
+            { content: startNotice!.text, metadata: startNotice!.metadata },
+          ],
+        }
+        yield* hook(draft)
+        expect(draft.messages).toHaveLength(1)
+        expect(draft.messages[0]!.content).toBe("user prompt")
+      }
+    }),
+  )
 })

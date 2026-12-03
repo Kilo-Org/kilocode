@@ -1,12 +1,13 @@
 import { Schema } from "effect"
 import path from "node:path"
-import { indexCallersByHunk, type ChangeGraph, type GraphComponent } from "./graph"
+import { indexCallersByHunk, type CausalEdge, type ChangeGraph, type GraphComponent, type IndexedHunk } from "./graph"
 
 const DEFAULT_BATCH_TARGET_CHARS = 12_000
 const MIN_BATCH_TARGET_CHARS = 4_000
-export const MAX_CONCURRENT_BATCHES = 5
+export const MAX_CONCURRENT_BATCHES = 12
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 const MAX_EDGES_PER_BATCH = 16
+const SUMMARY_EDGE_KINDS = new Set<CausalEdge["kind"]>(["def-use", "same-function", "rename"])
 
 export const ReviewBatch = Schema.Struct({
   id: Schema.String,
@@ -297,10 +298,7 @@ export function formatGraphForReview(graph: ChangeGraph, batches: readonly Revie
     }
   }
 
-  const batchByHunk = new Map<string, string>()
-  for (const batch of batches) {
-    for (const hunkId of batch.hunkIds) batchByHunk.set(hunkId, batch.id)
-  }
+  const batchByHunk = indexBatchesByHunk(batches)
 
   lines.push("", "batches:")
   for (const batch of batches) {
@@ -308,6 +306,99 @@ export function formatGraphForReview(graph: ChangeGraph, batches: readonly Revie
   }
 
   return lines.join("\n")
+}
+
+/**
+ * Formats a portable, collapsible Markdown `<details>` summary per `ReviewBatch` for the conversation timeline
+ * (CLI/TUI, VS Code, Desktop, and GitHub PRs).
+ */
+export function formatExpandableGraphSummary(graph: ChangeGraph, batches: readonly ReviewBatch[]): string {
+  const batchByHunk = indexBatchesByHunk(batches)
+  return batches.map((batch) => formatExpandableBatch(graph, batch, batchByHunk)).join("\n\n")
+}
+
+function formatExpandableBatch(
+  graph: ChangeGraph,
+  batch: ReviewBatch,
+  batchByHunk: ReadonlyMap<string, string>,
+): string {
+  const hunkSet = new Set(batch.hunkIds)
+  const hunkLines = batch.hunkIds
+    .map((hunkId) => formatSummaryHunkLine(graph, hunkId))
+    .filter((line) => line !== undefined)
+  const lines = [
+    "<details>",
+    `<summary>${formatBatchSummaryHeader(batch)}</summary>`,
+    ...(hunkLines.length > 0 ? ["", "**Hunks**", ...hunkLines] : []),
+    ...formatSummaryEdges(graph, hunkSet, batchByHunk),
+    ...formatSummaryExternalCallers(graph, batch),
+    "",
+    "</details>",
+  ]
+  return lines.join("\n")
+}
+
+function formatBatchSummaryHeader(batch: ReviewBatch): string {
+  const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
+  return `${batch.id} · ${plural(batch.files.length, "file")} · ${plural(batch.hunkIds.length, "hunk")} · ${plural(batch.externalCallerIds.length, "external caller")}${tag}`
+}
+
+function formatSummaryHunkLine(graph: ChangeGraph, hunkId: string): string | undefined {
+  const hunk = graph.hunks[hunkId]
+  if (!hunk) return undefined
+  const cls = graph.shapeClasses[hunk.shapeClassId]
+  const fn = hunk.enclosingSymbol ? ` (${hunk.enclosingSymbol})` : ""
+  const prov = hunk.provenance ? ` ${formatProvenanceTag(hunk.provenance)}` : ""
+  const echo = cls?.isEcho ? ` [echo x${cls.hunkIds.length}]` : ""
+  return `- ${hunk.id} ${hunk.file}:${formatHunkRange(hunk)}${fn}${prov}${echo}`
+}
+
+function formatSummaryEdges(
+  graph: ChangeGraph,
+  hunkSet: ReadonlySet<string>,
+  batchByHunk: ReadonlyMap<string, string>,
+): string[] {
+  const edges = graph.edges.filter(
+    (edge) => SUMMARY_EDGE_KINDS.has(edge.kind) && (hunkSet.has(edge.fromId) || hunkSet.has(edge.toId)),
+  )
+  if (edges.length === 0) return []
+  const lines = [
+    "",
+    "**Causal edges**",
+    ...edges.slice(0, MAX_EDGES_PER_BATCH).map((edge) => `- ${formatCausalEdge(graph, edge, hunkSet, batchByHunk)}`),
+  ]
+  if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`- +${edges.length - MAX_EDGES_PER_BATCH} more`)
+  return lines
+}
+
+function formatSummaryExternalCallers(graph: ChangeGraph, batch: ReviewBatch): string[] {
+  const callers = batch.externalCallerIds
+    .map((id) => graph.externalCallers[id])
+    .filter((caller) => caller !== undefined)
+  if (callers.length === 0) return []
+  const lines = [
+    "",
+    "**External callers**",
+    ...callers
+      .slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)
+      .map((caller) => `- ${caller.file}:${caller.line} [${caller.symbol}]`),
+  ]
+  if (callers.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
+    lines.push(`- +${callers.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more`)
+  }
+  return lines
+}
+
+function indexBatchesByHunk(batches: readonly ReviewBatch[]): Map<string, string> {
+  const batchByHunk = new Map<string, string>()
+  for (const batch of batches) {
+    for (const hunkId of batch.hunkIds) batchByHunk.set(hunkId, batch.id)
+  }
+  return batchByHunk
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
 function formatBatchLines(
@@ -328,16 +419,9 @@ function formatBatchLines(
   for (const hunkId of batch.hunkIds) {
     lines.push(formatHunkLine(graph, hunkId))
   }
-  const edgeEndpoint = (hunkId: string) => {
-    if (hunkSet.has(hunkId)) return hunkId
-    const meta = [batchByHunk.get(hunkId), graph.hunks[hunkId]?.file].filter(Boolean).join(":")
-    return meta ? `${hunkId} (${meta})` : hunkId
-  }
   const edges = graph.edges.filter((e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)))
   for (const edge of edges.slice(0, MAX_EDGES_PER_BATCH)) {
-    lines.push(
-      `  edge: ${edgeEndpoint(edge.fromId)} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edgeEndpoint(edge.toId)}`,
-    )
+    lines.push(`  edge: ${formatCausalEdge(graph, edge, hunkSet, batchByHunk)}`)
   }
   if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
   for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
@@ -352,18 +436,42 @@ function formatBatchLines(
   return lines
 }
 
+function formatEdgeEndpoint(
+  graph: ChangeGraph,
+  hunkId: string,
+  hunkSet: ReadonlySet<string>,
+  batchByHunk: ReadonlyMap<string, string>,
+): string {
+  if (hunkSet.has(hunkId)) return hunkId
+  const meta = [batchByHunk.get(hunkId), graph.hunks[hunkId]?.file].filter(Boolean).join(":")
+  return meta ? `${hunkId} (${meta})` : hunkId
+}
+
+function formatCausalEdge(
+  graph: ChangeGraph,
+  edge: CausalEdge,
+  hunkSet: ReadonlySet<string>,
+  batchByHunk: ReadonlyMap<string, string>,
+): string {
+  const from = formatEdgeEndpoint(graph, edge.fromId, hunkSet, batchByHunk)
+  const to = formatEdgeEndpoint(graph, edge.toId, hunkSet, batchByHunk)
+  return `${from} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${to}`
+}
+
+function formatHunkRange(hunk: IndexedHunk): string {
+  // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
+  return hunk.newLines > 0
+    ? `${hunk.newStart}-${hunk.newStart + hunk.newLines - 1}`
+    : `${hunk.newStart} (deletes old lines ${hunk.oldStart}-${hunk.oldStart + Math.max(hunk.oldLines - 1, 0)})`
+}
+
 function formatHunkLine(graph: ChangeGraph, hunkId: string) {
   const h = graph.hunks[hunkId]!
   const cls = graph.shapeClasses[h.shapeClassId]
   const echo = cls?.isEcho ? ` [${cls.id} x${cls.hunkIds.length}]` : ""
   const fn = h.enclosingSymbol ? ` (${h.enclosingSymbol})` : ""
   const prov = h.provenance ? ` ${formatProvenanceTag(h.provenance)}` : ""
-  // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
-  const range =
-    h.newLines > 0
-      ? `${h.newStart}-${h.newStart + h.newLines - 1}`
-      : `${h.newStart} (deletes old lines ${h.oldStart}-${h.oldStart + Math.max(h.oldLines - 1, 0)})`
-  return `  hunk ${h.id}: ${h.file}:${range}${fn}${echo}${prov}`
+  return `  hunk ${h.id}: ${h.file}:${formatHunkRange(h)}${fn}${echo}${prov}`
 }
 
 function formatProvenanceTag(provenance: NonNullable<ChangeGraph["hunks"][string]["provenance"]>): string {

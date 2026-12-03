@@ -232,4 +232,10 @@ export const dict = {
   "session.recap.label": "Сводка",
   "session.recap.generating": "Подводим итог, на чём вы остановились…",
   "session.recap.dismiss": "Закрыть",
+
+  // Review change graph panel
+  "review.graph.title": "Граф ревью",
+  "review.graph.toggle": "Переключить граф ревью",
+  "review.graph.empty": "Для этой сессии ещё нет графа ревью. Запустите /review, чтобы его создать.",
+  "review.graph.close": "Закрыть",
 }

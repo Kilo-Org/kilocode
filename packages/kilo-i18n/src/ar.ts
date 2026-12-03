@@ -221,4 +221,10 @@ export const dict = {
   "session.recap.label": "ملخص",
   "session.recap.generating": "جارٍ تلخيص آخر ما توقفت عنده…",
   "session.recap.dismiss": "رفض",
+
+  // Review change graph panel
+  "review.graph.title": "مخطط المراجعة",
+  "review.graph.toggle": "تبديل مخطط المراجعة",
+  "review.graph.empty": "لا يوجد مخطط مراجعة لهذه الجلسة بعد. شغّل /review لإنشاء واحد.",
+  "review.graph.close": "إغلاق",
 }

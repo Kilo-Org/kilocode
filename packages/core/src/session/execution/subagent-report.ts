@@ -1,6 +1,7 @@
 export * as SubagentReport from "./subagent-report.js"
 
 import { Automation } from "@opencode/schema/automation"
+import { KiloQuietChild } from "../../kilocode/session/quiet-child.js" // kilocode_change - review: quiet harness child sessions
 import { Effect, Result } from "effect"
 import type { Job } from "../../job.js"
 import { SessionBackground } from "../background.js"
@@ -137,7 +138,7 @@ export const make = (deps: Deps) => {
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     const initial = yield* deps.store.get(sessionID)
     // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
-    if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
+    if ((!initial?.parentID || Automation.isRunSession(sessionID) || KiloQuietChild.isQuiet(sessionID)) && jobState.mode === "none") { // kilocode_change - review: quiet harness child sessions
       return {
         commit: () => deps.store.release(sessionID),
         deliver: Effect.void,

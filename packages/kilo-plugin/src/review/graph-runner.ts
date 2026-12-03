@@ -1,11 +1,15 @@
 import type { Bus } from "@opencode/core/bus"
+import { KiloQuietChild } from "@opencode/core/kilocode/session/quiet-child"
+import { Model } from "@opencode/core/model"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Cause, Effect, Option } from "effect"
 import { MAX_CONCURRENT_BATCHES, type ReviewBatch } from "./graph-format"
+import type { ReviewGraphStore } from "./graph-summary"
 import { ReviewTrack, summarizeReviewRun, type ReviewFinding, type ReviewRun } from "./graph-tools"
 import type { Scope } from "./scope"
+import { readReviewSettings } from "./settings"
 
 const CHILD_WAIT_TIMEOUT = "5 minutes"
 const activeReviewSessions = new Set<string>()
@@ -16,21 +20,108 @@ export function isHarnessReviewSession(sessionID: string): boolean {
 }
 
 /**
+ * Resolves the optional model override for harness review sub-agents (user-wins precedence, live-validated
+ * against `Model.Service.available()` so removed/unauthenticated models fall back cleanly):
+ * - `/autoreview` (`preferSmallModel: true`): user `autoreview/model` -> user `review/model` ->
+ *   `agents.autoreview.model` -> `agents.review.model` -> `agents.title.model` -> `Model.Service.small(providerID)`.
+ * - `/review`: user `review/model` -> `agents.review.model` -> active session model (`undefined`).
+ */
+export const resolveReviewModel = Effect.fn("KiloReview.resolveReviewModel")(function* (
+  ctx: Context,
+  parentSessionID: SessionID,
+  preferSmallModel: boolean,
+): Effect.fn.Return<Model.Ref | undefined> {
+  const candidates = yield* collectModelCandidates(ctx, preferSmallModel)
+  const modelService = yield* Effect.serviceOption(Model.Service)
+  const available = Option.isSome(modelService)
+    ? yield* modelService.value.available().pipe(
+        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+      )
+    : undefined
+
+  for (const candidate of candidates) {
+    if (!available || available.some((m) => m.providerID === candidate.providerID && m.id === candidate.id)) {
+      return candidate
+    }
+    yield* Effect.logWarning("Configured review model is unavailable; falling back to next tier", {
+      providerID: candidate.providerID,
+      modelID: candidate.id,
+    })
+  }
+  if (!preferSmallModel) return undefined
+  return yield* resolveHarnessSmallModel(ctx, parentSessionID, modelService)
+})
+
+const collectModelCandidates = Effect.fn("KiloReview.collectModelCandidates")(function* (
+  ctx: Context,
+  preferSmallModel: boolean,
+): Effect.fn.Return<Model.Ref[]> {
+  const result: Model.Ref[] = []
+  if (ctx.storage) {
+    const stored = yield* readReviewSettings(ctx.storage)
+    if (preferSmallModel && stored.autoReviewModel) result.push(stored.autoReviewModel)
+    if (stored.reviewModel) result.push(stored.reviewModel)
+  }
+  if (ctx.agent && typeof ctx.agent.list === "function") {
+    const listed = yield* ctx.agent.list().pipe(
+      Effect.map((res) => res.data),
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]))),
+    )
+    const byId = (id: string) => listed.find((agent) => agent.id === id)?.model
+    const agentRefs = preferSmallModel ? [byId("autoreview"), byId("review"), byId("title")] : [byId("review")]
+    for (const ref of agentRefs) {
+      if (ref) result.push(ref)
+    }
+  }
+  return result
+})
+
+const resolveHarnessSmallModel = Effect.fn("KiloReview.resolveHarnessSmallModel")(function* (
+  ctx: Context,
+  parentSessionID: SessionID,
+  modelService: Option.Option<Model.Interface>,
+): Effect.fn.Return<Model.Ref | undefined> {
+  if (Option.isNone(modelService)) return undefined
+  const parentModel =
+    typeof ctx.session.get === "function"
+      ? yield* ctx.session.get({ sessionID: parentSessionID }).pipe(
+          Effect.map((session) => session.model),
+          Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+        )
+      : undefined
+  const providerID =
+    parentModel?.providerID ??
+    (yield* modelService.value.default().pipe(
+      Effect.map((info) => info?.providerID),
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+    ))
+  if (!providerID) return undefined
+  const small = yield* modelService.value.small(providerID).pipe(
+    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+  )
+  if (!small) return undefined
+  return Model.Ref.make({ providerID: small.providerID, id: small.id })
+})
+
+/**
  * Harness-driven vertical batch fan-out: creates child sessions directly via `ctx.session.create({ parentID })`,
- * runs them in deterministic Effect waves of at most `MAX_CONCURRENT_BATCHES` (5), waits via `ctx.session.wait`,
+ * runs them in deterministic Effect waves of at most `MAX_CONCURRENT_BATCHES` (12), waits via `ctx.session.wait`,
  * and aggregates validated `ReviewFinding[]` in TypeScript via `summarizeReviewRun`—eliminating Lead Turn 1
  * orchestration overhead completely.
  */
 export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut")(function* (input: {
   readonly ctx: Context
   readonly bus?: Bus.Interface
+  readonly graphStore?: ReviewGraphStore
   readonly parentSessionID: SessionID
   readonly run: ReviewRun
   readonly scope: Scope
   readonly concurrency?: number
+  readonly preferSmallModel?: boolean
 }) {
-  const { ctx, bus, parentSessionID, run, scope } = input
+  const { ctx, bus, graphStore, parentSessionID, run, scope } = input
   const concurrency = input.concurrency ?? MAX_CONCURRENT_BATCHES
+  const model = yield* resolveReviewModel(ctx, parentSessionID, input.preferSmallModel === true)
 
   if (ctx.tool) {
     yield* ctx.tool.reload().pipe(
@@ -52,10 +143,12 @@ export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut
       runSingleBatch({
         ctx,
         bus,
+        graphStore,
         parentSessionID,
         run,
         batch,
         scope,
+        model,
         onDone: () => {
           completed += 1
           return { completed, total }
@@ -70,21 +163,33 @@ export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut
 const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: {
   readonly ctx: Context
   readonly bus?: Bus.Interface
+  readonly graphStore?: ReviewGraphStore
   readonly parentSessionID: SessionID
   readonly run: ReviewRun
   readonly batch: ReviewBatch
   readonly scope: Scope
+  readonly model?: Model.Ref
   readonly onDone: () => { readonly completed: number; readonly total: number }
 }) {
-  const { ctx, bus, parentSessionID, run, batch, scope, onDone } = input
+  const { ctx, bus, graphStore, parentSessionID, run, batch, scope, model, onDone } = input
   const reviewId = run.reviewId
   let timedOut = false
+  if (graphStore) {
+    yield* graphStore.updateBatchStatus({
+      sessionID: parentSessionID,
+      reviewId,
+      batchId: batch.id,
+      status: "running",
+    })
+  }
   yield* Effect.gen(function* () {
     const child = yield* ctx.session.create({
       parentID: parentSessionID,
       title: `Review ${batch.id}${batch.isPureEcho ? " [PURE-ECHO]" : ""} (${batch.files.length} file${batch.files.length === 1 ? "" : "s"})`,
+      ...(model ? { model } : {}),
     })
     activeReviewSessions.add(child.id)
+    KiloQuietChild.mark(child.id)
     const text = formatBatchSubAgentPrompt({ reviewId, batch, scope })
     yield* Effect.gen(function* () {
       yield* ctx.session.prompt({ sessionID: child.id, text })
@@ -98,7 +203,14 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
           timeout: CHILD_WAIT_TIMEOUT,
         })
       }
-    }).pipe(Effect.ensuring(Effect.sync(() => activeReviewSessions.delete(child.id))))
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          activeReviewSessions.delete(child.id)
+          KiloQuietChild.unmark(child.id)
+        }),
+      ),
+    )
   }).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
@@ -113,8 +225,17 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
   )
 
   const { completed, total } = onDone()
-  if (!bus) return
   const sub = run.submissions.get(batch.id)
+  if (graphStore) {
+    yield* graphStore.updateBatchStatus({
+      sessionID: parentSessionID,
+      reviewId,
+      batchId: batch.id,
+      status: timedOut ? "timeout" : sub ? "done" : "error",
+      findingsCount: sub?.findings.length ?? 0,
+    })
+  }
+  if (!bus) return
   const status = timedOut
     ? `Review ${batch.id} timed out (${completed}/${total})`
     : sub

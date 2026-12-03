@@ -230,4 +230,10 @@ export const dict = {
   "session.recap.label": "Özet",
   "session.recap.generating": "Kaldığınız yer özetleniyor…",
   "session.recap.dismiss": "Kapat",
+
+  // Review change graph panel
+  "review.graph.title": "İnceleme grafiği",
+  "review.graph.toggle": "İnceleme grafiğini aç/kapat",
+  "review.graph.empty": "Bu oturum için henüz inceleme grafiği yok. Oluşturmak için /review çalıştırın.",
+  "review.graph.close": "Kapat",
 }

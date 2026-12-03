@@ -230,4 +230,10 @@ export const dict = {
   "session.recap.label": "Підсумок",
   "session.recap.generating": "Підсумовуємо, на чому ви зупинилися…",
   "session.recap.dismiss": "Закрити",
+
+  // Review change graph panel
+  "review.graph.title": "Граф рев'ю",
+  "review.graph.toggle": "Перемкнути граф рев'ю",
+  "review.graph.empty": "Для цієї сесії ще немає графа рев'ю. Запустіть /review, щоб його створити.",
+  "review.graph.close": "Закрити",
 }

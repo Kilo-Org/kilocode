@@ -233,4 +233,10 @@ export const dict = {
   "session.recap.label": "Sažetak",
   "session.recap.generating": "Sažimanje mjesta gdje ste stali…",
   "session.recap.dismiss": "Odbaci",
+
+  // Review change graph panel
+  "review.graph.title": "Grafikon pregleda",
+  "review.graph.toggle": "Prebaci grafikon pregleda",
+  "review.graph.empty": "Još nema grafikona pregleda za ovu sesiju. Pokrenite /review da ga generišete.",
+  "review.graph.close": "Zatvori",
 }

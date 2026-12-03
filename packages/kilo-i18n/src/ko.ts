@@ -221,4 +221,10 @@ export const dict = {
   "session.recap.label": "요약",
   "session.recap.generating": "중단한 지점을 요약하는 중…",
   "session.recap.dismiss": "닫기",
+
+  // Review change graph panel
+  "review.graph.title": "리뷰 그래프",
+  "review.graph.toggle": "리뷰 그래프 전환",
+  "review.graph.empty": "이 세션에 대한 리뷰 그래프가 아직 없습니다. /review를 실행하여 생성하세요.",
+  "review.graph.close": "닫기",
 }

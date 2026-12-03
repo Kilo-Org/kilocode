@@ -226,4 +226,10 @@ export const dict = {
   "session.recap.label": "Opsummering",
   "session.recap.generating": "Opsummerer hvor du slap…",
   "session.recap.dismiss": "Afvis",
+
+  // Review change graph panel
+  "review.graph.title": "Gennemgangsgraf",
+  "review.graph.toggle": "Skift gennemgangsgraf",
+  "review.graph.empty": "Ingen gennemgangsgraf for denne session endnu. Kør /review for at generere en.",
+  "review.graph.close": "Luk",
 }

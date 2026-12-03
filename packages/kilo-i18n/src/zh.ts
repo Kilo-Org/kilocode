@@ -211,4 +211,10 @@ export const dict = {
   "session.recap.label": "回顾",
   "session.recap.generating": "正在总结上次进度…",
   "session.recap.dismiss": "忽略",
+
+  // Review change graph panel
+  "review.graph.title": "审查图",
+  "review.graph.toggle": "切换审查图",
+  "review.graph.empty": "当前会话尚无审查图。运行 /review 以生成。",
+  "review.graph.close": "关闭",
 }

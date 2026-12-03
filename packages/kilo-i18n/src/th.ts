@@ -224,4 +224,10 @@ export const dict = {
   "session.recap.label": "สรุป",
   "session.recap.generating": "กำลังสรุปจุดที่คุณทำค้างไว้…",
   "session.recap.dismiss": "ปิด",
+
+  // Review change graph panel
+  "review.graph.title": "กราฟรีวิว",
+  "review.graph.toggle": "สลับกราฟรีวิว",
+  "review.graph.empty": "ยังไม่มีกราฟรีวิวสำหรับเซสชันนี้ เรียกใช้ /review เพื่อสร้าง",
+  "review.graph.close": "ปิด",
 }

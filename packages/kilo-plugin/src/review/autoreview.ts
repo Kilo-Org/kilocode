@@ -10,9 +10,17 @@ import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
 import { extractCurrentTurnTouchedFiles } from "./graph-provenance"
 import { formatBlockingFixDirective, isHarnessReviewSession, runHarnessBatchFanOut } from "./graph-runner"
+import { publishReviewGraphNotice, type ReviewGraphStore } from "./graph-summary"
 import type { ReviewStore } from "./graph-tools"
 import { generatePrompt } from "./prompt"
 import { initScope, size, type Scope } from "./scope"
+import {
+  AUTOREVIEW_MODEL_STORAGE_KEY,
+  formatModelRef,
+  parseModelFlag,
+  readReviewSettings,
+  writeStoredModel,
+} from "./settings"
 
 export const AUTOREVIEW_COMMAND = "autoreview"
 export const AUTOREVIEW_DESCRIPTION = "toggle opt-in automatic code review after coding turns (--enable | --disable)"
@@ -32,6 +40,7 @@ const AutoReviewAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("enable") }),
   Schema.Struct({ kind: Schema.Literal("disable") }),
   Schema.Struct({ kind: Schema.Literal("status") }),
+  Schema.Struct({ kind: Schema.Literal("model"), value: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("help"), error: Schema.optionalKey(Schema.String) }),
 ]).pipe(Schema.toTaggedUnion("kind"))
 export type AutoReviewAction = typeof AutoReviewAction.Type
@@ -42,16 +51,19 @@ export function parseAutoReviewArgs(raw: string): AutoReviewAction {
   if (token === "--disable" || token === "disable") return { kind: "disable" }
   if (token === "" || token === "--status" || token === "status") return { kind: "status" }
   if (token === "--help" || token === "-h" || token === "help") return { kind: "help" }
+  const modelMatch = token.match(/^(?:--model|model)(?:\s+|=)(.+)$/)
+  if (modelMatch) return { kind: "model", value: modelMatch[1]!.trim() }
   return { kind: "help", error: `Unknown /autoreview option: ${token}` }
 }
 
 export function autoReviewHelp(error?: string) {
   const prefix = error ? `${error}\n\n` : ""
-  return `${prefix}Usage: /autoreview [--enable | --disable | --status | --help]
+  return `${prefix}Usage: /autoreview [--enable | --disable | --status | --model <provider/model | default> | --help]
 
 - \`--enable\`  Opt in to automatic ChangeGraph code review + self-fix after coding turns (max ${MAX_AUTOREVIEW_CYCLES} cycles per turn).
 - \`--disable\` Opt out of automatic code review.
-- \`--status\`  Show whether automatic code review is currently enabled.`
+- \`--status\`  Show whether automatic code review is currently enabled and active model overrides.
+- \`--model\`   Set the auto-review model (\`<provider>/<model>\`) or \`default\` to use the harness fast/small model.`
 }
 
 export function readAutoReviewEnabled(storage: Context["storage"]) {
@@ -171,8 +183,9 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
   readonly bus: Bus.Interface
   readonly env: Env
   readonly reviewStore: ReviewStore
+  readonly graphStore?: ReviewGraphStore
 }) {
-  const { ctx, bus, env, reviewStore } = input
+  const { ctx, bus, env, reviewStore, graphStore } = input
   const tracker = createAutoReviewTracker()
 
   yield* ctx.command.transform((editor) =>
@@ -197,11 +210,26 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
               return
             }
             case "status": {
-              const enabled = yield* readAutoReviewEnabled(ctx.storage)
-              const text = enabled
-                ? `Auto-review is currently **enabled** (max ${MAX_AUTOREVIEW_CYCLES} cycles per turn). Run \`/autoreview --disable\` to opt out.`
-                : "Auto-review is currently **disabled**. Run `/autoreview --enable` to opt in."
+              const settings = yield* readReviewSettings(ctx.storage)
+              const models = `Review model: \`${formatModelRef(settings.reviewModel, "active session model")}\` · Auto-review model: \`${formatModelRef(settings.autoReviewModel, "fast/small model (auto)")}\`.`
+              const text = settings.autoReviewEnabled
+                ? `Auto-review is currently **enabled** (max ${MAX_AUTOREVIEW_CYCLES} cycles per turn). ${models} Run \`/autoreview --disable\` to opt out or \`/review-model\` to change models.`
+                : `Auto-review is currently **disabled**. ${models} Run \`/autoreview --enable\` to opt in.`
               yield* bus.publish(SessionEvent.Synthetic, { sessionID: cmd.sessionID, text, description: text })
+              return
+            }
+            case "model": {
+              const parsed = parseModelFlag(action.value)
+              if (parsed.kind === "invalid") {
+                const text = `Invalid model \`${parsed.raw}\`. Use \`<provider>/<model>\` (e.g. \`anthropic/claude-haiku-4-5\`) or \`default\`.`
+                yield* bus.publish(SessionEvent.Synthetic, { sessionID: cmd.sessionID, text, description: text })
+                return
+              }
+              const next = parsed.kind === "set" ? parsed.model : null
+              yield* writeStoredModel(ctx.storage, AUTOREVIEW_MODEL_STORAGE_KEY, next)
+              const label = formatModelRef(next, "fast/small model (auto)")
+              const text = `Auto-review model set to \`${label}\` (applies immediately to the next auto-review).`
+              yield* publishNotice(bus, cmd.sessionID, text, `Auto-review model: ${label}`)
               return
             }
             case "help": {
@@ -244,6 +272,7 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
                 bus,
                 env,
                 reviewStore,
+                graphStore,
                 tracker,
               })
               return
@@ -269,9 +298,10 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
   readonly bus: Bus.Interface
   readonly env: Env
   readonly reviewStore: ReviewStore
+  readonly graphStore?: ReviewGraphStore
   readonly tracker: ReturnType<typeof createAutoReviewTracker>
 }) {
-  const { sessionID, ctx, bus, env, reviewStore, tracker } = input
+  const { sessionID, ctx, bus, env, reviewStore, graphStore, tracker } = input
   if (isHarnessReviewSession(sessionID)) return
   const enabled = yield* readAutoReviewEnabled(ctx.storage)
   if (!enabled) return
@@ -356,10 +386,13 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
         const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
         const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
         const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
-        yield* bus.publish(SessionEvent.Synthetic, {
+        yield* publishReviewGraphNotice({
+          bus,
+          graphStore,
           sessionID,
-          text: statusText,
-          description: statusText,
+          run,
+          graph,
+          statusText,
         })
 
         // Prefer harness-driven wave fan-out (zero Lead Turn 1 overhead, zero top-level wakeup when clean).
@@ -367,9 +400,11 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
           const summary = yield* runHarnessBatchFanOut({
             ctx,
             bus,
+            graphStore,
             parentSessionID: sessionID,
             run,
             scope: scopedScope,
+            preferSmallModel: true,
           })
           const blocking = summary.findings.filter(
             (f) =>
@@ -388,10 +423,13 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
           // Never report APPROVE for a review that did not finish: a batch that failed, timed out, or never
           // submitted leaves findings unknown, so the cycle has to say so instead of ending on approval.
           if (summary.missingBatches.length > 0) {
+            tracker.abortTurn(sessionID)
             const incomplete = `${description}: INCOMPLETE (${summary.submittedBatches.length}/${run.batches.length} batch(es) submitted; missing ${summary.missingBatches.join(", ")}). No approval issued — run \`/review\` to retry.`
             yield* publishNotice(bus, sessionID, incomplete, description)
             return
           }
+          // Clean pass: mark this human turn complete so no second auto-review cycle can ever fire on it.
+          tracker.abortTurn(sessionID)
           const lowerConfidence = summary.findings.filter(
             (f) => f.severity === "CRITICAL" || f.severity === "WARNING",
           )

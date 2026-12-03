@@ -1,6 +1,8 @@
 import type { Bus } from "@opencode/core/bus"
+import { Model } from "@opencode/core/model"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { FileDiff } from "@opencode/schema/file-diff"
+import { Provider } from "@opencode/schema/provider"
 import { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
@@ -20,8 +22,10 @@ import {
 import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
 import { extractCurrentTurnTouchedFiles } from "../src/review/graph-provenance"
+import { resolveReviewModel } from "../src/review/graph-runner"
 import { createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import type { Scope } from "../src/review/scope"
+import { parseModelFlag, readReviewSettings, writeReviewSettings } from "../src/review/settings"
 
 function memoryStorage(): Context["storage"] {
   const map = new Map<string, Schema.Json>()
@@ -598,9 +602,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         },
       } as unknown as Context
 
+      const noticePayloads: Array<{ text?: string; description?: string; metadata?: Record<string, unknown> }> = []
       const bus = {
-        publish: (_event: unknown, payload: { text?: string }) =>
+        publish: (_event: unknown, payload: { text?: string; description?: string; metadata?: Record<string, unknown> }) =>
           Effect.sync(() => {
+            noticePayloads.push(payload)
             if (payload?.text) notices.push(payload.text)
           }),
       } as unknown as Bus.Interface
@@ -641,6 +647,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             expect(childPrompts[0]!.text).toContain("review_get_batch")
             expect(syntheticCalls).toHaveLength(0)
             expect(notices.some((n) => n.includes("APPROVE (0 blocking issues"))).toBe(true)
+            const startNotice = noticePayloads.find((n) => n.description?.startsWith("Auto-review cycle 1/2:"))
+            expect(startNotice).toBeDefined()
+            expect(startNotice!.text).toBe("")
+            expect(startNotice!.metadata?.uiOnly).toBe(true)
+            expect(startNotice!.metadata?.markdown).toContain("```mermaid")
 
             // 2. Blocking run (1 WARNING + 1 SUGGESTION): injects focused fix directive containing ONLY the WARNING!
             mode = "blocking"
@@ -766,5 +777,81 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     expect(touched.has("src/removed.ts")).toBe(true)
     expect(touched.has("src/old-name.ts")).toBe(true)
     expect(touched.has("src/new-name.ts")).toBe(true)
+  })
+
+  test("review settings and resolveReviewModel enforce user-wins precedence with live availability fallback", async () => {
+    expect(parseAutoReviewArgs("--model anthropic/claude-haiku-4-5")).toEqual({
+      kind: "model",
+      value: "anthropic/claude-haiku-4-5",
+    })
+    expect(parseModelFlag("default")).toEqual({ kind: "clear" })
+    expect(parseModelFlag("not-a-model")).toEqual({ kind: "invalid", raw: "not-a-model" })
+    const parsed = parseModelFlag("anthropic/claude-haiku-4-5")
+    expect(parsed.kind).toBe("set")
+
+    const storage = memoryStorage()
+    const userAutoRef = Model.Ref.make({
+      providerID: Provider.ID.make("anthropic"),
+      id: Model.ID.make("claude-haiku-4-5"),
+    })
+    const repoAutoRef = Model.Ref.make({
+      providerID: Provider.ID.make("openai"),
+      id: Model.ID.make("gpt-5-mini"),
+    })
+    const staleRef = Model.Ref.make({
+      providerID: Provider.ID.make("removed"),
+      id: Model.ID.make("old-model"),
+    })
+    const smallInfo = {
+      providerID: Provider.ID.make("anthropic"),
+      id: Model.ID.make("claude-haiku-small"),
+    } as unknown as Model.Info
+
+    const written = await Effect.runPromise(writeReviewSettings(storage, { autoReviewModel: userAutoRef }))
+    expect(written.autoReviewModel).toEqual(userAutoRef)
+    expect((await Effect.runPromise(readReviewSettings(storage))).autoReviewModel).toEqual(userAutoRef)
+
+    const parentSessionID = SessionID.make("ses_model_parent")
+    const fakeCtx = {
+      storage,
+      agent: {
+        list: () => Effect.succeed({ data: [{ id: "autoreview", model: repoAutoRef }] }),
+      },
+      session: {
+        get: () => Effect.succeed({ model: userAutoRef }),
+      },
+    } as unknown as Context
+
+    const fakeModelService = {
+      available: () =>
+        Effect.succeed([
+          { providerID: userAutoRef.providerID, id: userAutoRef.id },
+          { providerID: repoAutoRef.providerID, id: repoAutoRef.id },
+        ] as unknown as readonly Model.Info[]),
+      default: () => Effect.succeed(smallInfo),
+      small: () => Effect.succeed(smallInfo),
+    } as unknown as Model.Interface
+
+    // 1. User storage override wins over repo agents.autoreview.model
+    const winner = await Effect.runPromise(
+      resolveReviewModel(fakeCtx, parentSessionID, true).pipe(Effect.provideService(Model.Service, fakeModelService)),
+    )
+    expect(winner).toEqual(userAutoRef)
+
+    // 2. Stale/unavailable user override safely falls back to the next available tier (repo agent model)
+    await Effect.runPromise(writeReviewSettings(storage, { autoReviewModel: staleRef }))
+    const fallbackRepo = await Effect.runPromise(
+      resolveReviewModel(fakeCtx, parentSessionID, true).pipe(Effect.provideService(Model.Service, fakeModelService)),
+    )
+    expect(fallbackRepo).toEqual(repoAutoRef)
+
+    // 3. When no configured override is available, /autoreview falls back to Model.Service.small(providerID)
+    const noAgentCtx = { ...fakeCtx, agent: { list: () => Effect.succeed({ data: [] }) } } as unknown as Context
+    const fallbackSmall = await Effect.runPromise(
+      resolveReviewModel(noAgentCtx, parentSessionID, true).pipe(Effect.provideService(Model.Service, fakeModelService)),
+    )
+    expect(fallbackSmall).toEqual(
+      Model.Ref.make({ providerID: smallInfo.providerID, id: smallInfo.id }),
+    )
   })
 })

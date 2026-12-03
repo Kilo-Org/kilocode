@@ -108,49 +108,33 @@ export function deriveSessionProvenance(input: {
 
 /**
  * Extracts repository-relative file paths touched by completed assistant file-edit tools (or snapshots)
- * since the latest human prompt, so `/autoreview` reviews only files changed during the current execution
- * rather than re-reviewing stale uncommitted changes from earlier in the day.
+ * since the latest human prompt or synthetic auto-review fix directive, so `/autoreview` reviews only files
+ * changed during the current execution (and Cycle 2 only re-reviews files edited by Cycle 1's autofix).
  */
 export function extractCurrentTurnTouchedFiles(input: {
   readonly messages: readonly SessionMessage.Info[]
   readonly directory: string
 }): Set<string> {
-  let latestHumanIdx = -1
-  for (let i = input.messages.length - 1; i >= 0; i--) {
-    const msg = input.messages[i]!
-    if (msg.type === "user" && !isReviewCommandText(msg.text) && !isAutoReviewText(msg.text)) {
-      latestHumanIdx = i
-      break
-    }
-  }
-  if (latestHumanIdx === -1) return new Set()
+  const startIdx = findLatestTouchStartIndex(input.messages)
+  if (startIdx === -1) return new Set()
 
-  const startIdx = findTurnStartIndex(input.messages, latestHumanIdx)
   const touched = new Set<string>()
   for (let i = startIdx; i < input.messages.length; i++) {
     const msg = input.messages[i]!
-    switch (msg.type) {
-      case "assistant":
-        collectAssistantTouchedFiles(msg, input.directory, touched)
-        break
-      case "user":
-      case "agent-switched":
-      case "model-switched":
-      case "location-switched":
-      case "synthetic":
-      case "system":
-      case "skill":
-      case "shell":
-      case "compaction":
-      case "idle":
-        break
-      default: {
-        const _: never = msg
-        throw new Error(`Unhandled session message type: ${JSON.stringify(_)}`)
-      }
-    }
+    if (msg.type === "assistant") collectAssistantTouchedFiles(msg, input.directory, touched)
   }
   return touched
+}
+
+function findLatestTouchStartIndex(messages: readonly SessionMessage.Info[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]!
+    if (msg.type === "synthetic" && isAutoReviewText(msg.text)) return i + 1
+    if (msg.type === "user" && !isReviewCommandText(msg.text) && !isAutoReviewText(msg.text)) {
+      return findTurnStartIndex(messages, i)
+    }
+  }
+  return -1
 }
 
 function findTurnStartIndex(messages: readonly SessionMessage.Info[], latestHumanIdx: number): number {
