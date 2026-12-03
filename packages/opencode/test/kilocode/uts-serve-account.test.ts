@@ -48,6 +48,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     pending: null as string | null,
   }
   const store: AccountStore = {
+    location: { dir: join(tmpdir(), `kilo-account-fixture-${randomUUID()}`), env: "development" },
     version: () => storeState.version,
     backend: () => null,
     verifiedSubject: () => storeState.subject,

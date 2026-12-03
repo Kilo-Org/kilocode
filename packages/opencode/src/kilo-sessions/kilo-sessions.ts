@@ -1023,21 +1023,23 @@ export namespace KiloSessions {
     setInstanceAdvertisement(buildInstanceAdvertisement(Instance.directory))
   }
 
-  export async function enableRemote(roster?: TenantRoster) {
+  export async function enableRemote(authorizeRoster?: () => Promise<TenantRoster>) {
     // ingestDisabled must not advertise. Every other successful entry — including
     // already-connected and coalescing early returns — must ensure advertisement
     // before returning, otherwise `/remote` after auto-enable never registers.
     if (ingestDisabled) return
     ensureDefaultInstanceAdvertisement()
     if (remote || enabling) {
-      if ((roster ? "personal" : undefined) !== remoteTenant)
+      if ((authorizeRoster ? "personal" : undefined) !== remoteTenant)
         throw new RemoteAccessError("reconnect_required", "Turn remote off before changing the selected roster.")
       return enabling
     }
-    remoteTenant = roster ? "personal" : undefined
+    remoteTenant = authorizeRoster ? "personal" : undefined
     const seq = ++remoteSeq
     void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: false })
     enabling = (async () => {
+      const roster = authorizeRoster && (await authorizeRoster())
+      if (seq !== remoteSeq) throw new RemoteAccessError("unavailable", "Remote enable was cancelled.")
       // kilocode_change - the relay socket sends a UTS token scoped to exactly this operation,
       // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
       const { serveAccount } = await import("@/kilocode/account/serve")
@@ -1212,7 +1214,7 @@ export namespace KiloSessions {
             gitPairs.set(directory, { gitUrl, gitBranch: sessionGitBranch })
           }),
         )
-        const registered = await Promise.all(results.map(async row => {
+        async function registerRow(row: (typeof results)[number]) {
           if (!row) return undefined
           try {
             await register(row.id)
@@ -1221,7 +1223,9 @@ export namespace KiloSessions {
             log.warn("Could not register a remote session", { sessionId: row.id, error: String(error) })
             return undefined
           }
-        }))
+        }
+        const registered = roster ? [] : await Promise.all(results.map(registerRow))
+        if (roster) for (const row of results) registered.push(await registerRow(row))
         const sessions = registered
           .filter((r): r is NonNullable<typeof r> => !!r)
           .map((r) => ({

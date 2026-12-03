@@ -15,19 +15,18 @@ export const remoteHandlers = HttpApiBuilder.group(InstanceHttpApi, "remote", (h
     const enable = Effect.fn("RemoteHttpApi.enable")(function* (ctx: { query: typeof RemoteEnableQuery.Type }) {
       return yield* EffectBridge.fromPromise(async () => {
         try {
-          if (ctx.query.tenant === undefined) await KiloSessions.enableRemote()
-          else {
+          const { tenant } = ctx.query
+          await KiloSessions.enableRemote(tenant === undefined ? undefined : async () => {
             const [{ openTenantRoster }, { openUrl }] = await Promise.all([
               import("@/kilocode/account/tenant-roster"),
               import("@opencode-ai/core/open"),
             ])
-            const roster = await openTenantRoster(
-              ctx.query.tenant,
+            return openTenantRoster(
+              tenant,
               ({ url }) => log.info("authorize the Kilo roster in your browser", { url }),
               openUrl,
             )
-            await KiloSessions.enableRemote(roster)
-          }
+          })
           const status = KiloSessions.remoteStatus()
           if (ctx.query.tenant !== undefined && !status.connected) {
             throw new RemoteAccessError("unavailable", "Could not connect to the personal roster. Try again.")

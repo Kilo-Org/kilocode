@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
+import { lstat, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -34,6 +35,11 @@ export function accountLocation(
   }
   if (platform === "win32") return { dir: win32.join(windowsLocalAppData(), "kilo-uts"), env }
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")
+}
+
+export function rosterDirectory(dir: string, env: Environment, subject: string) {
+  const partition = createHash("sha256").update(JSON.stringify([env, subject, null])).digest("hex")
+  return join(dir, "roster-" + partition)
 }
 
 let active: { dir: string; env: Environment; oauth: AccountClient } | undefined
@@ -223,6 +229,29 @@ async function revokeStoredPolicies(store: AccountStore, oauth: AccountClient, s
   return revokePolicies(await store.policyRevocations(signal, { fallback }), oauth, signal, store.acknowledgePolicy)
 }
 
+async function revokeStoredRoster(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
+  const subject = store.verifiedSubject()
+  if (!subject) return
+  const { dir, env } = store.location
+  const path = rosterDirectory(dir, env, subject)
+  try {
+    await lstat(path)
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+    throw error
+  }
+  await withAccountStore(path, env, async (roster) => {
+    const record = await roster.read(signal, "logout")
+    if (record && record.phase !== "enrolling") {
+      roster.fenceRevocation()
+      await oauth.revoke(record.phase === "revoking" ? record.refresh : record.grant.refresh, signal)
+      if (record.phase !== "revoking") oauth.forget(record.grant.sid)
+    }
+    await roster.clear(signal)
+  }, undefined, (saved) => keyringFor(path, saved))
+  await rm(path, { recursive: true, force: true })
+}
+
 async function revokeGrant(
   store: AccountStore,
   oauth: AccountClient,
@@ -239,11 +268,12 @@ async function revokeGrant(
     if (durable) throw cause
     persistence = { cause }
   }
-  const [personal, organizations] = await Promise.allSettled([
+  const [personal, organizations, roster] = await Promise.allSettled([
     oauth.revoke(refresh, signal),
     revokeStoredPolicies(store, oauth, signal, policy),
+    revokeStoredRoster(store, oauth, signal),
   ])
-  if (personal.status === "rejected" || organizations.status === "rejected") {
+  if (personal.status === "rejected" || organizations.status === "rejected" || roster.status === "rejected") {
     if (persistence) throw new AccountError("Kilo could not persist the pending revocation", "store_unavailable")
     throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
   }
@@ -266,7 +296,10 @@ export async function revokeAccount(
     record = await store.read(signal, "logout")
   } catch (error) {
     if (!(error instanceof AccountError) || error.reason !== "store_inconsistent") throw error
-    await revokeStoredPolicies(store, oauth, signal).catch(() => {
+    await Promise.all([
+      revokeStoredPolicies(store, oauth, signal),
+      revokeStoredRoster(store, oauth, signal),
+    ]).catch(() => {
       throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
     })
     await store.clear(signal)
@@ -286,7 +319,10 @@ export async function revokeAccount(
       oauth.forget(record.phase === "revoking" ? undefined : record.grant.sid)
     }
   }
-  const recovery = await revokeStoredPolicies(store, oauth, signal)
+  const [recovery] = await Promise.all([
+    revokeStoredPolicies(store, oauth, signal),
+    revokeStoredRoster(store, oauth, signal),
+  ])
   await store.clear(signal)
   return recovery === "complete" ? "signed_out" : "local_reset"
 }
