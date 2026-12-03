@@ -77,7 +77,8 @@ type FlowState =
   | { phase: "logging_out"; finished: Promise<LogoutOutcome> }
   | { phase: "cooldown"; retryNotBefore: number }
 
-type Lease = { version: string | null; oauth: AccountClient; grant: Grant }
+/** `organization` is the stored organization selection of the record this lease was read from. */
+type Lease = { version: string | null; oauth: AccountClient; grant: Grant; organization?: string }
 type Snapshot = {
   lease: Lease
   projection: Extract<AccountRead, { state: SignedIn }>
@@ -368,7 +369,7 @@ export function managedAccount(
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
-      lease: { version: local.version, grant, oauth },
+      lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
       projection: project(profile, local.version),
       expiresAt,
     }
@@ -666,7 +667,8 @@ export function managedAccount(
 
   /**
    * The managed account for hosted work. Unless the action is explicitly personal, a stored organization selection
-   * refuses it before any account validation, credential mint or Cloud request.
+   * refuses it: the local selection is checked before any account validation, and the validated snapshot's own record
+   * is checked again, so a selection published while validating never yields a personal credential.
    */
   async function hostedAccount(options?: { personal?: boolean }): Promise<HostedAccount> {
     if (!options?.personal && state.phase === "idle" && (await selectedOrganization())) {
@@ -679,7 +681,8 @@ export function managedAccount(
     if (status.state !== "signed_in" || !snapshot) {
       throw fail(status.state === "pending" ? "sign_in_in_progress" : "inactive")
     }
-    const { grant, oauth, version: stamp } = snapshot.lease
+    const { grant, oauth, version: stamp, organization } = snapshot.lease
+    if (!options?.personal && organization) throw new HostedOrganizationSelected()
     const check = () => {
       if (state !== owner || version() !== stamp) throw fail("inactive")
     }

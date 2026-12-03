@@ -463,6 +463,47 @@ test("a stored organization selection refuses hosted work before any issuer or W
   expect(paths).toHaveLength(1)
 })
 
+test("an organization selection published while the account is validated refuses hosted work", async () => {
+  const { account, issued, issuer, storeState, clock } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const mints: string[] = []
+  issuer.hostedCredential = async (_grant, scope) => {
+    mints.push(scope)
+    return "fixture-hosted-bearer"
+  }
+  const introspecting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  issuer.status = async () => {
+    introspecting.resolve()
+    await release.promise
+    return true
+  }
+  const paths: string[] = []
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname)
+      return Response.json([])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  // The validated profile has expired, so the hosted request re-validates the account with the issuer.
+  clock.now = 1_000
+  const listed = Effect.runPromise(Effect.flip(cloud.list()))
+  await introspecting.promise
+  // `kilo account select-organization` in another process publishes a selection during introspection.
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.version = randomUUID()
+  release.resolve()
+  expect(await listed).toMatchObject({ code: "organization_sign_in_required" })
+  expect({ mints, paths }).toEqual({ mints: [], paths: [] })
+})
+
 test("polls the account store only while hosted work is in flight", async () => {
   const { create, issued, issuer, store } = fixture()
   const polls = spyOn(store, "version")
