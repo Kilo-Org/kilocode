@@ -265,6 +265,7 @@ export type AccountClient = {
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
+    remember: (policy: PolicyGrant) => Promise<void>,
   ) => Promise<PolicyGrant>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
@@ -275,13 +276,18 @@ export type AccountClient = {
   forget: (sid?: string) => void
 }
 
+const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
+
+export function managedFetch(url: URL, init: RequestInit) {
+  return fetch(url, { ...init, ...secureFetch } satisfies BunFetchRequestInit)
+}
+
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
 export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
-  const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
   type Destination = "profile" | "balance" | "gateway" | "policy"
   type ScopedToken = { access: string; expiresAt: number }
@@ -405,6 +411,7 @@ export function client(
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
+    remember: (policy: PolicyGrant) => Promise<void>,
   ) {
     const device = signer(grant.key)
     const code = await loopback(where.issuer, device.jkt, display, open, signal, org)
@@ -412,8 +419,8 @@ export function client(
     const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget)
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
+    await remember(policy.data)
     if (sub !== grant.sub || issuedOrg !== org || !answer.refresh_token_expires_in) {
-      await revoke(policy.data.refresh, AbortSignal.timeout(HTTP_TIMEOUT))
       throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
     }
     return policy.data

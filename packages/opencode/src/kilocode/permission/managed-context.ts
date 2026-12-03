@@ -6,8 +6,9 @@ import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
 import { capture } from "@/kilocode/instance"
 import { token } from "@/kilocode/provider/catalog"
 import { localAccount, localAccountVersion } from "@/kilocode/account/local"
-import { AccountError } from "@/kilocode/account/uts"
 import { DEFAULT_KILO_AI_GATEWAY_URL, HEADER_ORGANIZATIONID, getKiloUrlFromToken } from "@kilocode/kilo-gateway"
+import type { AccountRecord } from "@/kilocode/account/store"
+import { AccountError, managedFetch, type AccountClient } from "@/kilocode/account/uts"
 import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
@@ -27,6 +28,7 @@ type Snapshot = {
   unrestricted: boolean
   expiresAt: number
   matchesBearer: (value: string) => boolean
+  managedVersion?: string
 }
 export type PolicyState =
   | Personal
@@ -87,7 +89,7 @@ async function write(key: string, value: unknown) {
   }
 }
 
-const client = createPolicyClient({ now: () => Date.now(), storage: { read: (key) => read(key, 300 * 1024), write } })
+const client = createPolicyClient({ fetch: managedFetch, storage: { read: (key) => read(key, 300 * 1024), write } })
 
 const proofs = new Map<string, ReturnType<typeof prove>>()
 function prove(origin: string, org: string, bearer: string, key: string) {
@@ -132,6 +134,20 @@ function header(headers: unknown) {
     .map(([, value]): unknown => value)
 }
 
+type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
+const policyReads = new Map<string, Promise<PolicyRead>>()
+
+function readManagedPolicy(version: string) {
+  const pending = policyReads.get(version)
+  if (pending) return pending
+  const flight = localAccount(async (store, oauth) => {
+    if (store.version() !== version) return undefined
+    return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
+  }).finally(() => policyReads.delete(version))
+  policyReads.set(version, flight)
+  return flight
+}
+
 const select = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
@@ -142,27 +158,26 @@ const select = Effect.fnUntraced(function* (
     return yield* Effect.promise(async () => {
       try {
         const noSelection = override ? unavailable(override, "unauthorized") : { status: "personal" } as const
-        if (!localAccountVersion()) return noSelection
-        return await localAccount(async (store, oauth): Promise<Selection> => {
-          const signal = AbortSignal.timeout(10_000)
-          const record = await store.read(signal)
-          if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
-          if (record?.phase !== "active" || !record.policy) return noSelection
-          const { policy } = record
-          org = override ?? policy.org
-          const version = store.version()
-          if (policy.org !== org || policy.sub !== record.grant.sub || !version)
-            return unavailable(org, "unauthorized")
-          const { access: bearer, origin, expiresAt } = await oauth.policy(policy, signal)
-          return {
-            status: "selected",
-            organization: org,
-            origin,
-            bearer,
-            key: hash(origin, org, version, os),
-            managed: { account: policy.sub, version, expiresAt },
-          }
-        })
+        const version = localAccountVersion()
+        if (!version) return noSelection
+        const snapshot = await readManagedPolicy(version)
+        if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
+        const { record, oauth } = snapshot
+        if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
+        if (record?.phase !== "active" || !record.policy) return noSelection
+        const { policy } = record
+        org = override ?? policy.org
+        if (policy.org !== org || policy.sub !== record.grant.sub) return unavailable(org, "unauthorized")
+        const { access: bearer, origin, expiresAt } = await oauth.policy(policy, AbortSignal.timeout(10_000))
+        if (localAccountVersion() !== version || Date.now() >= expiresAt) return unavailable(org, "unavailable")
+        return {
+          status: "selected",
+          organization: org,
+          origin,
+          bearer,
+          key: hash(origin, org, version, os),
+          managed: { account: policy.sub, version, expiresAt },
+        }
       } catch (error) {
         return unavailable(org, error instanceof AccountError && error.reason === "inactive" ? "unauthorized" : "unavailable")
       }
@@ -303,8 +318,9 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   if (!(yield* current)) return invalidate("unavailable")
   const ctx = yield* Effect.context()
   const result = yield* Effect.promise(() =>
-    client.get({ origin, organization: org, account: use.account, token: bearer, os }, () =>
-      Effect.runPromiseWith(ctx)(current),
+    client.get(
+      { origin, organization: org, account: use.account, token: bearer, os, grantVersion: managed?.version },
+      () => Effect.runPromiseWith(ctx)(current),
     ),
   )
   if (!(yield* current)) return invalidate("unavailable")
@@ -342,6 +358,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     stamp: state.stamp,
     unrestricted: unrestricted(policy),
     expiresAt,
+    ...(managed && { managedVersion: managed.version }),
     matchesBearer: state.matchesBearer,
   }
   return policy.managed ? { ...snapshot, status: "active", policy } : { ...snapshot, status: "disabled", policy }

@@ -9,6 +9,7 @@ import {
   type Display,
   type Environment,
   type Grant,
+  type PolicyGrant,
 } from "./uts"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "./store"
 import { keyringFor } from "./keyring"
@@ -114,18 +115,32 @@ export async function selectPolicyOrganization(
   if (record?.phase !== "active" || !(await oauth.status(record.grant, signal))) {
     throw new AccountError("Sign in to your Kilo account before selecting an organization")
   }
-  const policy = await oauth.acquirePolicy(org, record.grant, display, open, signal)
+  let issued: PolicyGrant | undefined
   try {
-    if (record.policy) {
-      await oauth.revoke(record.policy.refresh, signal)
-      oauth.forget(record.policy.sid)
-    }
+    const policy = await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant) => {
+      issued = grant
+      await store.rememberPolicy(grant)
+    })
+    await revokePolicies(store, oauth, signal, policy.sid)
     store.verify(record.grant.sub)
     await store.write({ ...record, policy }, signal)
   } catch (error) {
-    await oauth.revoke(policy.refresh, AbortSignal.timeout(10_000))
+    if (issued) {
+      await oauth.revoke(issued.refresh, AbortSignal.timeout(10_000)).catch(() => {
+        throw new AccountError("Kilo organization revocation is pending; run account logout", "revocation_pending")
+      })
+      oauth.forget(issued.sid)
+      await store.acknowledgePolicy(issued.sid)
+    }
     throw error
   }
+}
+
+async function revokePolicies(store: AccountStore, oauth: AccountClient, signal: AbortSignal, keep?: string) {
+  await store.revokePolicies(async (refresh, sid) => {
+    await oauth.revoke(refresh, signal)
+    oauth.forget(sid)
+  }, signal, keep)
 }
 
 async function revokeGrant(
@@ -134,7 +149,6 @@ async function revokeGrant(
   refresh: string,
   signal: AbortSignal,
   durable: boolean,
-  policyRefresh?: string,
 ) {
   let persistence: { cause: unknown } | undefined
   try {
@@ -145,7 +159,7 @@ async function revokeGrant(
     persistence = { cause }
   }
   try {
-    if (policyRefresh) await oauth.revoke(policyRefresh, signal)
+    await revokePolicies(store, oauth, signal)
     await oauth.revoke(refresh, signal)
   } catch {
     if (persistence) throw new AccountError("Kilo could not persist the pending revocation", "store_unavailable")
@@ -169,6 +183,9 @@ export async function revokeAccount(
     record = await store.read(signal, "logout")
   } catch (error) {
     if (!(error instanceof AccountError) || error.reason !== "store_inconsistent") throw error
+    await revokePolicies(store, oauth, signal).catch(() => {
+      throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
+    })
     await store.clear(signal)
     return "local_reset"
   }
@@ -180,11 +197,9 @@ export async function revokeAccount(
         record.phase === "revoking" ? record.refresh : record.grant.refresh,
         signal,
         true,
-        record.phase === "active" || record.phase === "revoking" ? record.policy?.refresh : undefined,
       )
     } finally {
       oauth.forget(record.phase === "revoking" ? undefined : record.grant.sid)
-      if (record.phase === "active" && record.policy) oauth.forget(record.policy.sid)
     }
   } else {
     await store.clear(signal)

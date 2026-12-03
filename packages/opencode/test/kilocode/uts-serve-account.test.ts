@@ -5,6 +5,8 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileCredentials } from "../../src/kilocode/account/file"
+import { revokeAccount, selectPolicyOrganization } from "../../src/kilocode/account/local"
 import { managedAccount } from "../../src/kilocode/account/serve"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
@@ -48,6 +50,9 @@ function fixture(timeout?: number) {
         storeState.pending = null
       }
     },
+    async rememberPolicy() { throw new Error("unexpected policy grant") },
+    async acknowledgePolicy() { throw new Error("unexpected policy acknowledgement") },
+    async revokePolicies() {},
     fenceRevocation() {
       if (faults.fence) throw new AccountError("private metadata diagnostic", "store_unavailable")
       events.push("revoking")
@@ -444,6 +449,67 @@ test("SQLite retains the revoking pointer until native deletion is confirmed", a
     await withAccountStore(dir, "development", (store) => store.clear(), native)
     expect(accountStoreVersion(dir, "development")).toBeNull()
     expect(values.size).toBe(0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("logout recovers current and pending organization revocations independently of the active item", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-policy-recovery-"))
+  const dir = join(root, "store")
+  const env = "development"
+  const custody = fileCredentials(dir)
+  const signal = AbortSignal.timeout(5_000)
+  const { issuer } = fixture()
+  const org = randomUUID()
+  const makePolicy = () => {
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    return { ...grant, sid, refresh, org }
+  }
+  const current = makePolicy()
+  const pending = makePolicy()
+  let next = current
+  issuer.acquirePolicy = async (_org, _grant, _display, _open, _signal, remember) => {
+    await remember(next)
+    return next
+  }
+  const labels = new Map([[refresh, "personal"], [current.refresh, "current"], [pending.refresh, "pending"]])
+  const attempts: string[] = []
+  const refused = new Set<string>()
+  issuer.revoke = async (token) => {
+    const label = labels.get(token)
+    if (!label) throw new Error("Unexpected revocation")
+    attempts.push(label)
+    if (refused.has(label)) throw new Error("Issuer unavailable")
+  }
+  const select = (store: AccountStore) => selectPolicyOrganization(store, issuer, org, () => {}, async () => {}, signal)
+  const logout = () => withAccountStore(dir, env, (store) => revokeAccount(store, issuer, signal), custody)
+  try {
+    await withAccountStore(dir, env, async (store) => {
+      await store.write({ phase: "verifying", grant })
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant })
+      await select(store)
+    }, custody)
+
+    next = pending
+    refused.add("current").add("pending")
+    await expect(withAccountStore(dir, env, select, custody)).rejects.toMatchObject({ reason: "revocation_pending" })
+    expect(attempts).toEqual(["current", "pending"])
+    const active = accountStoreVersion(dir, env)
+    if (!active) throw new Error("Missing published item")
+    await custody(env, active).clear(signal)
+
+    attempts.length = 0
+    refused.delete("current")
+    await expect(logout()).rejects.toMatchObject({ reason: "revocation_pending" })
+    expect(attempts).toEqual(["current", "pending"])
+    attempts.length = 0
+    refused.clear()
+    expect(await logout()).toBe("signed_out")
+    expect(attempts).toEqual(["pending", "personal"])
+    expect(accountStoreVersion(dir, env)).toBeNull()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

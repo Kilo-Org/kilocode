@@ -2,11 +2,15 @@ import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client } from "../../src/kilocode/account/uts"
+import { client, type PolicyGrant } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { localAccount } from "../../src/kilocode/account/local"
+import { Auth } from "@/auth"
+import { resolve } from "@/kilocode/permission/managed-context"
+import { Effect } from "effect"
+import { TestConfig } from "../fixture/config"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
@@ -168,14 +172,9 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
     const policySid = randomUUID()
     const policyRefresh = refreshOf(policySid)
     let challenge: URL | undefined
-    let revocations = 0
+    let recorded: PolicyGrant | undefined
     const oauth = client("development", transport(async (request) => {
       const form = new URLSearchParams(await request.text())
-      if (request.url === issuer + "/revoke") {
-        expect(form.get("token") === policyRefresh).toBe(true)
-        revocations++
-        return new Response(null, { status: 200 })
-      }
       expect(request.url).toBe(issuer + "/token")
       expect(form.get("scope")).toBe(policyScope)
       expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
@@ -205,17 +204,17 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
       callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
       callback.searchParams.set("iss", issuer)
       expect((await fetch(callback)).status).toBe(200)
-    }, signal)
+    }, signal, async (policy) => { recorded = policy })
     if (binding !== "match") {
       await expect(selected).rejects.toThrow()
-      expect(revocations).toBe(1)
+      expect(recorded?.sid).toBe(policySid)
       return
     }
     const policy = await selected
     expect(policy.org).toBe(org)
     expect(policy.sid).toBe(policySid)
     expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
-    expect(revocations).toBe(0)
+    expect(recorded?.sid).toBe(policySid)
   },
 )
 
@@ -620,6 +619,70 @@ test.skipIf(process.platform !== "linux")("Gateway mint is shared across native 
     expect(mints).toBe(1)
     expect(sends).toBe(2)
   } finally {
+    fetchFixture.mockRestore()
+    if (priorDir === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = priorDir
+    if (priorEnv === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = priorEnv
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "linux")("policy checks share an issuer mint and respect the account version", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-policy-lease-"))
+  const priorDir = process.env.XDG_DATA_HOME
+  const priorEnv = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.XDG_DATA_HOME = root
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
+  let entered = Promise.withResolvers<void>()
+  let release = Promise.withResolvers<void>()
+  let mints = 0
+  let requests = 0
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    if (String(input) === `${issuer}/token`) {
+      mints++
+      entered.resolve()
+      await release.promise
+      return tokens(undefined, { scope: policyScope, org, sid: policySid })
+    }
+    requests++
+    return Response.json(
+      { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+      { headers: { etag: '"policy"' } },
+    )
+  }, { preconnect: fetch.preconnect }))
+  try {
+    await localAccount(async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant, policy })
+    })
+    const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+    const config = TestConfig.make()
+    const check = () => Effect.runPromise(resolve(auth, config))
+    const first = check()
+    await entered.promise
+    // A credential lease is available while the issuer is deciding the mint.
+    await localAccount(async (store) => expect((await store.read())?.phase).toBe("active"))
+    const second = check()
+    release.resolve()
+    expect((await Promise.all([first, second])).map(({ status }) => status)).toEqual(["disabled", "disabled"])
+    expect(mints).toBe(1)
+    expect(requests).toBe(1)
+
+    await localAccount(async (_store, oauth) => oauth.forget(policySid))
+    entered = Promise.withResolvers<void>()
+    release = Promise.withResolvers<void>()
+    const inFlight = check()
+    await entered.promise
+    await localAccount(async (store) => store.fenceRevocation())
+    release.resolve()
+    expect((await inFlight).status).toBe("unavailable")
+    expect(requests).toBe(1)
+  } finally {
+    release.resolve()
     fetchFixture.mockRestore()
     if (priorDir === undefined) delete process.env.XDG_DATA_HOME
     else process.env.XDG_DATA_HOME = priorDir

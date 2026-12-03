@@ -22,7 +22,8 @@ async function run(args: string[], env: NodeJS.ProcessEnv) {
 
 test("does not emit a managed issuer form or bearer in Bun curl traces", async () => {
   const { output, diagnostic } = await run(["trace"], { BUN_CONFIG_VERBOSE_FETCH: "curl" })
-  expect(output).toContain("scoped bearer delivered")
+  expect(output).toContain("managed scoped bearer delivered")
+  expect(output).toContain("policy scoped bearer delivered")
   expect(/refresh_token=|authorization: Bearer|DPoP:/i.test(diagnostic)).toBe(false)
 })
 
@@ -57,8 +58,10 @@ test.skipIf(!Bun.which("openssl"))(
       const rejected = await run(["tls", root], env)
       expect(rejected.output).toContain("legacy 200")
       expect(rejected.output).toContain("managed certificate refused")
+      expect(rejected.output).toContain("policy transport")
       const trusted = await run(["tls", root], { ...env, NODE_EXTRA_CA_CERTS: cert })
       expect(trusted.output).toContain("managed scoped bearer delivered")
+      expect(trusted.output).toContain("policy scoped bearer delivered")
     } finally {
       await rm(root, { recursive: true, force: true })
     }

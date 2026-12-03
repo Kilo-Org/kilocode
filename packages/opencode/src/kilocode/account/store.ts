@@ -44,6 +44,13 @@ export type AccountStore = {
   verify: (subject: string) => void
   read: (signal?: AbortSignal, operation?: "logout") => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
+  rememberPolicy: (policy: PolicyGrant) => Promise<void>
+  acknowledgePolicy: (sid: string) => Promise<void>
+  revokePolicies: (
+    revoke: (refresh: string, sid: string) => Promise<void>,
+    signal: AbortSignal,
+    keep?: string,
+  ) => Promise<void>
   fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
 }
@@ -133,6 +140,7 @@ export async function withAccountStore<T>(
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
+        "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -237,6 +245,14 @@ function credentialStore(
     return parsed.data
   }
 
+  const acknowledge = metadata.transaction((sid: string) => {
+    metadata.run(
+      "INSERT INTO retired (handle, confirmed, backend) SELECT handle, 0, backend FROM policy_revocations WHERE handle = ?",
+      [sid],
+    )
+    return metadata.run("DELETE FROM policy_revocations WHERE handle = ?", [sid]).changes !== 0
+  })
+
   return {
     version: () => accountVersion(pointer.get()),
     backend: () => Metadata.parse(pointer.get()).backend,
@@ -259,7 +275,10 @@ function credentialStore(
           metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
         )
         const retained = previous && (await readRecord(previous.handle, signal))
-        if (retained?.phase === "verifying" && (verified_sub === null || retained.grant.sub === verified_sub)) {
+        if (
+          (retained?.phase === "verifying" || retained?.phase === "active") &&
+          (verified_sub === null || retained.grant.sub === verified_sub)
+        ) {
           record = retained
         }
       }
@@ -277,6 +296,25 @@ function credentialStore(
         }
       }
       return record
+    },
+    async rememberPolicy({ sid, refresh }) {
+      // Index the item before writing it; a native write can complete after its caller exits.
+      metadata.run("INSERT INTO policy_revocations (handle, backend) VALUES (?, ?)", [sid, backendName])
+      await native(env, sid).write(refresh)
+    },
+    async acknowledgePolicy(sid) {
+      if (acknowledge(sid)) await cleanup(sid, false).catch(() => undefined)
+    },
+    async revokePolicies(revoke, signal, keep) {
+      const pending = Retired.parse(metadata.query("SELECT handle, backend FROM policy_revocations ORDER BY rowid").all())
+      for (const { handle, backend } of pending) {
+        if (handle === keep) continue
+        const raw = await (await resolve(backend))(env, handle).read(signal)
+        const refresh = RefreshToken.safeParse(raw)
+        if (!refresh.success) throw new AccountError("Kilo organization revocation is pending", "revocation_pending")
+        await revoke(refresh.data, handle)
+        if (acknowledge(handle)) await cleanup(handle, false, signal).catch(() => undefined)
+      }
     },
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()
@@ -302,6 +340,9 @@ function credentialStore(
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
+      if (metadata.query("SELECT 1 FROM policy_revocations LIMIT 1").get()) {
+        throw new AccountError("Kilo organization revocation is pending", "revocation_pending")
+      }
       const retired = Retired.parse(
         metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 LIMIT 8").all(),
       )
