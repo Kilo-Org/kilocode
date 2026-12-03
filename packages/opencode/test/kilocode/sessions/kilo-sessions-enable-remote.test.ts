@@ -35,6 +35,8 @@ const createSender = RemoteSender.create
 
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
+    captureSessionIngestOwner: () => undefined,
+    sessionIngestCredential: async () => undefined,
     checkLiveConnectBinding: (binding: { accountVersion: string }) => {
       if (binding.accountVersion !== account.version) throw new AccountError("Inactive account", "inactive")
     },
