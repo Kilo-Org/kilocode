@@ -486,7 +486,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
     30_000,
   )
 
-  it.live("reads REVIEW.md from the project root on every review and puts it in the prompt", () =>
+  it.live("detects REVIEW.md at the project root on every review and instructs the model to read it", () =>
     Effect.gen(function* () {
       const root = yield* Effect.acquireRelease(
         Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-command-"))),
@@ -527,36 +527,19 @@ printf '%s\\n' '${JSON.stringify(response)}'
 
       yield* run()
       expect(prompts.at(-1)).toContain("the only permitted review topics")
-      expect(prompts.at(-1)).not.toContain("<review-policy>")
+      expect(prompts.at(-1)).not.toContain("Read `REVIEW.md` with the `read` tool")
 
-      // Read at execute time, not at activation: a file written after the plugin loaded is picked up.
+      // Checked at execute time, not at activation: a file written after the plugin loaded is detected,
+      // and its contents are not injected into the user-role prompt.
       writeFileSync(path.join(root, "REVIEW.md"), "Flag AGENTS.md style violations.\n")
       yield* run()
-      expect(prompts.at(-1)).toContain("<review-policy>\nFlag AGENTS.md style violations.\n</review-policy>")
+      expect(prompts.at(-1)).toContain("Read `REVIEW.md` with the `read` tool before reviewing the changes.")
+      expect(prompts.at(-1)).not.toContain("Flag AGENTS.md style violations.")
       expect(prompts.at(-1)).not.toContain("the only permitted review topics")
-
-      writeFileSync(path.join(root, "REVIEW.md"), "Flag missing tests.\n")
-      yield* run()
-      expect(prompts.at(-1)).toContain("<review-policy>\nFlag missing tests.\n</review-policy>")
 
       rmSync(path.join(root, "REVIEW.md"))
       yield* run()
       expect(prompts.at(-1)).toBe(prompts[0])
-
-      // Oversized REVIEW.md falls back to the built-in policy and notifies the user via toast.
-      const bus = yield* Bus.Service
-      const toasts: string[] = []
-      const unsubscribe = yield* bus.listen((event) =>
-        Effect.sync(() => {
-          if (event.type === "tui.toast.show") toasts.push((event.data as { message: string }).message)
-        }),
-      )
-      yield* Effect.addFinalizer(() => unsubscribe)
-      writeFileSync(path.join(root, "REVIEW.md"), "x".repeat(32 * 1024 + 1))
-      yield* run()
-      expect(prompts.at(-1)).toContain("the only permitted review topics")
-      expect(prompts.at(-1)).not.toContain("<review-policy>")
-      expect(toasts.at(-1)).toContain("REVIEW.md exceeds the 32 KiB limit")
     }),
   )
 
