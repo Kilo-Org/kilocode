@@ -43,6 +43,7 @@ jobs:
         id: collect
         env:
           GH_TOKEN: ${{ github.token }}
+          KILO_ACTION_REVIEWER_MAX_DIFF_KIB: ${{ vars.KILO_ACTION_REVIEWER_MAX_DIFF_KIB }}
         run: node .github/kilo-review/review.mjs collect
 
       - name: Install Kilo CLI
