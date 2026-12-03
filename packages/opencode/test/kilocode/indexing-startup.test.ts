@@ -845,6 +845,13 @@ describe("indexing startup degradation", () => {
     const headersReceived = Promise.withResolvers<void>()
     const releaseBody = Promise.withResolvers<void>()
     const catalogExpired = Promise.withResolvers<void>()
+    const sample = [
+      "export function sample(rawName: string) {",
+      "  const name = rawName.trim()",
+      "  if (name.length === 0) throw new Error('Missing name')",
+      "  return { name, greeting: 'Hello ' + name }",
+      "}",
+    ].join("\n")
     const preparationExpired = Promise.withResolvers<void>()
     let scalePreparation = false
     let firstCatalog = true
@@ -888,12 +895,16 @@ describe("indexing startup degradation", () => {
         })
         if (!authorized) return new Response(null, { status: 401 })
         if (version === "second") second.resolve()
-        if ((throttleScan && input.includes("sample")) || input.includes("throttled search")) {
+        if ((throttleScan && input.includes("export function sample")) || input.includes("throttled search")) {
           throttleScan = false
           return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
         }
         if (version === "first" && input.includes("watcherRefusal")) return new Response(null, { status: 403 })
-        const data = { data: body.input.map(() => ({ embedding: [0.25, 0.25] })) }
+        const data = {
+          data: body.input.map((text) => ({
+            embedding: text.includes("export function") ? [0.25, 0.25] : [0.25, 0.20],
+          })),
+        }
         if (input.includes("slow receiver")) await preparationExpired.promise
         if (input.includes("held body")) {
           const bytes = new TextEncoder()
@@ -955,7 +966,7 @@ describe("indexing startup degradation", () => {
       await using tmp = await tmpdir({ git: true, config: { ...kilo, indexing: {
         ...kilo.indexing, vectorStore: "lancedb", kilo: { baseUrl: "http://127.0.0.1:1/api/gateway", organizationId: "retired-org" },
       } } })
-      await Bun.write(path.join(tmp.path, "sample.ts"), "export function sample() { return 42 }\n")
+      await Bun.write(path.join(tmp.path, "sample.ts"), sample)
       process.env.KILO_CONFIG_DIR = tmp.path
       await provideTestInstance({ directory: tmp.path, fn: async () => {
         expect(await KiloIndexing.current()).toMatchObject({ state: "Disabled", message: expect.stringContaining("kilo account login") })
@@ -966,20 +977,19 @@ describe("indexing startup degradation", () => {
         await wait(() => KiloIndexing.current(), "Error", 4_000, "temporarily limiting requests")
         await wait(() => KiloIndexing.current(), "Complete", 8_000)
         expect(minted[1] - minted[0]).toBeGreaterThanOrEqual(950)
-        const attempts = delivered.filter(({ input }) => input.includes("sample"))
+        const attempts = delivered.filter(({ input }) => input.includes("export function sample"))
         expect(attempts).toHaveLength(2)
         expect(attempts[1].at - attempts[0].at).toBeGreaterThanOrEqual(1_950)
         expect(delivered[0]).toMatchObject({ input: "test", version: "first", authorized: true, organization: false, model })
         scalePreparation = true
-        expect(await KiloIndexing.search("slow receiver")).toEqual(
-          expect.arrayContaining([expect.objectContaining({ payload: expect.objectContaining({ filePath: "sample.ts" }) })]),
-        )
+        const matches = await KiloIndexing.search("slow receiver")
+        expect(matches.some((item) => item.payload?.filePath?.endsWith("sample.ts"))).toBe(true)
         scalePreparation = false
         const throttled = await KiloIndexing.search("throttled search").catch((err: unknown) => err)
         expect(throttled).toBeInstanceOf(EmbeddingProblem)
         expect(throttled).toMatchObject({ retryAfterSeconds: 2 })
         await wait(() => KiloIndexing.current(), "Complete", 5_000)
-        await Bun.write(path.join(tmp.path, "watcher.ts"), "export function watcherRefusal() { return 43 }\n")
+        await Bun.write(path.join(tmp.path, "watcher.ts"), sample.replace("function sample", "function watcherRefusal"))
         const refused = await wait(() => KiloIndexing.current(), "Error", 5_000)
         expect(refused.message).toContain("kilo account logout")
         expect(delivered.filter(({ input }) => input.includes("watcherRefusal"))).toHaveLength(1)
@@ -997,8 +1007,9 @@ describe("indexing startup degradation", () => {
         await headersReceived.promise
         version = undefined
         releaseBody.resolve()
-        expect(await held).toBeInstanceOf(EmbeddingProblem)
-        expect(await held).toMatchObject({ message: expect.stringContaining("kilo account logout") })
+        const retired = await held
+        expect(retired).toBeInstanceOf(EmbeddingProblem)
+        expect(retired).toMatchObject({ message: expect.stringContaining("kilo account logout") })
         expect((await wait(() => KiloIndexing.current(), "Disabled", 4_000)).message).toContain("kilo account login")
         expect(await KiloIndexing.search("after logout")).toEqual([])
       } })
