@@ -7,7 +7,17 @@ import type {
 import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
 import { zeroID } from "@opencode-ai/core/kilocode/zero-id"
 import { withTimeout } from "@/util/timeout"
-import type { Embedding, EmbeddingReply, EmbeddingResponse, Event, Log, Message, Request, Result } from "./indexing-worker-protocol"
+import type {
+  Embedding,
+  EmbeddingOutcome,
+  EmbeddingReply,
+  EmbeddingResponse,
+  Event,
+  Log,
+  Message,
+  Request,
+  Result,
+} from "./indexing-worker-protocol"
 import type { IndexingWarning } from "./indexing-warning"
 
 declare global {
@@ -95,7 +105,7 @@ export namespace IndexingWorker {
         const host = state.hosts.get(message.key)
         const ctl = new AbortController()
         embeddings.set(message.id, ctl)
-        const send = (result: Omit<Extract<EmbeddingReply, { ok: true }>, "type" | "id"> | Omit<Extract<EmbeddingReply, { ok: false }>, "type" | "id">) => {
+        const send = (result: EmbeddingOutcome) => {
           if (!embeddings.delete(message.id)) return
           const reply: EmbeddingReply = { type: "embedding-reply", id: message.id, ...result }
           state.task.postMessage(reply, result.ok && result.response?.body ? [result.response.body] : [])
@@ -183,7 +193,7 @@ export namespace IndexingWorker {
         }
         if (!transport || !("managed" in transport)) throw new Error("Managed indexing transport is unavailable.")
         const response = await transport.managed(message.body, AbortSignal.any([signal, lifetime.signal]))
-        return { status: response.status, headers: [...response.headers], body: response.body && await response.arrayBuffer() }
+        return { status: response.status, body: response.body && await response.arrayBuffer() }
       },
       fail(err) {
         if (!active) return

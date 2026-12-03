@@ -281,7 +281,10 @@ export class CodeIndexManager {
     if (this._disposed) return { requiresRestart: false }
 
     if (!this._configManager) {
-      this._configManager = new CodeIndexConfigManager(input, !!this.embeddingTransport && "managed" in this.embeddingTransport)
+      this._configManager = new CodeIndexConfigManager(
+        input,
+        !!this.embeddingTransport && "managed" in this.embeddingTransport,
+      )
       log.info("created indexing config manager", { workspacePath: this.workspacePath })
     }
 

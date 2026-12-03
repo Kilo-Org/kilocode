@@ -100,7 +100,7 @@ export async function fetchKiloEmbeddingModelCatalog(options: Options = {}): Pro
         message: "Kilo returned an invalid embedding model catalog.",
       }
       break
-    } catch (err) {
+    } catch {
       if (options.signal?.aborted) throw options.signal.reason
       issue.current = {
         code: "network",

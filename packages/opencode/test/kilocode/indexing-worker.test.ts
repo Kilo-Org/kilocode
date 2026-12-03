@@ -123,8 +123,10 @@ test("waits for the primary index instead of scanning a worktree independently",
     failure(err) {
       failures.push(err)
     },
-    async authorize() {
-      if (!approved) throw new Error("Embedding credentials blocked")
+    transport: {
+      async beforeEmbedding() {
+        if (!approved) throw new Error("Embedding credentials blocked")
+      },
     },
   })
 

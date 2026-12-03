@@ -110,9 +110,10 @@ export class CodeIndexConfigManager {
       this.modelDimension = undefined
     }
 
-    this.kiloOptions = !this.managedKilo && input.kiloApiKey
-      ? { apiKey: input.kiloApiKey, baseUrl: input.kiloBaseUrl, organizationId: input.kiloOrganizationId }
-      : undefined
+    this.kiloOptions =
+      !this.managedKilo && input.kiloApiKey
+        ? { apiKey: input.kiloApiKey, baseUrl: input.kiloBaseUrl, organizationId: input.kiloOrganizationId }
+        : undefined
     this.openAiOptions = input.openAiKey ? { apiKey: input.openAiKey } : undefined
     const url = input.ollamaBaseUrl ?? (input.embedderProvider === "ollama" ? "http://localhost:11434" : undefined)
     this.ollamaOptions = url ? { baseUrl: url, modelId: input.modelId } : undefined

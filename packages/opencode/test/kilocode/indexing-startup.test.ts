@@ -867,6 +867,7 @@ describe("indexing startup degradation", () => {
     const previous = Object.entries(env).map(([key]) => [key, process.env[key]] as const)
     Object.assign(process.env, env)
     const oauth = client("development")
+    const revision = spyOn(serveAccount, "revision").mockImplementation(() => version ?? "signed-out")
     const read = spyOn(serveAccount, "read").mockImplementation(async () => version === undefined
       ? { state: { state: "signed_out" } }
       : { state: { state: "signed_in", version, displayName: "Fixture" }, profile: { email: "fixture@example.invalid", name: null } })
@@ -903,6 +904,7 @@ describe("indexing startup degradation", () => {
       } })
     } finally {
       read.mockRestore()
+      revision.mockRestore()
       send.mockRestore()
       for (const [key, value] of previous) {
         if (value === undefined) delete process.env[key]
@@ -910,6 +912,28 @@ describe("indexing startup degradation", () => {
       }
     }
   }, 15_000)
+
+  test("asks an inactive managed account to log out before logging in", async () => {
+    const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "failed", reason: "inactive" } })
+    const gateway = spyOn(serveAccount, "gateway")
+    await using tmp = await tmpdir({ git: true, config: kilo })
+    process.env.KILO_CONFIG_DIR = tmp.path
+    try {
+      await provideTestInstance({
+        directory: tmp.path,
+        fn: async () => {
+          const status = await KiloIndexing.current()
+          expect(status.state).toBe("Error")
+          expect(status.message).toContain("kilo account logout")
+          expect(status.message).toContain("kilo account login")
+          expect(gateway).not.toHaveBeenCalled()
+        },
+      })
+    } finally {
+      gateway.mockRestore()
+      read.mockRestore()
+    }
+  })
 
   test("reports an error for an unsupported explicit Kilo model instead of falling back", async () => {
     global.fetch = (() =>

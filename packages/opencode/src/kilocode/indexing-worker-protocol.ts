@@ -46,9 +46,7 @@ export type Event =
 
 export type Embedding = { type: "embedding"; id: number; key: string; generation: string; body?: string }
 export type CancelEmbedding = { type: "embedding-cancel"; id: number }
-export type EmbeddingResponse = { status: number; headers: [string, string][]; body: ArrayBuffer | null }
-export type EmbeddingReply = { type: "embedding-reply"; id: number } & (
-  | { ok: true; response?: EmbeddingResponse }
-  | { ok: false; error: string }
-)
+export type EmbeddingResponse = { status: number; body: ArrayBuffer | null }
+export type EmbeddingOutcome = { ok: true; response?: EmbeddingResponse } | { ok: false; error: string }
+export type EmbeddingReply = { type: "embedding-reply"; id: number } & EmbeddingOutcome
 export type Message = Result | Event | Embedding | CancelEmbedding

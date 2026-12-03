@@ -26,6 +26,8 @@ import {
 } from "../shared/openai-compatible-helpers"
 import { Log } from "../../util/log"
 
+const unsupported =
+  /unsupported|not support|not allowed|not permitted|unknown|unrecognized|unexpected|extra|does not|doesn't/i
 const log = Log.create({ service: "embedder-openai-compatible" })
 
 interface EmbeddingItem {
@@ -189,20 +191,17 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     const response = this.managed
       ? await this.managed(body, signal ?? AbortSignal.timeout(30_000))
       : await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...this.headers,
-        ...(this.apiKey
-          ? {
-              "api-key": this.apiKey,
-              Authorization: `Bearer ${this.apiKey}`,
-            }
-          : {}),
-      },
-      body,
-      signal,
-    })
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...this.headers,
+            ...(this.apiKey
+              ? { "api-key": this.apiKey, Authorization: "Bearer " + this.apiKey }
+              : {}),
+          },
+          body,
+          signal,
+        })
 
     if (!response || !response.ok) {
       const status = response?.status || 0
@@ -217,6 +216,16 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         // Ignore text parsing errors
         errorText = `Error ${status}`
       }
+      if (this.managed) {
+        // Keep dimension fallback, but never forward arbitrary authenticated response text into worker logs.
+        errorText =
+          dimensions !== undefined &&
+          (status === 400 || status === 422) &&
+          /\bdimensions\b/i.test(errorText) &&
+          unsupported.test(errorText)
+            ? "dimensions unsupported"
+            : "Kilo Gateway rejected the embedding request"
+      }
       const error = new Error(`HTTP ${status}: ${errorText}`) as HttpError
       error.status = status || response?.status || 0
       throw error
@@ -224,7 +233,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 
     try {
       return (await response.json()) as OpenAIEmbeddingResponse
-    } catch (e) {
+    } catch {
       const error = new Error(`Failed to parse response JSON`) as HttpError
       error.status = response.status
       throw error
@@ -294,9 +303,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         (status !== 400 && status !== 422) ||
         !(error instanceof Error) ||
         (!param && !/\bdimensions\b/i.test(error.message)) ||
-        !/unsupported|not support|not allowed|not permitted|unknown|unrecognized|unexpected|extra|does not|doesn't/i.test(
-          error.message,
-        )
+        !unsupported.test(error.message)
       ) {
         throw error
       }
@@ -392,7 +399,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 
         const error = (response as { error?: string | { message?: string } }).error
         const message = typeof error === "string" ? error : error?.message
-        if (message) return { valid: false, error: message }
+        if (message) return { valid: false, error: this.managed ? "Invalid response from Kilo Gateway" : message }
 
         // Check if we got a valid response
         if (!response?.data || response.data.length === 0) {

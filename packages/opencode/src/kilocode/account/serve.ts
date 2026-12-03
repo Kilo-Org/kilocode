@@ -436,6 +436,12 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
+  // Observers can detect local account changes without retrying a refused or throttled issuer operation.
+  function revision() {
+    const stamp = version()
+    return stamp === null ? state.phase : state.phase + ":" + createHash("sha256").update(stamp).digest("base64url")
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
@@ -476,6 +482,7 @@ export function managedAccount(
     },
     read,
     gateway,
+    revision,
     complete,
     confirm,
     cancelEnrollment,

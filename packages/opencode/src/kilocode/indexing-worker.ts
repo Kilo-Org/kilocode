@@ -81,10 +81,14 @@ async function init(request: Extract<Request, { method: "init" }>) {
           async managed(body, signal) {
             const response = await dispatch(request, body, signal)
             if (!response) throw new Error("Managed indexing transport did not return a response.")
-            return new Response(response.body, { status: response.status, headers: response.headers })
+            return new Response(response.body, { status: response.status })
           },
         }
-      : { async beforeEmbedding() { await dispatch(request) } },
+      : {
+          async beforeEmbedding() {
+            await dispatch(request)
+          },
+        },
   )
   const progress = manager.onProgressUpdate.on(() => {
     send({ type: "event", key: request.key, event: "status", data: status.normalizeIndexingStatus(manager) })
