@@ -103,7 +103,7 @@ test("the release jobs run in today's user-visible order, each with only the per
   expect(needs("release-undraft")).toContain("publish-build")
   expect(needs("smoke-test")).toContain("smoke-cli")
   expect(jobs["smoke-cli"]?.permissions).toEqual({ contents: "write" })
-  expect(jobs["smoke-test"]?.permissions).toEqual({ contents: "read", "id-token": "write" })
+  expect(jobs["smoke-test"]?.permissions).toEqual({ contents: "read" })
   expect(jobs["release-draft"]?.permissions).toEqual({ contents: "write" })
   expect(jobs["release-assets"]?.permissions).toEqual({ contents: "write" })
   expect(jobs["publish-build"]?.permissions).toEqual({ contents: "read", packages: "write" })
