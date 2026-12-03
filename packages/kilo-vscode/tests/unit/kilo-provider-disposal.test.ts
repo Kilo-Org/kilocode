@@ -48,6 +48,12 @@ type Internals = {
 /** One pending profile read the fixture owns, so a test can answer the reads in the order it needs. */
 type ProfileRead = { promise: Promise<{ data: unknown }>; resolve: (value: { data: unknown }) => void }
 
+function enrollmentTypes(messages: readonly Record<string, unknown>[]) {
+  return messages
+    .filter((msg) => msg.type !== "sessionDollarsInvalidated" && msg.type !== "providersReset")
+    .map((msg) => msg.type)
+}
+
 /** Wait for a state the fixture's own async flows reach; the rounds let a timer-backed step run. */
 async function until(condition: () => boolean) {
   for (let round = 0; round < 200; round++) {
@@ -346,14 +352,18 @@ describe("KiloProvider disposal reconciliation", () => {
       owner.replaceClient(replacement.client)
       const current = owner.internal.handleAccountAction("reconnectKilo")
       await callbackEntered.promise
+      const published = owner.messages.slice()
       oldStatus.resolve(answer === "eligible" ? eligible : { data: {} })
-      await previous
-      expect(oldAuthorizes).toBe(0)
-      expect(owner.messages.map((msg) => msg.type)).toEqual(["reconnectAvailability", "deviceAuthStarted"])
-
-      owner.internal.cancelLogin("managed-attempt")
-      callback.resolve({ data: true })
-      await current
+      try {
+        await previous
+        expect(oldAuthorizes).toBe(0)
+        expect(enrollmentTypes(owner.messages)).toEqual(["reconnectAvailability", "deviceAuthStarted"])
+        expect(owner.messages).toEqual(published)
+      } finally {
+        owner.internal.cancelLogin("managed-attempt")
+        callback.resolve({ data: true })
+        await current
+      }
     },
     3_000,
   )
@@ -1055,7 +1065,7 @@ describe("KiloProvider disposal reconciliation", () => {
     await fixture.internal.handleAccountAction("confirmReconnect", "managed-attempt")
     await until(() => fixture.messages.some((m) => m.type === "deviceAuthCancelled"))
 
-    expect(fixture.messages.map((m) => m.type)).toEqual([
+    expect(enrollmentTypes(fixture.messages)).toEqual([
       "reconnectAvailability",
       "deviceAuthStarted",
       "reconnectConfirmRequired",

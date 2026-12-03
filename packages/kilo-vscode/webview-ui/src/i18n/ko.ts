@@ -230,6 +230,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "자동 승인이 켜져 있습니다. 권한 요청이 자동으로 승인됩니다.",
   "prompt.action.autoApprove.disabled": "자동 승인이 꺼져 있습니다. 클릭하면 권한 요청을 자동으로 승인합니다.",
   "prompt.action.autoApprove.sandboxExcluded": "샌드박스 에스컬레이션 프롬프트는 항상 제외됩니다.",
+  "prompt.action.autoApprove.managed": "조직에서 수동 승인을 요구합니다. 저장된 설정은 변경되지 않았습니다.",
+  "prompt.action.autoApprove.unavailable": "권한 정책을 확인할 수 있을 때까지 자동 승인을 사용할 수 없습니다.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "조직에서 '제한 없음' 모드를 허용하지 않습니다.",
   "prompt.action.enhanceDescription":
     "'프롬프트 향상' 버튼은 추가 컨텍스트, 명확화 또는 재구성을 제공하여 요청을 개선합니다. 여기에 요청을 입력한 다음 버튼을 다시 클릭하여 작동 방식을 확인해보세요.",
   "prompt.action.sandbox.enable": "샌드박스 활성화",
@@ -305,6 +308,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "이 명령에만 적용되며, 파일 시스템 및 네트워크 제한을 해제하고 명령 전체를 실행합니다. Git은 .git에 기록해야 하며, 이 경로는 샌드박스에서 읽기 전용이고 연결된 worktree에서는 해당 worktree 밖에 있습니다. Bash 허용 규칙과 자동 승인은 이 프롬프트를 자동으로 승인하지 않습니다.",
   "ui.permission.manageAutoApprove": "자동 승인 규칙 관리",
+  "ui.permission.managedApproval": "이 작업을 수행하려면 조직 정책에 따라 일회성 승인이 필요합니다.",
   "ui.permission.reject": "거부",
   "ui.permission.feedbackPlaceholder": "Kilo가 다르게 하길 원하는 내용을 알려주세요",
   "ui.permission.feedbackHint": "Enter로 거부, Esc로 취소",
@@ -449,6 +453,8 @@ export const dict = {
   "settings.providers.section.popular": "인기 공급자",
   "settings.providers.select.placeholder": "공급자 선택...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "조직에서 추론에 로컬 자격 증명을 사용하는 것을 제한합니다. 이 컨텍스트에서는 조직의 모델을 선택하세요.",
   "settings.providers.tag.environment": "환경",
   "settings.providers.tag.config": "구성",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -814,6 +820,7 @@ export const dict = {
   "session.costAlert.header": "세션 비용 알림",
   "session.costAlert.continue": "계속",
   "session.costAlert.question": "이 세션이 세션별 알림 기준 {{limit}}을 방금 넘었고 비용은 {{cost}}입니다. 계속할까요?",
+  "session.costAlert.question.hidden": "이 세션의 비용이 알림 기준에 도달했습니다. 계속할까요?",
   "session.costAlert.stop": "중지",
 
   "ui.sessionTurn.cancel": "취소",

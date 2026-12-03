@@ -207,6 +207,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自动审批已启用。权限请求将自动获批。",
   "prompt.action.autoApprove.disabled": "自动审批已禁用。点击以自动批准权限请求。",
   "prompt.action.autoApprove.sandboxExcluded": "离开沙盒的提示始终被排除。",
+  "prompt.action.autoApprove.managed": "你的组织要求手动审批。已保存的设置保持不变。",
+  "prompt.action.autoApprove.unavailable": "权限策略通过验证前，无法使用自动审批。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "你的组织不允许使用“不受限”模式。",
   "prompt.action.send": "发送",
   "prompt.action.continue": "继续",
   "prompt.action.send.blocked": "请先回答或忽略待处理的问题",
@@ -289,6 +292,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "这会移除文件系统和网络限制，运行整条命令，且仅限此命令。Git 必须写入 .git，该路径在沙盒中为只读，且在链接的 worktree 中位于该 worktree 之外。Bash 允许规则和自动审批永远不会自动批准此提示。",
   "ui.permission.manageAutoApprove": "管理自动审批规则",
+  "ui.permission.managedApproval": "你的组织要求对本次操作进行一次性审批。",
   "ui.permission.reject": "拒绝",
   "ui.permission.feedbackPlaceholder": "告诉 Kilo 应该如何修改",
   "ui.permission.feedbackHint": "按 Enter 拒绝，按 Esc 取消",
@@ -471,6 +475,7 @@ export const dict = {
   "settings.providers.section.popular": "热门提供商",
   "settings.providers.select.placeholder": "选择提供商...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted": "您的组织限制使用本地配置的凭据进行推理。请在当前上下文中选择组织提供的模型。",
   "settings.providers.tag.environment": "环境",
   "settings.providers.tag.config": "配置",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -789,6 +794,7 @@ export const dict = {
   "session.costAlert.header": "会话费用提醒",
   "session.costAlert.continue": "继续",
   "session.costAlert.question": "此会话刚刚超过每会话提醒阈值 {{limit}}，当前费用为 {{cost}}。是否继续？",
+  "session.costAlert.question.hidden": "此会话的费用已达到提醒阈值。是否继续？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "取消",

@@ -228,6 +228,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "Otomatik onay etkin. İzin istekleri otomatik olarak onaylanacak.",
   "prompt.action.autoApprove.disabled": "Otomatik onay devre dışı. İzin isteklerini otomatik onaylamak için tıklayın.",
   "prompt.action.autoApprove.sandboxExcluded": "Korumalı alan yükseltme istemleri her zaman hariç tutulur.",
+  "prompt.action.autoApprove.managed": "Kuruluşunuz manuel onay gerektiriyor. Kaydedilmiş ayarınız değişmedi.",
+  "prompt.action.autoApprove.unavailable": "İzin politikası doğrulanana kadar otomatik onay kullanılamaz.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Kuruluşunuz kısıtlanmamış moda izin vermiyor.",
   "prompt.action.enhanceDescription":
     "'Komutu Geliştir' düğmesi, ek bağlam, açıklama veya yeniden ifadelendirme sağlayarak komutunuzu iyileştirmeye yardımcı olur. Buraya bir komut yazıp düğmeye tekrar tıklayarak nasıl çalıştığını görebilirsiniz.",
   "prompt.action.sandbox.enable": "Sandbox'ı etkinleştir",
@@ -303,6 +306,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Bu, tüm komutu dosya sistemi ve ağ kısıtlamaları kaldırılmış olarak yalnızca bu komut için çalıştırır. Git, korumalı alanda salt okunur olan ve bağlı bir worktree'de worktree dışında kalan .git dosyasına yazmalıdır. Bash izin kuralları ve otomatik onay bu istemi hiçbir zaman otomatik olarak onaylamaz.",
   "ui.permission.manageAutoApprove": "Otomatik Onay Kurallarını Yönet",
+  "ui.permission.managedApproval": "Kuruluşunuz bu işlem için tek seferlik onay gerektiriyor.",
   "ui.permission.reject": "Reddet",
   "ui.permission.feedbackPlaceholder": "Kilo'ya farklı ne yapması gerektiğini söyleyin",
   "ui.permission.feedbackHint": "Reddetmek için Enter, iptal için Esc",
@@ -447,6 +451,8 @@ export const dict = {
   "settings.providers.connected.empty": "Bağlı sağlayıcı yok",
   "settings.providers.section.popular": "Popüler sağlayıcılar",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Kuruluşunuz çıkarım için yerel kimlik bilgilerinin kullanımını kısıtlıyor. Bu bağlam için kuruluşunuza ait bir model seçin.",
   "settings.providers.tag.environment": "Ortam",
   "settings.providers.tag.config": "Yapılandırma",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -809,6 +815,7 @@ export const dict = {
   "session.costAlert.continue": "Devam et",
   "session.costAlert.question":
     "Bu oturum, oturum başına {{limit}} uyarı eşiğini yeni geçti ve maliyeti {{cost}} oldu. Devam edilsin mi?",
+  "session.costAlert.question.hidden": "Bu oturumun maliyeti uyarı eşiğine ulaştı. Devam edilsin mi?",
   "session.costAlert.stop": "Durdur",
 
   "ui.sessionTurn.cancel": "İptal",

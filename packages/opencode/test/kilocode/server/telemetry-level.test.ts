@@ -133,6 +133,7 @@ describe("telemetry level", () => {
       }
       const sid = "ses_123456789012abcdef"
       const mid = "msg_123456789012abcdef"
+      expect(await send({ event: "httpapi_exercise", properties: { source: "httpapi" } })).toBe(false)
       expect(
         await send({ event: "Feedback Submitted", properties: { sessionID: sid, messageID: mid, rating: "up" } }),
       ).toBe(false)

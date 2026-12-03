@@ -208,6 +208,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "L'approvazione automatica è disabilitata. Fai clic per approvare automaticamente le richieste di autorizzazione.",
   "prompt.action.autoApprove.sandboxExcluded": "Le richieste di escalation della sandbox sono sempre escluse.",
+  "prompt.action.autoApprove.managed":
+    "La tua organizzazione richiede l'approvazione manuale. L'impostazione salvata resta invariata.",
+  "prompt.action.autoApprove.unavailable":
+    "L'approvazione automatica non è disponibile finché non sarà possibile verificare i criteri di autorizzazione.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "La tua organizzazione non consente la modalità senza restrizioni.",
   "prompt.action.enhanceDescription":
     "Il pulsante 'Migliora prompt' aiuta a migliorare il prompt aggiungendo contesto, chiarimenti o riformulazioni. Scrivi un prompt qui e fai di nuovo clic sul pulsante per vedere come funziona.",
   "prompt.toast.promptSendFailed.title": "Invio prompt non riuscito",
@@ -232,6 +237,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Questo esegue l'intero comando senza le restrizioni di filesystem e rete, solo per questo comando. Git deve scrivere in .git, che è di sola lettura nella sandbox e si trova fuori dall'albero di lavoro in un worktree collegato. Le regole di autorizzazione Bash e l'approvazione automatica non approvano mai automaticamente questa richiesta.",
   "ui.permission.manageAutoApprove": "Gestisci regole approvazione automatica",
+  "ui.permission.managedApproval": "La tua organizzazione richiede un'approvazione una tantum per questa azione.",
   "ui.permission.reject": "Rifiuta",
   "ui.permission.feedbackPlaceholder": "Di' a Kilo cosa fare diversamente",
   "ui.permission.feedbackHint": "Enter per rifiutare, Esc per annullare",
@@ -339,6 +345,8 @@ export const dict = {
   "settings.providers.connected.empty": "Nessun provider connesso",
   "settings.providers.section.popular": "Provider popolari",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "La tua organizzazione limita l'uso delle credenziali locali per l'inferenza. Seleziona un modello della tua organizzazione per questo contesto.",
   "settings.providers.tag.environment": "Ambiente",
   "settings.providers.tag.config": "Config",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -1353,6 +1361,7 @@ export const dict = {
   "session.costAlert.continue": "Continua",
   "session.costAlert.question":
     "Questa sessione ha appena superato la soglia di avviso per sessione di {{limit}} e costa {{cost}}. Continuare?",
+  "session.costAlert.question.hidden": "Il costo di questa sessione ha raggiunto la soglia di avviso. Continuare?",
   "session.costAlert.stop": "Interrompi",
 
   // Speech to Text

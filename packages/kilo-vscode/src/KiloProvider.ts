@@ -3198,14 +3198,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.providersGeneration++
     this.cachedProvidersMessage = null
     this.cachedProvidersDirectory = null
-    this.storedProviderKeys = {}
+    if (reset) this.storedProviderKeys = {}
     this.postMessage({ type: reset ? "providersReset" : "providersLoading" })
   }
 
-  /**
-   * Drop the provider view for a different project. The rows describe one project's read, so the
-   * webview drops every row rather than only the gateway one.
-   */
+  /** Drop all provider rows and stored keys when the project or account scope changes. */
   private resetProviders(): void {
     this.invalidateProviders(true)
   }

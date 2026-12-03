@@ -236,6 +236,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatische Genehmigung ist deaktiviert. Klicken, um Berechtigungsanfragen automatisch zu genehmigen.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox-Eskalationsanfragen sind immer ausgeschlossen.",
+  "prompt.action.autoApprove.managed":
+    "Deine Organisation verlangt manuelle Genehmigungen. Deine gespeicherte Einstellung bleibt unverändert.",
+  "prompt.action.autoApprove.unavailable":
+    "Die automatische Genehmigung ist erst verfügbar, wenn die Berechtigungsrichtlinie überprüft werden kann.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Deine Organisation erlaubt keinen uneingeschränkten Modus.",
   "prompt.action.enhanceDescription":
     "Die Schaltfläche 'Prompt verbessern' hilft, deine Anfrage durch zusätzlichen Kontext, Klarstellungen oder Umformulierungen zu verbessern. Versuche, hier eine Anfrage einzugeben und klicke erneut auf die Schaltfläche, um zu sehen, wie es funktioniert.",
   "prompt.action.sandbox.enable": "Sandbox aktivieren",
@@ -313,6 +318,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dies führt den gesamten Befehl mit entfernten Dateisystem- und Netzwerkeinschränkungen aus, nur für diesen Befehl. Git muss in .git schreiben, das in der Sandbox schreibgeschützt ist und bei einem verknüpften Worktree außerhalb des Worktrees liegt. Bash-Erlaubnisregeln und die automatische Genehmigung genehmigen diese Anfrage nie automatisch.",
   "ui.permission.manageAutoApprove": "Regeln für automatische Genehmigung verwalten",
+  "ui.permission.managedApproval": "Deine Organisation verlangt eine einmalige Genehmigung für diese Aktion.",
   "ui.permission.reject": "Ablehnen",
   "ui.permission.feedbackPlaceholder": "Teile Kilo mit, was es anders machen soll",
   "ui.permission.feedbackHint": "Enter zum Ablehnen, Esc zum Abbrechen",
@@ -501,6 +507,8 @@ export const dict = {
   "settings.providers.section.popular": "Beliebte Anbieter",
   "settings.providers.select.placeholder": "Anbieter auswählen...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Ihre Organisation schränkt die Nutzung lokaler Zugangsdaten für die Inferenz ein. Wählen Sie für diesen Kontext ein Modell Ihrer Organisation.",
   "settings.providers.tag.environment": "Umgebung",
   "settings.providers.tag.config": "Konfiguration",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -835,6 +843,7 @@ export const dict = {
   "session.costAlert.continue": "Fortfahren",
   "session.costAlert.question":
     "Diese Sitzung hat gerade deinen Warnschwellenwert pro Sitzung von {{limit}} überschritten und kostet {{cost}}. Weitermachen?",
+  "session.costAlert.question.hidden": "Die Kosten dieser Sitzung haben den Warnschwellenwert erreicht. Weitermachen?",
   "session.costAlert.stop": "Stopp",
 
   "ui.sessionTurn.cancel": "Abbrechen",

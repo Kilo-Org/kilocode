@@ -232,6 +232,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatisk godkjenning er deaktivert. Klikk for å godkjenne tillatelsesforespørsler automatisk.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox-eskaleringsforespørsler er alltid ekskludert.",
+  "prompt.action.autoApprove.managed":
+    "Organisasjonen din krever manuell godkjenning. Den lagrede innstillingen din er uendret.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatisk godkjenning er ikke tilgjengelig før reglene for tillatelser kan bekreftes.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Organisasjonen din tillater ikke ubegrenset modus.",
   "prompt.action.indexing": "Indekseringsinnstillinger",
   "prompt.action.enhanceDescription":
     "Knappen 'Forbedre prompt' hjelper med å forbedre forespørselen din ved å gi ekstra kontekst, avklaring eller omformulering. Prøv å skrive en forespørsel her og klikk på knappen igjen for å se hvordan det fungerer.",
@@ -311,6 +316,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dette kjører hele kommandoen uten begrensninger for filsystem og nettverk, kun for denne kommandoen. Git må skrive til .git, som er skrivebeskyttet i sandkassen og ligger utenfor arbeidstreet i et koblet worktree. Bash-tillatelsesregler og automatisk godkjenning godkjenner aldri denne forespørselen automatisk.",
   "ui.permission.manageAutoApprove": "Administrer regler for automatisk godkjenning",
+  "ui.permission.managedApproval": "Organisasjonen din krever engangsgodkjenning for denne handlingen.",
   "ui.permission.reject": "Avvis",
   "ui.permission.feedbackPlaceholder": "Fortell Kilo hva den skal gjøre annerledes",
   "ui.permission.feedbackHint": "Enter for å avvise, Esc for å avbryte",
@@ -455,6 +461,8 @@ export const dict = {
   "settings.providers.section.popular": "Populære leverandører",
   "settings.providers.select.placeholder": "Velg leverandør...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Organisasjonen din begrenser bruken av lokale autentiseringsopplysninger for inferens. Velg en modell fra organisasjonen din for denne konteksten.",
   "settings.providers.tag.environment": "Miljø",
   "settings.providers.tag.config": "Konfigurasjon",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -783,6 +791,7 @@ export const dict = {
   "session.costAlert.continue": "Fortsett",
   "session.costAlert.question":
     "Denne økten gikk nettopp over varselgrensen per økt på {{limit}} og koster {{cost}}. Fortsette?",
+  "session.costAlert.question.hidden": "Kostnaden for denne økten har nådd varselgrensen. Fortsette?",
   "session.costAlert.stop": "Stopp",
 
   "ui.sessionTurn.cancel": "Avbryt",

@@ -230,6 +230,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatsko odobravanje je isključeno. Kliknite za automatsko odobravanje zahtjeva za dozvole.",
   "prompt.action.autoApprove.sandboxExcluded": "Zahtjevi za napuštanje sandboxa uvijek su izuzeti.",
+  "prompt.action.autoApprove.managed":
+    "Vaša organizacija zahtijeva ručno odobravanje. Sačuvana postavka nije promijenjena.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatsko odobravanje nije dostupno dok se ne provjere pravila o dozvolama.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Vaša organizacija ne dozvoljava režim bez ograničenja.",
   "prompt.action.enhanceDescription":
     "Dugme 'Poboljšaj prompt' pomaže poboljšati vaš zahtjev pružajući dodatni kontekst, pojašnjenje ili preformulaciju. Pokušajte upisati zahtjev ovdje i ponovo kliknite na dugme da vidite kako funkcioniše.",
   "prompt.action.sandbox.enable": "Omogući sandbox",
@@ -305,6 +310,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Ovo izvršava cijelu komandu bez ograničenja datotečnog sistema i mreže, samo za ovu komandu. Git mora pisati u .git, koji je samo za čitanje u sandboxu i nalazi se izvan radnog stabla u povezanom worktreeu. Bash pravila dozvola i automatsko odobravanje nikada ne odobravaju ovaj upit automatski.",
   "ui.permission.manageAutoApprove": "Upravljanje pravilima automatskog odobravanja",
+  "ui.permission.managedApproval": "Vaša organizacija zahtijeva jednokratno odobrenje za ovu radnju.",
   "ui.permission.reject": "Odbij",
   "ui.permission.feedbackPlaceholder": "Recite Kilu šta da uradi drugačije",
   "ui.permission.feedbackHint": "Enter za odbijanje, Esc za otkazivanje",
@@ -493,6 +499,8 @@ export const dict = {
   "settings.providers.section.popular": "Popularni provajderi",
   "settings.providers.select.placeholder": "Odaberi provajdera...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Vaša organizacija ograničava upotrebu lokalnih pristupnih podataka za inferenciju. Odaberite model svoje organizacije za ovaj kontekst.",
   "settings.providers.tag.environment": "Okruženje",
   "settings.providers.tag.config": "Konfiguracija",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -821,6 +829,7 @@ export const dict = {
   "session.costAlert.continue": "Nastavi",
   "session.costAlert.question":
     "Ova sesija je upravo prešla prag upozorenja po sesiji od {{limit}} i košta {{cost}}. Nastaviti?",
+  "session.costAlert.question.hidden": "Trošak ove sesije dostigao je prag upozorenja. Nastaviti?",
   "session.costAlert.stop": "Zaustavi",
 
   "ui.sessionTurn.cancel": "Otkaži",

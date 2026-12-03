@@ -226,6 +226,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "เปิดใช้การอนุมัติอัตโนมัติแล้ว คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ",
   "prompt.action.autoApprove.disabled": "ปิดใช้การอนุมัติอัตโนมัติแล้ว คลิกเพื่ออนุมัติคำขอสิทธิ์โดยอัตโนมัติ",
   "prompt.action.autoApprove.sandboxExcluded": "พร้อมท์การออกจากแซนด์บ็อกซ์จะถูกยกเว้นเสมอ",
+  "prompt.action.autoApprove.managed": "องค์กรของคุณกำหนดให้อนุมัติด้วยตนเอง การตั้งค่าที่บันทึกไว้ไม่เปลี่ยนแปลง",
+  "prompt.action.autoApprove.unavailable": "การอนุมัติอัตโนมัติจะใช้งานไม่ได้จนกว่าจะตรวจสอบนโยบายสิทธิ์ได้",
+  "prompt.action.autoApprove.unrestrictedBlocked": "องค์กรของคุณไม่อนุญาตให้ใช้โหมดไม่จำกัด",
   "prompt.action.enhanceDescription":
     "ปุ่ม 'ปรับปรุงพรอมต์' ช่วยปรับปรุงพรอมต์ของคุณโดยให้บริบทเพิ่มเติม ชี้แจง หรือเขียนใหม่ ลองพิมพ์พรอมต์ที่นี่และคลิกปุ่มอีกครั้งเพื่อดูว่ามันทำงานอย่างไร",
   "prompt.action.indexing": "การตั้งค่าการสร้างดัชนี",
@@ -302,6 +305,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "การดำเนินการนี้จะรันคำสั่งทั้งหมดโดยไม่มีการจำกัดระบบไฟล์และเครือข่าย สำหรับคำสั่งนี้เท่านั้น Git ต้องเขียนลงใน .git ซึ่งเป็นแบบอ่านอย่างเดียวในแซนด์บ็อกซ์ และอยู่นอก worktree สำหรับ worktree ที่เชื่อมโยง กฎอนุญาตของ Bash และการอนุมัติอัตโนมัติจะไม่อนุมัติพร้อมท์นี้โดยอัตโนมัติ",
   "ui.permission.manageAutoApprove": "จัดการกฎการอนุมัติอัตโนมัติ",
+  "ui.permission.managedApproval": "องค์กรของคุณกำหนดให้ใช้การอนุมัติแบบครั้งเดียวสำหรับการดำเนินการนี้",
   "ui.permission.reject": "ปฏิเสธ",
   "ui.permission.feedbackPlaceholder": "บอก Kilo ว่าควรทำต่างออกไปอย่างไร",
   "ui.permission.feedbackHint": "Enter เพื่อปฏิเสธ, Esc เพื่อยกเลิก",
@@ -487,6 +491,8 @@ export const dict = {
   "settings.providers.section.popular": "ผู้ให้บริการยอดนิยม",
   "settings.providers.select.placeholder": "เลือกผู้ให้บริการ...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "องค์กรของคุณจำกัดการใช้ข้อมูลรับรองในเครื่องสำหรับการอนุมาน โปรดเลือกโมเดลขององค์กรสำหรับบริบทนี้",
   "settings.providers.tag.environment": "สภาพแวดล้อม",
   "settings.providers.tag.config": "กำหนดค่า",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -810,6 +816,7 @@ export const dict = {
   "session.costAlert.continue": "ดำเนินการต่อ",
   "session.costAlert.question":
     "เซสชันนี้เพิ่งเกินเกณฑ์แจ้งเตือนต่อเซสชันของคุณที่ {{limit}} และมีค่าใช้จ่าย {{cost}} ต้องการดำเนินการต่อหรือไม่?",
+  "session.costAlert.question.hidden": "ค่าใช้จ่ายของเซสชันนี้ถึงเกณฑ์แจ้งเตือนแล้ว ต้องการดำเนินการต่อหรือไม่?",
   "session.costAlert.stop": "หยุด",
 
   "ui.sessionTurn.cancel": "ยกเลิก",

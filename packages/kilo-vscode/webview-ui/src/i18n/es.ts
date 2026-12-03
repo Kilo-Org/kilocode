@@ -231,6 +231,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "La aprobación automática está desactivada. Haz clic para aprobar solicitudes de permisos automáticamente.",
   "prompt.action.autoApprove.sandboxExcluded": "Las solicitudes de escalado de la sandbox siempre se excluyen.",
+  "prompt.action.autoApprove.managed":
+    "Tu organización exige la aprobación manual. Tu configuración guardada no ha cambiado.",
+  "prompt.action.autoApprove.unavailable":
+    "La aprobación automática no está disponible hasta que se pueda verificar la política de permisos.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Tu organización no permite el modo sin restricciones.",
   "prompt.action.enhanceDescription":
     "El botón 'Mejorar el mensaje' ayuda a mejorar tu petición proporcionando contexto adicional, aclaraciones o reformulaciones. Intenta escribir una petición aquí y haz clic en el botón nuevamente para ver cómo funciona.",
   "prompt.action.indexing": "Configuración de indexación",
@@ -308,6 +313,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Esto ejecuta todo el comando con las restricciones de sistema de archivos y de red eliminadas, solo para este comando. Git debe escribir en .git, que es de solo lectura en la sandbox y está fuera del árbol de trabajo en un worktree vinculado. Las reglas de permiso de Bash y la aprobación automática nunca aprueban esta solicitud automáticamente.",
   "ui.permission.manageAutoApprove": "Gestionar reglas de aprobación automática",
+  "ui.permission.managedApproval": "Tu organización exige una aprobación válida solo para esta acción.",
   "ui.permission.reject": "Rechazar",
   "ui.permission.feedbackPlaceholder": "Dile a Kilo qué debe hacer de otra forma",
   "ui.permission.feedbackHint": "Enter para rechazar, Esc para cancelar",
@@ -495,6 +501,8 @@ export const dict = {
   "settings.providers.section.popular": "Proveedores populares",
   "settings.providers.select.placeholder": "Seleccionar proveedor...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Tu organización restringe el uso de credenciales locales para la inferencia. Selecciona un modelo de tu organización para este contexto.",
   "settings.providers.tag.environment": "Entorno",
   "settings.providers.tag.config": "Configuración",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -829,6 +837,7 @@ export const dict = {
   "session.costAlert.continue": "Continuar",
   "session.costAlert.question":
     "Esta sesión acaba de superar tu umbral de alerta por sesión de {{limit}} y cuesta {{cost}}. ¿Seguir?",
+  "session.costAlert.question.hidden": "Esta sesión ha alcanzado el umbral de alerta de coste. ¿Seguir?",
   "session.costAlert.stop": "Detener",
 
   "ui.sessionTurn.cancel": "Cancelar",

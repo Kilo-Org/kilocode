@@ -228,6 +228,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自動承認が有効です。権限リクエストは自動的に承認されます。",
   "prompt.action.autoApprove.disabled": "自動承認が無効です。クリックすると権限リクエストを自動的に承認します。",
   "prompt.action.autoApprove.sandboxExcluded": "サンドボックスからの脱出プロンプトは常に対象外です。",
+  "prompt.action.autoApprove.managed": "所属する組織では手動での承認が必要です。保存済みの設定は変更されていません。",
+  "prompt.action.autoApprove.unavailable": "権限ポリシーを確認できるまで、自動承認は利用できません。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "所属する組織では「制限なし」モードを使用できません。",
   "prompt.action.enhanceDescription":
     "「プロンプトを強化」ボタンは、追加コンテキスト、説明、または言い換えを提供することで、リクエストを改善します。ここにリクエストを入力し、ボタンを再度クリックして動作を確認してください。",
   "prompt.action.indexing": "インデックス設定",
@@ -305,6 +308,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "このコマンドに限り、ファイルシステムとネットワークの制限を外してコマンド全体を実行します。Git は .git に書き込む必要があります。.git はサンドボックス内では読み取り専用で、リンクされた worktree では worktree の外にあります。Bash の許可ルールと自動承認がこのプロンプトを自動で承認することはありません。",
   "ui.permission.manageAutoApprove": "自動承認ルールを管理",
+  "ui.permission.managedApproval": "所属する組織では、この操作に対して一度限りの承認が必要です。",
   "ui.permission.reject": "拒否",
   "ui.permission.feedbackPlaceholder": "Kilo にどう変更してほしいか伝える",
   "ui.permission.feedbackHint": "Enter で拒否、Esc でキャンセル",
@@ -489,6 +493,8 @@ export const dict = {
   "settings.providers.section.popular": "人気のプロバイダー",
   "settings.providers.select.placeholder": "プロバイダーを選択...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "所属する組織では、ローカルに設定した認証情報を推論に使用することが制限されています。このコンテキストでは、組織のモデルを選択してください。",
   "settings.providers.tag.environment": "環境",
   "settings.providers.tag.config": "設定",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -816,6 +822,7 @@ export const dict = {
   "session.costAlert.continue": "続行",
   "session.costAlert.question":
     "このセッションは、セッションごとのアラートしきい値 {{limit}} を超え、現在のコストは {{cost}} です。続行しますか？",
+  "session.costAlert.question.hidden": "このセッションのコストがアラートしきい値に達しました。続行しますか？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "キャンセル",

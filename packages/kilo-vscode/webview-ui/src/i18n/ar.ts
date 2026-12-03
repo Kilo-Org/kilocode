@@ -223,6 +223,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "الموافقة التلقائية مفعلة. ستتم الموافقة على طلبات الأذونات تلقائياً.",
   "prompt.action.autoApprove.disabled": "الموافقة التلقائية معطلة. انقر للموافقة على طلبات الأذونات تلقائياً.",
   "prompt.action.autoApprove.sandboxExcluded": "تُستثنى دائماً مطالبات الخروج من البيئة المعزولة.",
+  "prompt.action.autoApprove.managed": "تشترط مؤسستك الموافقة اليدوية. لم يتغيّر إعدادك المحفوظ.",
+  "prompt.action.autoApprove.unavailable": "لا تتوفر الموافقة التلقائية حتى يتم التحقق من سياسة الأذونات.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "لا تسمح مؤسستك بالوضع غير المقيّد.",
   "prompt.action.enhanceDescription":
     "زر «حسّن الموجه» يطوّر موجهك بإضافة سياق أو توضيح أو إعادة صياغة. جرّب اكتب موجه هنا ثم اضغط الزر مرة ثانية وشوف النتيجة.",
   "prompt.action.sandbox.enable": "تفعيل sandbox",
@@ -297,6 +300,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "يُشغّل هذا الأمر بالكامل مع إزالة قيود نظام الملفات والشبكة، لهذا الأمر فقط. يجب أن يكتب Git في .git، وهو للقراءة فقط داخل البيئة المعزولة ويقع خارج شجرة العمل في worktree مرتبط. لا توافق قواعد سماح Bash والموافقة التلقائية على هذا الطلب تلقائياً أبداً.",
   "ui.permission.manageAutoApprove": "إدارة قواعد الموافقة التلقائية",
+  "ui.permission.managedApproval": "تشترط مؤسستك موافقة لمرة واحدة على هذا الإجراء.",
   "ui.permission.reject": "رفض",
   "ui.permission.feedbackPlaceholder": "أخبر Kilo بما يجب فعله بشكل مختلف",
   "ui.permission.feedbackHint": "Enter للرفض، Esc للإلغاء",
@@ -441,6 +445,8 @@ export const dict = {
   "settings.providers.section.popular": "الموفرون الشائعون",
   "settings.providers.select.placeholder": "اختر موفرًا...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "تقيّد مؤسستك استخدام بيانات الاعتماد المحلية للاستدلال. اختر نموذجًا من مؤسستك لهذا السياق.",
   "settings.providers.tag.environment": "البيئة",
   "settings.providers.tag.config": "التكوين",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -803,6 +809,7 @@ export const dict = {
   "session.costAlert.continue": "متابعة",
   "session.costAlert.question":
     "تجاوزت هذه الجلسة للتو حد التنبيه لكل جلسة البالغ {{limit}} وبلغت تكلفتها {{cost}}. هل تريد المتابعة؟",
+  "session.costAlert.question.hidden": "بلغت تكلفة هذه الجلسة حد التنبيه. هل تريد المتابعة؟",
   "session.costAlert.stop": "إيقاف",
 
   "ui.sessionTurn.cancel": "إلغاء",

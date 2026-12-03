@@ -230,6 +230,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Автоматичне схвалення вимкнено. Натисніть, щоб автоматично схвалювати запити дозволів.",
   "prompt.action.autoApprove.sandboxExcluded": "Запити на вихід із пісочниці завжди виключено.",
+  "prompt.action.autoApprove.managed":
+    "Ваша організація вимагає схвалення вручну. Збережене налаштування не змінилося.",
+  "prompt.action.autoApprove.unavailable":
+    "Автоматичне схвалення недоступне, доки не вдасться перевірити політику дозволів.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Ваша організація не дозволяє режим без обмежень.",
   "prompt.action.enhanceDescription":
     "Кнопка 'Покращити запит' допомагає вдосконалити ваш запит, надаючи додатковий контекст, уточнення або перефразування. Введіть запит тут і натисніть кнопку ще раз, щоб побачити, як це працює.",
   "prompt.action.sandbox.enable": "Увімкнути пісочницю",
@@ -306,6 +311,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Команда повністю виконується без обмежень файлової системи та мережі, лише для цієї команди. Git має записувати в .git, який доступний лише для читання в пісочниці та розташований поза робочим деревом у пов'язаному worktree. Правила дозволів Bash і автоматичне схвалення ніколи не схвалюють цей запит автоматично.",
   "ui.permission.manageAutoApprove": "Керувати правилами автоматичного схвалення",
+  "ui.permission.managedApproval": "Ваша організація вимагає одноразового схвалення цієї дії.",
   "ui.permission.reject": "Відхилити",
   "ui.permission.feedbackPlaceholder": "Скажіть Kilo, що зробити інакше",
   "ui.permission.feedbackHint": "Enter для відхилення, Esc для скасування",
@@ -451,6 +457,8 @@ export const dict = {
   "settings.providers.connected.empty": "Підключених провайдерів немає",
   "settings.providers.section.popular": "Популярні провайдери",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Ваша організація обмежує використання локальних облікових даних для інференсу. Виберіть модель своєї організації для цього контексту.",
   "settings.providers.tag.environment": "Середовище",
   "settings.providers.tag.config": "Конфігурація",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -809,6 +817,7 @@ export const dict = {
   "session.costAlert.continue": "Продовжити",
   "session.costAlert.question":
     "Ця сесія щойно перевищила поріг сповіщення для сесії {{limit}} і коштує {{cost}}. Продовжити?",
+  "session.costAlert.question.hidden": "Вартість цієї сесії досягла порога сповіщення. Продовжити?",
   "session.costAlert.stop": "Зупинити",
 
   "ui.sessionTurn.cancel": "Скасувати",
