@@ -184,28 +184,37 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
   }
   yield* Effect.gen(function* () {
     const child = yield* ctx.session.create({
+      id: KiloQuietChild.createSessionID(),
       parentID: parentSessionID,
       title: `Review ${batch.id}${batch.isPureEcho ? " [PURE-ECHO]" : ""} (${batch.files.length} file${batch.files.length === 1 ? "" : "s"})`,
       ...(model ? { model } : {}),
     })
     activeReviewSessions.add(child.id)
     KiloQuietChild.mark(child.id)
+    let completed = false
     const text = formatBatchSubAgentPrompt({ reviewId, batch, scope })
     yield* Effect.gen(function* () {
       yield* ctx.session.prompt({ sessionID: child.id, text })
       const finished = yield* ctx.session.wait({ sessionID: child.id }).pipe(Effect.timeoutOption(CHILD_WAIT_TIMEOUT))
-      if (Option.isNone(finished)) {
-        timedOut = true
-        yield* Effect.logWarning("Harness review batch child did not finish before the timeout", {
-          reviewId,
-          batchId: batch.id,
-          sessionID: child.id,
-          timeout: CHILD_WAIT_TIMEOUT,
-        })
+      if (Option.isSome(finished)) {
+        completed = true
+        return
       }
+      timedOut = true
+      yield* Effect.logWarning("Harness review batch child did not finish before the timeout", {
+        reviewId,
+        batchId: batch.id,
+        sessionID: child.id,
+        timeout: CHILD_WAIT_TIMEOUT,
+      })
     }).pipe(
       Effect.ensuring(
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          if (!completed && typeof ctx.session.interrupt === "function") {
+            yield* ctx.session
+              .interrupt({ sessionID: child.id })
+              .pipe(Effect.catchCause(() => Effect.void))
+          }
           activeReviewSessions.delete(child.id)
           KiloQuietChild.unmark(child.id)
         }),

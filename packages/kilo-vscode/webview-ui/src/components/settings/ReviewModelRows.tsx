@@ -5,6 +5,7 @@ import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { showToast } from "@kilocode/kilo-ui/toast"
 import { Component, createEffect, createSignal, on, onCleanup } from "solid-js"
+import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
 import ModelPicker, { type ModelPickerValue } from "./ModelPicker"
 import SettingsRow from "./SettingsRow"
@@ -20,6 +21,7 @@ function toModelRef(value: ModelPickerValue | undefined): Model.Ref | null {
 }
 
 const ReviewModelRows: Component = () => {
+  const language = useLanguage()
   const v2 = useV2()
   const rpc = v2.api.rpc(KiloReviewRpc.Definition)
   const [settings, setSettings] = createSignal<KiloReviewRpc.ReviewSettings | undefined>(undefined)
@@ -49,7 +51,7 @@ const ReviewModelRows: Component = () => {
       .catch((error: unknown) => {
         showToast({
           variant: "error",
-          title: "Could not save review model",
+          title: language.t("settings.review.saveFailed"),
           description: error instanceof Error ? error.message : String(error),
         })
       })
@@ -58,26 +60,26 @@ const ReviewModelRows: Component = () => {
   return (
     <>
       <SettingsRow
-        title="Code review model"
-        description="Model used by /review sub-agents. Overrides repo config; defaults to the active session model."
+        title={language.t("settings.review.model.title")}
+        description={language.t("settings.review.model.description")}
       >
         <ModelPicker
           value={toPickerValue(settings()?.reviewModel)}
           onChange={(next) => save({ reviewModel: toModelRef(next) })}
           clearable
-          clearLabel="Active session model"
+          clearLabel={language.t("settings.review.model.default")}
           showVariants={false}
         />
       </SettingsRow>
       <SettingsRow
-        title="Auto-review model"
-        description="Model used by /autoreview sub-agents. Defaults to the harness fast/small model."
+        title={language.t("settings.review.autoModel.title")}
+        description={language.t("settings.review.autoModel.description")}
       >
         <ModelPicker
           value={toPickerValue(settings()?.autoReviewModel)}
           onChange={(next) => save({ autoReviewModel: toModelRef(next) })}
           clearable
-          clearLabel="Fast / small model (auto)"
+          clearLabel={language.t("settings.review.autoModel.default")}
           showVariants={false}
         />
       </SettingsRow>

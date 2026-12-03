@@ -5,7 +5,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Cause, Effect } from "effect"
 import type { CausalEdge, ChangeGraph, IndexedHunk } from "./graph"
-import type { ReviewBatch } from "./graph-format"
+import { MAX_EDGES_PER_BATCH, type ReviewBatch } from "./graph-format"
 import { buildChangeGraphMermaid, formatReviewGraphMarkdown, serializeMermaidFlowchart } from "./graph-mermaid"
 import type { ReviewRun } from "./graph-tools"
 
@@ -72,6 +72,7 @@ export function buildBatchSummaries(
 
     const edges: KiloReviewRpc.EdgeSummary[] = graph.edges
       .filter((edge) => TREE_EDGE_KINDS.has(edge.kind) && (hunkSet.has(edge.fromId) || hunkSet.has(edge.toId)))
+      .slice(0, MAX_EDGES_PER_BATCH)
       .map((edge) => {
         const other = hunkSet.has(edge.fromId) ? edge.toId : edge.fromId
         const otherBatch = batchByHunk.get(other)

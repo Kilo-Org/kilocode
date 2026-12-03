@@ -136,7 +136,7 @@ describe("TUI review graph store and session panel", () => {
     }
   })
 
-  test("opens session.panel on graphUpdated SSE, draws Mermaid via @opencode/merman, closes on Escape, and reopens via /review-graph", async () => {
+  test("updates sidebar on graphUpdated SSE without opening session.panel, opens navigable tree via /review-graph, and closes on Escape", async () => {
     const sessionID = "ses_review_graph_panel"
     const summary = makeSummary(sessionID)
     let currentGraph: KiloReviewRpc.GraphSummary | null = null
@@ -173,7 +173,7 @@ describe("TUI review graph store and session panel", () => {
     })
     await setup.ready
 
-    // Emit rpc.kilocode.review.graphUpdated SSE event — panel opens automatically and renders Mermaid via @opencode/merman.
+    // Emit rpc.kilocode.review.graphUpdated SSE event — updates the sidebar summary without hijacking the panel.
     currentGraph = summary
     setup.events.emit({
       id: "evt_review_graph_1",

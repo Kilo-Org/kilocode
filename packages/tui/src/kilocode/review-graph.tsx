@@ -21,8 +21,19 @@ type Batch = KiloReviewRpc.BatchSummary
 type Location = { location: { directory: string } } | undefined
 
 const DUMMY_SESSION = "dummy"
+const MAX_STORED_SESSIONS = 32
+const MAX_SIDEBAR_BATCHES = 8
 
-/** Per-session review graph store with version guards so stale RPC reads cannot overwrite newer SSE updates. */
+type ReviewCopyKey = keyof typeof dict
+
+function copy(key: ReviewCopyKey, params: Record<string, string | number> = {}): string {
+  return Object.entries(params).reduce<string>(
+    (text, [name, value]) => text.replaceAll(`{{${name}}}`, () => String(value)),
+    dict[key],
+  )
+}
+
+/** Per-session review graph store with version guards and LRU eviction so stale RPC reads cannot overwrite newer SSE updates. */
 export function createReviewGraphStore(input: {
   stored: (sessionID: string) => string | undefined
   getGraph: (sessionID: string, location: Location) => Promise<Summary | null>
@@ -42,14 +53,29 @@ export function createReviewGraphStore(input: {
       const existing = current.get(sessionID)
       if (!graph && !existing) return current
       const updated = new Map(current)
-      if (graph) updated.set(sessionID, graph)
-      else updated.delete(sessionID)
+      updated.delete(sessionID)
+      if (graph) {
+        updated.set(sessionID, graph)
+        if (updated.size > MAX_STORED_SESSIONS) {
+          const oldest = updated.keys().next().value
+          if (oldest !== undefined) {
+            updated.delete(oldest)
+            versions.delete(oldest)
+          }
+        }
+      }
       return updated
     })
   }
 
   const set = (sessionID: string, graph: Summary | null | undefined) => {
-    versions.set(sessionID, version(sessionID) + 1)
+    const next = version(sessionID) + 1
+    versions.delete(sessionID)
+    versions.set(sessionID, next)
+    if (versions.size > MAX_STORED_SESSIONS) {
+      const oldest = versions.keys().next().value
+      if (oldest !== undefined && oldest !== sessionID) versions.delete(oldest)
+    }
     apply(sessionID, graph)
   }
 
@@ -146,7 +172,7 @@ export function reviewGraph(context: Plugin.Context) {
           },
           {
             id: "kilo.review.model",
-            title: "Configure review models",
+            title: copy("review.graph.model.command"),
             group: "Kilo",
             palette: true,
             slash: { name: "review-model" },
@@ -180,27 +206,31 @@ async function openReviewModelPicker(
 ) {
   const settings = await rpc.getSettings({}).catch(() => undefined)
   if (!settings) {
-    context.ui.toast.show({ message: "Could not load review settings", variant: "error" })
+    context.ui.toast.show({ message: copy("review.graph.settings.loadFailed"), variant: "error" })
     return
   }
 
   const target = await context.ui.dialog.select<"review" | "autoreview" | "toggle">({
-    title: "Review & Auto-Review Settings",
+    title: copy("review.graph.settings.title"),
     options: [
       {
         value: "autoreview",
-        title: "Auto-review model",
-        description: formatModelLabel(settings.autoReviewModel, "Fast / small model (auto)"),
+        title: copy("settings.review.autoModel.title"),
+        description: formatModelLabel(settings.autoReviewModel, copy("settings.review.autoModel.default")),
       },
       {
         value: "review",
-        title: "Code review model",
-        description: formatModelLabel(settings.reviewModel, "Active session model"),
+        title: copy("settings.review.model.title"),
+        description: formatModelLabel(settings.reviewModel, copy("settings.review.model.default")),
       },
       {
         value: "toggle",
-        title: settings.autoReviewEnabled ? "Disable auto-review" : "Enable auto-review",
-        description: settings.autoReviewEnabled ? "Currently enabled" : "Currently disabled",
+        title: settings.autoReviewEnabled
+          ? copy("review.graph.settings.disableAuto")
+          : copy("review.graph.settings.enableAuto"),
+        description: settings.autoReviewEnabled
+          ? copy("review.graph.settings.enabled")
+          : copy("review.graph.settings.disabled"),
       },
     ],
   })
@@ -208,18 +238,28 @@ async function openReviewModelPicker(
 
   if (target === "toggle") {
     const updated = await rpc.setSettings({ autoReviewEnabled: !settings.autoReviewEnabled }).catch(() => undefined)
-    if (!updated) return
+    if (!updated) {
+      context.ui.toast.show({ message: copy("review.graph.settings.saveFailed"), variant: "error" })
+      return
+    }
     context.ui.toast.show({
-      message: updated.autoReviewEnabled ? "Auto-review enabled" : "Auto-review disabled",
+      message: updated.autoReviewEnabled
+        ? copy("review.graph.settings.autoEnabled")
+        : copy("review.graph.settings.autoDisabled"),
       variant: "info",
     })
     return
   }
 
-  const fallback = target === "autoreview" ? "Fast / small model (auto)" : "Active session model"
+  const fallback =
+    target === "autoreview" ? copy("settings.review.autoModel.default") : copy("settings.review.model.default")
   const available = (context.data.location.model.list() ?? []).filter((m) => m.enabled)
   const options: DialogSelectOption<string>[] = [
-    { value: "__default__", title: `Default (${fallback})`, category: "Default" },
+    {
+      value: "__default__",
+      title: copy("review.graph.settings.defaultOption", { fallback }),
+      category: copy("review.graph.settings.defaultCategory"),
+    },
     ...available.map((m) => ({
       value: `${m.providerID}\u0000${m.id}`,
       title: m.name || m.id,
@@ -229,7 +269,10 @@ async function openReviewModelPicker(
   ]
   const currentRef = target === "autoreview" ? settings.autoReviewModel : settings.reviewModel
   const chosen = await context.ui.dialog.select<string>({
-    title: target === "autoreview" ? "Select Auto-Review Model" : "Select Code Review Model",
+    title:
+      target === "autoreview"
+        ? copy("review.graph.settings.selectAuto")
+        : copy("review.graph.settings.selectReview"),
     options,
     current: currentRef ? `${currentRef.providerID}\u0000${currentRef.id}` : "__default__",
   })
@@ -246,12 +289,15 @@ async function openReviewModelPicker(
   const patch = target === "autoreview" ? { autoReviewModel: nextRef } : { reviewModel: nextRef }
   const updated = await rpc.setSettings(patch).catch(() => undefined)
   if (!updated) {
-    context.ui.toast.show({ message: "Could not save review model", variant: "error" })
+    context.ui.toast.show({ message: copy("settings.review.saveFailed"), variant: "error" })
     return
   }
   const label = formatModelLabel(nextRef, fallback)
   context.ui.toast.show({
-    message: `${target === "autoreview" ? "Auto-review" : "Code review"} model: ${label}`,
+    message: copy(
+      target === "autoreview" ? "review.graph.settings.autoModelSet" : "review.graph.settings.reviewModelSet",
+      { label },
+    ),
     variant: "info",
   })
 }
@@ -273,6 +319,8 @@ function statusGlyph(status: KiloReviewRpc.BatchStatus): string {
 export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen: () => void }) {
   const theme = useTheme()
   const batches = createMemo(() => props.graph?.batches ?? [])
+  const visibleBatches = createMemo(() => batches().slice(0, MAX_SIDEBAR_BATCHES))
+  const overflowCount = createMemo(() => Math.max(0, batches().length - MAX_SIDEBAR_BATCHES))
   const completed = createMemo(() => batches().filter((b) => b.status === "done").length)
 
   const glyphColor = (status: KiloReviewRpc.BatchStatus) => {
@@ -300,13 +348,13 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
           }}
         >
           <text fg={theme.text.base} attributes={TextAttributes.BOLD} flexGrow={1} wrapMode="none" truncate>
-            Review Batches ({completed()}/{batches().length})
+            {copy("review.graph.sidebar.title", { completed: completed(), total: batches().length })}
           </text>
           <text fg={theme.text.muted} wrapMode="none">
             /review-graph
           </text>
         </box>
-        <For each={batches()}>
+        <For each={visibleBatches()}>
           {(batch) => (
             <box
               flexDirection="row"
@@ -329,6 +377,17 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
             </box>
           )}
         </For>
+        <Show when={overflowCount() > 0}>
+          <box
+            onMouseUp={(event) => {
+              if (event.button === MouseButton.LEFT) props.onOpen()
+            }}
+          >
+            <text fg={theme.text.muted} wrapMode="none">
+              {copy("review.graph.sidebar.more", { count: overflowCount() })}
+            </text>
+          </box>
+        </Show>
       </box>
     </Show>
   )
@@ -457,7 +516,10 @@ function BatchTreeNode(props: {
               </For>
               <Show when={(props.batch()?.totalCallers ?? 0) > callers().length}>
                 <text fg={theme.text.muted} wrapMode="none">
-                  {"   "}+{(props.batch()?.totalCallers ?? 0) - callers().length} more external caller(s)
+                  {"   "}
+                  {copy("review.graph.callers.more", {
+                    count: (props.batch()?.totalCallers ?? 0) - callers().length,
+                  })}
                 </text>
               </Show>
             </Show>
@@ -550,21 +612,21 @@ export function ReviewGraphPanel(props: {
       },
       {
         id: "kilo.review.graph.down",
-        title: "Next review batch",
+        title: copy("review.graph.nav.down"),
         group: "Kilo",
         bind: "j,down",
         run: () => moveCursor(1),
       },
       {
         id: "kilo.review.graph.up",
-        title: "Previous review batch",
+        title: copy("review.graph.nav.up"),
         group: "Kilo",
         bind: "k,up",
         run: () => moveCursor(-1),
       },
       {
         id: "kilo.review.graph.toggle",
-        title: "Toggle review batch",
+        title: copy("review.graph.nav.toggle"),
         group: "Kilo",
         bind: "return,space",
         run: () => {
@@ -574,14 +636,14 @@ export function ReviewGraphPanel(props: {
       },
       {
         id: "kilo.review.graph.toggle-all",
-        title: "Expand or collapse all review batches",
+        title: copy("review.graph.nav.toggleAll"),
         group: "Kilo",
         bind: "a",
         run: () => toggleAll(),
       },
       {
         id: "kilo.review.graph.fullscreen",
-        title: "Toggle review graph fullscreen",
+        title: copy("review.graph.nav.fullscreen"),
         group: "Kilo",
         bind: "f",
         run: () => props.panel.toggleFullscreen(),
@@ -681,7 +743,7 @@ export function ReviewGraphPanel(props: {
       </scrollbox>
       <box paddingLeft={2} paddingRight={2} paddingTop={0} paddingBottom={1} flexShrink={0}>
         <text fg={theme.text.muted} wrapMode="none" truncate>
-          j/k move · Enter toggle · a all · f fullscreen · q close
+          {copy("review.graph.footer")}
         </text>
       </box>
     </box>
