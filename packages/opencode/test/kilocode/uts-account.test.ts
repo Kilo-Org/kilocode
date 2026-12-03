@@ -545,6 +545,20 @@ test("refresh throttling keeps the issuer's bounded retry window without dispatc
     .rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: 600 })
   expect(requests).toEqual([issuer + "/token"])
 })
+
+test.each([400, 401, 403])("a Gateway mint refusal (%d) is terminal only for embeddings", async (status) => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("invalid_target", status)
+  }))
+  const gateway = "http://localhost:3010/api/v1/"
+  await expect(oauth.gateway(grant, gateway + "embeddings", { method: "POST" }, signal, () => {}))
+    .rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  await expect(oauth.gateway(grant, gateway + "models", {}, signal, () => {}))
+    .rejects.toMatchObject({ reason: "unavailable" })
+  expect(requests).toEqual([issuer + "/token", issuer + "/token"])
+})
 test.each([401, 403])("an embeddings %d evicts the rejected gateway bearer", async (status) => {
   let mints = 0
   let requests = 0

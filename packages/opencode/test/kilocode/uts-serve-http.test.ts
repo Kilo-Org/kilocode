@@ -603,3 +603,94 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
     await rm(root, { recursive: true, force: true })
   }
 }, 35_000)
+
+linux("a refused enrollment settles and permits reconnect on the same CLI server", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-reconnect-refusal-"))
+  const sub = "reconnect-fixture"
+  const sid = randomUUID()
+  const scope = "kilo-api:profile.read"
+  const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+  let enrollments = 0
+  using issuer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const { origin, pathname } = new URL(req.url)
+      const claims = { iss: origin, env: "development", sub, sid, client_id: "kilo-cli", exp: Math.floor(Date.now() / 1000) + 600 }
+      switch (pathname) {
+        case "/device_authorization":
+          if (++enrollments === 1) return Response.json({ error: "invalid_scope" }, { status: 400 })
+          return Response.json({
+            device_code: "reconnect_fixture_device",
+            user_code: "BCDF-GHJK",
+            verification_uri: origin + "/device",
+            expires_in: 60,
+            interval: 1,
+          })
+        case "/token": {
+          const form = await req.formData()
+          if (form.get("scope") !== scope || form.get("resource") !== "urn:kilo:service:kilo-api")
+            return Response.json({ error: "invalid_target" }, { status: 400 })
+          const exchange = form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code"
+          const audience = "kilo-api"
+          const access = "eyJ9." + Buffer.from(JSON.stringify({ ...claims, aud: audience, scope })).toString("base64url") + ".c2ln"
+          const token = { access_token: access, scope, expires_in: 600, token_type: "Bearer" }
+          return Response.json({
+            ...token,
+            issued_tokens: [{ ...token, audience }],
+            ...(exchange ? { refresh_token: refresh, refresh_token_expires_in: 3_600 } : {}),
+          })
+        }
+        case "/introspect":
+          return Response.json({ ...claims, active: true, token_type: "refresh_token", scope })
+        case "/api/profile":
+          return Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
+        default:
+          return new Response(null, { status: 404 })
+      }
+    },
+  })
+
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+  try {
+    const auth = join(root, "data", "kilo")
+    await mkdir(auth, { recursive: true })
+    await writeFile(join(auth, "auth.json"), JSON.stringify(persisted), { mode: 0o600 })
+    child = serve(root, {
+      KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+      KILO_SERVER_PASSWORD: password,
+      KILO_CLI_UTS_DEV_ISSUER: issuer.url.origin,
+      KILO_CLI_UTS_DEV_PROFILE: issuer.url.origin + "/api/profile",
+    })
+    const base = await listening(child.stdout)
+    const host = (path: string, method: string, payload?: object) => request(base, root, path, method, payload, basic(password))
+    const authorize = { method: 0, reconnect: true }
+    const refused = await host("/provider/kilo/oauth/authorize", "POST", authorize)
+    expect(refused.status).toBe(400)
+    const settled = await host("/kilo/auth-status", "GET")
+    expect(await settled.json()).toMatchObject({
+      legacyAccount: true,
+      uts: { state: "failed", reason: "unavailable", version: null },
+    })
+
+    const retry = await host("/provider/kilo/oauth/authorize", "POST", authorize)
+    expect(retry.status).toBe(200)
+    const { attemptID } = await retry.json()
+    const callback = await host("/provider/kilo/oauth/callback", "POST", { method: 0, attemptID })
+    expect(callback.status).toBe(200)
+    expect(await callback.json()).toMatchObject({ confirmationRequired: true })
+    const confirm = await host("/provider/kilo/oauth/confirm", "POST", { attemptID })
+    expect(confirm.status).toBe(200)
+    const status = await host("/kilo/auth-status", "GET")
+    expect(await status.json()).toMatchObject({
+      authenticated: true,
+      legacyAccount: false,
+      uts: { state: "signed_in", displayName: `${sub}@example.invalid` },
+    })
+    expect(enrollments).toBe(2)
+  } finally {
+    child?.kill()
+    await child?.exited
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)

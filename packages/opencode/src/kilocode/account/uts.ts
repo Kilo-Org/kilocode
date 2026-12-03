@@ -195,7 +195,7 @@ class OAuthError extends AccountError {
       status === 503 && code === "temporarily_unavailable"
         ? "Kilo sign-in is temporarily unavailable; try again later"
         : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
-      status === 400 || status === 401 || status === 403 ? "not_available_in_this_mode" : "unavailable",
+      "unavailable",
       status === 503 && retryAfter > 0 ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retryAfter / 1000)) : undefined,
     )
   }
@@ -660,7 +660,16 @@ export function client(
     ) {
       throw new AccountError("Kilo Gateway request has an unexpected destination")
     }
-    const token = await scopedToken(grant, "gateway", signal)
+    const token = await scopedToken(grant, "gateway", signal).catch((error: unknown) => {
+      if (
+        url.pathname === "/api/v1/embeddings" &&
+        error instanceof OAuthError &&
+        (error.status === 400 || error.status === 401 || error.status === 403)
+      ) {
+        throw new AccountError("Kilo refused to authorize codebase indexing", "not_available_in_this_mode")
+      }
+      throw error
+    })
     signal.throwIfAborted()
     check()
     const headers = new Headers(init.headers)
