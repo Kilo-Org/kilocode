@@ -32,7 +32,7 @@ type FlowState =
         projection?: ReconnectCompletion
         expiredHold?: boolean
       }
-      failure?: Failed
+      failure?: { stamp: string | null; result: Failed }
     }
   | {
       phase: "enrolling"
@@ -115,6 +115,14 @@ export function managedAccount(
     const previous = presence
     presence = undefined
     previous?.cancel.abort()
+  }
+
+  function availableVersion(read: () => string | null) {
+    try {
+      return read()
+    } catch {
+      return undefined
+    }
   }
 
   async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
@@ -273,7 +281,7 @@ export function managedAccount(
     const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
-      return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
+      return { state: settled?.state === "failed" ? settled : { state: "signed_out" } }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
     const { grant } = local.record
@@ -307,10 +315,11 @@ export function managedAccount(
         state = { phase: "idle" }
         continue
       }
-      if (owner.failure) return { state: owner.failure }
       let stamp: string | null | undefined
       try {
         stamp = version()
+        if (owner.failure?.stamp === stamp) return { state: owner.failure.result }
+        if (owner.failure) delete owner.failure
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
@@ -416,10 +425,11 @@ export function managedAccount(
     const finished = current.completion.then((result) => {
       const cancelled = result.state === "failed" && result.reason !== "cancelled" ? result : failure("cancelled")
       if (state === owner) {
+        const stamp = cancelled.reason === "cancelled" ? undefined : availableVersion(version)
         state = {
           phase: "idle",
           settled: { attemptID, result: cancelled },
-          ...(cancelled.reason === "cancelled" ? {} : { failure: cancelled }),
+          ...(stamp === undefined ? {} : { failure: { stamp, result: cancelled } }),
         }
       }
       if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds)
@@ -471,7 +481,8 @@ export function managedAccount(
         signal.throwIfAborted()
         check()
         if (stamp === null) return undefined
-        const { state: status } = await waitForAccount(read(), signal)
+        const prepared = AbortSignal.any([signal, AbortSignal.timeout(40_000)])
+        const { state: status } = await waitForAccount(read(), prepared)
         check()
         if (status.state === "signed_out") return undefined
         if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
@@ -489,20 +500,27 @@ export function managedAccount(
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
     const finished = Promise.resolve().then(async () => {
+      let stamp = availableVersion(version)
       try {
         if (previous.phase === "enrolling") await previous.completion
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        const outcome = await run((store, oauth) => {
+        const outcome = await run(async (store, oauth) => {
           oauth.forget()
-          return revokeAccount(store, oauth, signal)
+          try {
+            return await revokeAccount(store, oauth, signal)
+          } catch (error) {
+            // Read the revocation fence while the local store lock still belongs to this logout.
+            stamp = availableVersion(store.version)
+            throw error
+          }
         })
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
         const failure = accountFailure(error)
-        state = { phase: "idle", failure }
+        state = { phase: "idle", ...(stamp === undefined ? {} : { failure: { stamp, result: failure } }) }
         throw fail(failure.reason, failure.retryAfterSeconds)
       }
     })

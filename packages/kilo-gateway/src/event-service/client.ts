@@ -269,7 +269,8 @@ export class EventServiceClient {
   private async fetchTicket(token: string | undefined): Promise<string> {
     const ctrl = new AbortController()
     this.tickets.add(ctrl)
-    const timer = setTimeout(() => ctrl.abort(), TICKET_FETCH_TIMEOUT_MS)
+    // Managed ticket transports apply the receiver deadline at dispatch, after account preparation.
+    const timer = this.requestTicket ? undefined : setTimeout(() => ctrl.abort(), TICKET_FETCH_TIMEOUT_MS)
     try {
       const res = this.requestTicket
         ? await this.requestTicket(ctrl.signal)
@@ -291,7 +292,7 @@ export class EventServiceClient {
       return body.ticket
     } catch (err) {
       if (err instanceof WebSocketAuthError || err instanceof WebSocketConnectError) throw err
-      if ((err as { name?: string })?.name === "AbortError") {
+      if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
         throw new HandshakeTimeoutError()
       }
       throw new WebSocketConnectError(`Event-service ticket request failed: ${(err as Error)?.message ?? err}`, 0)

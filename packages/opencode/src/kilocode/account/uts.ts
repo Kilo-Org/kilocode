@@ -621,7 +621,7 @@ export function client(
       method: "POST",
       headers: { Authorization: `Bearer ${access}` },
       redirect: "error",
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       ...secureFetch,
     } satisfies BunFetchRequestInit)
     try {
