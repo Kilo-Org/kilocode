@@ -667,6 +667,9 @@ test.skipIf(process.platform !== "linux")("policy checks share an issuer mint an
       await release.promise
       return tokens(undefined, { scope: policyScope, org, sid: policySid })
     }
+    if (String(input) !== `http://localhost:3000/api/organizations/${org}/policy/permission?os=linux`) {
+      return new Response(null, { status: 404 })
+    }
     requests++
     return Response.json(
       { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
