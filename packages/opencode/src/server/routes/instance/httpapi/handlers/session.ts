@@ -328,7 +328,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         },
         auto: ctx.payload.auto ?? false,
       })
-      yield* promptSvc.loop({ sessionID: ctx.params.sessionID }, ticket) // kilocode_change
+      yield* promptSvc
+        .loop({ sessionID: ctx.params.sessionID }, ticket)
+        .pipe(Effect.catchTag("SessionBusyError", () => Effect.fail(new HttpApiError.BadRequest({})))) // kilocode_change - a descendant that turns busy after cleanup is still a client error
       return ticket.current() // kilocode_change
     })
 
