@@ -798,6 +798,21 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.13] - 2026-12-03
+
+### Added
+- feat(cli): enable remote with a scoped UTS token by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16790
+- feat(cli): use scoped UTS tokens for hosted sessions and workspaces by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16792
+- feat: remove autocomplete by @chrarnoldus in https://github.com/Kilo-Org/kilocode/pull/16698
+- feat(cli): add personal remote sessions to the scoped roster by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16801
+
+### Fixed
+- fix(jetbrains): restore solid Agent Manager section backgrounds by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16800
+
+### Changed
+- release(jetbrains): v7.2.1-rc.12 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16798
+
+
 ## [7.2.1-rc.12] - 2026-12-03
 
 ### Added
