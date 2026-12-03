@@ -22,6 +22,7 @@ import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
+import type { TenantRoster } from "@/kilocode/account/tenant-roster"
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { Instance } from "@/kilocode/instance"
@@ -1121,6 +1122,12 @@ export namespace KiloSessions {
     setInstanceAdvertisement(buildInstanceAdvertisement(Instance.directory))
   }
 
+  let roster: TenantRoster | undefined
+
+  export function selectRemoteRoster(selection: TenantRoster) {
+    roster = selection
+  }
+
   export async function enableRemote() {
     // ingestDisabled must not advertise. Every other successful entry — including
     // already-connected and coalescing early returns — must ensure advertisement
@@ -1136,14 +1143,14 @@ export namespace KiloSessions {
       // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
       const { serveAccount } = await import("@/kilocode/account/serve")
       const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
-      const base = managedSessionIngestBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+      const selected = roster
+      const base = selected?.base ?? managedSessionIngestBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
       if (!base) throw new RemoteAccessError("reconnect_required", "Remote access is unavailable in staging.")
-      const credential = await serveAccount.liveConnectCredential().catch((error: unknown) => {
+      const credential = selected === undefined ? await serveAccount.liveConnectCredential().catch((error: unknown) => {
         throw remoteAccessError(error)
-      })
-      if (!credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
-      const { binding, expiresAt } = credential
-      let first: string | undefined = credential.token
+      }) : undefined
+      if (!selected && !credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
+      let first = credential?.token
       const url = base.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://")
 
       const [{ RemoteWS }, { RemoteSender }] = await Promise.all([
@@ -1281,15 +1288,21 @@ export namespace KiloSessions {
 
       const conn = RemoteWS.connect({
         url,
-        checkBinding: () => serveAccount.checkLiveConnectBinding(binding),
+        ...(selected ? { tenant: selected.tenant } : {}),
+        checkBinding: () => {
+          if (selected) selected.checkBinding()
+          else if (credential) serveAccount.checkLiveConnectBinding(credential.binding)
+        },
         getToken: async () => {
-          serveAccount.checkLiveConnectBinding(binding)
+          if (selected) return selected.getToken(AbortSignal.timeout(10_000))
+          if (!credential) return
+          serveAccount.checkLiveConnectBinding(credential.binding)
           if (first !== undefined) {
             const token = first
             first = undefined
-            if (expiresAt > Date.now() + 1_000) return token
+            if (credential.expiresAt > Date.now() + 1_000) return token
           }
-          return (await serveAccount.liveConnectCredential(binding))?.token
+          return (await serveAccount.liveConnectCredential(credential.binding))?.token
         },
         withContext: (fn) => provide({ directory, fn }),
         getSessions,
