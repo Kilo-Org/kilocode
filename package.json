@@ -172,6 +172,7 @@
     "@opentui/keymap": "catalog:",
     "@ai-sdk/anthropic": "3.0.111",
     "open": "11.0.4",
+    "ws": "^8.23.1",
     "axios": "^1.21.0",
     "@fastify/ajv-compiler": {
       ".": "^4.0.7",
