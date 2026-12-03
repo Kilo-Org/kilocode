@@ -495,7 +495,7 @@ test("logout recovers current and pending organization revocations independently
 
     next = pending
     refused.add("current").add("pending")
-    await expect(withAccountStore(dir, env, select, custody)).rejects.toMatchObject({ reason: "revocation_pending" })
+    await rejects(withAccountStore(dir, env, select, custody), { reason: "revocation_pending" })
     expect(attempts).toEqual(["current", "pending"])
     const active = accountStoreVersion(dir, env)
     if (!active) throw new Error("Missing published item")
@@ -503,7 +503,7 @@ test("logout recovers current and pending organization revocations independently
 
     attempts.length = 0
     refused.delete("current")
-    await expect(logout()).rejects.toMatchObject({ reason: "revocation_pending" })
+    await rejects(logout(), { reason: "revocation_pending" })
     expect(attempts).toEqual(["current", "pending"])
     attempts.length = 0
     refused.clear()

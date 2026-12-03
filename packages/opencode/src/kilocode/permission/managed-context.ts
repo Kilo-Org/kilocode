@@ -155,7 +155,7 @@ const select = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Selection> {
   if (usesManagedKiloAccount()) {
     let org = override ?? "unknown"
-    return yield* Effect.promise(async () => {
+    return yield* Effect.promise(async (): Promise<Selection> => {
       try {
         const noSelection = override ? unavailable(override, "unauthorized") : { status: "personal" } as const
         const version = localAccountVersion()
