@@ -1,5 +1,5 @@
 import type { HostedAccount } from "@/kilocode/account/serve"
-import { AccountError, HostedScopes, secureAccountFetchOptions, type HostedScope } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes, utsFetchOptions, type HostedScope } from "@/kilocode/account/uts"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { AgentStartRequestSchema, AgentStartResponseSchema } from "@/kilocode/cloud/contracts"
 import { createBearerHttpClient, type BearerRequest } from "@/kilocode/cloud/http"
@@ -524,7 +524,7 @@ export function provider(options: Options): Provider {
             fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
               ...init,
               signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
-              ...secureAccountFetchOptions,
+              ...utsFetchOptions,
             }), { preconnect: fetcher.preconnect }),
           }).request(req)
           try {

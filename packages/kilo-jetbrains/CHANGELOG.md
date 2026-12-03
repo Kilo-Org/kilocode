@@ -798,6 +798,14 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.11] - 2026-12-02
+
+### Fixed
+
+- Keep Cloud workspace status up to date during refreshes. Older refreshes no longer override newer requests, and open sessions keep receiving live updates.
+- Prevent stale Cloud workspace activity from reappearing in Agent Manager after sign-out.
+- Prevent in-flight HTTP requests from lingering when the plugin closes a backend connection.
+
 ## [7.2.1-rc.10] - 2026-12-02
 
 ### Added

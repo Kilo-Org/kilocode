@@ -23,8 +23,11 @@ export const HostedScopes = {
 export type HostedScope = (typeof HostedScopes)[keyof typeof HostedScopes]
 const CLOUD_AGENT_AUDIENCE = "cloud-agent-next"
 const hostedScopes = Object.values(HostedScopes)
+const INGEST_SCOPE = "session-ingest:sessions.write"
+const INGEST_AUDIENCE = "session-ingest"
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
+const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
 type Target = { scope: string; audience: string }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
@@ -32,11 +35,13 @@ const locations = {
     issuer: "https://uts.kiloapps.io",
     profile: "https://app.kilo.ai/api/profile",
     gateway: "https://ai-gateway.kilo.ai/api/v1",
+    ingest: "https://ingest.kilosessions.ai",
   },
   staging: {
     issuer: "https://uts-staging.kiloapps.io",
     profile: "https://staging-app.kilo.ai/api/profile",
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
+    ingest: undefined,
   },
 } as const
 
@@ -57,6 +62,7 @@ function development(source: Record<string, string | undefined> = process.env) {
     issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
     profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
     gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+    ingest: "http://localhost:8821",
   }
 }
 
@@ -76,6 +82,10 @@ export function managedGatewayBase(env: Environment): string {
   return location(env).gateway
 }
 
+export function managedSessionIngestBase(env: Environment): string | undefined {
+  return location(env).ingest
+}
+
 export class AccountError extends Error {
   constructor(
     message: string,
@@ -89,6 +99,12 @@ export class AccountError extends Error {
 export class GatewayReauthorizationRequired extends AccountError {
   constructor() {
     super("Sign out of Kilo and sign in again to authorize Kilo Gateway.")
+  }
+}
+
+export class SessionIngestReauthorizationRequired extends AccountError {
+  constructor() {
+    super("To reconnect session sync, run `kilo account logout` and `kilo account login`.")
   }
 }
 
@@ -116,17 +132,19 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, ...hostedScopes]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE, ...hostedScopes]),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, CLOUD_AGENT_AUDIENCE]) })]),
+  issued_tokens: z.tuple([
+    Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, CLOUD_AGENT_AUDIENCE]) }),
+  ]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
   scope: Access.shape.scope,
   exp: z.number().int().positive(),
@@ -268,12 +286,14 @@ export type AccountClient = {
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
+  ingestCredential: (grant: Grant, signal: AbortSignal) => Promise<string>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
 
+export const utsFetchOptions = { verbose: false, tls: { rejectUnauthorized: true } } as const
+
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
-export const secureAccountFetchOptions = { verbose: false, tls: { rejectUnauthorized: true } } as const
 
 export function client(
   env: Environment,
@@ -281,11 +301,11 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = location(env)
-  const grantScope = [PROFILE_SCOPE, GATEWAY_SCOPE, ...(env === "staging" ? [] : hostedScopes)].join(" ")
-  type Destination = "profile" | "balance" | "gateway"
+  const grantScope = [PROFILE_SCOPE, GATEWAY_SCOPE, ...(where.ingest ? [INGEST_SCOPE, ...hostedScopes] : [])].join(" ")
+  type Destination = "profile" | "balance" | "gateway" | "ingest"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
-  type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
+  type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
   const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
 
   function forget(sid?: string) {
@@ -311,7 +331,7 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
-      ...secureAccountFetchOptions,
+      ...utsFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
     } satisfies BunFetchRequestInit)
@@ -392,7 +412,8 @@ export function client(
       if (!grant.success) throw new AccountError("Unexpected Kilo refresh grant binding")
       return grant.data
     }
-    const code = kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
+    const code =
+      kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) {
       const params = tokenParams({
@@ -477,16 +498,22 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination | HostedScope, signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(
+    grant: Grant,
+    destination: Destination | HostedScope,
+    signal: AbortSignal,
+  ): Promise<ScopedToken> {
     const target =
-      destination === "gateway"
-        ? gatewayTarget
-        : destination === "profile" || destination === "balance"
-          ? profileTarget
-          : {
-              scope: destination,
-              audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
-            }
+      destination === "ingest"
+        ? ingestTarget
+        : destination === "gateway"
+          ? gatewayTarget
+          : destination === "profile" || destination === "balance"
+            ? profileTarget
+            : {
+                scope: destination,
+                audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
+              }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
@@ -500,6 +527,9 @@ export function client(
           if (error.status === 403 || error.code === "invalid_target") {
             throw new AccountError("Kilo refused hosted session access", "denied")
           }
+        }
+        if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new SessionIngestReauthorizationRequired()
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -532,6 +562,7 @@ export function client(
     }
     const { entries } = binding
     const previous = entries.get(destination)
+    if (previous?.state === "ingest-consent-required") throw new SessionIngestReauthorizationRequired()
     if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
     let mint: Mint
     if (previous?.state === "minting") mint = previous
@@ -545,8 +576,11 @@ export function client(
         (token) => {
           if (owner.get(destination) === mint) owner.set(destination, { state: "ready", token })
         },
-        () => {
-          if (owner.get(destination) === mint) owner.delete(destination)
+        (error: unknown) => {
+          if (owner.get(destination) !== mint) return
+          if (error instanceof SessionIngestReauthorizationRequired) {
+            owner.set(destination, { state: "ingest-consent-required" })
+          } else owner.delete(destination)
         },
       )
     }
@@ -574,7 +608,7 @@ export function client(
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
-      ...secureAccountFetchOptions,
+      ...utsFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     } satisfies BunFetchRequestInit)
     if (!response.ok) {
@@ -633,7 +667,7 @@ export function client(
       headers,
       redirect: "error",
       signal,
-      ...secureAccountFetchOptions,
+      ...utsFetchOptions,
     } satisfies BunFetchRequestInit)
     try {
       check()
@@ -649,6 +683,11 @@ export function client(
     return response
   }
 
+  async function ingestCredential(grant: Grant, signal: AbortSignal) {
+    if (!where.ingest) throw new AccountError("Session sync is unavailable in staging", "not_available_in_this_mode")
+    return (await scopedToken(grant, "ingest", signal)).access
+  }
+
   return {
     acquire,
     status,
@@ -656,6 +695,7 @@ export function client(
     profile,
     balance,
     gateway,
+    ingestCredential,
     hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,
     forget,
   }

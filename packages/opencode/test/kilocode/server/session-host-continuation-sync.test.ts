@@ -13,8 +13,11 @@ import { Authorization } from "@/server/routes/instance/httpapi/middleware/autho
 import { schemaErrorLayer } from "@/server/routes/instance/httpapi/middleware/schema-error"
 import { InstanceRef } from "@/effect/instance-ref"
 import { AppRuntime } from "@/effect/app-runtime"
-import { accountLocation, localAccount } from "@/kilocode/account/local"
-import { serveAccount } from "@/kilocode/account/serve"
+import { fileCredentials } from "@/kilocode/account/file"
+import type { LocalAccount } from "@/kilocode/account/local"
+import { managedAccount, serveAccount } from "@/kilocode/account/serve"
+import { accountStoreVersion, withAccountStore } from "@/kilocode/account/store"
+import { client } from "@/kilocode/account/uts"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionHost } from "@/kilocode/session-hosting"
 import { testHostedEnv } from "../session-hosting/hosted-account-fixture"
@@ -66,7 +69,7 @@ const relay: Relay = { ingest: new Map(), order: [], body: undefined, sessionSta
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  async fetch(request) {
+  async fetch(request, server) {
     const url = new URL(request.url)
     const text = request.method === "POST" ? await request.text() : ""
     if (url.pathname === "/introspect") {
@@ -159,8 +162,6 @@ const server = Bun.serve({
 const accountRoot = await fs.mkdtemp(path.join(systemTmpdir(), "kilo-continuation-account-"))
 const ingestOrigin = "http://localhost:8821"
 const inputs = {
-  HOME: accountRoot,
-  XDG_DATA_HOME: accountRoot,
   KILO_CLI_UTS_ENVIRONMENT: "development",
   KILO_CLI_UTS_DEV_ISSUER: server.url.origin,
   KILO_CLI_UTS_DEV_PROFILE: `${server.url.origin}/api/profile`,
@@ -174,12 +175,21 @@ for (const [name, value] of Object.entries(inputs)) {
   if (value === undefined) delete process.env[name]
   else process.env[name] = value
 }
-const relative = path.relative(accountRoot, accountLocation().dir)
-if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Account fixture must use an isolated store")
-await localAccount(async (store) => {
+const dir = path.join(accountRoot, "account")
+const oauth = client("development")
+const file = fileCredentials(dir)
+const local: LocalAccount = (fn) =>
+  withAccountStore(dir, "development", (store) => fn(store, oauth), undefined, async () => ({
+    name: "file",
+    factory: file,
+  }))
+const account = managedAccount(local, () => accountStoreVersion(dir, "development"))
+await local(async (store) => {
   store.verify(ACCOUNT)
   await store.write({ phase: "active", grant: { sub: ACCOUNT, sid, key, refresh } })
 })
+const owner = spyOn(serveAccount, "captureSessionIngestOwner").mockImplementation(account.captureSessionIngestOwner)
+const credential = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(account.sessionIngestCredential)
 
 const realFetch = globalThis.fetch
 globalThis.fetch = Object.assign(
@@ -197,7 +207,7 @@ const TestHttpApi = HttpApi.make("opencode-instance").addHttpApi(SessionHostApi)
 function layer(url: string) {
   const host = SessionHost.layer({
     env: testHostedEnv(url),
-    account: serveAccount.hostedAccount,
+    account: account.hostedAccount,
   })
   return HttpRouter.serve(
     HttpApiBuilder.layer(TestHttpApi).pipe(
@@ -423,6 +433,8 @@ it.live(
 
 afterAll(async () => {
   parser.mockRestore()
+  owner.mockRestore()
+  credential.mockRestore()
   globalThis.fetch = realFetch
   for (const [name, value] of saved) {
     if (value === undefined) delete process.env[name]
