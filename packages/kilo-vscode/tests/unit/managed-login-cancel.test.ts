@@ -439,7 +439,9 @@ describe("managed sign-in cancellation races", () => {
   test("a late commit leaves the retry's device card terminal even when its answer is superseded", async () => {
     const posted: unknown[] = []
     const callback = deferred<unknown>()
-    const reads: Array<Deferred<unknown>> = []
+    const retryReadStarted = deferred<Deferred<unknown>>()
+    const lateReadStarted = deferred<Deferred<unknown>>()
+    let reads = 0
     let committed = false
     const client = {
       provider: {
@@ -455,7 +457,9 @@ describe("managed sign-in cancellation races", () => {
       kilo: {
         profile: () => {
           const read = deferred<unknown>()
-          reads.push(read)
+          const started = [retryReadStarted, lateReadStarted][reads++]
+          if (!started) throw new Error("Unexpected third profile read")
+          started.resolve(read)
           return read.promise
         },
       },
@@ -470,19 +474,18 @@ describe("managed sign-in cancellation races", () => {
     attempt++ // the Cancel lands while the server has committed, before its callback answer arrives
     committed = true
     const retry = handleLogin(ctx, ++attempt, () => attempt)
-    // The failure path first lets any in-flight sign-out settle, then makes its recovery read.
-    while (reads.length < 1) await Promise.resolve()
-    expect(reads).toHaveLength(1) // the retry's already-signed-in recovery read
+    const retryRead = await retryReadStarted.promise
+    expect(reads).toBe(1)
 
     callback.resolve({ data: true })
-    while (reads.length < 2) await Promise.resolve()
-    reads[1].resolve({ data: accountData }) // the late commit publishes the account
+    const lateRead = await lateReadStarted.promise
+    lateRead.resolve({ data: accountData })
     await late
-    reads[0].resolve({ data: accountData }) // the retry's answer is superseded, but its card must still settle
+    retryRead.resolve({ data: accountData })
     await retry
 
     expect(stopped(posted, "deviceAuthComplete")).toBe(true)
-  })
+  }, 3_000)
 
   test("a cancel during disposal after the commit still shows the signed-in account", async () => {
     const authorize = deferred<unknown>()
