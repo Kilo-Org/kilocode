@@ -142,6 +142,7 @@ import {
   sendProfile,
   type AuthContext,
 } from "./kilo-provider/handlers/auth"
+import { showSignInWhenReady } from "./ide-enrollment"
 import {
   handleRequestCloudSessions,
   handleRequestCloudSessionData,
@@ -1247,6 +1248,31 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.postMessage({ type: "openCloudSession", sessionId })
   }
 
+  /**
+   * Deep link entry: after a cold launch finishes loading, show the Kilo
+   * sign-in view. Authorization stays with the user's in-editor action, so any
+   * pending attempt is left untouched.
+   */
+  public async showSignIn(): Promise<void> {
+    await showSignInWhenReady({
+      waitForWebview: () => this.waitForReady(),
+      waitForBackend: () => this.waitForConnectionSettled(),
+      showSignInView: () => this.postMessage({ type: "navigate", view: "profile" }),
+    })
+  }
+
+  /** Resolve once the backend connection has settled (connected, or failed). */
+  private waitForConnectionSettled(): Promise<void> {
+    if (this.connectionState !== "connecting") return Promise.resolve()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const off = this.connectionService.onStateChange((state) => {
+      if (state === "connecting") return
+      off()
+      resolve()
+    })
+    return promise
+  }
+
   public rememberSession(sessionID: string, directory?: string): void {
     if (directory) this.sessionDirectories.set(sessionID, directory)
   }
@@ -1407,6 +1433,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         case "webviewReady":
           console.log("[Kilo New] KiloProvider: ✅ webviewReady received")
           this.isWebviewReady = true
+          this.readyResolvers.splice(0).forEach((r) => r())
           for (const event of this.connectionService.getPendingCompletions()) {
             this.postMessage(mapSSEEventToWebviewMessage(event, event.properties.sessionID))
           }
@@ -1416,7 +1443,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           await this.syncWebviewState("webviewReady")
           this.flushPendingReviewComments()
           this.recoverPendingPrompts()
-          this.readyResolvers.splice(0).forEach((r) => r())
           break
         case "sendMessage": {
           await this.sendWebviewMessage(message as SendWebviewMessage)
