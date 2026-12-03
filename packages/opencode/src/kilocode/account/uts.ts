@@ -264,6 +264,19 @@ async function retryUnavailable<T>(run: () => Promise<T>, deadline: number, sign
   }
 }
 
+function scopedRequestFailure(error: unknown): unknown {
+  if (!(error instanceof OAuthError)) return error
+  if (error.status === 429 || error.status >= 500) {
+    const seconds = Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(error.retryAfter / 1000))
+    return new AccountError(
+      "Kilo token service could not complete the request",
+      error.status === 429 ? "rate_limited" : "unavailable",
+      seconds || (error.status === 429 ? 60 : undefined),
+    )
+  }
+  return error
+}
+
 export type PersonalProfile = { email: string; name: string | null }
 export type ValidatedProfile = { profile: PersonalProfile; expiresAt: number }
 export type AccountClient = {
@@ -292,11 +305,11 @@ export function client(
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
-  type Destination = "profile" | "balance" | "gateway" | "live"
+  type CachedDestination = "profile" | "balance" | "gateway"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
-  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
+  const scoped = new Map<string, { grant: Grant; entries: Map<CachedDestination, ScopedEntry> }>()
 
   function forget(sid?: string) {
     if (sid !== undefined) {
@@ -471,7 +484,9 @@ export function client(
   async function status(grant: Grant, signal: AbortSignal) {
     const result = checked(
       Status,
-      await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key))),
+      await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key)).catch((error: unknown) => {
+        throw scopedRequestFailure(error)
+      })),
     )
     if (!result.active || result.exp <= Date.now() / 1000) return false
     if (result.iss !== where.issuer || result.sid !== grant.sid || result.sub !== grant.sub)
@@ -487,7 +502,7 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(grant: Grant, destination: CachedDestination | "live", signal: AbortSignal): Promise<ScopedToken> {
     const target = destination === "gateway" ? gatewayTarget : destination === "live" ? liveTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
@@ -500,7 +515,7 @@ export function client(
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-        throw error
+        throw scopedRequestFailure(error)
       },
     )
     if (
@@ -515,7 +530,7 @@ export function client(
     return { access: answer.access_token, expiresAt }
   }
 
-  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal) {
+  async function scopedToken(grant: Grant, destination: CachedDestination, signal: AbortSignal) {
     signal.throwIfAborted()
     let binding = scoped.get(grant.sid)
     if (
@@ -647,12 +662,11 @@ export function client(
   }
 
   /**
-   * A token for the CLI relay socket (`session-ingest:live.connect`). The socket sends it as the
-   * `/api/user/cli` query bearer; the receiver verifies the scope and the grant's `sid`.
+   * Mint for exactly one relay socket attempt. Unlike receiver tokens, this is never cached.
    */
   async function liveConnectCredential(grant: Grant, signal: AbortSignal) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
-    const token = await scopedToken(grant, "live", signal)
+    const token = await mintScopedToken(grant, "live", signal)
     return { token: token.access, expiresAt: token.expiresAt }
   }
 

@@ -21,7 +21,7 @@ import type * as SDK from "@kilocode/sdk/v2"
 import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
-import { AccountError } from "@/kilocode/account/uts" // kilocode_change
+import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { Instance } from "@/kilocode/instance"
@@ -79,6 +79,7 @@ export namespace KiloSessions {
       Schema.Struct({
         enabled: Schema.Boolean,
         connected: Schema.Boolean,
+        notice: Schema.optionalKey(Schema.String),
       }),
     ),
   }
@@ -1120,28 +1121,6 @@ export namespace KiloSessions {
     setInstanceAdvertisement(buildInstanceAdvertisement(Instance.directory))
   }
 
-  // kilocode_change - one actionable message per relay sign-in outcome. A retryable failure names
-  // the retry; a refusal names the sign-in command that fixes it.
-  function remoteCredentialError(error: unknown) {
-    if (error instanceof AccountError) {
-      if (error.reason === "inactive" || error.reason === "reconnect_required") {
-        return new Error(
-          "Unable to enable remote: reconnect your Kilo account. Run `kilo account logout`, then `kilo account login`.",
-        )
-      }
-      if (error.reason === "rate_limited" && error.retryAfterSeconds !== undefined) {
-        return new Error(
-          "Unable to enable remote: Kilo is rate-limiting sign-in; retry in " + error.retryAfterSeconds + "s.",
-        )
-      }
-      return new Error("Unable to enable remote: " + error.message)
-    }
-    if (error instanceof Error && (error.name === "TimeoutError" || error instanceof TypeError)) {
-      return new Error("Unable to enable remote: could not reach Kilo. Check the connection and try again.")
-    }
-    return new Error("Unable to enable remote: could not reach Kilo. Try again.")
-  }
-
   export async function enableRemote() {
     // ingestDisabled must not advertise. Every other successful entry — including
     // already-connected and coalescing early returns — must ensure advertisement
@@ -1157,14 +1136,14 @@ export namespace KiloSessions {
       // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
       const { serveAccount } = await import("@/kilocode/account/serve")
       const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
-      const base = managedSessionIngestBase(environment(process.env["KILO_CLI_UTS_ENVIRONMENT"]))
-      if (!base) throw new Error("Unable to enable remote: remote access is unavailable in staging.")
-      const credential = await serveAccount.liveConnectCredential().catch((error) => {
-        throw remoteCredentialError(error)
+      const base = managedSessionIngestBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+      if (!base) throw new RemoteAccessError("reconnect_required", "Remote access is unavailable in staging.")
+      const credential = await serveAccount.liveConnectCredential().catch((error: unknown) => {
+        throw remoteAccessError(error)
       })
-      if (!credential) {
-        throw new Error("Unable to enable remote: sign in to Kilo. Run `kilo account login`.")
-      }
+      if (!credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
+      const { binding, expiresAt } = credential
+      let first: string | undefined = credential.token
       const url = base.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://")
 
       const [{ RemoteWS }, { RemoteSender }] = await Promise.all([
@@ -1302,8 +1281,16 @@ export namespace KiloSessions {
 
       const conn = RemoteWS.connect({
         url,
-        // Re-mint on every reconnect attempt: a relay token lives ten minutes.
-        getToken: async () => (await serveAccount.liveConnectCredential())?.token,
+        checkBinding: () => serveAccount.checkLiveConnectBinding(binding),
+        getToken: async () => {
+          serveAccount.checkLiveConnectBinding(binding)
+          if (first !== undefined) {
+            const token = first
+            first = undefined
+            if (expiresAt > Date.now() + 1_000) return token
+          }
+          return (await serveAccount.liveConnectCredential(binding))?.token
+        },
         withContext: (fn) => provide({ directory, fn }),
         getSessions,
         log,
@@ -1330,7 +1317,9 @@ export namespace KiloSessions {
           // Restore the directory context before dispatching an async remote message.
           void provide({ directory, fn: () => sender.handle(msg) })
         },
-        onClose: () => disableRemote("disconnected"),
+        onClose: (_code, _reason, failure) => {
+          if (remoteSeq === seq) disableRemote("disconnected", failure?.message)
+        },
       })
 
       const sender = RemoteSender.create({
@@ -1403,7 +1392,7 @@ export namespace KiloSessions {
   // user-initiated `remote/disable` (the default — the caller turned remote off
   // while the process stays up), "disconnected" when the relay connection went
   // away, and "shutdown" for the process/instance teardown.
-  export function disableRemote(reason = "disabled") {
+  export function disableRemote(reason = "disabled", notice?: string) {
     // kilocode_change - the attached state is cleared below, so this is the
     // last moment this run hosts these sessions. Pair every open start line
     // here; otherwise the entry survives the disconnect and a later `endAll`
@@ -1423,7 +1412,7 @@ export namespace KiloSessions {
     remote.conn.close()
     remote = undefined
     log.info("remote connection disabled")
-    void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: false, connected: false })
+    void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: false, connected: false, ...(notice ? { notice } : {}) })
   }
 
   export function remoteStatus() {

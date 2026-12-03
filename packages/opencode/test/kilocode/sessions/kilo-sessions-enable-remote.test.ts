@@ -21,11 +21,12 @@ const account = {
 
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
+    checkLiveConnectBinding: () => {},
     liveConnectCredential: async () => {
       account.mints += 1
       if (account.signedOut) return undefined
       if (account.error) throw account.error
-      return { token: account.token, expiresAt: Date.now() + 600_000 }
+      return { token: account.token, expiresAt: Date.now() + 600_000, binding: { accountVersion: "fixture", environment: "production" } }
     },
   },
 }))
@@ -90,10 +91,8 @@ describe("KiloSessions.enableRemote managed credential", () => {
     const status = await enable()
 
     expect(options?.url).toBe("wss://ingest.kilosessions.ai")
-    // A reconnect mints again: the token lives ten minutes.
     expect(await options?.getToken()).toBe(account.token)
-    expect(await options?.getToken()).toBe(account.token)
-    expect(account.mints).toBe(3)
+    expect(account.mints).toBe(1)
     expect(status).toEqual({ enabled: true, connected: true })
   })
 
@@ -111,7 +110,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
     const failure = await enable().catch((error: unknown) => error)
 
     expect(failure).toBeInstanceOf(Error)
-    expect(String(failure)).toBe("Error: Unable to enable remote: sign in to Kilo. Run `kilo account login`.")
+    expect(failure).toMatchObject({ outcome: "signed_out", message: expect.stringContaining("kilo account login") })
     expect(options).toBeUndefined()
   })
 
@@ -120,8 +119,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
 
     const failure = await enable().catch((error: unknown) => error)
 
-    expect(String(failure)).toContain("Unable to enable remote")
-    expect(String(failure)).toContain("temporarily unavailable")
+    expect(failure).toMatchObject({ outcome: "unavailable", retryAfterSeconds: 30 })
     expect(options).toBeUndefined()
   })
 

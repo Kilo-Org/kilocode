@@ -8,8 +8,8 @@ import {
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
+import { AccountError, environment, type AccountClient, type Environment, type Grant, type PersonalProfile } from "./uts"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
-import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -48,6 +48,7 @@ type FlowState =
   | { phase: "cooldown"; retryNotBefore: number }
 
 type Lease = { version: string | null; oauth: AccountClient; grant: Grant }
+type RelayBinding = { accountVersion: string; environment: Environment }
 type Snapshot = {
   lease: Lease
   projection: Extract<AccountRead, { state: SignedIn }>
@@ -69,11 +70,14 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
   return { state: "failed", reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
 }
 
+function publishedVersion(stamp: string) {
+  return createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
+}
+
 function project(profile: PersonalProfile, stamp: string | null): Snapshot["projection"] {
   if (stamp === null) throw fail("store_unavailable")
   // Keep the native record handle private; the public version is only for equality checks.
-  const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
-  return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
+  return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version: publishedVersion(stamp) }, profile }
 }
 
 /**
@@ -434,16 +438,30 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
-  /**
-   * A relay-socket token (`session-ingest:live.connect`) for the signed-in account, or undefined
-   * when none is. It comes from the same lease as every other managed request, so a logout or an
-   * account switch ends the next mint.
-   */
-  async function liveConnectCredential() {
+  function checkLiveConnectBinding(binding: RelayBinding) {
+    if (state.phase === "logging_out") throw fail("inactive")
+    const stamp = version()
+    if (environment(process.env.KILO_CLI_UTS_ENVIRONMENT) !== binding.environment || stamp === null || publishedVersion(stamp) !== binding.accountVersion)
+      throw fail("inactive")
+  }
+
+  async function liveConnectCredential(expected?: RelayBinding) {
+    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+    if (expected) checkLiveConnectBinding(expected)
     const { state: status } = await read()
+    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+    if (status.state === "signed_out") return undefined
+    if (status.state === "pending") throw fail("sign_in_in_progress")
+    const binding = { accountVersion: status.version, environment: env }
+    if (expected && expected.accountVersion !== binding.accountVersion) throw fail("inactive")
     const lease = cached?.lease
-    if (status.state !== "signed_in" || !lease) return undefined
-    return lease.oauth.liveConnectCredential(lease.grant, AbortSignal.timeout(25_000))
+    if (!lease || lease.version === null || publishedVersion(lease.version) !== binding.accountVersion) throw fail("inactive")
+    const owner = state
+    checkLiveConnectBinding(binding)
+    const credential = await lease.oauth.liveConnectCredential(lease.grant, AbortSignal.timeout(25_000))
+    if (state !== owner) throw fail("inactive")
+    checkLiveConnectBinding(binding)
+    return { ...credential, binding }
   }
 
   function logout() {
@@ -487,6 +505,7 @@ export function managedAccount(
     read,
     gateway,
     liveConnectCredential,
+    checkLiveConnectBinding,
     complete,
     confirm,
     cancelEnrollment,

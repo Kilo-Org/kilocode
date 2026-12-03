@@ -38,9 +38,11 @@ import { MessageV2 } from "../../src/session/message-v2"
 const liveCredential = { token: "uts-live-token" }
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
+    checkLiveConnectBinding: () => {},
     liveConnectCredential: async () => ({
       token: liveCredential.token,
       expiresAt: Date.now() + 600_000,
+      binding: { accountVersion: "fixture", environment: "production" },
     }),
   },
 }))

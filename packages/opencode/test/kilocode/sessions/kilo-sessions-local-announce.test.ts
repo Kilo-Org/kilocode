@@ -41,9 +41,10 @@ const { KiloSessions } = await import("../../../src/kilo-sessions/kilo-sessions"
 const liveCredential: { gate?: Promise<void>; token: string } = { token: "uts-live-token" }
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
+    checkLiveConnectBinding: () => {},
     liveConnectCredential: async () => {
       if (liveCredential.gate) await liveCredential.gate
-      return { token: liveCredential.token, expiresAt: Date.now() + 600_000 }
+      return { token: liveCredential.token, expiresAt: Date.now() + 600_000, binding: { accountVersion: "fixture", environment: "production" } }
     },
   },
 }))
