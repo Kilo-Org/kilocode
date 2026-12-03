@@ -52,11 +52,13 @@ function install() {
   const setGranted = (operations: string[]) => {
     grantedOperations = new Set(operations)
   }
-  const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async (_owner, operation = "write") => {
-    const owner = activeOwner
-    if (!owner || !grantedOperations.has(operation)) return undefined
-    return { token: `scoped-${operation}-fixture`, owner, isCurrent: () => activeOwner === owner }
-  })
+  const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(
+    async (_owner, operation = "write") => {
+      const owner = activeOwner
+      if (!owner || !grantedOperations.has(operation)) return undefined
+      return { token: `scoped-${operation}-fixture`, owner, isCurrent: () => activeOwner === owner }
+    },
+  )
   restore.push(() => mint.mockRestore())
   const Envelope = z.object({ sessionId: z.string().optional(), data: z.array(z.unknown()).optional() })
   const requests: Array<{
