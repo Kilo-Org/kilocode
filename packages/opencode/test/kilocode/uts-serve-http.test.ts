@@ -657,6 +657,7 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     await mkdir(auth, { recursive: true })
     await writeFile(join(auth, "auth.json"), JSON.stringify(persisted), { mode: 0o600 })
     child = serve(root, {
+      DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(root, "no-secret-service")}`,
       KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
       KILO_SERVER_PASSWORD: password,
       KILO_CLI_UTS_DEV_ISSUER: issuer.url.origin,
@@ -667,6 +668,7 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     const authorize = { method: 0, reconnect: true }
     const refused = await host("/provider/kilo/oauth/authorize", "POST", authorize)
     expect(refused.status).toBe(400)
+    expect(enrollments).toBe(1)
     const settled = await host("/kilo/auth-status", "GET")
     expect(await settled.json()).toMatchObject({
       legacyAccount: true,
