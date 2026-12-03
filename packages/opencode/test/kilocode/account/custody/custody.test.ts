@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { custody, nativeCustody } from "../../../../src/kilocode/account/custody"
 import { publicJwk } from "../../../../src/kilocode/account/custody/types"
-import { macBackend, macKeychain, openMacKeychain } from "../../../../src/kilocode/account/custody/macos"
+import { hasStableCliSignature, macBackend, macKeychain, openMacKeychain } from "../../../../src/kilocode/account/custody/macos"
 import { proofCustody, tokens } from "./process"
 
 const token = "kilo_rt_" + "A".repeat(65)
@@ -123,4 +123,22 @@ test.if(proof && process.platform === "darwin")("macOS rolls back a real pair if
   } finally {
     keys.delete(ref)
   }
+})
+
+test.if(proof && process.platform === "darwin")("macOS refuses tokens with a UTF-8 BOM in the real Keychain", () => {
+  const path = process.env.KILO_NATIVE_CUSTODY_KEYCHAIN
+  if (!path) throw new Error("Missing disposable proof Keychain")
+  const backend = macBackend(path)
+  const handle = randomUUID()
+  const name = "ai.kilo.cli.uts.development.refresh." + handle
+  backend.writeRefresh(name, "\uFEFF" + token)
+  try {
+    expect(() => custody("development", backend).vault.read(handle)).toThrow("Invalid Kilo refresh token in native vault")
+  } finally {
+    backend.deleteRefresh(name)
+  }
+})
+
+test.if(proof && process.platform === "darwin")("a non-Kilo macOS binary does not satisfy the release signature requirement", () => {
+  expect(hasStableCliSignature()).toBe(false)
 })

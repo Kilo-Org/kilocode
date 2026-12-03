@@ -1,3 +1,5 @@
+import { EmbeddingProblem } from "./embedding-problem"
+
 import { Log } from "../../util/log"
 
 const log = Log.create({ service: "indexing-validation" })
@@ -196,6 +198,7 @@ export async function withValidationErrorHandling<T extends { valid: boolean; er
   try {
     return await validationFn()
   } catch (error) {
+    if (error instanceof EmbeddingProblem) throw error
     return handleValidationError(error, embedderType, customHandlers)
   }
 }
