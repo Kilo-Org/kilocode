@@ -120,9 +120,14 @@ describe("KiloSessions.enableRemote managed credential", () => {
         send() {},
         heartbeat: async (opts) => {
           if (account.heartbeatError) throw account.heartbeatError
-          // The real socket settles a detach only once a sent heartbeat omits the session.
-          const detached = opts?.detachSessionId
-          if (detached && (await value.getSessions()).sessions.some((session) => session.id === detached))
+          if (!opts?.requireSessionId && !opts?.detachSessionId) return
+          // Like the real socket: an attach fails when the frame left it out for capacity, and a
+          // detach settles only once a sent heartbeat omits the session.
+          const frame = await value.getSessions()
+          if (opts.requireSessionId && frame.omitted?.includes(opts.requireSessionId))
+            throw new Error("Too many remote sessions to advertise this one")
+          const detached = opts.detachSessionId
+          if (detached && frame.sessions.some((session) => session.id === detached))
             throw new Error("Detached session is still advertised")
         },
         close() {},
@@ -383,7 +388,10 @@ describe("KiloSessions.enableRemote managed credential", () => {
         })
         try {
           sender.handle({ type: "command", id: "exit-root", command: "exit_cli", sessionId: root, data: { protocolVersion: 1 } })
+          // Presence moves on without the root while the child stays attached, during and after the exit.
+          KiloSessions.setAttachedSessions([child])
           expect(await reply.promise).toEqual({ type: "response", id: "exit-root", result: {} })
+          KiloSessions.setAttachedSessions([child])
           const ids = (await options?.getSessions())?.sessions.map((session) => session.id)
           expect(ids).not.toContain(root)
           expect(ids).not.toContain(child)
@@ -394,30 +402,33 @@ describe("KiloSessions.enableRemote managed credential", () => {
     })
   })
 
-  test("a full heartbeat never carries a child without its root", async () => {
+  test("a full heartbeat skips a claim that does not fit and rejects its attach", async () => {
     await using tmp = await tmpdir({ git: true })
     await provide({
       directory: tmp.path,
       fn: async () => {
         await KiloSessions.enableRemote()
-        for (let index = 0; index < RemoteProtocol.MAX_HEARTBEAT_SESSIONS - 2; index++)
-          await attach()(await createSession(tmp.path))
+        const roots: string[] = []
+        for (let index = 0; index < RemoteProtocol.MAX_HEARTBEAT_SESSIONS - 1; index++)
+          roots.push(await createSession(tmp.path))
         const root = await createSession(tmp.path)
         const child = await createSession(tmp.path, { parentID: root })
-        await attach()(child)
-        const full = (await options?.getSessions())?.sessions.map((session) => session.id) ?? []
-        expect(full).toHaveLength(RemoteProtocol.MAX_HEARTBEAT_SESSIONS)
-        expect(full).toContain(child)
-        expect(full).toContain(root)
-
-        // One more attached root would exceed the limit, so the claim is left for a later heartbeat.
         const extra = await createSession(tmp.path)
-        await attach()(extra)
-        const capped = (await options?.getSessions())?.sessions ?? []
-        expect(capped).toHaveLength(RemoteProtocol.MAX_HEARTBEAT_SESSIONS)
-        expect(capped.map((session) => session.id)).not.toContain(extra)
-        const advertised = new Set(capped.map((session) => session.id))
-        expect(capped.every((session) => !session.parentSessionId || advertised.has(session.parentSessionId))).toBe(true)
+        // One slot is left: the child needs two rows (with its root), so it is skipped and the
+        // later one-row claim still fits.
+        KiloSessions.setAttachedSessions([...roots, child, extra])
+        const frame = await options?.getSessions()
+        const ids = frame?.sessions.map((session) => session.id) ?? []
+        expect(ids).toHaveLength(RemoteProtocol.MAX_HEARTBEAT_SESSIONS)
+        expect(ids).toContain(extra)
+        expect(ids).not.toContain(child)
+        expect(ids).not.toContain(root)
+        expect(frame?.omitted).toEqual([child])
+        expect(await attach()(child).catch((cause: unknown) => String(cause))).toContain(
+          "Too many remote sessions to advertise this one",
+        )
+        const advertised = new Set(ids)
+        expect(frame?.sessions.every((session) => !session.parentSessionId || advertised.has(session.parentSessionId))).toBe(true)
       },
     })
   }, 120_000)

@@ -1083,7 +1083,7 @@ export namespace KiloSessions {
       // heartbeat's `instance` field stays consistent with the flag at the
       // moment of sending. The flag may be set after this closure is created
       // (race-proof) — `getSessions` reads the current value each tick.
-      const getSessions = async (): Promise<RemoteProtocol.Heartbeat> => {
+      const getSessions = async (): Promise<RemoteProtocol.Heartbeat & { omitted: string[] }> => {
         // The instance advertisement describes the host process's own project,
         // so it keeps the launch-directory (Vcs) branch. Session rows derive
         // their repository metadata from each session's own directory below.
@@ -1104,8 +1104,8 @@ export namespace KiloSessions {
         // sessions before the next periodic heartbeat and the create_session response can be sent.
         // The relay accepts a child only when its root is claimed in the same heartbeat, so each
         // claim carries its ancestors (registration checks each one's owner). A child whose
-        // ancestor is being detached is left out with it, and claims stop before the frame
-        // would exceed the relay's limit.
+        // ancestor is being detached is left out with it, and a claim that would exceed the
+        // relay's limit is skipped and reported so its attach fails instead of waiting.
         const parentOf = (id: string) =>
           AppRuntime.runPromise(
             Session.Service.use((svc) => svc.get(SessionID.make(id))).pipe(
@@ -1114,13 +1114,17 @@ export namespace KiloSessions {
             ),
           )
         const ids = new Set<string>()
+        const omitted: string[] = []
         for (const id of new Set([...attachedState.union(), ...Object.keys(statuses)])) {
           if (ids.has(id)) continue
           const claim = [id]
           for (let parent = await parentOf(id); parent && !ids.has(parent) && !claim.includes(parent); parent = await parentOf(parent))
             claim.push(parent)
           if (claim.slice(1).some((item) => attachedState.isSuppressed(item))) continue
-          if (ids.size + claim.length > RemoteProtocol.MAX_HEARTBEAT_SESSIONS) break
+          if (ids.size + claim.length > RemoteProtocol.MAX_HEARTBEAT_SESSIONS) {
+            omitted.push(id)
+            continue
+          }
           for (const item of claim) ids.add(item)
         }
         const results = await AppRuntime.runPromise(
@@ -1197,7 +1201,7 @@ export namespace KiloSessions {
           // Truncate the launch-directory branch without splitting a surrogate pair.
           gitBranch: gitBranch?.slice(0, 24).replace(/[\uD800-\uDBFF]$/, ""),
         }
-        if (!prEnabled()) return { type: "heartbeat", sessions, ...(instance ? { instance } : {}) }
+        if (!prEnabled()) return { type: "heartbeat", sessions, ...(instance ? { instance } : {}), omitted }
 
         // kilocode_change - A PR link is per session and only from that
         // session's own hard evidence (see the PartUpdated watcher). Read the
@@ -1230,7 +1234,7 @@ export namespace KiloSessions {
           await syncSessionPrLink(row.id, record, pending)
         }
         await settleLegacyPrLinks(pending)
-        return { type: "heartbeat", sessions: advertised, ...(instance ? { instance } : {}) }
+        return { type: "heartbeat", sessions: advertised, ...(instance ? { instance } : {}), omitted }
       }
 
       const conn = RemoteWS.connect({

@@ -67,14 +67,11 @@ export namespace AttachedState {
      * caller is responsible for NOT sending the success response so the
      * CLI can keep the session attached and the process alive.
      *
-     * The id is also added to a suppression tombstone: until presence
-     * itself stops reporting the id, subsequent `setPresence` calls
-     * will NOT re-adopt it (this prevents an immediately-following
-     * presence replacement from instantly re-attaching a session that
-     * the remote just exited). The tombstone is released the moment
-     * `setPresence` receives a set that does not contain the id (i.e.
-     * presence has genuinely dropped it), so a later real reopen
-     * (a fresh announce after a legitimate re-open) is not blocked.
+     * The id is also added to a suppression tombstone: until an explicit
+     * re-attach (`announce`/`remember`) or a lifecycle `reset`, `setPresence`
+     * will NOT re-adopt it and the heartbeat leaves out its descendants.
+     * Presence updates never release it, so a child that is still attached
+     * cannot bring a detached root back.
      */
     detach(id: string): Promise<void>
     /** Current union of presence ∪ pending for the next heartbeat payload. */
@@ -106,11 +103,9 @@ export namespace AttachedState {
     const presence = new Set<string>()
     const pending = new Set<string>()
     // kilocode_change - K1 W1: tombstones for ids that have been remotely
-    // detached but are still being reported by presence. While an id is in
-    // this set, setPresence MUST NOT re-adopt it, so a presence replacement
-    // that still includes a just-exited id cannot instantly re-attach it.
-    // The entry is released the first time presence reports a set that no
-    // longer includes the id (the upstream side has genuinely dropped it).
+    // detached. While an id is in this set, setPresence MUST NOT re-adopt it
+    // and the heartbeat leaves out its descendants. Only an explicit re-attach
+    // or a lifecycle reset releases it.
     const suppressed = new Set<string>()
     // kilocode_change - in-flight dedup. Concurrent announce(id) callers
     // share the same Promise so they observe one consistent outcome and
@@ -157,16 +152,9 @@ export namespace AttachedState {
       remember,
       setPresence(ids) {
         const next = new Set(ids)
-        // kilocode_change - K1 W1: suppression tombstone. Any id in `next`
-        // that is currently suppressed (a remote detach is in-flight or
-        // was just completed) MUST be filtered out so presence does not
-        // re-adopt a session the mobile client has just exited. The
-        // tombstone is released once presence reports a set that no
-        // longer includes the id (genuine drop upstream).
-        for (const tombstone of [...suppressed]) {
-          if (!next.has(tombstone)) suppressed.delete(tombstone)
-          else next.delete(tombstone)
-        }
+        // kilocode_change - K1 W1: a remotely detached id stays out of
+        // presence until an explicit re-attach or a lifecycle reset.
+        for (const tombstone of suppressed) next.delete(tombstone)
         presence.clear()
         for (const id of next) presence.add(id)
         // Adopt any pending ids that presence now covers so the relay does
@@ -296,10 +284,7 @@ export namespace AttachedState {
           throw new Error(`detach: ${id} is not owned by this CLI`)
         }
         // Tombstone the id BEFORE removing it from the sets. While the id
-        // is in `suppressed`, subsequent setPresence calls that still
-        // report the id (a presence churn race) will NOT re-adopt it. The
-        // tombstone is released the first time presence reports a set that
-        // genuinely no longer contains the id.
+        // is in `suppressed`, setPresence will NOT re-adopt it.
         suppressed.add(id)
         if (wasInPresence) presence.delete(id)
         if (wasInPending) pending.delete(id)
@@ -332,12 +317,8 @@ export namespace AttachedState {
             throw err
           }
           if (myGeneration !== generation) return
-          // The relay no longer has the id. The tombstone is released
-          // by setPresence's suppression logic the first time presence
-          // reports a set that no longer includes the id; we keep it in
-          // place here so the case where presence churn keeps reporting
-          // it for a few cycles (before the upstream side drops it) is
-          // handled coherently.
+          // The relay no longer has the id. The tombstone stays until an
+          // explicit re-attach or a lifecycle reset.
           lastSentKey = keyOf(union())
         })()
         detachInflight.set(id, owned)

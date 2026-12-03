@@ -1984,6 +1984,26 @@ describe("RemoteWS", () => {
     })
   })
 
+  test("a session left out of a full heartbeat rejects its attach instead of waiting", async () => {
+    await withFakeWebSocket(async (clock) => {
+      const c = (conn = RemoteWS.connect({
+        url: "ws://example.test",
+        getToken: async () => "tok",
+        getSessions: async () => ({ sessions: [], omitted: ["target"] }),
+        log: nolog(),
+        heartbeat: 60_000,
+        timers: clock,
+        now: () => clock.now,
+        timeout: 300_000,
+      }))
+      await flush()
+      FakeWebSocket.instances[0].open()
+      await expect(c.heartbeat({ requireSessionId: "target" })).rejects.toThrow(
+        "Too many remote sessions to advertise this one",
+      )
+    })
+  })
+
   // kilocode_change - K1 W1: instance advertisement flows through the
   // gatherer's getSessions() return value to the heartbeat payload. The
   // K1 W1 immediate heartbeat on first open was removed because it

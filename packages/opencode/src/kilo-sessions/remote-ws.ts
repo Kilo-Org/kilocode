@@ -27,7 +27,8 @@ export namespace RemoteWS {
     // wire unchanged when the gatherer provides it. Legacy callers
     // (older test mocks) still satisfy the contract by returning a bare
     // `{ sessions }` shape.
-    getSessions: () => Promise<{ sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"] }>
+    // `omitted` names sessions left out of this heartbeat for capacity; their attach waiters fail.
+    getSessions: () => Promise<{ sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"]; omitted?: string[] }>
     log: {
       info: (...args: any[]) => void
       error: (...args: any[]) => void
@@ -161,7 +162,7 @@ export namespace RemoteWS {
     // optional instance advertisement), or undefined to signal a degraded
     // cycle (caller sends last known-good).
     async function gatherOnce(): Promise<
-      { sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"] } | undefined
+      { sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"]; omitted?: string[] } | undefined
     > {
       if (outstanding >= maxOutstandingGathers) {
         degradedCount++
@@ -186,7 +187,7 @@ export namespace RemoteWS {
         .then(
           (r) => {
             release()
-            return { ok: true as const, sessions: r.sessions, instance: r.instance }
+            return { ok: true as const, sessions: r.sessions, instance: r.instance, omitted: r.omitted }
           },
           (err) => {
             release()
@@ -194,7 +195,7 @@ export namespace RemoteWS {
           },
         )
       const outcome = await new Promise<
-        | { kind: "ok"; sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"] }
+        | { kind: "ok"; sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"]; omitted?: string[] }
         | { kind: "err"; error: unknown }
         | { kind: "timeout" }
       >((resolve) => {
@@ -209,11 +210,13 @@ export namespace RemoteWS {
           done = true
           timers.clearTimeout(t)
           resolve(
-            res.ok ? { kind: "ok", sessions: res.sessions, instance: res.instance } : { kind: "err", error: res.error },
+            res.ok
+              ? { kind: "ok", sessions: res.sessions, instance: res.instance, omitted: res.omitted }
+              : { kind: "err", error: res.error },
           )
         })
       })
-      if (outcome.kind === "ok") return { sessions: outcome.sessions, instance: outcome.instance }
+      if (outcome.kind === "ok") return { sessions: outcome.sessions, instance: outcome.instance, omitted: outcome.omitted }
       degradedCount++
       if (outcome.kind === "err") {
         options.log.warn("remote-ws heartbeat gather rejected, degraded heartbeat", {
@@ -266,7 +269,7 @@ export namespace RemoteWS {
         withContext(async () => {
           while (queued && !closed) {
             queued = false
-            const cycleWaiters = waiters
+            let cycleWaiters = waiters
             waiters = []
             const fresh = await gatherOnce()
             if (closed || !bindingCurrent()) {
@@ -275,6 +278,11 @@ export namespace RemoteWS {
             }
             if (fresh !== undefined) {
               lastGood = fresh.sessions
+              // A session left out for capacity is not in this frame; fail its attach instead of requeueing it.
+              const omitted = new Set(fresh.omitted)
+              const full = (w: Waiter) => w.requireSessionId !== undefined && omitted.has(w.requireSessionId)
+              rejectWaiters(cycleWaiters.filter(full), new Error("Too many remote sessions to advertise this one"))
+              cycleWaiters = cycleWaiters.filter((w) => !full(w))
               const socket = ws?.readyState === WebSocket.OPEN ? ws : undefined
               // kilocode_change - K1 W1: spread optional `instance` so the
               // instance advertisement propagates to the wire when the
