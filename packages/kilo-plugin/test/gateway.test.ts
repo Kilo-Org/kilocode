@@ -2422,10 +2422,8 @@ describe("KiloGatewayPlugin", () => {
                   .pipe(Effect.flip),
               ).toMatchObject({ type: "failed" })
               expect(yield* rpc.call("kilocode.gateway", "authStatus", {})).toMatchObject({ authenticated: false, organizationID: null })
-              for (const method of ["models.images", "models.transcriptions", "models.embeddings", "autocomplete.fimTarget"])
+              for (const method of ["models.images", "models.transcriptions", "models.embeddings"])
                 expect(yield* rpc.call("kilocode.gateway", method, {}).pipe(Effect.flip)).toMatchObject({ type: "unauthorized" })
-              expect(yield* rpc.call("kilocode.gateway", "autocomplete.fimTarget", { provider: "mistral", model: "codestral-2508" }))
-                .toMatchObject({ provider: "mistral" })
               expect(backend.requests).toEqual([])
               expect(yield* host.storage.get("organization:env")).toEqual({ organizationID: "selected" })
             }),
@@ -2761,7 +2759,7 @@ describe("KiloGatewayPlugin", () => {
   )
 
   it.live(
-    "serves enterprise account, balance, Kilo Pass, BYOK, coding plans, modes, notifications, media and embedding models, and FIM/edit targets over RPC",
+    "serves enterprise account, balance, Kilo Pass, BYOK, coding plans, modes, notifications, media and embedding models over RPC",
     () =>
       Effect.acquireUseRelease(
         Effect.sync(() => fixture()),
@@ -2846,16 +2844,6 @@ describe("KiloGatewayPlugin", () => {
                 expect(yield* rpc.call("kilocode.gateway", "models.embeddings", {})).toMatchObject({
                   defaultModel: "mistralai/mistral-embed-2312",
                   models: [{ id: "mistralai/codestral-embed-2505", dimension: 1536, note: "code" }, { dimension: 1024 }],
-                })
-                expect(
-                  yield* rpc.call("kilocode.gateway", "autocomplete.fimTarget", {
-                    provider: "kilo",
-                    model: "mistralai/codestral-2508",
-                  }),
-                ).toEqual({
-                  provider: "kilo",
-                  model: "mistralai/codestral-2508",
-                  url: `${backend.url}/api/gateway/v1/fim/completions`,
                 })
               }),
           ),

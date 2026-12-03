@@ -115,7 +115,6 @@ test(
   boot(async ({ rpc, usage, options }, backend) => {
     const unavailable = { type: "not_available_in_this_mode" }
     await expect(rpc["organization.set"]({ organizationID: "first" }, options)).rejects.toMatchObject(unavailable)
-    await expect(rpc["autocomplete.fim"]({ prefix: "", suffix: "" }, options)).rejects.toMatchObject(unavailable)
     await expect(rpc["routers.list"]({}, options)).rejects.toMatchObject(unavailable)
     expect((await usage.get({}, options)).items).toEqual([])
     expect(backend.requests).toEqual([])

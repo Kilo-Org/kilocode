@@ -742,10 +742,6 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "models.embeddings": (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
-        "autocomplete.fimTarget": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
-        "autocomplete.fim": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "session.metadata": (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         "routers.list": (_input, context) =>
