@@ -1104,6 +1104,22 @@ export namespace KiloSessions {
         // sessions before the next periodic heartbeat and the create_session response can be sent.
         const ids = new Set(Object.keys(statuses))
         for (const id of attachedState.union()) ids.add(id)
+        // The relay accepts a child only when its root is claimed in the same heartbeat,
+        // so advertise every ancestor too (registration checks each one's owner).
+        for (const id of [...ids]) {
+          let parent: SessionID | undefined = SessionID.make(id)
+          while (parent) {
+            const sid: SessionID = parent
+            parent = await AppRuntime.runPromise(
+              Session.Service.use((svc) => svc.get(sid)).pipe(
+                Effect.map((session) => session.parentID),
+                Effect.orElseSucceed(() => undefined),
+              ),
+            )
+            if (!parent || ids.has(parent)) break
+            ids.add(parent)
+          }
+        }
         const results = await AppRuntime.runPromise(
           Session.Service.use((svc) =>
             Effect.all(

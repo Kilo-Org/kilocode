@@ -337,6 +337,12 @@ describe("KiloSessions.enableRemote managed credential", () => {
           sessionId: child.id,
           parentSessionId: parent.id,
         })
+        // The root is idle and unattached, but the relay only accepts the child with its root claimed alongside.
+        expect(KiloSessions.hasRemoteSession(child.id)).toBe(true)
+        expect(KiloSessions.hasRemoteSession(parent.id)).toBe(false)
+        const advertised = (await options?.getSessions())?.sessions ?? []
+        expect(advertised.find((session) => session.id === parent.id)).toMatchObject({ status: "idle" })
+        expect(advertised.find((session) => session.id === child.id)).toMatchObject({ parentSessionId: parent.id })
       },
     })
   })
