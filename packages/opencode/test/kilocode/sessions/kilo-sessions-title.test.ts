@@ -11,6 +11,7 @@ import { GlobalBus } from "../../../src/bus/global"
 import { Config } from "../../../src/config/config"
 import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { serveAccount } from "../../../src/kilocode/account/serve"
+import { AccountError } from "../../../src/kilocode/account/uts"
 import { Session } from "../../../src/session/session"
 import { TestConfig } from "../../fixture/config"
 import { TestInstance } from "../../fixture/fixture"
@@ -154,10 +155,11 @@ it.instance("a grant without the operation scope sends nothing and never reports
     requests.length = 0
     setGranted(["write"])
     yield* Effect.promise(async () => {
-      const unavailable = { reason: "not_available_in_this_mode" }
-      await expect(KiloSessions.share(session.id)).rejects.toMatchObject(unavailable)
-      await expect(KiloSessions.unshare(session.id)).rejects.toMatchObject(unavailable)
-      await expect(KiloSessions.remove(session.id)).rejects.toMatchObject(unavailable)
+      for (const operation of [KiloSessions.share, KiloSessions.unshare, KiloSessions.remove]) {
+        const result = operation(session.id)
+        await expect(result).rejects.toBeInstanceOf(AccountError)
+        await expect(result).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+      }
     })
     expect(requests).toEqual([])
   }).pipe(Effect.provide(layer))
