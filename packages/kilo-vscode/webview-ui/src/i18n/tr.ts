@@ -312,6 +312,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "İzin listesinden kaldır",
   "ui.permission.rule.addToDenied": "Engel listesine ekle",
   "ui.permission.rule.removeFromDenied": "Engel listesinden kaldır",
+  "ui.permission.rule.fromConfig": "Yapılandırma dosyası tarafından yönetilir",
   "ui.permission.toolLabel.read": "Oku",
   "ui.permission.toolLabel.edit": "Düzenle",
   "ui.permission.toolLabel.write": "Yaz",
@@ -635,6 +636,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Yetkilendirme bekleniyor...",
   "deviceAuth.status.success": "Giriş başarılı!",
   "deviceAuth.status.failed": "Giriş başarısız",
+  "deviceAuth.error.rateLimited": "Çok fazla giriş denemesi yapıldı. Yeniden denemek için {{delay}} bekleyin.",
   "deviceAuth.status.cancelled": "Giriş iptal edildi",
   "deviceAuth.action.copyError": "Hatayı kopyala",
   "deviceAuth.action.showDetails": "Ayrıntıları göster",
@@ -648,7 +650,20 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Giriş yapılmadı",
+  "profile.expired": "Kilo oturumunuzun süresi doldu veya iptal edildi. Devam etmek için yeniden giriş yapın.",
+  "profile.unavailable": "Kilo profiliniz yüklenemedi. Kilo şu anda erişilemez durumda olabilir.",
+  "profile.stale": "Profiliniz yenilenemedi. En son yüklenen bilgiler gösteriliyor.",
   "profile.action.login": "Kilo Code ile giriş yap",
+  "profile.reconnect.title": "Kilo hesap modu",
+  "profile.reconnect.description":
+    "Bu hesabı yeni güvenli oturum açmaya taşımak için Kilo'yu yeniden bağlayın. Hesabınız aynı kalır.",
+  "profile.reconnect.action": "Kilo'yu yeniden bağla",
+  "profile.reconnect.confirm.title": "Bu sizin Kilo hesabınız mı?",
+  "profile.reconnect.confirm.description":
+    "Kilo bu cihazda kayıtlı hesabı doğrulayamadı, bu yüzden oturum açtığınız hesabı kontrol etti. Onaylamak aynı hesabı korur.",
+  "profile.reconnect.confirm.account": "{account} olarak yeniden bağlan",
+  "profile.reconnect.cancel": "İptal",
+  "deviceAuth.title.reconnect": "Kilo hesabınız yeniden bağlanıyor",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",
   "profile.usage.title": "Planlar ve kullanım",
@@ -709,9 +724,6 @@ export const dict = {
     "Web aramasını tüm sağlayıcıların modelleri için kullanılabilir hale getirin.",
   "settings.checkpoints.title": "Kontrol Noktaları",
   "settings.display.title": "Görünüm",
-  "settings.autocomplete.title": "Otomatik Tamamlama",
-  "settings.autocomplete.model.title": "Otomatik tamamlama modeli",
-  "settings.autocomplete.model.description": "Satır içi (inline) kod tamamlamaları için kullanılacak modeli seçin",
   "settings.notifications.title": "Bildirimler",
   "settings.context.title": "Bağlam",
   "settings.indexing.title": "İndeksleme",
@@ -805,6 +817,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Sağlayıcı yok",
   "dialog.model.unavailable": "Kilo modelleri kullanılamıyor",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) kullanılamıyor. Sağlayıcıya yeniden bağlanın veya başka bir model seçin.",
+  "dialog.model.loadFailed": "Bu proje için sağlayıcılar yüklenemedi.",
 
   "prompt.placeholder.connecting": "Sunucuya bağlanılıyor...",
   "prompt.placeholder.default":
@@ -856,8 +871,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetri",
   "settings.aboutKiloCode.telemetry.description":
-    "Telemetri, VS Code'un yerleşik telemetri ayarı tarafından kontrol edilir. Devre dışı bırakmak için Ayarlar > Telemetri > Telemetri Düzeyi'ne gidin ve \"off\" olarak ayarlayın. Değişikliği uygulamak için VS Code'u yeniden başlatın.",
-  "settings.aboutKiloCode.telemetry.openSettings": "Telemetri Ayarlarını Aç",
+    "Kilo'nun telemetri ayarını değiştirmek için bu anahtarı kullanın. VS Code veya çalışma ortamı telemetriyi devre dışı bırakırsa telemetri kapalı kalır.",
+  "settings.aboutKiloCode.telemetry.toggle": "Telemetriyi etkinleştir",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Telemetri ayarı güncellenemedi",
 
   "settings.agentBehaviour.subtab.agents": "Ajanlar",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Sunucuları",
@@ -881,15 +897,6 @@ export const dict = {
   "settings.language.current": "Mevcut:",
 
   "common.add": "Ekle",
-
-  "settings.autocomplete.autoTrigger.title": "Otomatik satır içi tamamlamaları etkinleştir",
-  "settings.autocomplete.autoTrigger.description": "Yazarken satır içi tamamlama önerilerini otomatik göster",
-  "settings.autocomplete.smartKeybinding.title": "Akıllı satır içi görev tuş atamasını etkinleştir",
-  "settings.autocomplete.smartKeybinding.description": "Satır içi görevleri tetiklemek için akıllı tuş ataması kullan",
-  "settings.autocomplete.chatAutocomplete.title": "Sohbet metin alanı otomatik tamamlamasını etkinleştir",
-  "settings.autocomplete.chatAutocomplete.description": "Sohbet metin alanında otomatik tamamlama önerileri göster",
-  "settings.autocomplete.modelsHint":
-    "Otomatik tamamlama için kullanılacak modeli seçmek için Modeller ayarlarına bakın.",
 
   "settings.notifications.sounds": "Sesler",
   "settings.notifications.enable.title": "Sesli bildirimleri etkinleştir",
@@ -1393,6 +1400,9 @@ export const dict = {
   "settings.saveBar.cancel": "İptal",
   "settings.saveBar.saving": "Kaydediliyor…",
   "settings.saveBar.saveFailed": "Ayarlar kaydedilemedi",
+  "settings.saveBar.dismissError": "Kapat",
+  "settings.saveBar.unconfirmedWrite": "“{{name}}” uzantı ana bilgisayarı tarafından onaylanmadı.",
+  "settings.saveBar.unconfirmedSave": "Kaydetme uzantı ana bilgisayarı tarafından onaylanmadı. Tekrar deneyin.",
   "notifications.action.next": "Sonraki",
   "notifications.action.close": "Kapat",
   "notifications.action.tryModel": "Dene {{model}}",
@@ -1403,6 +1413,8 @@ export const dict = {
   "settings.indexing.kiloSignIn.description": "Hosted embeddings kullanmak için Kilo'da oturum açın.",
   // Missing translations - English fallbacks until translated
   "profile.switchingAccount": "Hesap değiştiriliyor…",
+  "profile.unavailableAccount": "Kullanılamayan hesap",
+  "profile.switchFailed": "Hesap değişikliği doğrulanamadı.",
   "settings.agentBehaviour.createMode": "Yeni Mod Oluştur",
   "settings.agentBehaviour.createMode.button": "Oluştur",
   "settings.agentBehaviour.createMode.cancel": "İptal",

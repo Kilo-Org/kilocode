@@ -10,6 +10,7 @@ import { SessionID } from "./schema"
 import { SessionStatus } from "./status"
 import { SessionDrain } from "@/kilocode/session/drain" // kilocode_change
 import { KiloSessionTurn } from "@/kilocode/session/turn" // kilocode_change
+import type { AccountContextError } from "@/kilocode/permission/account-context-wire" // kilocode_change
 
 export interface Interface {
   readonly assertNotBusy: (sessionID: SessionID) => Effect.Effect<void, Session.BusyError>
@@ -17,15 +18,15 @@ export interface Interface {
   readonly ensureRunning: (
     sessionID: SessionID,
     onInterrupt: Effect.Effect<SessionV1.WithParts>,
-    work: Effect.Effect<SessionV1.WithParts>,
+    work: Effect.Effect<SessionV1.WithParts, AccountContextError>, // kilocode_change
     valid?: () => boolean, // kilocode_change
-  ) => Effect.Effect<SessionV1.WithParts>
+  ) => Effect.Effect<SessionV1.WithParts, AccountContextError> // kilocode_change
   readonly startShell: (
     sessionID: SessionID,
     onInterrupt: Effect.Effect<SessionV1.WithParts>,
-    work: Effect.Effect<SessionV1.WithParts>,
+    work: Effect.Effect<SessionV1.WithParts, AccountContextError>, // kilocode_change
     ready?: Latch.Latch,
-  ) => Effect.Effect<SessionV1.WithParts, Session.BusyError>
+  ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | AccountContextError> // kilocode_change
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionRunState") {}
@@ -40,7 +41,7 @@ export const layer = Layer.effect(
     const state = yield* InstanceState.make(
       Effect.fn("SessionRunState.state")(function* () {
         const scope = yield* Scope.Scope
-        const runners = new Map<SessionID, Runner.Runner<SessionV1.WithParts>>()
+        const runners = new Map<SessionID, Runner.Runner<SessionV1.WithParts, AccountContextError>>() // kilocode_change
         yield* Effect.addFinalizer(
           Effect.fnUntraced(function* () {
             yield* Effect.forEach(runners.values(), (runner) => runner.cancel, {
@@ -61,7 +62,9 @@ export const layer = Layer.effect(
       const data = yield* InstanceState.get(state)
       const existing = data.runners.get(sessionID)
       if (existing) return existing
-      const next = Runner.make<SessionV1.WithParts>(data.scope, {
+      // kilocode_change start
+      const next = Runner.make<SessionV1.WithParts, AccountContextError>(data.scope, {
+        // kilocode_change end
         onIdle: Effect.gen(function* () {
           data.runners.delete(sessionID)
           yield* status.set(sessionID, { type: "idle" })
@@ -100,7 +103,7 @@ export const layer = Layer.effect(
     const ensureRunning = Effect.fn("SessionRunState.ensureRunning")(function* (
       sessionID: SessionID,
       onInterrupt: Effect.Effect<SessionV1.WithParts>,
-      work: Effect.Effect<SessionV1.WithParts>,
+      work: Effect.Effect<SessionV1.WithParts, AccountContextError>, // kilocode_change
       valid?: () => boolean, // kilocode_change
     ) {
       return yield* drain.track(
@@ -114,7 +117,7 @@ export const layer = Layer.effect(
     const startShell = Effect.fn("SessionRunState.startShell")(function* (
       sessionID: SessionID,
       onInterrupt: Effect.Effect<SessionV1.WithParts>,
-      work: Effect.Effect<SessionV1.WithParts>,
+      work: Effect.Effect<SessionV1.WithParts, AccountContextError>, // kilocode_change
       ready?: Latch.Latch,
     ) {
       return yield* drain.track(

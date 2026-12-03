@@ -1,6 +1,5 @@
 package ai.kilocode.backend.rpc
 
-import ai.kilocode.backend.migration.LegacyAutocompleteSettings
 import ai.kilocode.backend.migration.LegacyCleanupReport
 import ai.kilocode.backend.migration.LegacyCleanupTargets
 import ai.kilocode.backend.migration.LegacyMigrationDetection
@@ -22,7 +21,6 @@ import ai.kilocode.backend.migration.MigrationSessionInfo
 import ai.kilocode.backend.migration.MigrationSessionPhase
 import ai.kilocode.backend.migration.MigrationSettingsSelections
 import ai.kilocode.backend.migration.MigrationSessionSelection
-import ai.kilocode.rpc.dto.LegacyAutocompleteSettingsDto
 import ai.kilocode.rpc.dto.LegacyCleanupReportDto
 import ai.kilocode.rpc.dto.LegacyCleanupTargetsDto
 import ai.kilocode.rpc.dto.LegacyMigrationDetectionDto
@@ -113,14 +111,6 @@ internal object MigrationRpcMapper {
             alwaysAllowModeSwitch = s.alwaysAllowModeSwitch,
             alwaysAllowSubtasks = s.alwaysAllowSubtasks,
             language = s.language,
-            autocomplete = s.autocomplete?.let(::toDto),
-        )
-
-    private fun toDto(a: LegacyAutocompleteSettings): LegacyAutocompleteSettingsDto =
-        LegacyAutocompleteSettingsDto(
-            enableAutoTrigger = a.enableAutoTrigger,
-            enableSmartInlineTaskKeybinding = a.enableSmartInlineTaskKeybinding,
-            enableChatAutocomplete = a.enableChatAutocomplete,
         )
 
     // -----------------------------------------------------------------------
@@ -145,7 +135,6 @@ internal object MigrationRpcMapper {
         MigrationSettingsSelections(
             autoApproval = fromDto(dto.autoApproval),
             language = dto.language,
-            autocomplete = dto.autocomplete,
         )
 
     private fun fromDto(dto: MigrationAutoApprovalSelectionsDto): MigrationAutoApprovalSelections =

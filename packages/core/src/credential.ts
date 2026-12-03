@@ -15,6 +15,7 @@ import { Global } from "./global"
 import { DataMigrationTable } from "./data-migration.sql"
 import path from "path"
 import { parse as parseKiloAccounts } from "./kilocode/credential-migration"
+import { isKiloAuthKey, usesManagedKiloAccount } from "./kilocode/managed-account-mode"
 import { isBusy } from "./kilocode/sqlite-error"
 import { NonNegativeInt } from "./schema"
 // kilocode_change end
@@ -37,6 +38,8 @@ export class Info extends Schema.Class<Info>("Credential.Info")({
   label: Schema.String,
   value: Value,
 }) {}
+
+export class ManagedError extends Schema.TaggedErrorClass<ManagedError>()("CredentialManagedError", {}) {} // kilocode_change
 
 // kilocode_change start - legacy JSON credential stores that predate the integration credential table
 const LegacyOAuth = Schema.Struct({
@@ -97,11 +100,11 @@ export interface Interface {
     readonly integrationID: Integration.ID
     readonly value: Value
     readonly label?: string
-  }) => Effect.Effect<Info>
+  }) => Effect.Effect<Info, ManagedError> // kilocode_change
   /** Updates the label or secret value of a stored credential. */
-  readonly update: (id: ID, updates: Partial<Pick<Info, "label" | "value">>) => Effect.Effect<void>
+  readonly update: (id: ID, updates: Partial<Pick<Info, "label" | "value">>) => Effect.Effect<void, ManagedError> // kilocode_change
   /** Removes a stored credential. */
-  readonly remove: (id: ID) => Effect.Effect<void>
+  readonly remove: (id: ID) => Effect.Effect<void, ManagedError> // kilocode_change
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/v2/Credential") {}
@@ -230,9 +233,15 @@ export const layer = Layer.effect(
     const { db } = yield* Database.Service
     const fs = Option.getOrUndefined(yield* Effect.serviceOption(FSUtil.Service))
     const global = Option.getOrUndefined(yield* Effect.serviceOption(Global.Service))
+    // kilocode_change start - managed Kilo credentials are unavailable through the legacy store
+    const managed = usesManagedKiloAccount()
+    const protectedIntegration = (integrationID: Integration.ID) => managed && isKiloAuthKey(integrationID)
+    const lookup = (id: ID) =>
+      db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
+    // kilocode_change end
     const decode = Schema.decodeUnknownSync(Value)
     const stored = (row: typeof CredentialTable.$inferSelect) => {
-      if (!row.integration_id) return
+      if (!row.integration_id || protectedIntegration(row.integration_id)) return // kilocode_change
       return new Info({
         id: row.id,
         integrationID: row.integration_id,
@@ -243,7 +252,7 @@ export const layer = Layer.effect(
 
     // kilocode_change start - process-local workspace credentials override host storage without being persisted
     const content = process.env.KILO_AUTH_CONTENT
-    const injected = yield* content === undefined
+    const local = yield* content === undefined
       ? Effect.succeed(new Map<Integration.ID, Info>())
       : Effect.try({
           try: () => JSON.parse(content) as unknown,
@@ -282,8 +291,9 @@ export const layer = Layer.effect(
           ),
         )
     const isolated = content !== undefined
-    const local = new Map(injected)
-    const find = (id: ID) => [...local.values()].find((credential) => credential.id === id)
+    const find = (id: ID) => {
+      for (const credential of local.values()) if (credential.id === id) return credential
+    }
 
     const lock = Semaphore.makeUnsafe(1)
     const writeLegacy = (integration: Integration.ID) =>
@@ -334,7 +344,15 @@ export const layer = Layer.effect(
 
     return Service.of({
       all: Effect.fn("Credential.all")(function* () {
-        if (isolated) return [...local.values()] // kilocode_change
+        // kilocode_change start
+        if (isolated) {
+          const visible: Info[] = []
+          for (const credential of local.values()) {
+            if (!protectedIntegration(credential.integrationID)) visible.push(credential)
+          }
+          return visible
+        }
+        // kilocode_change end
         return (yield* db
           .select()
           .from(CredentialTable)
@@ -347,6 +365,7 @@ export const layer = Layer.effect(
       }),
       list: Effect.fn("Credential.list")(function* (integrationID) {
         // kilocode_change start
+        if (protectedIntegration(integrationID)) return []
         if (isolated) {
           const credential = local.get(integrationID)
           return credential ? [credential] : []
@@ -364,11 +383,17 @@ export const layer = Layer.effect(
         })
       }),
       get: Effect.fn("Credential.get")(function* (id) {
-        if (isolated) return find(id) // kilocode_change - injected workspace credentials are process-local
-        const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
+        // kilocode_change start - injected workspace credentials are process-local
+        if (isolated) {
+          const credential = find(id)
+          return credential && !protectedIntegration(credential.integrationID) ? credential : undefined
+        }
+        const row = yield* lookup(id)
+        // kilocode_change end
         return row ? stored(row) : undefined
       }),
       create: Effect.fn("Credential.create")(function* (input) {
+        if (protectedIntegration(input.integrationID)) return yield* new ManagedError() // kilocode_change
         const credential = new Info({
           id: ID.create(),
           integrationID: input.integrationID,
@@ -404,11 +429,14 @@ export const layer = Layer.effect(
         return credential
       }),
       update: Effect.fn("Credential.update")(function* (id, updates) {
-        if (!updates.label && !updates.value) return
+        const changed = Boolean(updates.label || updates.value) // kilocode_change
+        if (!changed && !managed) return // kilocode_change
         // kilocode_change start - isolated updates never reach the host database
         if (isolated) {
           const credential = find(id)
           if (!credential) return
+          if (protectedIntegration(credential.integrationID)) return yield* new ManagedError()
+          if (!changed) return
           local.set(
             credential.integrationID,
             new Info({
@@ -419,7 +447,9 @@ export const layer = Layer.effect(
           )
           return
         }
-        const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
+        const row = yield* lookup(id)
+        if (row?.integration_id && protectedIntegration(row.integration_id)) return yield* new ManagedError()
+        if (!changed) return
         // kilocode_change end
         yield* db
           .update(CredentialTable)
@@ -433,10 +463,12 @@ export const layer = Layer.effect(
         // kilocode_change start - isolated removals remain process-local
         if (isolated) {
           const credential = find(id)
+          if (credential && protectedIntegration(credential.integrationID)) return yield* new ManagedError()
           if (credential) local.delete(credential.integrationID)
           return
         }
-        const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
+        const row = yield* lookup(id)
+        if (row?.integration_id && protectedIntegration(row.integration_id)) return yield* new ManagedError()
         // kilocode_change end
         yield* db.delete(CredentialTable).where(eq(CredentialTable.id, id)).run().pipe(Effect.orDie)
         if (row?.integration_id) yield* writeLegacy(row.integration_id) // kilocode_change

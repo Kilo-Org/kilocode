@@ -312,6 +312,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "حذف از لیست مجاز",
   "ui.permission.rule.addToDenied": "افزودن به لیست مسدود",
   "ui.permission.rule.removeFromDenied": "حذف از لیست مسدود",
+  "ui.permission.rule.fromConfig": "توسط یک فایل پیکربندی مدیریت می‌شود",
   "ui.permission.toolLabel.read": "خواندن",
   "ui.permission.toolLabel.edit": "ویرایش",
   "ui.permission.toolLabel.write": "نوشتن",
@@ -599,6 +600,7 @@ export const dict = {
   "deviceAuth.status.waiting": "در انتظار تأیید...",
   "deviceAuth.status.success": "ورود موفقیت‌آمیز بود!",
   "deviceAuth.status.failed": "ورود ناموفق بود",
+  "deviceAuth.error.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{delay}} دیگر دوباره تلاش کنید.",
   "deviceAuth.status.cancelled": "ورود لغو شد",
   "deviceAuth.action.copyError": "خطا در کپی",
   "deviceAuth.action.showDetails": "مشاهده جزئیات",
@@ -612,7 +614,20 @@ export const dict = {
 
   "profile.title": "پروفایل",
   "profile.notLoggedIn": "وارد نشده‌اید",
+  "profile.expired": "ورود شما به Kilo منقضی یا لغو شده است. برای ادامه دوباره وارد شوید.",
+  "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
+  "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
   "profile.action.login": "ورود با Kilo Code",
+  "profile.reconnect.title": "حالت حساب Kilo",
+  "profile.reconnect.description":
+    "برای انتقال این حساب به ورود امن جدید، Kilo را دوباره متصل کنید. حساب شما یکسان می‌ماند.",
+  "profile.reconnect.action": "اتصال دوباره Kilo",
+  "profile.reconnect.confirm.title": "آیا این حساب Kilo شماست؟",
+  "profile.reconnect.confirm.description":
+    "Kilo نتوانست حسابی را که در این دستگاه ذخیره شده است تأیید کند، بنابراین حسابی را که با آن وارد شدید بررسی کرد. تأیید همان حساب را حفظ می‌کند.",
+  "profile.reconnect.confirm.account": "اتصال دوباره به‌عنوان {account}",
+  "profile.reconnect.cancel": "لغو",
+  "deviceAuth.title.reconnect": "در حال اتصال دوباره حساب Kilo",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
   "profile.usage.title": "طرح‌ها و میزان استفاده",
@@ -672,7 +687,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "جستجوی وب را برای مدل‌های همه ارائه‌دهندگان در دسترس قرار دهید.",
   "settings.checkpoints.title": "نقاط بازیابی",
   "settings.display.title": "نمایش",
-  "settings.autocomplete.title": "تکمیل خودکار",
   "settings.notifications.title": "اعلان‌ها",
   "settings.context.title": "زمینه",
   "settings.indexing.title": "ایندکس‌گذاری",
@@ -797,6 +811,9 @@ export const dict = {
 
   "dialog.model.noProviders": "هیچ ارائه‌دهنده‌ای وجود ندارد",
   "dialog.model.unavailable": "مدل‌های Kilo در دسترس نیستند",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) در دسترس نیست. دوباره به ارائه‌دهنده متصل شوید یا مدل دیگری انتخاب کنید.",
+  "dialog.model.loadFailed": "بارگذاری ارائه‌دهندگان این پروژه ممکن نشد.",
 
   "prompt.placeholder.connecting": "در حال اتصال به سرور...",
   "prompt.placeholder.default": "پیامی بنویسید... (Enter برای ارسال، Shift+Enter برای خط جدید)",
@@ -848,8 +865,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "تله‌متری",
   "settings.aboutKiloCode.telemetry.description":
-    "تله‌متری توسط تنظیمات داخلی تله‌متری VS Code کنترل می‌شود. برای غیرفعال کردن آن، به Settings > Telemetry > Telemetry Level بروید و آن را روی «off» تنظیم کنید. VS Code را مجدداً راه‌اندازی کنید تا تغییر اعمال شود.",
-  "settings.aboutKiloCode.telemetry.openSettings": "باز کردن تنظیمات تله‌متری",
+    "با این کلید می‌توانید تنظیم تله‌متری Kilo را تغییر دهید. اگر VS Code یا محیط اجرا تله‌متری را غیرفعال کند، تله‌متری غیرفعال می‌ماند.",
+  "settings.aboutKiloCode.telemetry.toggle": "فعال کردن تله‌متری",
+  "settings.aboutKiloCode.telemetry.saveFailed": "به‌روزرسانی تنظیم تله‌متری ممکن نبود",
 
   "settings.agentBehaviour.subtab.agents": "عوامل",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Servers",
@@ -874,16 +892,6 @@ export const dict = {
   "settings.language.current": "فعلی:",
 
   "common.add": "افزودن",
-
-  "settings.autocomplete.model.title": "مدل تکمیل خودکار",
-  "settings.autocomplete.model.description": "مدل مورد استفاده برای تکمیل‌های درون‌خطی کد را انتخاب کنید",
-  "settings.autocomplete.autoTrigger.title": "فعال‌سازی تکمیل‌های خودکار درون‌خطی",
-  "settings.autocomplete.autoTrigger.description": "پیشنهادهای تکمیل درون‌خطی را هنگام تایپ به‌صورت خودکار نمایش بده",
-  "settings.autocomplete.smartKeybinding.title": "فعال‌سازی میانبر هوشمند وظایف درون‌خطی",
-  "settings.autocomplete.smartKeybinding.description": "از یک میانبر هوشمند برای فعال‌سازی وظایف درون‌خطی استفاده کن",
-  "settings.autocomplete.chatAutocomplete.title": "فعال‌سازی تکمیل خودکار متن چت",
-  "settings.autocomplete.chatAutocomplete.description": "نمایش پیشنهادات تکمیل خودکار در کادر متنی چت",
-  "settings.autocomplete.modelsHint": "برای انتخاب مدل مورد استفاده در تکمیل خودکار، به تنظیمات مدل‌ها مراجعه کنید.",
 
   "settings.notifications.sounds": "صداها",
   "settings.notifications.enable.title": "فعال‌سازی اعلان‌های صوتی",
@@ -1328,6 +1336,8 @@ export const dict = {
 
   "profile.personalAccount": "حساب شخصی",
   "profile.switchingAccount": "در حال تغییر حساب…",
+  "profile.unavailableAccount": "حساب در دسترس نیست",
+  "profile.switchFailed": "تغییر حساب تأیید نشد.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1413,6 +1423,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "در هر صورت ذخیره کن",
   "settings.saveBar.cancel": "لغو",
   "settings.saveBar.saveFailed": "ذخیره تنظیمات ممکن نشد",
+  "settings.saveBar.dismissError": "رد کردن",
+  "settings.saveBar.unconfirmedWrite": "میزبان افزونه «{{name}}» را تأیید نکرد.",
+  "settings.saveBar.unconfirmedSave": "میزبان افزونه ذخیره کردن را تأیید نکرد. دوباره تلاش کنید.",
 
   "notifications.action.next": "بعدی",
   "notifications.action.close": "بستن",

@@ -155,12 +155,11 @@ Application records commonly scope to user or organization. Cloud Agent durable 
 
 ### Model request gateway
 
-Gateway exposes endpoint families for chat API kinds, autocomplete, transcription, embeddings, catalogs, anonymous free access, custom LLM endpoints, and BYOK routing.
+Gateway exposes endpoint families for chat API kinds, transcription, embeddings, catalogs, anonymous free access, custom LLM endpoints, and BYOK routing.
 
 | Family | Static-source surfaces |
 |---|---|
 | Chat APIs | `/api/v1` on `ai-gateway.kilo.ai` (`apps/ai-gateway/`) for chat completions, responses, and messages |
-| FIM and edit | `/api/v1/fim/completions`, `/api/v1/edit/completions` |
 | Transcription | Audio transcription routes |
 | Embeddings | Embedding proxy routes |
 | Catalogs | Models, transcription models, embedding models, providers, models-by-provider, and validation routes |

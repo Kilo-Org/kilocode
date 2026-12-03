@@ -10,6 +10,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { Global } from "@opencode-ai/core/global"
 import { ConfigAgent } from "@/config/agent"
 import { Config } from "@/config/config"
+import { publicAccountConfig } from "@/kilocode/account/public-config"
 import { ConfigParse } from "@/config/parse"
 import { ConfigV2Compat } from "@/config/v2-compat"
 import { ConfigVariable } from "@/config/variable"
@@ -176,7 +177,7 @@ export namespace KilocodeConfigOverlay {
       revision: revision(canonical, exists, bytes),
       exists,
       writable: inside && (await canWrite(exists ? canonical : path.dirname(canonical))),
-      raw: isRecord(raw) ? raw : {},
+      raw: isRecord(raw) ? publicAccountConfig(raw) : {},
     }
   }
 
@@ -193,8 +194,9 @@ export namespace KilocodeConfigOverlay {
   export async function resolve(input: Input): Promise<Result> {
     // kilocode_change start - project agents untrusted, {file:} confined to the project root; global agents trusted
     const root = input.worktree && input.worktree !== "/" ? input.worktree : input.directory
-    const local = await withAgents(await project(input), await projectDirs(input), false, root)
-    const global = await withAgents(input.global, globalDirs(), true)
+    const local = publicAccountConfig(await withAgents(await project(input), await projectDirs(input), false, root))
+    const global = publicAccountConfig(await withAgents(input.global, globalDirs(), true))
+    const effective = publicAccountConfig(input.effective)
     // kilocode_change end
     const [globalTarget, projectTarget] = await Promise.all([
       target({ ...input, scope: "global" }),
@@ -207,16 +209,16 @@ export namespace KilocodeConfigOverlay {
     }
     return {
       scope: input.scope,
-      effective: input.effective,
+      effective,
       global,
       project: local,
       sources: input.sources,
       targets,
       fields: Object.fromEntries(
-        fieldPaths.map((parts) => [parts.join("."), field(input.scope, input.effective, global, local, [...parts])]),
+        fieldPaths.map((parts) => [parts.join("."), field(input.scope, effective, global, local, [...parts])]),
       ),
       collections: Object.fromEntries(
-        collectionPaths.map((key) => [key, collection(input.scope, input.effective, global, local, key)]),
+        collectionPaths.map((key) => [key, collection(input.scope, effective, global, local, key)]),
       ),
     }
   }

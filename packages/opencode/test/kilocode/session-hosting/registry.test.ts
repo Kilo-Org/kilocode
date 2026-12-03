@@ -100,6 +100,8 @@ function provider(name: string, session: string, options: { default?: boolean; a
     deleteWorkspace: (input) => Effect.succeed({ workspace: input.id, success: true }),
     createWorkspace: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     continueWorkspace: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
+    continuationAccount: Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
+    continuationDefaultModel: Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     startWorkspaceSession: () =>
       Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     attach: (input) => Effect.succeed({ session: input.id, expiresAt: 1 }),
@@ -157,33 +159,5 @@ it.effect("fails an unregistered provider instead of borrowing another provider"
     const error = yield* registry.require(brand("missing")).pipe(Effect.flip)
     expect(error.code).toBe("unknown_provider")
     expect(error.retryable).toBe(false)
-  }),
-)
-
-it.effect("selects the default provider only while it is available", () =>
-  Effect.gen(function* () {
-    const primary = provider("kilo-cloud", SESSION, { default: true })
-    const secondary = provider("other", SESSION)
-    const registry = create([primary.value, secondary.value])
-
-    expect(String((yield* registry.default)?.id)).toBe("kilo-cloud")
-
-    primary.availability.current = {
-      state: "unavailable",
-      reason: "signed_out",
-      message: "Sign in to Kilo to use cloud sessions",
-    }
-    expect(yield* registry.default).toBeUndefined()
-  }),
-)
-
-it.effect("does not promote a non-default provider when the default is unavailable", () =>
-  Effect.gen(function* () {
-    const primary = provider("kilo-cloud", SESSION, {
-      default: true,
-      availability: { state: "unavailable", reason: "signed_out", message: "Sign in to Kilo to use cloud sessions" },
-    })
-    const registry = create([primary.value, provider("other", SESSION).value])
-    expect(yield* registry.default).toBeUndefined()
   }),
 )

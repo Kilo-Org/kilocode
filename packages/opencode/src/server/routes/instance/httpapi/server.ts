@@ -6,6 +6,7 @@ import { FSUtil } from "@opencode-ai/core/fs-util"
 import { EffectFlock } from "@opencode-ai/core/util/effect-flock" // kilocode_change
 import * as Observability from "@opencode-ai/core/observability"
 import { Account } from "@/account/account"
+import { accountDocApi } from "@/kilocode/account/legacy-doc" // kilocode_change
 import { Agent } from "@/agent/agent"
 import { Auth } from "@/auth"
 import { BackgroundJob } from "@/background/job"
@@ -117,6 +118,7 @@ import {
   locations as locationServiceMapLayer,
 } from "@/kilocode/server/reference-reconciler" // kilocode_change
 import { buildLocationServiceMap, LocationServiceMap } from "@opencode-ai/core/location-services"
+import { v2Admission } from "@/kilocode/session/v2-admission" // kilocode_change
 import { layer as locationLayer } from "@opencode-ai/server/location"
 import { sessionLocationLayer } from "@opencode-ai/server/middleware/session-location"
 import { PtyEnvironment } from "@opencode-ai/server/pty-environment"
@@ -210,7 +212,7 @@ const serverRoutes = HttpApiBuilder.layer(ServerApi).pipe(
 // `HttpServerResponse.jsonUnsafe` runs JSON.stringify eagerly, so caching
 // the response also caches the serialized body — every /doc request reuses
 // the same Uint8Array instead of re-stringifying the spec.
-const docResponse = lazy(() => HttpServerResponse.jsonUnsafe(OpenApi.fromApi(PublicApi)))
+const docResponse = lazy(() => HttpServerResponse.jsonUnsafe(OpenApi.fromApi(accountDocApi(PublicApi)))) // kilocode_change
 
 const docRoute = HttpRouter.use((router) => router.add("GET", "/doc", () => Effect.succeed(docResponse()))).pipe(
   Layer.provide(authOnlyRouterLayer),
@@ -337,6 +339,7 @@ export function createRoutes(
       AppNodeBuilderV1.build(SessionV2.node, [
         [LocationServiceMap.node, locationServiceMapV2],
         [SessionExecution.node, SessionExecutionLocal.node],
+        v2Admission, // kilocode_change
       ]),
     ),
     Layer.provide(locationServiceMapV2),
@@ -380,6 +383,7 @@ export function createListenerRoutes(corsOptions?: CorsOptions) {
       AppNodeBuilderV1.build(SessionV2.node, [
         [LocationServiceMap.node, locationServiceMapV2],
         [SessionExecution.node, SessionExecutionLocal.node],
+        v2Admission,
       ]),
     ),
     Layer.provide(AppNodeBuilderV1.build(MoveSession.node, [[LocationServiceMap.node, locationServiceMapV2]])),

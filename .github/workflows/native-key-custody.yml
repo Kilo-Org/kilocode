@@ -1,0 +1,93 @@
+# kilocode_change - new file
+name: native key custody
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/native-key-custody.yml
+      - packages/opencode/src/kilocode/account/custody/**
+      - packages/opencode/test/kilocode/account/custody/**
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: Native ES256 custody (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: macos
+            runner: blacksmith-6vcpu-macos-15
+          - system: windows
+            runner: blacksmith-4vcpu-windows-2025
+          - system: windows-arm64
+            runner: windows-11-arm
+    env:
+      KILO_NATIVE_CUSTODY_PROOF: "1"
+      KILO_CLI_UTS_ENVIRONMENT: development
+      KILO_API_BASE: http://127.0.0.1:9
+      KILO_API_URL: http://127.0.0.1:9
+      KILO_AI_GATEWAY_URL: http://127.0.0.1:9/api/v1
+    steps:
+      - name: Checkout repository
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          install: false
+      - name: Prove Keychain custody with outbound networking denied
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/kilo-custody.XXXXXX")
+          chain="$dir/proof.keychain-db"
+          decoy="$dir/decoy.keychain-db"
+          previous=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/' || true)
+          password=$(uuidgen)
+          cleanup() {
+            if [ -n "$previous" ]; then security default-keychain -d user -s "$previous" || true; fi
+            security delete-keychain "$chain"
+            security delete-keychain "$decoy"
+            rm -f "$dir/.kilo-uts-native.lock"
+            rmdir "$dir"
+          }
+          security create-keychain -p "$password" "$chain"
+          trap cleanup EXIT
+          security create-keychain -p "$password" "$decoy"
+          security default-keychain -d user -s "$chain"
+          security unlock-keychain -p "$password" "$chain"
+          export KILO_NATIVE_CUSTODY_KEYCHAIN="$chain" KILO_NATIVE_CUSTODY_DECOY="$decoy"
+          cd "$RUNNER_TEMP"
+          sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
+            bun --no-env-file test "$GITHUB_WORKSPACE/packages/opencode/test/kilocode/account/custody/" --timeout 15000
+      - name: Prove Credential Manager and CNG custody with outbound networking denied
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bun = Join-Path $env:RUNNER_TEMP 'native-custody-bun.exe'
+          Copy-Item -LiteralPath (Get-Command bun.exe).Source -Destination $bun
+          $rule = 'KiloNativeCustodyProof-' + [guid]::NewGuid().ToString()
+          if (Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { $_.Enabled -ne 'True' }) {
+            throw 'Outbound isolation unavailable: a Windows Firewall profile is disabled'
+          }
+          & netsh.exe advfirewall firewall add rule "name=$rule" dir=out action=block "program=$bun" enable=yes profile=any
+          if ($LASTEXITCODE -ne 0) { throw 'Could not add outbound firewall rule' }
+          try {
+            Get-NetFirewallRule -DisplayName $rule -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            Set-Location $env:RUNNER_TEMP
+            $env:KILO_NATIVE_EXPECT_ARCH = if ('${{ matrix.system }}' -eq 'windows-arm64') { 'arm64' } else { 'x64' }
+            & $bun --no-env-file test "$env:GITHUB_WORKSPACE/packages/opencode/test/kilocode/account/custody/" --timeout 15000
+            if ($LASTEXITCODE -ne 0) { throw "Native custody test failed: $LASTEXITCODE" }
+          } finally {
+            Remove-NetFirewallRule -DisplayName $rule
+            Remove-Item -LiteralPath $bun
+          }

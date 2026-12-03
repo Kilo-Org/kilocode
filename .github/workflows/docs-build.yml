@@ -10,21 +10,25 @@ on:
       - "packages/kilo-docs/**"
   workflow_dispatch:
 
+# kilocode_change start
+permissions:
+  contents: read
+# kilocode_change end
+
 jobs:
   build:
     name: Build docs site
-    runs-on: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }} # kilocode_change
+    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6 # kilocode_change
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
       - name: Build site
         run: bun run --filter @kilocode/kilo-docs build
-        env:
-          NEXT_PUBLIC_POSTHOG_KEY: ${{ secrets.POSTHOG_API_KEY }}
 
       - name: Run tests
         run: bun run --filter @kilocode/kilo-docs test

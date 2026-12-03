@@ -24,6 +24,7 @@ import { KiloReadObject } from "@/kilocode/tool/read-object" // kilocode_change
 import { isInterrupted } from "@/kilocode/effect/cause" // kilocode_change
 import * as SandboxPolicy from "@/kilocode/sandbox/policy" // kilocode_change
 import { CommandTimeout } from "@/kilocode/command-timeout" // kilocode_change
+import { model as modelEnv } from "@/kilocode/process/env" // kilocode_change
 import { Suggestion } from "@/kilocode/suggestion" // kilocode_change
 import { Question } from "@/question" // kilocode_change
 import { BUILTIN_COMMANDS } from "@/kilocode/session/builtin-commands" // kilocode_change
@@ -96,6 +97,8 @@ import { SessionResume } from "@/kilocode/session-resume" // kilocode_change
 import { SessionResumeImport } from "@/kilocode/session-resume/import" // kilocode_change
 import { KiloSessionContinuation } from "@/kilocode/session/continuation" // kilocode_change
 import { KiloSessionControl } from "@/kilocode/session/control" // kilocode_change
+import type { AccountContextError } from "@/kilocode/permission/account-context-wire" // kilocode_change
+import { Current } from "@/kilocode/permission/managed-context" // kilocode_change
 import { KiloSessionSteering } from "@/kilocode/session/steering" // kilocode_change
 import { Goal } from "@/kilocode/session/goal/runner" // kilocode_change
 import { GoalPolicy } from "@/kilocode/session/goal/policy" // kilocode_change
@@ -150,9 +153,18 @@ function isOrphanedInterruptedTool(part: SessionV1.ToolPart) {
 export interface Interface {
   readonly cancel: (sessionID: SessionID, scope?: KiloSessionControl.AbortScope) => Effect.Effect<void> // kilocode_change
   readonly paused: (sessionID: SessionID) => Effect.Effect<boolean> // kilocode_change - wakeup resume refuses a paused session instead of dropping its turn
-  readonly prompt: (input: PromptInput) => Effect.Effect<SessionV1.WithParts, Image.Error>
-  readonly loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts>
-  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError>
+  // kilocode_change start - carry cancellation across HTTP preflight and the handoff to SessionPrompt
+  readonly checkpoint: (sessionID: SessionID) => Effect.Effect<KiloSessionControl.Ticket>
+  readonly prompt: (
+    input: PromptInput,
+    prior?: KiloSessionControl.Ticket,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | AccountContextError>
+  readonly loop: (
+    input: LoopInput,
+    prior?: KiloSessionControl.Ticket,
+  ) => Effect.Effect<SessionV1.WithParts, AccountContextError>
+  // kilocode_change end
+  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | AccountContextError> // kilocode_change
   readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Error>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
 }
@@ -205,6 +217,7 @@ export const layer = Layer.effect(
 
     // kilocode_change start
     const control = yield* KiloSessionControl.make
+    const checkpoint = (id: SessionID) => control.begin(id, false)
     const cancel: (
       sessionID: SessionID,
       scope?: KiloSessionControl.AbortScope,
@@ -228,7 +241,14 @@ export const layer = Layer.effect(
     const goals = yield* Goal.make({
       control,
       cancel: (id, preserve) => cancel(id, "tree", preserve),
-      create: (input) => prepare(input, true).pipe(Effect.scoped),
+      create: (input) =>
+        sessions
+          .admit(input.sessionID)
+          .pipe(
+            Effect.flatMap((binding) =>
+              prepare(input, true).pipe(Effect.scoped, Effect.provideService(Current, binding)),
+            ),
+          ),
       prompt: (input, ticket) => prompt(input, ticket),
     })
     // kilocode_change end
@@ -461,6 +481,21 @@ export const layer = Layer.effect(
       let error: Error | undefined
       const taskAbort = new AbortController()
       // kilocode_change start - shared reader for the child session id written by task.ts ctx.metadata (#6321)
+      const scope = yield* permission.authorizationScope()
+      const grants: NonNullable<Permission.AskOutcome["recheck"]>[] = []
+      const authorize = (req: Parameters<Tool.Context["ask"]>[0], managedOnly?: boolean) =>
+        KiloSessionPrompt.askPermission({
+          permission,
+          agents,
+          sessions,
+          agent: taskAgent,
+          session,
+          currentOrigins: config.get().pipe(Effect.map((cfg) => cfg.permission_origins)),
+          request: { ...req, sessionID, managedOnly: managedOnly ?? req.managedOnly, scope },
+          authorized: (outcome) => {
+            if (outcome.recheck) grants.push(outcome.recheck)
+          },
+        }).pipe(Effect.asVoid, Effect.orDie)
       const childID = () => {
         const meta = part.state.status !== "pending" ? part.state.metadata : undefined
         return (meta as { sessionId?: string } | undefined)?.sessionId
@@ -475,7 +510,7 @@ export const layer = Layer.effect(
           callID: part.callID,
           // kilocode_change start
           extra: {
-            bypassAgentCheck: true,
+            namedAgentTypes: [task.agent],
             promptOps,
             workflow, // kilocode_change
           },
@@ -490,18 +525,9 @@ export const layer = Layer.effect(
               } satisfies SessionV1.ToolPart)
             }),
           // kilocode_change start - resolve permissions at ask time so active tools see config edits
-          ask: (req: any) =>
-            KiloSessionPrompt.askPermission({
-              permission,
-              agents,
-              sessions,
-              agent: taskAgent,
-              session,
-              request: {
-                ...req,
-                sessionID,
-              },
-            }).pipe(Effect.orDie),
+          ask: authorize,
+          checkManaged: (req) => authorize(req, true),
+          recheck: () => Effect.forEach(grants, (check) => check(), { discard: true }).pipe(Effect.orDie),
           // kilocode_change end
         })
         .pipe(
@@ -618,11 +644,17 @@ export const layer = Layer.effect(
       } satisfies SessionV1.TextPart)
     })
 
-    const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (input: ShellInput, ready?: Latch.Latch) {
+    const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (
+      input: ShellInput,
+      ready: Latch.Latch,
+      ticket: KiloSessionControl.Ticket, // kilocode_change
+    ) {
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const markReady = ready ? ready.open.pipe(Effect.asVoid) : Effect.void
+          const markReady = ready.open.pipe(Effect.asVoid) // kilocode_change
           const { msg, part, cwd } = yield* Effect.gen(function* () {
+            yield* restore(sessions.admit(input.sessionID)) // kilocode_change
+            if (!ticket.current()) return yield* Effect.interrupt // kilocode_change
             yield* goals.pause(input.sessionID) // kilocode_change
             const ctx = yield* InstanceState.context
             const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
@@ -638,6 +670,7 @@ export const layer = Layer.effect(
               throw error
             }
             const model = input.model ?? agent.model ?? (yield* currentModel(input.sessionID))
+            if (!ticket.current()) return yield* Effect.interrupt // kilocode_change
             const userMsg: SessionV1.User = {
               id: input.messageID ?? MessageID.ascending(),
               sessionID: input.sessionID,
@@ -753,12 +786,14 @@ export const layer = Layer.effect(
               )
               const cmd = ChildProcess.make(sh, args, {
                 cwd,
-                extendEnv: true,
-                env: { ...shellEnv.env, TERM: "dumb" },
+                extendEnv: false, // kilocode_change
+                env: modelEnv({ ...shellEnv.env, TERM: "dumb" }), // kilocode_change
                 stdin: "ignore",
                 forceKillAfter: "3 seconds",
               })
-              const handle = yield* spawner.spawn(cmd)
+              yield* sessions.admit(input.sessionID) // kilocode_change
+              if (!ticket.current()) yield* Effect.interrupt // kilocode_change
+              const handle = yield* spawner.spawn(cmd).pipe(Effect.orDie) // kilocode_change
               // kilocode_change start
               timeout = yield* CommandTimeout.drain(
                 handle,
@@ -772,9 +807,9 @@ export const layer = Layer.effect(
                   }),
                 ),
                 "shell command terminated",
-              )
+              ).pipe(Effect.orDie)
               // kilocode_change end
-            }).pipe(Effect.scoped, Effect.orDie),
+            }).pipe(Effect.scoped), // kilocode_change
           ).pipe(Effect.exit)
 
           if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !Cause.hasDies(exit.cause)) {
@@ -835,7 +870,11 @@ export const layer = Layer.effect(
     })
 
     // kilocode_change start - prepare Goal admission without persisting or cancelling prior work
-    const prepare = Effect.fn("SessionPrompt.prepare")(function* (input: PromptInput, defer = false) {
+    const prepare = Effect.fn("SessionPrompt.prepare")(function* (
+      input: PromptInput,
+      defer = false,
+      ticket?: KiloSessionControl.Ticket,
+    ) {
       // kilocode_change end
       const agentName = input.agent ?? (yield* sessions.get(input.sessionID).pipe(Effect.orDie)).agent // kilocode_change
       const ag = agentName ? yield* agents.get(agentName) : yield* agents.defaultInfo()
@@ -1429,6 +1468,8 @@ export const layer = Layer.effect(
 
       // kilocode_change start - commit the prepared Goal message only after cancellation fences
       return Effect.gen(function* () {
+        yield* sessions.admit(input.sessionID)
+        if (ticket && !ticket.current()) return yield* Effect.interrupt
         if (defer) yield* select
         yield* sessions.updateMessage(info)
         for (const part of parts) yield* sessions.updatePart(part)
@@ -1438,19 +1479,35 @@ export const layer = Layer.effect(
       // kilocode_change end
     }) // kilocode_change - scope preparation and persistence together for normal prompts
 
-    const createUserMessage = (input: PromptInput) => prepare(input).pipe(Effect.flatten, Effect.scoped) // kilocode_change
+    // kilocode_change start - intake may wait for an earlier prompt before touching attachments or history
+    const createUserMessage = Effect.fnUntraced(function* (input: PromptInput, ticket: KiloSessionControl.Ticket) {
+      if (!ticket.current()) return yield* Effect.interrupt
+      const binding = yield* sessions.admit(input.sessionID)
+      if (!ticket.current()) return yield* Effect.interrupt
+      return yield* prepare(input, false, ticket).pipe(
+        Effect.flatten,
+        Effect.scoped,
+        Effect.provideService(Current, binding),
+      )
+    })
+    // kilocode_change end
 
     // kilocode_change start
     const prompt: (
       input: PromptInput,
       prior?: KiloSessionControl.Ticket,
-    ) => Effect.Effect<SessionV1.WithParts, Image.Error> = Effect.fn("SessionPrompt.prompt")(
-      function* (input: PromptInput, prior?: KiloSessionControl.Ticket) {
+      force?: boolean,
+    ) => Effect.Effect<SessionV1.WithParts, Image.Error | AccountContextError> = Effect.fn("SessionPrompt.prompt")(
+      function* (input: PromptInput, prior?: KiloSessionControl.Ticket, force?: boolean) {
+        const before = prior ?? (yield* checkpoint(input.sessionID))
+        yield* sessions.admit(input.sessionID)
+        if (!before.current()) return yield* Effect.interrupt
         const background = KiloSessionControl.background(input.parts)
         // kilocode_change - a real user message takes priority over an active goal
         // for its turn but must not pause the goal; the goal loop resumes after it.
         const human = input.parts.some((part) => part.type !== "text" || !part.synthetic)
-        const ticket = prior ?? (yield* control.begin(input.sessionID, input.noReply !== true && human))
+        const resume = force ?? (input.noReply !== true && human)
+        const ticket = resume ? yield* control.begin(input.sessionID, true, before) : before
         // kilocode_change end
         const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
         yield* revert.cleanup(session)
@@ -1461,16 +1518,14 @@ export const layer = Layer.effect(
         // kilocode_change end
         // kilocode_change start
         const message = yield* background
-          ? createUserMessage(input)
-          : KiloSessionPrompt.intake(
-              input.sessionID,
-              Effect.suspend(() => (ticket.current() ? createUserMessage(input) : Effect.interrupt)),
-            )
+          ? createUserMessage(input, ticket)
+          : KiloSessionPrompt.intake(input.sessionID, createUserMessage(input, ticket))
         // kilocode_change end
         yield* sessions.touch(input.sessionID)
 
         const permissions: PermissionV1.Rule[] = []
         for (const [t, enabled] of Object.entries(input.tools ?? {})) {
+          if (t === "*" && enabled && !(yield* permission.canEnableUnrestricted())) continue // kilocode_change
           permissions.push({ permission: t, action: enabled ? "allow" : "deny", pattern: "*" })
         }
         if (permissions.length > 0) {
@@ -1504,15 +1559,18 @@ export const layer = Layer.effect(
         // Queue tails and runner fibers can resume outside the HTTP request's
         // ambient instance context; bridge both Effect refs and legacy ALS.
         const bridge = yield* EffectBridge.make()
+        if (!ticket.running()) return message
         return yield* KiloSessionPromptQueue.enqueue(
           input.sessionID,
           message.info.id,
           bridge.run(
-            loop({ sessionID: input.sessionID, snapshotInitialization: input.snapshotInitialization }, ticket).pipe(
-              Effect.orDie,
-            ),
+            loop(
+              { sessionID: input.sessionID, snapshotInitialization: input.snapshotInitialization },
+              ticket,
+              false, // A queued prompt must not unpause the session.
+            ).pipe(Effect.catchTag("NotFoundError", Effect.die)),
           ), // kilocode_change
-          bridge.run(lastAssistant(input.sessionID)),
+          bridge.run(lastAssistant(input.sessionID).pipe(Effect.orDie)),
           dismiss,
           !background,
         )
@@ -1522,7 +1580,7 @@ export const layer = Layer.effect(
       (work, input) => drain.track(input.sessionID, work), // kilocode_change
     )
 
-    const lastAssistant = Effect.fnUntraced(function* (sessionID: SessionID) {
+    const lastAssistant = Effect.fnUntraced(function* (sessionID: SessionID, empty?: Effect.Effect<never>) {
       // kilocode_change start - retry when cancel races before shellImpl writes messages
       for (let attempt = 0; attempt < 10; attempt++) {
         const match = yield* sessions.findMessage(sessionID, (m) => m.info.role !== "user")
@@ -1531,6 +1589,7 @@ export const layer = Layer.effect(
         if (msgs.length > 0) return msgs[0]
         yield* Effect.sleep("50 millis")
       }
+      if (empty) return yield* empty
       // kilocode_change end
       throw new Error("Impossible")
     })
@@ -1539,9 +1598,7 @@ export const layer = Layer.effect(
     const closeReasons = new Map<string, KiloSession.CloseReason>()
 
     // kilocode_change start - retain request-scoped snapshot initialization policy
-    const runLoop: (input: LoopInput) => Effect.Effect<MessageV2.WithParts, NotFoundError> = Effect.fn(
-      "SessionPrompt.run",
-    )(function* (input: LoopInput) {
+    const runLoop = Effect.fn("SessionPrompt.run")(function* (input: LoopInput) {
       const sessionID = input.sessionID
       // kilocode_change end
       // kilocode_change — cache environment details per turn (prompt caching)
@@ -1556,6 +1613,7 @@ export const layer = Layer.effect(
       const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
 
       while (true) {
+        yield* sessions.admit(sessionID) // kilocode_change - queued or multi-step work must still match the current billing scope
         yield* status.set(sessionID, { type: "busy" })
         yield* Effect.logInfo("loop", { "session.id": sessionID, step })
 
@@ -1760,7 +1818,7 @@ export const layer = Layer.effect(
 
         const outcome: "break" | "continue" = yield* Effect.gen(function* () {
           const lastUserMsg = msgs.findLast((m) => m.info.role === "user")
-          const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
+          const namedAgentTypes = lastUserMsg?.parts.flatMap((p) => (p.type === "agent" ? [p.name] : [])) ?? [] // kilocode_change
           const promptOps = yield* ops(sessionID) // kilocode_change
 
           // kilocode_change start
@@ -1779,7 +1837,7 @@ export const layer = Layer.effect(
             session,
             model,
             processor: handle,
-            bypassAgentCheck,
+            namedAgentTypes, // kilocode_change
             messages: msgs,
             promptOps,
             goalOps: goals, // kilocode_change
@@ -1843,7 +1901,10 @@ export const layer = Layer.effect(
               )
             const nextSize = cleared > 0 ? Buffer.byteLength(JSON.stringify(modelMsgs)) : size
             if (nextSize > REQUEST_PRUNE_BYTES)
-              yield* Effect.logWarning("payload still large after pruning", { "session.id": sessionID, size: nextSize })
+              yield* Effect.logWarning("payload still large after pruning", {
+                "session.id": sessionID,
+                size: nextSize,
+              })
           }
           // kilocode_change end
           const system = [
@@ -2011,57 +2072,64 @@ export const layer = Layer.effect(
     const loop: (
       input: LoopInput,
       prior?: KiloSessionControl.Ticket,
-    ) => Effect.Effect<MessageV2.WithParts, NotFoundError> = Effect.fn("SessionPrompt.loop")(function* (
-      input: LoopInput,
-      prior?: KiloSessionControl.Ticket,
-    ) {
-      const ticket = prior ?? (yield* control.begin(input.sessionID, true))
-      if (!ticket.running()) return yield* lastAssistant(input.sessionID)
-      const session = yield* sessions.get(input.sessionID)
-      if (!input.resume) {
-        yield* KiloSessionPrompt.recoverDanglingAssistant({ sessionID: input.sessionID, status, sessions })
-        yield* KiloSessionPrompt.recoverProviderFinishError({ sessionID: input.sessionID, status, sessions })
-        yield* KiloSessionPrompt.recoverFailedAssistant({ sessionID: input.sessionID, status, sessions })
-      }
-      if (!ticket.running()) return yield* lastAssistant(input.sessionID)
-      yield* KiloSession.publishTurnOpen({ sessionID: input.sessionID })
-      return yield* Effect.onExit(
-        state.ensureRunning(
-          input.sessionID,
-          lastAssistant(input.sessionID).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (!closeReasons.has(input.sessionID)) closeReasons.set(input.sessionID, "interrupted")
-              }),
+      resume?: boolean,
+    ) => Effect.Effect<MessageV2.WithParts, NotFoundError | AccountContextError> = Effect.fn("SessionPrompt.loop")(
+      function* (input: LoopInput, prior?: KiloSessionControl.Ticket, resume = true) {
+        // Capture cancellation before admission without unpausing a denied session.
+        const before = prior ?? (yield* checkpoint(input.sessionID))
+        const binding = yield* sessions.admit(input.sessionID)
+        if (!before.current()) return yield* lastAssistant(input.sessionID)
+        const ticket = resume ? yield* control.begin(input.sessionID, true, before) : before
+        if (!ticket.running()) return yield* lastAssistant(input.sessionID)
+        const session = yield* sessions.get(input.sessionID)
+        if (!input.resume) {
+          yield* KiloSessionPrompt.recoverDanglingAssistant({ sessionID: input.sessionID, status, sessions })
+          yield* KiloSessionPrompt.recoverProviderFinishError({ sessionID: input.sessionID, status, sessions })
+          yield* KiloSessionPrompt.recoverFailedAssistant({ sessionID: input.sessionID, status, sessions })
+        }
+        if (!ticket.running()) return yield* lastAssistant(input.sessionID)
+        yield* KiloSession.publishTurnOpen({ sessionID: input.sessionID })
+        return yield* Effect.onExit(
+          state.ensureRunning(
+            input.sessionID,
+            lastAssistant(input.sessionID).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (!closeReasons.has(input.sessionID)) closeReasons.set(input.sessionID, "interrupted")
+                }),
+              ),
+              Effect.orDie,
             ),
-            Effect.orDie,
+            runLoop(input).pipe(Effect.catchTag("NotFoundError", Effect.die), Effect.provideService(Current, binding)),
+            ticket.running,
           ),
-          runLoop(input).pipe(Effect.orDie),
-          ticket.running,
-        ),
-        Effect.fnUntraced(function* (exit) {
-          yield* KiloSession.publishTurnClose({
-            sessionID: input.sessionID,
-            parentID: session.parentID,
-            reason: KiloSessionPrompt.resolveCloseReason({
+          Effect.fnUntraced(function* (exit) {
+            yield* KiloSession.publishTurnClose({
               sessionID: input.sessionID,
-              closeReasons,
-              exit,
-            }),
-          })
-        }),
-      )
-    })
+              parentID: session.parentID,
+              reason: KiloSessionPrompt.resolveCloseReason({
+                sessionID: input.sessionID,
+                closeReasons,
+                exit,
+              }),
+            })
+          }),
+        )
+      },
+    )
     // kilocode_change end
 
-    const shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError> = Effect.fn(
-      "SessionPrompt.shell",
-    )(function* (input: ShellInput) {
+    const shell = Effect.fn("SessionPrompt.shell")(function* (input: ShellInput) {
+      // kilocode_change start
+      const ticket = yield* checkpoint(input.sessionID)
+      yield* sessions.admit(input.sessionID)
+      if (!ticket.current()) return yield* Effect.interrupt
+      // kilocode_change end
       const ready = yield* Latch.make()
       return yield* state.startShell(
         input.sessionID,
-        lastAssistant(input.sessionID).pipe(Effect.orDie),
-        shellImpl(input, ready),
+        lastAssistant(input.sessionID, Effect.interrupt).pipe(Effect.orDie), // kilocode_change - cancellation before the first shell message has no fallback
+        shellImpl(input, ready, ticket), // kilocode_change
         ready,
       )
     })
@@ -2076,9 +2144,10 @@ export const layer = Layer.effect(
     const handleResume = Effect.fn("SessionPrompt.handleResume")(function* (input: {
       cmdInput: CommandInput
       format: SessionResume.Format
+      ticket: KiloSessionControl.Ticket
     }) {
       const ctx = yield* InstanceState.context
-      const session = yield* sessions.get(input.cmdInput.sessionID).pipe(Effect.orDie)
+      yield* sessions.get(input.cmdInput.sessionID).pipe(Effect.orDie)
       // kilocode_change start - test-only resume roots via Context.Service
       const opt = yield* Effect.serviceOption(SessionResume.ResumeRoots)
       const roots = Option.getOrUndefined(opt) ?? {}
@@ -2295,6 +2364,8 @@ export const layer = Layer.effect(
       // Map + write the transcript through the shared import path so the slash
       // command and the HTTP endpoint stay in lockstep. Surface structural
       // failures (assistant-first, empty result) as session error events.
+      yield* sessions.admit(input.cmdInput.sessionID)
+      if (!input.ticket.current()) return yield* Effect.interrupt
       const writeExit = yield* Effect.exit(
         SessionResumeImport.write({
           sessionID: input.cmdInput.sessionID,
@@ -2328,8 +2399,12 @@ export const layer = Layer.effect(
     // kilocode_change end
 
     const command = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
-      if (input.command === "goal") return yield* goals.command(input) // kilocode_change
-      const ticket = yield* control.begin(input.sessionID, false) // kilocode_change
+      // kilocode_change start
+      const ticket = yield* checkpoint(input.sessionID)
+      yield* sessions.admit(input.sessionID)
+      if (!ticket.current()) return yield* Effect.interrupt
+      if (input.command === "goal") return yield* goals.command(input)
+      // kilocode_change end
       yield* Effect.logInfo("command", {
         "session.id": input.sessionID,
         command: input.command,
@@ -2359,7 +2434,7 @@ export const layer = Layer.effect(
       // kilocode_change start - resume commands import external transcripts
       const fmt = isResumeCommand(input.command)
       if (fmt) {
-        return yield* handleResume({ cmdInput: input, format: fmt })
+        return yield* handleResume({ cmdInput: input, format: fmt, ticket })
       }
       // kilocode_change end
       const raw = input.arguments.match(argsRegex) ?? []
@@ -2400,6 +2475,8 @@ export const layer = Layer.effect(
         const cfg = yield* config.get()
         const sh = Shell.preferred(cfg.shell)
         // kilocode_change start
+        yield* sessions.admit(input.sessionID)
+        if (!ticket.current()) return yield* Effect.interrupt
         const results = yield* CommandTimeout.texts(
           shellMatches.map(([, cmd]) => cmd),
           sh,
@@ -2489,7 +2566,8 @@ export const layer = Layer.effect(
           variant: isSubtask ? input.variant : variant, // kilocode_change
           snapshotInitialization: input.snapshotInitialization, // kilocode_change
         },
-        yield* control.begin(input.sessionID, true, ticket),
+        ticket,
+        true, // kilocode_change - commands resume only after the nested prompt passes admission
       ) // kilocode_change
       yield* events.publish(Command.Event.Executed, {
         name: input.command,
@@ -2502,9 +2580,10 @@ export const layer = Layer.effect(
 
     return Service.of({
       cancel,
+      checkpoint, // kilocode_change
       paused: (id) => control.paused(id), // kilocode_change - wakeup resume reads it before forking a turn
       prompt,
-      loop: (input) => loop(input).pipe(Effect.orDie),
+      loop: (input, prior) => loop(input, prior).pipe(Effect.catchTag("NotFoundError", Effect.die)), // kilocode_change
       shell,
       command,
       resolvePromptParts,

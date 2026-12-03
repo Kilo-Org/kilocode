@@ -298,6 +298,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "从允许列表移除",
   "ui.permission.rule.addToDenied": "添加到拒绝列表",
   "ui.permission.rule.removeFromDenied": "从拒绝列表移除",
+  "ui.permission.rule.fromConfig": "由配置文件管理",
   "ui.permission.toolLabel.read": "读取",
   "ui.permission.toolLabel.edit": "编辑",
   "ui.permission.toolLabel.write": "写入",
@@ -656,6 +657,7 @@ export const dict = {
   "deviceAuth.status.waiting": "等待授权中...",
   "deviceAuth.status.success": "登录成功！",
   "deviceAuth.status.failed": "登录失败",
+  "deviceAuth.error.rateLimited": "登录尝试次数过多。请在 {{delay}}后重试。",
   "deviceAuth.error.detailsTitle": "登录错误详情",
   "deviceAuth.status.cancelled": "登录已取消",
   "deviceAuth.action.tryAgain": "重试",
@@ -669,7 +671,19 @@ export const dict = {
 
   "profile.title": "个人资料",
   "profile.notLoggedIn": "未登录",
+  "profile.expired": "你的 Kilo 登录已过期或已被撤销。请重新登录以继续。",
+  "profile.unavailable": "无法加载你的 Kilo 个人资料。Kilo 目前可能无法访问。",
+  "profile.stale": "无法刷新你的个人资料。正在显示上次加载的信息。",
   "profile.action.login": "使用 Kilo Code 登录",
+  "profile.reconnect.title": "Kilo 账户模式",
+  "profile.reconnect.description": "重新连接 Kilo，将此账户迁移到新的安全登录方式。你的账户保持不变。",
+  "profile.reconnect.action": "重新连接 Kilo",
+  "profile.reconnect.confirm.title": "这是你的 Kilo 账户吗？",
+  "profile.reconnect.confirm.description":
+    "Kilo 无法验证此设备上保存的账户，因此检查了你登录所用的账户。批准后将保留同一账户。",
+  "profile.reconnect.confirm.account": "以 {account} 重新连接",
+  "profile.reconnect.cancel": "取消",
+  "deviceAuth.title.reconnect": "正在重新连接你的 Kilo 账户",
   "profile.balance.title": "余额",
   "profile.balance.refresh": "刷新余额",
   "profile.usage.title": "套餐与用量",
@@ -729,9 +743,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "让所有提供商的模型都可使用网页搜索。",
   "settings.checkpoints.title": "检查点",
   "settings.display.title": "显示",
-  "settings.autocomplete.title": "自动补全",
-  "settings.autocomplete.model.title": "自动补全模型",
-  "settings.autocomplete.model.description": "选择用于内联代码补全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -786,6 +797,8 @@ export const dict = {
 
   "dialog.model.noProviders": "无供应商",
   "dialog.model.unavailable": "Kilo 模型不可用",
+  "dialog.model.selectedUnavailable": "{{model}}（{{provider}}）不可用。请重新连接供应商或选择其他模型。",
+  "dialog.model.loadFailed": "无法加载此项目的供应商。",
 
   "prompt.placeholder.connecting": "正在连接服务器...",
   "prompt.placeholder.error": "连接失败。请检查输出面板或重启扩展。",
@@ -832,8 +845,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "遥测",
   "settings.aboutKiloCode.telemetry.description":
-    '遥测由 VS Code 的内置遥测设置控制。若要将其禁用，请转到「设置」>「遥测」>「遥测级别」并将其设置为 "off"。重启 VS Code 以应用更改。',
-  "settings.aboutKiloCode.telemetry.openSettings": "打开遥测设置",
+    "使用此开关更改 Kilo 的遥测设置。如果 VS Code 或运行环境禁用了遥测，遥测将保持关闭。",
+  "settings.aboutKiloCode.telemetry.toggle": "启用遥测",
+  "settings.aboutKiloCode.telemetry.saveFailed": "无法更新遥测设置",
 
   "settings.agentBehaviour.subtab.agents": "代理",
   "settings.agentBehaviour.subtab.mcpServers": "MCP 服务器",
@@ -856,13 +870,6 @@ export const dict = {
 
   "common.add": "添加",
 
-  "settings.autocomplete.autoTrigger.title": "启用自动内联补全",
-  "settings.autocomplete.autoTrigger.description": "在您输入时自动显示内联补全建议",
-  "settings.autocomplete.smartKeybinding.title": "启用智能内联任务快捷键",
-  "settings.autocomplete.smartKeybinding.description": "使用智能快捷键触发内联任务",
-  "settings.autocomplete.chatAutocomplete.title": "启用聊天文本框自动补全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文本框中显示自动补全建议",
-  "settings.autocomplete.modelsHint": "若要选择用于自动补全的模型，请参阅模型设置。",
   "settings.notifications.sounds": "声音",
   "settings.notifications.enable.title": "启用声音通知",
   "settings.notifications.enable.description": "在会话完成、遇到错误或需要你输入时播放声音",
@@ -1256,6 +1263,8 @@ export const dict = {
   "dialog.model.notSet": "未设置",
   "profile.personalAccount": "个人账户",
   "profile.switchingAccount": "正在切换账户…",
+  "profile.unavailableAccount": "不可用的账户",
+  "profile.switchFailed": "无法确认账户切换。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/zh.ts
 
   "question.summary": "第 {{n}} / {{total}} 个问题",
@@ -1338,6 +1347,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "仍然保存",
   "settings.saveBar.saving": "保存中…",
   "settings.saveBar.saveFailed": "无法保存设置",
+  "settings.saveBar.dismissError": "忽略",
+  "settings.saveBar.unconfirmedWrite": "扩展宿主未确认「{{name}}」。",
+  "settings.saveBar.unconfirmedSave": "扩展宿主未确认保存。请重试。",
   "settings.saveBar.cancel": "取消",
   "notifications.action.next": "下一个",
   "notifications.action.close": "关闭",

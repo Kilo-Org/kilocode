@@ -23,6 +23,7 @@ internal class ActiveTreeReorder(private val view: ActiveTreeView, private val o
     @RequiresEdt
     fun pick(point: Point): String? = view.regions.entry(point)?.takeIf {
         view.isEnabled && preview == null && movable(it) &&
+            view.regions.control(it)?.contains(point) != true &&
             view.regions.hits(it).none { hit -> hit.enabled && hit.bounds.contains(point) }
     }?.key
 
@@ -108,7 +109,14 @@ internal class ActiveTreeReorder(private val view: ActiveTreeView, private val o
         }
         val parent = row.parent as? DefaultMutableTreeNode ?: return null
         val frame = view.regions.bounds(row) ?: return null
-        val after = point.y >= frame.y + frame.height / 2
+        val end = if (entry.allowsChildren && row.allowsChildren) {
+            // When dragging a branch, split the entire visible target section, not just its header.
+            val last = generateSequence(row) {
+                if (it.childCount > 0 && expanded(it)) it.lastChild as ActiveEntry else null
+            }.last()
+            view.regions.bounds(last) ?: frame
+        } else frame
+        val after = point.y >= frame.y + (end.y + end.height - frame.y) / 2
         return Target(parent, parent.getIndex(row) + if (after) 1 else 0)
     }
 
@@ -146,11 +154,14 @@ internal class ActiveTreeReorder(private val view: ActiveTreeView, private val o
 
     @RequiresEdt
     fun drop() {
-        // A successful drop keeps sections that were opened to reveal its preview.
+        val collapsed = opened.toSet()
         opened.clear()
-        preview?.let { state ->
-            preview = null
-            val parent = parent(state.parent) ?: return
+        val state = preview
+        preview = null
+        // Restore the user's layout before the move callback synchronizes the selected row.
+        if (collapsed.isNotEmpty()) view.preview(collapsed) {}
+        state?.let {
+            val parent = parent(state.parent) ?: return@let
             val siblings = siblings(parent)
             val index = siblings.indexOfFirst { it.key == state.key }
             view.repaint()

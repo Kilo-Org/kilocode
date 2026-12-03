@@ -55,6 +55,54 @@ class SpeechRecorderTest {
     }
 
     @Test
+    fun `reports only the current recording PCM peak without changing the WAV`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val first = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val second = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val loud = byteArrayOf(0, 0, 0, -128)
+        val quiet = byteArrayOf(0, 32)
+        val line = TestLine(input = { data, offset, _ ->
+            when (reads.getAndIncrement()) {
+                0 -> {
+                    loud.copyInto(data, offset)
+                    loud.size
+                }
+                1 -> {
+                    first.countDown()
+                    release.await()
+                    quiet.copyInto(data, offset)
+                    quiet.size
+                }
+                else -> {
+                    second.countDown()
+                    closed.await()
+                    -1
+                }
+            }
+        })
+        val recorder = recorder(scope, line)
+
+        try {
+            val id = recorder.start { _, _ -> }
+            first.await("first audio chunk was not captured")
+            assertEquals(1f, recorder.peak(id))
+            assertEquals(0f, recorder.peak("another recording"))
+
+            release.countDown()
+            second.await("second audio chunk was not captured")
+            assertEquals(0.25f, recorder.peak(id))
+            assertContentEquals(loud + quiet, decode(recorder.stop(id)))
+            assertEquals(0f, recorder.peak(id))
+        } finally {
+            release.countDown()
+            recorder.dispose()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `wall clock deadline closes a blocked device and preserves captured audio`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val deadline = CompletableDeferred<Unit>()

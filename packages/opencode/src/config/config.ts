@@ -54,6 +54,7 @@ import { SandboxConfig } from "@/kilocode/sandbox/config"
 import { ExternalMarkdown } from "@/kilocode/config/external-markdown"
 import { ClaudeMigration } from "@/kilocode/config/claude-migration" // kilocode_change
 import { ProviderModels } from "@/kilocode/config/provider-models"
+import * as Mdm from "@/kilocode/config/mdm-permissions"
 import * as ReservedCommand from "@/kilocode/command/reserved" // kilocode_change
 import type { KilocodeMarkdown } from "@/kilocode/config/markdown"
 import {
@@ -179,6 +180,7 @@ type State = {
   directories: string[]
   deps: Fiber.Fiber<void>[]
   warnings: Warning[] // kilocode_change
+  mdm: Mdm.Source[] // kilocode_change
   consoleState: ConsoleState
 }
 
@@ -197,6 +199,7 @@ export interface Interface {
   readonly directories: () => Effect.Effect<string[]>
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly warnings: () => Effect.Effect<Warning[]> // kilocode_change
+  readonly mdmPermissions: (agent?: string) => Effect.Effect<readonly ConfigPermissionV1.Info[]> // kilocode_change
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Config") {}
@@ -239,17 +242,25 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   // add child keys to it. Detect this case and replace the whole node with
   // the patch object in a single modify() call instead of recursing.
   // For permission keys, promote the scalar to { "*": scalarValue } so the
-  // wildcard default is preserved. For other keys, replace directly.
+  // wildcard default is preserved, and carry only the patch entries that hold a
+  // value. For other keys, replace directly.
   if (path.length > 0) {
     const tree = parseTree(input)
     const node = tree && findNodeAtLocation(tree, path)
     if (node && node.type !== "object") {
-      const isPermissionKey = path[0] === "permission" && path.length === 2
-      const replacement = isPermissionKey ? { "*": node.value, ...patch } : patch
-      const edits = modify(input, path, replacement, {
+      const promoted = path[0] === "permission" && path.length === 2
+      // The promoted object holds the wildcard default plus the valued entries of the patch.
+      const kept = promoted
+        ? Object.entries({ "*": node.value, ...patch }).filter(([, value]) => value !== null && value !== undefined)
+        : []
+      const replacement = promoted ? Object.fromEntries(kept) : patch
+      // A promotion with nothing to carry removes the key instead of an empty object.
+      const cleared = promoted && kept.length === 0
+      const edits = modify(input, path, cleared ? undefined : replacement, {
         formattingOptions: { insertSpaces: true, tabSize: 2 },
       })
       return applyEdits(input, edits)
+      // kilocode_change end
     }
   }
   // kilocode_change end
@@ -973,11 +984,15 @@ const layer = Layer.effect(
 
         const managedDir = ConfigManaged.managedConfigDir()
         // kilocode_change start - include kilo.json/kilo.jsonc in managed dir loading
+        const mdm: Mdm.Source[] = []
+        const mergeMdm = Effect.fnUntraced(function* (source: string, next: Info) {
+          mdm.push({ permission: next.permission, tools: next.tools, agent: next.agent, mode: next.mode })
+          yield* merge(source, next, "global")
+        })
         if (existsSync(managedDir)) {
           for (const file of KilocodeConfig.ALL_CONFIG_FILES) {
             const source = path.join(managedDir, file)
-            // kilocode_change - MDM/enterprise-managed config is a trusted source
-            yield* merge(source, yield* loadFile(source, undefined, true, undefined, warnings), "global")
+            yield* mergeMdm(source, yield* loadFile(source, undefined, true, undefined, warnings))
           }
         }
         // kilocode_change end
@@ -986,7 +1001,7 @@ const layer = Layer.effect(
         // kilocode_change start
         const managed = yield* Effect.promise(() => ConfigManaged.readManagedPreferences())
         if (managed) {
-          yield* merge(
+          yield* mergeMdm(
             managed.source,
             yield* loadConfig(
               managed.text,
@@ -999,7 +1014,6 @@ const layer = Layer.effect(
               undefined,
               warnings, // kilocode_change - retain excess-key diagnostics from managed preferences
             ),
-            "global",
           )
         }
         // kilocode_change end
@@ -1062,6 +1076,7 @@ const layer = Layer.effect(
           directories,
           deps,
           warnings, // kilocode_change
+          mdm, // kilocode_change
           consoleState: {
             consoleManagedProviders: Array.from(consoleManagedProviders),
             activeOrgName,
@@ -1233,6 +1248,7 @@ const layer = Layer.effect(
       directories,
       waitForDependencies,
       warnings, // kilocode_change
+      mdmPermissions: (agent) => InstanceState.use(state, (s) => Mdm.layers(s.mdm, agent)), // kilocode_change
     })
   }),
 )

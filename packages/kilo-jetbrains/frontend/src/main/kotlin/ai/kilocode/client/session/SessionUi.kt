@@ -732,6 +732,8 @@ class SessionUi(
                         dismissed = failure
                         messageBody.setPreparationFailure(null)
                         controller.retryPreparation(failure)
+                    } else if (controller.canRetryTerminal()) {
+                        controller.retryTerminal()
                     } else if (controller.canRetryLoad()) {
                         controller.retryLoad()
                     } else {
@@ -742,7 +744,7 @@ class SessionUi(
             retryable = {
                 val failure = messageBody.preparationFailure()
                 if (failure != null) controller.canRetryPreparation(failure)
-                else controller.canRetry() || controller.canRetryLoad()
+                else controller.canRetryTerminal() || controller.canRetry() || controller.canRetryLoad()
             },
             dismiss = if (readonly) null else {
                 {
@@ -868,31 +870,25 @@ class SessionUi(
             scope = cs,
             focusFallback = { if (!readonly && this::prompt.isInitialized) prompt else messageBody },
         )
-        connection = ConnectionPanel(this, controller)
-        // The banner reports a broken session, so it owns the pointer where it sits: the transcript
-        // under it must not stay hovered and keep a popup open behind it.
-        root.addOverlay(connection, blocks = true) { pane, child ->
-            val size = child.preferredSize
+        val banner = prompt.banner
+        connection = ConnectionPanel(this, controller, banner)
+        // The banner owns the pointer where it sits so the transcript can't keep a hover popup
+        // open behind it when it appears.
+        root.addOverlay(banner, blocks = true) { pane, _ ->
+            val gap = SessionUiStyle.View.contentGap()
             if (readonly) {
-                val gap = SessionUiStyle.View.contentGap()
-                return@addOverlay java.awt.Rectangle(
-                    gap,
-                    pane.height - size.height - gap,
-                    (pane.width - gap * 2).coerceAtLeast(0),
-                    size.height,
-                )
+                val wide = (pane.width - gap * 2).coerceAtLeast(0)
+                val height = banner.preferredHeight(wide).coerceAtMost((pane.height - gap).coerceAtLeast(0))
+                return@addOverlay Rectangle(gap, pane.height - height - gap, wide, height)
             }
             val point = SwingUtilities.convertPoint(prompt.parent ?: root.content, prompt.x, prompt.y, pane)
-            val gap = SessionUiStyle.View.contentGap()
             val wide = (prompt.width - gap * 2).coerceAtLeast(0)
             // Anchor above the whole bottom container (dock + prompt) so the banner floats over the
             // dock rather than covering it; fall back to the prompt when there is no dock.
             val anchor = bottom ?: prompt
             val topY = SwingUtilities.convertPoint(anchor.parent ?: root.content, anchor.x, anchor.y, pane).y
-            // Fix the banner width before measuring so its word-wrapped detail height is known.
-            child.setSize(wide, child.height)
-            val height = child.preferredSize.height.coerceAtMost((topY - gap).coerceAtLeast(0))
-            java.awt.Rectangle(
+            val height = banner.preferredHeight(wide).coerceAtMost((topY - gap).coerceAtLeast(0))
+            Rectangle(
                 point.x + gap,
                 topY - height - gap,
                 wide,

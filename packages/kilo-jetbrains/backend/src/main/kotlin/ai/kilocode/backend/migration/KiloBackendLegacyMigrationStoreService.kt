@@ -204,7 +204,6 @@ class LegacySettingsFileMigrationStore(
     override fun mcpSettingsRaw(): String? = string("mcpSettings")
     override fun customModesRaw(): String? = string("customModes")
     override fun customModePromptsRaw(): String? = string("customModePrompts")
-    override fun autocompleteRaw(): String? = string("autocomplete")
     override fun globalStateValue(key: String): JsonElement? = (read()?.get("globalState") as? JsonObject)?.get(key)
     override fun taskHistoryRaw(): String? = string("taskHistory")
     override fun taskConversationRaw(id: String): String? = (read()?.get("conversations") as? JsonObject)?.get(id)?.jsonPrimitive?.content
@@ -334,7 +333,6 @@ private class ScopedLegacyV5MigrationStore(
     override fun mcpSettingsRaw(): String? = store.mcpSettingsRaw()
     override fun customModesRaw(): String? = store.customModesRaw()
     override fun customModePromptsRaw(): String? = store.customModePromptsRaw()
-    override fun autocompleteRaw(): String? = store.autocompleteRaw()
     override fun globalStateValue(key: String): JsonElement? = store.globalStateValue(key)
     override fun taskHistoryRaw(): String? = store.taskHistoryRaw()
     override fun taskConversationRaw(id: String): String? {

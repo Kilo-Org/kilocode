@@ -12,6 +12,7 @@ import ai.kilocode.client.actions.StopSessionAction
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.SpinnerIcon
 import ai.kilocode.client.session.ui.ReasoningPicker
+import ai.kilocode.client.session.ui.SessionBanner
 import ai.kilocode.client.session.ui.SessionRootPanel
 import ai.kilocode.client.session.model.PromptAttachment
 import ai.kilocode.client.session.model.PromptAttachmentExtractor
@@ -25,6 +26,7 @@ import ai.kilocode.client.speech.SpeechCapture
 import ai.kilocode.client.speech.SpeechInput
 import ai.kilocode.client.speech.SpeechInputState
 import ai.kilocode.client.ui.HoverIcon
+import ai.kilocode.client.ui.LiveBadgeIcon
 import ai.kilocode.client.ui.editor.EditorFolds
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.iconButton
@@ -154,6 +156,8 @@ class PromptPanel(
         private val SHIELD_FILLED_ICON: Icon = IconLoader.getIcon("/icons/shield-filled.svg", PromptPanel::class.java)
         private val WAND_ICON: Icon = IconLoader.getIcon("/icons/wand-sparkles.svg", PromptPanel::class.java)
         private val SPEECH_ICON: Icon = AllIcons.CodeWithMe.CwmMicOn
+        private val SPEECH_RECORDING_ICON: Icon =
+            LiveBadgeIcon(SPEECH_ICON, JBUI.CurrentTheme.IconBadge.ERROR)
         private val SPEECH_ERROR_ICON: Icon = AllIcons.CodeWithMe.CwmMicOff
         private val MENTION_KEY = DefaultLanguageHighlighterColors.METADATA
         private val COMMAND_KEY = DefaultLanguageHighlighterColors.KEYWORD
@@ -328,6 +332,8 @@ class PromptPanel(
     private val speech = speechCapture?.let { capture ->
         SpeechInput(cs, capture, onTranscribe, ::insertSpeech, ::syncSpeech, ::warn)
     }
+    internal val banner = SessionBanner()
+    private val recording = speech?.let { input -> RecordingPanel(input::peak) { input.stop() } }
     private var speechState = SpeechInputState.IDLE
 
     @Volatile
@@ -380,7 +386,10 @@ class PromptPanel(
     }
 
     init {
-        speechButton.addActionListener { toggleSpeech() }
+        speechButton.addActionListener {
+            toggleSpeech()
+            if (speechState == SpeechInputState.STARTING) focus()
+        }
         syncSpeech(SpeechInputState.IDLE, null)
         applyStyle(style)
         syncBorder()
@@ -955,6 +964,15 @@ class PromptPanel(
         }
         speechButton.toolTipText = label
         speechButton.accessibleContext.accessibleName = label
+        recording?.let { view ->
+            when (state) {
+                SpeechInputState.STARTING, SpeechInputState.RECORDING, SpeechInputState.TRANSCRIBING -> {
+                    view.update(state == SpeechInputState.RECORDING, label)
+                    if (state == SpeechInputState.STARTING && previous != state) banner.push(view)
+                }
+                SpeechInputState.IDLE, SpeechInputState.ERROR -> banner.pull(view)
+            }
+        }
         if (state == SpeechInputState.ERROR && previous != SpeechInputState.ERROR) {
             error?.takeIf(String::isNotBlank)?.let { LOG.warn("kind=prompt-speech failed detail=$it") }
             KiloNotifications.error(project, KiloBundle.message("prompt.speech.error.title"), null)
@@ -980,7 +998,8 @@ class PromptPanel(
     private fun speechIcon(state: SpeechInputState): Icon = when (state) {
         SpeechInputState.STARTING, SpeechInputState.TRANSCRIBING -> SpinnerIcon.icon
         SpeechInputState.ERROR -> SPEECH_ERROR_ICON
-        SpeechInputState.IDLE, SpeechInputState.RECORDING -> SPEECH_ICON
+        SpeechInputState.RECORDING -> SPEECH_RECORDING_ICON
+        SpeechInputState.IDLE -> SPEECH_ICON
     }
 
     @RequiresEdt

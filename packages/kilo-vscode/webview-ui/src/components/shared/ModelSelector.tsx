@@ -128,8 +128,6 @@ export interface ModelSelectorBaseProps {
   includeAutoSmall?: boolean
   /** Override the provider catalog for constrained selectors. */
   models?: EnrichedModel[]
-  /** Show favorites group and favorite buttons — defaults to true. */
-  favorites?: boolean
   /** Delay outside dismissal while the popover opens inside a dialog. */
   deferDismiss?: boolean
   /** Render inline instead of through a portal when nested in a dialog. */
@@ -151,7 +149,7 @@ export interface ModelSelectorBaseProps {
 }
 
 export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
-  const { connected, models, findModel, kiloUnavailable, failures } = useProvider()
+  const { connected, models, findModel, kiloUnavailable, failures, loadFailed } = useProvider()
   const language = useLanguage()
   const vscode = useVSCode()
   // Session context is optional — ModelSelectorBase is also used in Settings
@@ -271,14 +269,12 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
   // Toggling never changes the list structure, so no items jump.
   const favoriteKeys = createMemo(() => {
     if (!open()) return new Set<string>()
-    if (props.favorites === false) return new Set<string>()
     if (!session) return new Set<string>()
     return new Set(session.favoriteModels().map((f) => modelKey(f.providerID, f.modelID)))
   })
 
   const favoriteModels = createMemo(() => {
     if (!open()) return []
-    if (props.favorites === false) return []
     if (!session || hasSearch()) return []
     const map = new Map(visibleModels().map((m) => [modelKey(m.providerID, m.id), m]))
     const list = session
@@ -823,8 +819,10 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
     }
     return kiloUnavailable() ? language.t("dialog.model.unavailable") : language.t("dialog.model.noProviders")
   }
-  const triggerLabel = () =>
-    buildTriggerLabel(
+  const triggerLabel = () => {
+    // A failed provider read means no selection can be shown as current for this project.
+    if (loadFailed()) return language.t("dialog.model.loadFailed")
+    return buildTriggerLabel(
       activeModel()?.name,
       activeModel()?.providerID,
       props.value,
@@ -837,6 +835,7 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
         notSet: language.t("dialog.model.notSet"),
       },
     )
+  }
   const label = () => props.label ?? language.t("dialog.model.select.title")
   const controlLabel = () => `${label()}: ${triggerLabel()}`
   const searchLabel = () => `${controlLabel()}. ${language.t("dialog.model.search.placeholder")}`
@@ -1144,7 +1143,7 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
                                   <span class="model-selector-item-provider-tag">{model.providerName}</span>
                                 </div>
                               </div>
-                              <Show when={session && props.favorites !== false}>
+                              <Show when={session}>
                                 <button
                                   type="button"
                                   class={`model-selector-star${starred() ? " model-selector-star--active" : ""}`}

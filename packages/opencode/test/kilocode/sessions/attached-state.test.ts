@@ -840,10 +840,12 @@ describe("AttachedState", () => {
     state.setPresence(["ses_a", "ses_b"])
     expect(state.has("ses_a")).toBe(false)
 
-    // Once presence genuinely drops ses_a, the tombstone is released
-    // and a later real re-open (via announce) is not blocked.
+    // Presence dropping ses_a does not release the tombstone: a later
+    // presence update that reports it again still does not re-adopt it.
     state.setPresence(["ses_b"])
+    state.setPresence(["ses_a", "ses_b"])
     expect(state.has("ses_a")).toBe(false)
+    // Only an explicit re-attach (announce) releases it.
     await state.announce("ses_a")
     expect(state.has("ses_a")).toBe(true)
   })

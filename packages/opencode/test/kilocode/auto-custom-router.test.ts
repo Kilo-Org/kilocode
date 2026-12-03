@@ -174,6 +174,21 @@ describe("KiloCustomRouter servable entries", () => {
 })
 
 describe("KiloCustomRouter routing decision", () => {
+  test("does not submit the prompt when dispatch authorization is revoked after router lookup", async () => {
+    const { fetch, calls } = respond([
+      { path: "/api/auto-routing/custom-routers", body: listResponse([clientListing()]) },
+      { path: "/v1/decide", body: { decision: null } },
+    ])
+    const err = await KiloCustomRouter.resolve({
+      ...resolveInput(fetch, "revoked-token"),
+      async beforeDecide() {
+        throw new Error("Scope changed")
+      },
+    }).catch((err: unknown) => err)
+    expect(err).toEqual(new Error("Scope changed"))
+    expect(calls).toEqual(["/api/auto-routing/custom-routers"])
+  })
+
   test("sends the custom id to the gateway when no client entry is servable", async () => {
     const { fetch, calls } = respond([
       { path: "/api/auto-routing/custom-routers", body: listResponse([gatewayListing()]) },

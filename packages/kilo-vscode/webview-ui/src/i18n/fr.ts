@@ -317,6 +317,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Retirer de la liste des autorisés",
   "ui.permission.rule.addToDenied": "Ajouter à la liste des refusés",
   "ui.permission.rule.removeFromDenied": "Retirer de la liste des refusés",
+  "ui.permission.rule.fromConfig": "Gérée par un fichier de configuration",
   "ui.permission.toolLabel.read": "Lire",
   "ui.permission.toolLabel.edit": "Modifier",
   "ui.permission.toolLabel.write": "Écrire",
@@ -696,6 +697,7 @@ export const dict = {
   "deviceAuth.status.waiting": "En attente d'autorisation...",
   "deviceAuth.status.success": "Connexion réussie !",
   "deviceAuth.status.failed": "Échec de la connexion",
+  "deviceAuth.error.rateLimited": "Trop de tentatives de connexion. Réessayez dans {{delay}}.",
   "deviceAuth.error.detailsTitle": "Détails de l'erreur de connexion",
   "deviceAuth.status.cancelled": "Connexion annulée",
   "deviceAuth.action.tryAgain": "Réessayer",
@@ -710,7 +712,20 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Non connecté",
+  "profile.expired": "Votre connexion à Kilo a expiré ou a été révoquée. Reconnectez-vous pour continuer.",
+  "profile.unavailable": "Impossible de charger votre profil Kilo. Kilo est peut-être injoignable pour le moment.",
+  "profile.stale": "Impossible d'actualiser votre profil. Affichage des dernières informations chargées.",
   "profile.action.login": "Se connecter avec Kilo Code",
+  "profile.reconnect.title": "Mode de compte Kilo",
+  "profile.reconnect.description":
+    "Reconnectez Kilo pour faire passer ce compte vers la nouvelle connexion sécurisée. Votre compte reste le même.",
+  "profile.reconnect.action": "Reconnecter Kilo",
+  "profile.reconnect.confirm.title": "Est-ce bien votre compte Kilo ?",
+  "profile.reconnect.confirm.description":
+    "Kilo n'a pas pu vérifier le compte enregistré sur cet appareil et a donc vérifié le compte avec lequel vous vous êtes connecté. L'approbation conserve ce même compte.",
+  "profile.reconnect.confirm.account": "Reconnecter en tant que {account}",
+  "profile.reconnect.cancel": "Annuler",
+  "deviceAuth.title.reconnect": "Reconnexion de votre compte Kilo",
   "profile.balance.title": "Solde",
   "profile.balance.refresh": "Actualiser le solde",
   "profile.usage.title": "Forfaits et utilisation",
@@ -771,9 +786,6 @@ export const dict = {
     "Rendez la recherche web disponible pour les modèles de tous les fournisseurs.",
   "settings.checkpoints.title": "Points de contrôle",
   "settings.display.title": "Affichage",
-  "settings.autocomplete.title": "Autocomplétion",
-  "settings.autocomplete.model.title": "Modèle d'autocomplétion",
-  "settings.autocomplete.model.description": "Sélectionnez le modèle utilisé pour les complétions de code en ligne",
   "settings.notifications.title": "Notifications",
   "settings.context.title": "Contexte",
 
@@ -831,6 +843,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Aucun fournisseur",
   "dialog.model.unavailable": "Modèles Kilo indisponibles",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) est indisponible. Reconnectez le fournisseur ou choisissez un autre modèle.",
+  "dialog.model.loadFailed": "Impossible de charger les fournisseurs de ce projet.",
 
   "prompt.placeholder.connecting": "Connexion au serveur...",
   "prompt.placeholder.error": "Échec de la connexion. Vérifiez le panneau de sortie ou redémarrez l'extension.",
@@ -885,8 +900,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Télémétrie",
   "settings.aboutKiloCode.telemetry.description":
-    'La télémétrie est contrôlée par le paramètre de télémétrie intégré de VS Code. Pour la désactiver, allez dans Paramètres > Télémétrie > Niveau de télémétrie et réglez-le sur "off". Redémarrez VS Code pour appliquer la modification.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Ouvrir les paramètres de télémétrie",
+    "Utilisez ce bouton pour modifier votre réglage de télémétrie dans Kilo. La télémétrie reste désactivée si VS Code ou l'environnement la désactive.",
+  "settings.aboutKiloCode.telemetry.toggle": "Activer la télémétrie",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Impossible de mettre à jour le paramètre de télémétrie",
 
   "settings.agentBehaviour.subtab.agents": "Agents",
   "settings.agentBehaviour.subtab.mcpServers": "Serveurs MCP",
@@ -912,16 +928,6 @@ export const dict = {
 
   "common.add": "Ajouter",
 
-  "settings.autocomplete.autoTrigger.title": "Activer la complétion automatique en ligne",
-  "settings.autocomplete.autoTrigger.description":
-    "Afficher automatiquement les suggestions de complétion lors de la saisie",
-  "settings.autocomplete.smartKeybinding.title": "Activer le raccourci intelligent de tâche en ligne",
-  "settings.autocomplete.smartKeybinding.description":
-    "Utiliser un raccourci intelligent pour déclencher les tâches en ligne",
-  "settings.autocomplete.chatAutocomplete.title": "Activer l'autocomplétion du chat",
-  "settings.autocomplete.chatAutocomplete.description": "Afficher les suggestions d'autocomplétion dans le chat",
-  "settings.autocomplete.modelsHint":
-    "Pour choisir le modèle utilisé pour l'autocomplétion, consultez les paramètres des Modèles.",
   "settings.notifications.sounds": "Sons",
   "settings.notifications.enable.title": "Activer les notifications sonores",
   "settings.notifications.enable.description":
@@ -1371,6 +1377,8 @@ export const dict = {
   "dialog.model.notSet": "Non défini",
   "profile.personalAccount": "Compte personnel",
   "profile.switchingAccount": "Changement de compte…",
+  "profile.unavailableAccount": "Compte indisponible",
+  "profile.switchFailed": "Impossible de confirmer le changement de compte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/fr.ts
 
   "question.summary": "{{n}} sur {{total}} questions",
@@ -1457,6 +1465,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "Enregistrer quand même",
   "settings.saveBar.saving": "Enregistrement…",
   "settings.saveBar.saveFailed": "Impossible d'enregistrer les paramètres",
+  "settings.saveBar.dismissError": "Ignorer",
+  "settings.saveBar.unconfirmedWrite": "L'hôte de l'extension n'a pas confirmé «\u00a0{{name}}\u00a0».",
+  "settings.saveBar.unconfirmedSave": "L'hôte de l'extension n'a pas confirmé l'enregistrement. Réessayez.",
   "settings.saveBar.cancel": "Annuler",
   "notifications.action.next": "Suivant",
   "notifications.action.close": "Fermer",

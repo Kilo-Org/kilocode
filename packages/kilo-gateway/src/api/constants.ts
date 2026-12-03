@@ -19,7 +19,7 @@ export const ENV_KILO_AI_GATEWAY_URL = "KILO_AI_GATEWAY_URL"
 export const DEFAULT_KILO_AI_GATEWAY_URL = "https://ai-gateway.kilo.ai/api/v1"
 
 /**
- * Resolve the base URL for AI gateway traffic (chat, models, embeddings, FIM, ...).
+ * Resolve the base URL for AI gateway traffic (chat, models, embeddings, ...).
  *
  * KILO_AI_GATEWAY_URL takes precedence. When only the legacy KILO_API_URL is set,
  * gateway traffic goes to `${KILO_API_URL}/api/gateway/v1`, which the API app

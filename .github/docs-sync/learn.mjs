@@ -10,16 +10,23 @@
  *   node learn.mjs --apply   — apply: write learnings.json into LEARNINGS.md
  *
  * Env: TRIAGE_MODEL (provider/model, reused), DOCS_SYNC_VARIANT (reasoning effort, default max),
- * GH_TOKEN (or GITHUB_TOKEN).
+ * GH_TOKEN (or GITHUB_TOKEN, read-only: this script makes no GitHub write).
  * Budget: LEARNINGS_BUDGET_MINUTES (default 10).
+ *
+ * Marker routes: a non-empty validated delta sets the `learned_through` output,
+ * which upsert-pr.mjs writes into the surface PR bodies next to the new
+ * LEARNINGS.md. A run that learns nothing new (no candidate correction, or an
+ * empty validated delta) sets `marker_patch`, which the publish job writes into
+ * every open surface PR (upsert-pr.mjs, MARKER_PATCH).
+ *
  * Test hook: DOCS_SYNC_FIXTURE. When set to a fixture JSON path, skips every
- * GitHub API call and writes any marker PATCH to <fixture>.patched instead of
- * the network. The workflow never sets it — only selftests do.
+ * GitHub API call and also writes a handed-over marker to <fixture>.patched.
+ * The workflow never sets it — only selftests do.
  *
  * Test hook: DOCS_SYNC_BACKOFF_MS replaces wait between extraction retries, same as
  * lib.mjs:138 documents for triage.mjs and edit.mjs.
  *
- * Patch suppression: DRY_RUN=true or LEARNINGS_NO_PATCH=1 suppress the marker PATCH.
+ * Patch suppression: DRY_RUN=true or LEARNINGS_NO_PATCH=1 suppress both marker outputs.
  */
 
 import { execFileSync } from "node:child_process"
@@ -28,6 +35,7 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { isSurfaceBranch } from "./surfaces.mjs"
+import { BOT_EMAILS, BOT_LOGINS } from "./lib.mjs"
 
 const LEARNINGS_FILE = "packages/kilo-docs/LEARNINGS.md"
 const OUT_DIR = "docs-sync-out"
@@ -44,11 +52,15 @@ const LINE_RE =
 const LEARNED_THROUGH_RE = /<!--\s*docs-sync:\s*learned-through\s+commit=(\S+)\s+comment=(\S+)\s*-->/
 
 // Agent-generated strings land in the PR body next to machine-read markers.
-// Identical to clean() at upsert-pr.mjs:37.
+// Identical to clean() in upsert-pr.mjs: repeat until nothing changes, because
+// one pass over `<!<!----` leaves a new `<!--`.
 function clean(value) {
-  return String(value ?? "")
-    .replaceAll("<!--", "")
-    .replaceAll("-->", "")
+  let text = String(value ?? "")
+  for (;;) {
+    const next = text.replaceAll("<!--", "").replaceAll("-->", "")
+    if (next === text) return text
+    text = next
+  }
 }
 
 function warn(msg) {
@@ -131,15 +143,6 @@ export function renderLearnedThrough({ commit, comment }) {
   const c = commit ?? "none"
   const m = comment ?? "none"
   return `<!-- docs-sync: learned-through commit=${c} comment=${m} -->`
-}
-
-/** Replace or append the learned-through marker in a PR body. Pure — no API call. */
-export function patchMarkerIntoBody(body, marker) {
-  const b = String(body ?? "")
-  if (LEARNED_THROUGH_RE.test(b)) {
-    return b.replace(LEARNED_THROUGH_RE, marker)
-  }
-  return b + "\n" + marker + "\n"
 }
 
 /**
@@ -434,6 +437,7 @@ async function extract() {
     runKilo,
     sleepSync,
   } = await import("./lib.mjs")
+  const { MODE } = await import("./agent-policy.mjs")
 
   // Step 1: resolve every open auto-docs surface PR. With one PR per surface,
   // maintainer corrections live on any of them, so learn from all of them
@@ -524,12 +528,12 @@ async function extract() {
   // these two files are all triage and edit read.
   writePromptArtifacts(existing)
 
-  // Step 3: parse each PR's marker. Trust only when authored by
-  // github-actions[bot] (like watermark.mjs:35). A marker holds the tips of every
-  // surface branch learned so far, comma-separated.
+  // Step 3: parse each PR's marker. Trust only when authored by a docs-sync bot
+  // (like watermark.mjs pickWatermark). A marker holds the tips of every surface
+  // branch learned so far, comma-separated.
   for (const t of targets) {
-    if (t.prData.user?.login !== "github-actions[bot]") {
-      log(`PR #${t.prNumber} author is not github-actions[bot]; ignoring body marker`)
+    if (!BOT_LOGINS.includes(t.prData.user?.login)) {
+      log(`PR #${t.prNumber} author is not a docs-sync bot; ignoring body marker`)
       t.tips = []
       t.commentWm = null
       continue
@@ -562,7 +566,6 @@ async function extract() {
   const learnedCommit = currentTips.join(",") || null
 
   // Step 5: candidate commits from every surface branch.
-  const botEmail = "41898282+github-actions[bot]@users.noreply.github.com"
   const candidates = []
   const candidateSources = []
   const deletedInWindow = []
@@ -608,7 +611,7 @@ async function extract() {
     for (const line of rawCommits) {
       const [sha, email, dateIso] = line.split("|")
       // Drop commits authored by the sync job itself (criterion 5).
-      if (email === botEmail) continue
+      if (BOT_EMAILS.includes(email)) continue
       if (seenSha.has(sha)) continue
       // Everything reachable from main is already excluded by the range (criterion 6).
       seenSha.add(sha)
@@ -760,7 +763,7 @@ async function extract() {
   const hasCandidates = candidates.length > 0
 
   if (!hasCandidates) {
-    log("no candidate corrections; advancing marker with no model call")
+    log("no candidate corrections; handing the marker to the publish job with no model call")
     writeEmptyStateArtifacts(existing)
     appendOutput("count", String(existing.length))
     appendSummary(
@@ -768,7 +771,7 @@ async function extract() {
     )
 
     const marker = renderLearnedThrough({ commit: learnedCommit, comment: maxCommentAt })
-    await patchOrLogMarker({ targets, marker, fixture, patchFile })
+    handOffMarker({ marker, targets, fixture, patchFile, appendOutput })
     return
   }
 
@@ -783,10 +786,9 @@ async function extract() {
   log(`wrote ${inputFile} with ${candidates.length} candidates`)
 
   // Step 10: call the model.
-  // Deliberately no --auto. Every input is in the attached file and the output goes to
-  // stdout, so the agent needs no tool. Omitting --auto makes "the extraction step never
-  // writes outside LEARNINGS.md" structurally true instead of prompt-deep. triage.mjs:76
-  // and edit.mjs:86 carry the opposite comment; do not copy them without updating the reason.
+  // Every input is in the attached file and the output goes to stdout, so the
+  // extraction needs no tool. The tools-denied mode (agent-permissions.json)
+  // makes that a CLI-enforced property of the run.
   const prompt = fs.readFileSync(path.join(HERE, "learnings-prompt.md"), "utf8")
   const model = process.env.TRIAGE_MODEL
   if (!model) throw new Error("TRIAGE_MODEL is required")
@@ -804,6 +806,7 @@ async function extract() {
     }
 
     const result = runKilo({
+      mode: MODE.toolsDenied,
       args: ["run", prompt, "-m", model, "--variant", REASONING_VARIANT, "--dir", process.cwd(), "-f", inputFile],
       timeoutMs: Math.min(EXTRACTION_TIMEOUT_MS, left),
       streamStdout: false,
@@ -877,17 +880,17 @@ async function extract() {
     // Marker rides through LEARNED_THROUGH into upsert-pr.mjs. No direct PATCH.
   } else {
     // Empty validated delta (nothing added, nothing removed, including every-add-rejected).
-    log("empty validated delta; advancing marker directly")
+    log("empty validated delta; handing the marker to the publish job")
     fs.writeFileSync(`${OUT_DIR}/learnings.json`, JSON.stringify(existing, null, 2))
     writePromptArtifacts(existing)
     appendOutput("count", String(existing.length))
 
     const marker = renderLearnedThrough({ commit: learnedCommit, comment: maxCommentAt })
-    await patchOrLogMarker({ targets, marker, fixture, patchFile })
+    handOffMarker({ marker, targets, fixture, patchFile, appendOutput })
 
     const rejected = validated.rejected.length
     appendSummary(
-      `### docs-sync learnings\n\n- added: 0\n- removed: 0\n- rejected: ${rejected}\n- candidates: ${candidates.length}\n- marker route: direct PATCH (empty delta)\n`,
+      `### docs-sync learnings\n\n- added: 0\n- removed: 0\n- rejected: ${rejected}\n- candidates: ${candidates.length}\n- marker route: publish job (empty delta)\n`,
     )
   }
 }
@@ -919,7 +922,12 @@ function readFileOrEmpty(file) {
   }
 }
 
-async function patchOrLogMarker({ targets, marker, fixture, patchFile }) {
+/**
+ * Hand the marker of a run that learned nothing new to the publish job, with
+ * the numbers of the surface PRs it was computed from; the publish job re-reads
+ * those PRs and PATCHes the marker in. This job's token is read-only.
+ */
+function handOffMarker({ marker, targets, fixture, patchFile, appendOutput }) {
   const suppressed = process.env.DRY_RUN === "true" || process.env.LEARNINGS_NO_PATCH === "1"
 
   if (suppressed) {
@@ -930,39 +938,16 @@ async function patchOrLogMarker({ targets, marker, fixture, patchFile }) {
     return
   }
 
-  if (fixture) {
-    // Write to the fixture patch file instead of the network.
-    fs.writeFileSync(patchFile, marker)
-    log(`wrote marker to ${patchFile}`)
+  const numbers = [...new Set(targets.map((t) => String(t.prNumber)).filter((n) => /^\d{1,10}$/.test(n)))]
+  if (numbers.length === 0 || numbers.length > 50) {
+    warn(`cannot hand over the learned-through marker with ${numbers.length} surface PR numbers (1 to 50 allowed)`)
     return
   }
-
-  // Live PATCH: body-only, one line changed. The job already holds pull-requests: write.
-  // Re-read each body first. The body in hand was fetched before the extraction call, so
-  // patching that copy would drop any edit made in the minutes since. GitHub has no
-  // conditional update for a pull request body, so a short fetch-to-PATCH race remains.
-  const { api, repo } = await import("./lib.mjs")
-  for (const t of targets) {
-    let latestBody = t.prBody
-    try {
-      const fresh = await api(`/repos/${repo()}/pulls/${t.prNumber}`)
-      latestBody = fresh.body ?? ""
-    } catch (err) {
-      warn(`could not re-read PR #${t.prNumber} before the marker PATCH: ${err.message}. Using the earlier body.`)
-    }
-    const newBody = patchMarkerIntoBody(latestBody, marker)
-    try {
-      await api(`/repos/${repo()}/pulls/${t.prNumber}`, {
-        method: "PATCH",
-        body: { body: newBody },
-      })
-      log(`PATCHed learned-through marker on PR #${t.prNumber}`)
-    } catch (err) {
-      // One target's failed PATCH must not skip the remaining targets. On the
-      // next run a stale marker only re-reads a range already learned from, and
-      // the duplicate-rule-text rejection blocks a re-added rule.
-      warn(`could not PATCH the learned-through marker on PR #${t.prNumber}: ${err.message}`)
-    }
+  appendOutput("marker_patch", marker)
+  appendOutput("marker_prs", numbers.join(","))
+  if (fixture) {
+    fs.writeFileSync(patchFile, marker)
+    log(`wrote marker to ${patchFile}`)
   }
 }
 

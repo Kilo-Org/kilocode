@@ -18,7 +18,6 @@ import {
   importSessionToDb,
   SessionImportValidationError,
 } from "../cloud-sessions.js"
-import { createFimHandler } from "./fim.js"
 import {
   GatewayError,
   UnauthorizedError,
@@ -125,28 +124,6 @@ export function createKiloRoutes(deps: KiloRoutesDeps) {
     balance: Balance.nullable(),
     kiloPass: KiloPassState.nullable(),
     currentOrgId: z.string().nullable(),
-  })
-
-  const FimStreamChunk = z.object({
-    choices: z
-      .array(
-        z.object({
-          delta: z
-            .object({
-              content: z.string().optional(),
-            })
-            .optional(),
-          text: z.string().optional(), // Text-completion style streaming
-        }),
-      )
-      .optional(),
-    usage: z
-      .object({
-        prompt_tokens: z.number().optional(),
-        completion_tokens: z.number().optional(),
-      })
-      .optional(),
-    cost: z.number().optional(),
   })
 
   const TranscriptionResponse = z.object({
@@ -308,37 +285,6 @@ export function createKiloRoutes(deps: KiloRoutesDeps) {
           return c.json({ modes: [] })
         }
       },
-    )
-    .post(
-      "/fim",
-      describeRoute({
-        summary: "FIM completion",
-        description: "Proxy a Fill-in-the-Middle completion request to the Kilo Gateway",
-        operationId: "kilo.fim",
-        responses: {
-          200: {
-            description: "Streaming FIM completion response",
-            content: {
-              "text/event-stream": {
-                schema: resolver(FimStreamChunk),
-              },
-            },
-          },
-          ...errors(400, 401),
-        },
-      }),
-      validator(
-        "json",
-        z.object({
-          prefix: z.string(),
-          suffix: z.string(),
-          provider: z.string().optional(),
-          model: z.string().optional(),
-          maxTokens: z.number().optional(),
-          temperature: z.number().optional(),
-        }),
-      ),
-      createFimHandler(Auth),
     )
     .post(
       "/audio/transcriptions",

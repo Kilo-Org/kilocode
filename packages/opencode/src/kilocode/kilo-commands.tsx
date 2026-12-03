@@ -7,6 +7,7 @@
 import { createMemo } from "solid-js"
 import { useBindings } from "@tui/keymap"
 import { useSync } from "@tui/context/sync"
+import { useProject } from "@tui/context/project"
 import { useDialog } from "@tui/ui/dialog"
 import { useToast } from "@tui/ui/toast"
 import { DialogAlert } from "@tui/ui/dialog-alert"
@@ -33,6 +34,7 @@ type SDK = any
  */
 export function registerKiloCommands(useSDK: () => UseSDK) {
   const sync = useSync()
+  const project = useProject()
   const dialog = useDialog()
   const sdk = useSDK()
   const toast = useToast()
@@ -69,8 +71,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             } else {
               const result = await sdk.client.remote.enable()
               if (result.error) {
-                const err = result.error as { error?: string }
-                const msg = err?.error ?? "Failed to enable remote."
+                const msg = typeof result.error.message === "string" ? result.error.message : "Failed to enable remote."
                 dialog.replace(() => <DialogAlert title="Error" message={msg} />)
                 return
               }
@@ -81,6 +82,49 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
           } catch (error) {
             dialog.replace(() => <DialogAlert title="Error" message={`Failed to toggle remote: ${error}`} />)
           }
+        },
+      },
+      // /remote-personal: host this process's personal sessions on the selected personal roster.
+      // Only the personal tenant exists; an organization roster cannot be selected. It needs the
+      // Kilo sign-in, not the model catalog: a signed-out run shows the server's sign-in error.
+      {
+        name: "remote.personal",
+        title: "Remote: personal roster",
+        desc: "Share this process's personal sessions on your personal roster",
+        category: "Kilo",
+        slashName: "remote-personal",
+        run: async () => {
+          try {
+            toast.show({ message: "Authorize the personal roster in your browser", variant: "info" })
+            const result = await sdk.client.remote.enable({ tenant: "personal" })
+            if (!result.data?.connected) {
+              const message = result.error?.message ?? "Could not connect to the personal roster. Try again."
+              dialog.replace(() => <DialogAlert title="Error" message={message} />)
+              return
+            }
+            toast.show({ message: "Personal roster enabled", variant: "success" })
+            dialog.clear()
+          } catch (error) {
+            dialog.replace(() => (
+              <DialogAlert title="Error" message={`Failed to enable the personal roster: ${error}`} />
+            ))
+          }
+        },
+      },
+      {
+        name: "remote.disable",
+        title: "Stop remote sharing",
+        desc: "Stop sharing sessions and cancel any pending remote enable",
+        category: "Kilo",
+        slashName: "remote-off",
+        run: async () => {
+          const result = await sdk.client.remote.disable().catch(() => undefined)
+          if (result?.data?.enabled !== false) {
+            dialog.replace(() => <DialogAlert title="Error" message="Could not stop remote sharing. Try again." />)
+            return
+          }
+          toast.show({ message: "Remote disabled", variant: "success" })
+          dialog.clear()
         },
       },
 
@@ -121,12 +165,11 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             const response = await sdk.client.kilo.profile()
 
             if (response.error || !response.data) {
-              dialog.replace(() => (
-                <DialogAlert
-                  title="Error"
-                  message="Failed to fetch profile. Please ensure you're authenticated with Kilo Gateway."
-                />
-              ))
+              const message =
+                response.response?.status === 401
+                  ? "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
+                  : "Could not load your Kilo profile. Kilo may be unreachable, try again later."
+              dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }
 
@@ -190,11 +233,12 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             toast.show({ message: `Failed to update privacy mode (${status})`, variant: "error" })
             return
           }
+          const workspace = project.workspace.current()
           const [cfg, global] = await Promise.all([
-            sdk.client.config.get({}),
+            sdk.client.config.get({ workspace }),
             sdk.client.global.config.get({}),
           ])
-          if (cfg.data) sync.set("config", reconcile(cfg.data))
+          if (cfg.data && workspace === project.workspace.current()) sync.set("config", reconcile(cfg.data))
           if (global.data) sync.set("globalConfig", reconcile(global.data))
           toast.show({
             message: next ? "Privacy mode enabled" : "Privacy mode disabled",
@@ -219,12 +263,11 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             const response = await sdk.client.kilo.profile()
 
             if (response.error || !response.data) {
-              dialog.replace(() => (
-                <DialogAlert
-                  title="Error"
-                  message="Failed to fetch teams. Please ensure you're authenticated with Kilo Gateway."
-                />
-              ))
+              const message =
+                response.response?.status === 401
+                  ? "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
+                  : "Could not load your Kilo teams. Kilo may be unreachable, try again later."
+              dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }
 
@@ -252,12 +295,11 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                     const result = await sdk.client.kilo.organization.set({
                       organizationId: orgId,
                     })
-                    if (result.error) {
+                    if (result.data !== true) {
                       toast.show({
-                        message: "Failed to switch team",
+                        message: result.error?.message || "Failed to switch team",
                         variant: "error",
                       })
-                      dialog.clear()
                       return
                     }
 
@@ -286,7 +328,6 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                       message: "Failed to switch team",
                       variant: "error",
                     })
-                    dialog.clear()
                   }
                 }}
               />

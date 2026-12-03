@@ -1230,6 +1230,7 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             method = "auto",
             url = "https://auth.openai.com/device",
             instructions = "Enter code: ABCD-EFGH",
+            attemptID = "attempt-device-1",
         )
         rpc.callbacksReady.add(callback)
         val panel = edt { createUi() }
@@ -1251,9 +1252,34 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             assertNotNull(qr.icon)
         }
 
+        assertEquals("attempt-device-1", rpc.callbacks.first().attemptID)
+
         edt { components(panel).filterIsInstance<JButton>().single { it.text == "Cancel" && it.isVisible }.doClick() }
-        flushUntil { edt { rpc.callbacks.size == 1 && rows(panel).single().disabled.not() } }
+        flushUntil { edt { rpc.callbacks.size == 1 && rows(panel).isNotEmpty() && !rows(panel).first().disabled } }
+        flushUntil { rpc.cancels.isNotEmpty() }
+        assertEquals("attempt-device-1", rpc.cancels.first().attemptID)
         callback.complete(ai.kilocode.rpc.dto.ProviderActionResultDto(providerState(provider("stale", "Stale"))))
+    }
+
+    fun `test provider oauth callback failure cancels the exact attempt`() {
+        val callback = CompletableDeferred<ai.kilocode.rpc.dto.ProviderActionResultDto>()
+        val rpc = installProvider(
+            ProviderSettingsDto(
+                providers = listOf(provider("openai", "OpenAI")),
+                auth = mapOf("openai" to listOf(ProviderAuthMethodDto("oauth", "ChatGPT Pro/Plus"))),
+            ),
+        )
+        rpc.ready = ProviderOAuthReadyDto(method = "auto", url = "https://auth.openai.com/device", attemptID = "attempt-cb-1")
+        rpc.callbacksReady.add(callback)
+        val panel = edt { createUi() }
+
+        flushUntil { rpc.stateCalls.size == 1 && edt { rows(panel).map { it.key } == listOf("openai") } }
+        edt { triggerPrimary(panel) }
+        flushUntil { rpc.callbacks.size == 1 }
+
+        callback.complete(ai.kilocode.rpc.dto.ProviderActionResultDto(providerState(provider("openai", "OpenAI")), error = "boom"))
+        flushUntil { rpc.cancels.isNotEmpty() }
+        assertEquals("attempt-cb-1", rpc.cancels.single().attemptID)
     }
 
     fun `test provider oauth cancel before authorize completion skips callback`() {

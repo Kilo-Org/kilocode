@@ -103,11 +103,6 @@ export const CodeWithAiNav: NavSection[] = [
   {
     title: "Productivity Tools",
     links: [
-      {
-        href: "/code-with-ai/features/autocomplete",
-        children: "Autocomplete",
-        subLinks: [{ href: "/code-with-ai/features/autocomplete/mistral-setup", children: "Mistral Setup" }],
-      },
       { href: "/code-with-ai/features/code-actions", children: "Code Actions" },
       {
         href: "/code-with-ai/features/enhance-prompt",

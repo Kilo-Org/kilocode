@@ -46,41 +46,6 @@ const testAllow: Record<string, { count: number; reason: string }> = {
     count: 4,
     reason: "production default snapshot hooks require the shared runtime and instance context",
   },
-  "kilocode/kilo-sessions.test.ts": {
-    count: 49,
-    reason:
-      "K1 W1: real integration test for SessionStatus→detach→heartbeat-fence; " +
-      "the test creates a session and sets its status via the global AppRuntime, " +
-      "then drives the module-level KiloSessions seams and verifies the fence. " +
-      "DEF-3 extends this with heartbeat attention-status coverage: the heartbeat " +
-      "resolves pending question/permission from the global Question.Service and " +
-      "Permission.Service, so a test can only assert it by raising and replying to " +
-      "real requests through that same runtime. Scoped layers cannot express this — " +
-      "the global-runtime coupling is exactly what is under test. " +
-      "PR-link advertise tests extend this with session creation through the same global AppRuntime. " +
-      "Instance metadata tests control the global Vcs.Service read by the production heartbeat " +
-      "to verify refresh, reconnect, bounds, and failure, create a session through the same " +
-      "Session.Service to verify that instance bounds leave the full session branch unchanged, " +
-      "and stub the global Git.Service the production row builder reads per-session branch " +
-      "metadata from. The session-directory integration test creates and reads back the " +
-      "session through that same global AppRuntime — mirroring create_session inside the " +
-      "child repository — to verify session repository metadata follows the session's " +
-      "directory and meta()'s launch-directory fallback does not throw without an " +
-      "instance context. The repository-metadata self-heal test creates its session " +
-      "through that same global AppRuntime to verify heartbeat rows drop repository " +
-      "metadata while .git is unreadable and restore it on the next gather. " +
-      "The create_session share gate tests create the session through that same global " +
-      "AppRuntime because the command hosts it through the module-level attachRemoteSession " +
-      "seam while the relay bootstrap is stubbed, so no scoped layer can observe the gate. " +
-      "The PR poll wiring test creates its session through that same global AppRuntime to " +
-      "drive the production init/bootstrap/attach path that starts the 5-minute check, then " +
-      "asserts the scheduler start count on the module-level pr-link-poller seam, so the " +
-      "global-runtime coupling is what the test observes. " +
-      "The migration-settle test lists and removes leftover sessions through that " +
-      "same global AppRuntime so the persisted migration candidate set contains only " +
-      "its own session; the sweep's settle behavior is otherwise masked by sessions " +
-      "earlier tests left in the shared project.",
-  },
   "kilocode/session/platform-attribution.test.ts": { count: 2, reason: "existing runtime integration test" },
   "kilocode/session-prompt-queue.test.ts": { count: 6, reason: "prompt queue legacy instance bridge regression" },
   "kilocode/session-prompt-steering.test.ts": {
@@ -88,7 +53,6 @@ const testAllow: Record<string, { count: number; reason: string }> = {
     reason: "disk-backed prompt steering integration test cleanup",
   },
   "server/experimental-session-list.test.ts": { count: 2, reason: "Kilo session list integration test" },
-  "kilocode/server/cloud-session-import.test.ts": { count: 5, reason: "full app cloud import transaction integration" },
   "kilocode/server/listener-runtime.test.ts": { count: 4, reason: "listener and AppRuntime integration test" },
   "kilocode/wakeup/wakeup-cron.test.ts": {
     count: 13,
@@ -121,38 +85,6 @@ const testAllow: Record<string, { count: number; reason: string }> = {
       "removed session's timers.",
   },
   "tool/recall.test.ts": { count: 11, reason: "existing runtime integration test" },
-  "kilocode/session-hosting/continuation-run.test.ts": {
-    count: 13,
-    reason:
-      "Continue-in-Cloud preparation is a legacy module boundary: the test drives the exported Continuation.run and the real " +
-      "KiloSessions.syncForContinuation against a temporary instance, and that path resolves Session, Database, Question, " +
-      "Permission, and Provider from the global AppRuntime — exactly as the HTTP route handler does (handlers/session-host.ts " +
-      "runs the same effect on AppRuntime). The test builds the sessions, messages, and durable intent rows, and reads them " +
-      "back, through that same runtime, so a scoped layer cannot express the boundary under test.",
-  },
-  "kilocode/sessions/continuation-sync.test.ts": {
-    count: 6,
-    reason:
-      "syncForContinuation is a legacy module-level async boundary whose fullSync reads Session, MessageV2, and Provider from " +
-      "the global AppRuntime while it persists through Storage; the test creates the session and its messages through that " +
-      "same runtime so the acknowledged-transcript contract is observed on the production path. A scoped layer cannot express " +
-      "it because the module resolves the runtime internally.",
-  },
-  "kilocode/server/session-host-httpapi.test.ts": {
-    count: 2,
-    reason:
-      "The continue route test seeds one durable continuation intent through the global AppRuntime Database — the same Database " +
-      "the route's replay path reads — so the generated SDK client can be driven against the real handler's typed 409/402 " +
-      "responses without a scoped-layer copy of that runtime.",
-  },
-  "kilocode/server/session-host-continuation-sync.test.ts": {
-    count: 7,
-    reason:
-      "Regression for the real continuation route: the request instance exists only as the route's directory-derived InstanceRef " +
-      "(no ambient ALS), and the fixture seeds sessions/messages/diffs through the same global AppRuntime the route resolves. " +
-      "The nested Session/Storage reads inside syncForContinuation/fullSync run on that runtime, so a scoped layer would not " +
-      "reproduce the Effect→Promise→AppRuntime boundary this test guards.",
-  },
 }
 
 const owned = (file: string) => file.startsWith("kilocode/") || file.startsWith("kilo-sessions/")

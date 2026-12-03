@@ -10,6 +10,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import kotlinx.coroutines.CompletableDeferred
@@ -56,6 +57,15 @@ class FakeProviderRpcApi : KiloProviderRpcApi {
         callbacks.add(input)
         if (callbacksReady.isNotEmpty()) return callbacksReady.removeFirst().await()
         return ProviderActionResultDto(state)
+    }
+
+    val cancels = mutableListOf<ProviderOAuthCancelDto>()
+    var cancelResult = true
+
+    override suspend fun cancelOAuth(input: ProviderOAuthCancelDto): Boolean {
+        assertNotEdt("provider.cancelOAuth")
+        cancels.add(input)
+        return cancelResult
     }
 
     override suspend fun disconnect(input: ProviderDisconnectDto): ProviderActionResultDto {

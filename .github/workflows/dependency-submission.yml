@@ -49,13 +49,14 @@ env:
 jobs:
   changes:
     if: github.repository == 'Kilo-Org/kilocode'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       bun: ${{ github.event_name != 'push' && 'true' || steps.filter.outputs.bun }}
       gradle: ${{ github.event_name != 'push' && 'true' || steps.filter.outputs.gradle }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         if: github.event_name == 'push'
         with:
           persist-credentials: false
@@ -79,7 +80,7 @@ jobs:
   bun:
     needs: changes
     if: needs.changes.outputs.bun == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     concurrency:
       group: dependency-submission-bun
@@ -87,7 +88,8 @@ jobs:
     permissions:
       contents: write # required by the dependency submission API
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
@@ -107,7 +109,7 @@ jobs:
   gradle:
     needs: changes
     if: needs.changes.outputs.gradle == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     concurrency:
       group: dependency-submission-gradle
@@ -115,7 +117,8 @@ jobs:
     permissions:
       contents: write # required by the dependency submission API
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
@@ -132,6 +135,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         with:
           build-root-directory: packages/kilo-jetbrains
+          cache-disabled: true # job holds contents: write
           # The plugin's gradle.properties turns the configuration cache on,
           # which the dependency graph plugin cannot reuse without an
           # encryption key; a one-off resolution run does not need it.
