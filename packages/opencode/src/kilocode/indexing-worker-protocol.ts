@@ -1,5 +1,4 @@
 import type {
-  EmbeddingCredential,
   IndexingConfigInput,
   IndexingTelemetryEvent,
   VectorStoreSearchResult,
@@ -14,6 +13,7 @@ export type InitInput = {
   baselineDirectory?: string
   lancedbPath?: string
   generation: string
+  managed: boolean
 }
 
 export type Request =
@@ -44,11 +44,11 @@ export type Event =
   | { type: "event"; key?: string; event: "warning"; data: IndexingWarning }
   | { type: "event"; key?: string; event: "log"; data: Log }
 
-export type Authorize = { type: "authorize"; id: number; key: string; generation: string }
-export type Authorization = {
-  type: "authorization"
-  id: number
-  error?: string
-  credential?: EmbeddingCredential
-}
-export type Message = Result | Event | Authorize
+export type Embedding = { type: "embedding"; id: number; key: string; generation: string; body?: string }
+export type CancelEmbedding = { type: "embedding-cancel"; id: number }
+export type EmbeddingResponse = { status: number; headers: [string, string][]; body: ArrayBuffer | null }
+export type EmbeddingReply = { type: "embedding-reply"; id: number } & (
+  | { ok: true; response?: EmbeddingResponse }
+  | { ok: false; error: string }
+)
+export type Message = Result | Event | Embedding | CancelEmbedding

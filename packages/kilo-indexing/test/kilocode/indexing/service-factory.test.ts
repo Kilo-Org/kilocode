@@ -1,11 +1,13 @@
 import { describe, expect, test, mock, beforeEach } from "bun:test"
 import path from "path"
-import { mockEmbeddingsCreate, openAIMockFactory, setOpenAIConstructorHook } from "./embedders/__helpers__/openai-mock"
+import { mockEmbeddingsCreate, openAIMockFactory } from "./embedders/__helpers__/openai-mock"
 import {
+  MAX_BATCH_TOKENS,
+  MAX_ITEM_TOKENS,
   OLLAMA_EMBEDDER_REQUEST_TIMEOUT_MS,
   REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
 } from "../../../src/indexing/constants"
-import type { EmbeddingCredential } from "../../../src/indexing/interfaces/config"
+import type { EmbeddingTransport } from "../../../src/indexing/interfaces/config"
 import type { AvailableEmbedders, IEmbedder } from "../../../src/indexing/interfaces/embedder"
 
 mock.module("openai", openAIMockFactory)
@@ -18,7 +20,7 @@ const cacheDirectory = "/tmp/cache"
 
 function createFactory(
   input?: Partial<ConstructorParameters<typeof CodeIndexConfigManager>[0]>,
-  beforeEmbedding?: () => Promise<EmbeddingCredential | undefined>,
+  transport?: EmbeddingTransport,
 ) {
   const cfg = new CodeIndexConfigManager({
     enabled: true,
@@ -29,7 +31,7 @@ function createFactory(
 
   const cache = {} as CacheManager
 
-  return new CodeIndexServiceFactory(cfg, workspacePath, cache, cacheDirectory, undefined, beforeEmbedding)
+  return new CodeIndexServiceFactory(cfg, workspacePath, cache, cacheDirectory, undefined, transport)
 }
 
 function createEmbedder(name: AvailableEmbedders): IEmbedder {
@@ -49,7 +51,6 @@ function createEmbedder(name: AvailableEmbedders): IEmbedder {
 describe("CodeIndexServiceFactory", () => {
   beforeEach(() => {
     mockEmbeddingsCreate.mockReset()
-    setOpenAIConstructorHook(undefined)
   })
 
   test("creates an OpenAI-compatible embedder without an API key", () => {
@@ -350,33 +351,30 @@ describe("CodeIndexServiceFactory", () => {
     })
   })
 
-  test("mints a fresh managed credential for each embedding call", async () => {
-    const seen: string[] = []
-    setOpenAIConstructorHook((cfg) => seen.push(cfg.apiKey))
-    const tokens: string[] = []
-    const factory = createFactory(
-      {
-        embedderProvider: "kilo",
-        openAiKey: undefined,
-        modelId: "mistralai/mistral-embed-2312",
+  test("dispatches each token-budget batch and the dimension fallback through the managed transport", async () => {
+    const requests: { dimensions?: number; size: number }[] = []
+    const factory = createFactory({
+      embedderProvider: "kilo",
+      modelId: "mistralai/mistral-embed-2312",
+      modelDimension: 1,
+    }, {
+      async managed(body) {
+        const { input, dimensions } = JSON.parse(body)
+        requests.push({ dimensions, size: input.length })
+        if (dimensions) return new Response("dimensions unsupported", { status: 400 })
+        return Response.json({ data: input.map(() => ({ embedding: [0.25] })) })
       },
-      async () => {
-        const apiKey = tokens.length === 0 ? "uts-token-1" : "uts-token-2"
-        tokens.push(apiKey)
-        return { apiKey, baseUrl: "https://ai-gateway.kilo.ai/api/v1" }
-      },
-    )
-
-    mockEmbeddingsCreate.mockResolvedValue({
-      data: [{ embedding: [0.25] }],
-      usage: { prompt_tokens: 1, total_tokens: 1 },
     })
 
-    const embedder = factory.createEmbedder()
-    await embedder.createEmbeddings(["hello"])
-    await embedder.createEmbeddings(["again"])
-
-    expect(tokens).toEqual(["uts-token-1", "uts-token-2"])
-    expect(seen).toEqual(["uts-token-1", "uts-token-2"])
+    const firstBatch = Math.floor(MAX_BATCH_TOKENS / MAX_ITEM_TOKENS)
+    const texts = Array.from({ length: firstBatch + 1 }, () => "a".repeat(MAX_ITEM_TOKENS * 4))
+    const result = await factory.createEmbedder().createEmbeddings(texts)
+    expect(result.embeddings).toEqual(texts.map(() => [0.25]))
+    expect(requests).toEqual([
+      { dimensions: 1, size: firstBatch },
+      { dimensions: undefined, size: firstBatch },
+      { dimensions: undefined, size: 1 },
+    ])
+    expect(mockEmbeddingsCreate).not.toHaveBeenCalled()
   })
 })

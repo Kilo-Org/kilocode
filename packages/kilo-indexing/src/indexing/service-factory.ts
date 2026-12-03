@@ -18,7 +18,7 @@ import { LanceDBVectorStore } from "./vector-store/lancedb-vector-store"
 import { CodeParser, DirectoryScanner, FileWatcher } from "./processors"
 import type {
   AvailableEmbedders,
-  EmbeddingCredential,
+  EmbeddingTransport,
   ICodeParser,
   IEmbedder,
   IFileWatcher,
@@ -75,7 +75,7 @@ export class CodeIndexServiceFactory {
     private readonly cacheManager: CacheManager,
     private readonly cacheDirectory: string,
     private readonly onTelemetry?: IndexingTelemetryReporter,
-    private readonly beforeEmbedding?: () => Promise<EmbeddingCredential | undefined>,
+    private readonly embeddingTransport?: EmbeddingTransport,
   ) {}
 
   private getTelemetryMeta(): IndexingTelemetryMeta {
@@ -88,40 +88,34 @@ export class CodeIndexServiceFactory {
   }
 
   public createEmbedder(): IEmbedder {
-    const before = this.beforeEmbedding
-    if (!before) return this.embedder()
-    const name = this.configManager.getConfig().embedderProvider
-    let current: IEmbedder | undefined
-    const refresh = async () => {
-      const credential = await before()
-      if (credential) current = this.embedder(credential)
-      return (current ??= this.embedder())
-    }
+    const embedder = this.embedder()
+    const transport = this.embeddingTransport
+    if (!transport || !("beforeEmbedding" in transport)) return embedder
     return {
       get embedderInfo() {
-        return { name }
+        return embedder.embedderInfo
       },
       async createEmbeddings(texts, model) {
-        return (await refresh()).createEmbeddings(texts, model)
+        await transport.beforeEmbedding()
+        return embedder.createEmbeddings(texts, model)
       },
       async validateConfiguration() {
-        return (await refresh()).validateConfiguration()
+        await transport.beforeEmbedding()
+        return embedder.validateConfiguration()
       },
     }
   }
 
-  private embedder(credential?: EmbeddingCredential): IEmbedder {
+  private embedder(): IEmbedder {
     const config = this.configManager.getConfig()
     const provider = config.embedderProvider
 
     if (provider === "kilo") {
-      const apiKey = credential?.apiKey ?? config.kiloOptions?.apiKey
-      if (!apiKey) throw new Error("Kilo API key is required for embedding.")
-      if (!config.modelId) throw new Error("Kilo embedding model is required.")
+      const transport = this.embeddingTransport
+      const managed = transport && "managed" in transport ? transport.managed : undefined
       return new KiloEmbedder({
-        apiKey,
-        baseUrl: credential?.baseUrl ?? config.kiloOptions?.baseUrl,
-        organizationId: credential?.organizationId ?? config.kiloOptions?.organizationId,
+        managed,
+        ...(!managed && config.kiloOptions),
         modelId: config.modelId,
         dimensions: config.modelDimension,
       })

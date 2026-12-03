@@ -1,5 +1,6 @@
 import { OpenAI } from "openai"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
+import type { ManagedEmbedding } from "../interfaces/config"
 import {
   MAX_BATCH_TOKENS,
   MAX_ITEM_TOKENS,
@@ -43,6 +44,7 @@ interface OpenAIEmbeddingResponse {
 type OpenAICompatibleOptions = {
   headers?: Record<string, string>
   dimensions?: number
+  managed?: ManagedEmbedding
 }
 
 /**
@@ -51,7 +53,7 @@ type OpenAICompatibleOptions = {
  */
 
 export class OpenAICompatibleEmbedder implements IEmbedder {
-  private embeddingsClient: OpenAI
+  private readonly embeddingsClient?: OpenAI
   private readonly defaultModelId: string
   private readonly baseUrl: string
   private readonly apiKey?: string
@@ -59,6 +61,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   private readonly maxItemTokens: number
   private readonly headers: Record<string, string>
   private readonly dimensions?: number
+  private readonly managed?: ManagedEmbedding
   private readonly omitted = new Set<string>()
 
   // Global rate limiting state shared across all instances
@@ -72,37 +75,40 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
    * @param maxItemTokens Optional maximum tokens per item (defaults to MAX_ITEM_TOKENS)
    */
   constructor(
-    baseUrl: string,
+    baseUrl: string | undefined,
     apiKey?: string,
     modelId?: string,
     maxItemTokens?: number,
     options: OpenAICompatibleOptions = {},
   ) {
-    if (!baseUrl) {
+    if (!baseUrl && !options.managed) {
       throw new Error("Base URL is required for OpenAI-compatible embedder")
     }
 
-    this.baseUrl = baseUrl
-    this.apiKey = apiKey?.trim() || undefined
+    this.baseUrl = baseUrl ?? ""
+    this.managed = options.managed
+    this.apiKey = this.managed ? undefined : apiKey?.trim() || undefined
 
-    const defaults = new Headers(options.headers)
-    this.embeddingsClient = new OpenAI({
-      baseURL: baseUrl,
-      apiKey: this.apiKey ?? "EMPTY",
-      defaultHeaders: options.headers,
-      fetch: this.apiKey
-        ? undefined
-        : async (input, init) => {
-            const headers = new Headers(init?.headers)
-            if (!defaults.has("authorization")) headers.delete("authorization")
-            if (!defaults.has("api-key")) headers.delete("api-key")
-            return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
-          },
-    })
+    if (!this.managed) {
+      const defaults = new Headers(options.headers)
+      this.embeddingsClient = new OpenAI({
+        baseURL: baseUrl,
+        apiKey: this.apiKey ?? "EMPTY",
+        defaultHeaders: options.headers,
+        fetch: this.apiKey
+          ? undefined
+          : async (input, init) => {
+              const headers = new Headers(init?.headers)
+              if (!defaults.has("authorization")) headers.delete("authorization")
+              if (!defaults.has("api-key")) headers.delete("api-key")
+              return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
+            },
+      })
+    }
 
     this.defaultModelId = modelId || getDefaultModelId("openai-compatible")
     // Cache the URL type check for performance
-    this.isFullUrl = this.isFullEndpointUrl(baseUrl)
+    this.isFullUrl = !!this.managed || this.isFullEndpointUrl(this.baseUrl)
     this.maxItemTokens = maxItemTokens || MAX_ITEM_TOKENS
     this.headers = options.headers ?? {}
     this.dimensions = options.dimensions
@@ -174,7 +180,15 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     dimensions: number | undefined,
     signal?: AbortSignal,
   ): Promise<OpenAIEmbeddingResponse> {
-    const response = await fetch(url, {
+    const body = JSON.stringify({
+      input: batchTexts,
+      model,
+      encoding_format: "base64",
+      ...(dimensions !== undefined ? { dimensions } : {}),
+    })
+    const response = this.managed
+      ? await this.managed(body, signal ?? AbortSignal.timeout(30_000))
+      : await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -186,12 +200,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
             }
           : {}),
       },
-      body: JSON.stringify({
-        input: batchTexts,
-        model: model,
-        encoding_format: "base64",
-        ...(dimensions !== undefined ? { dimensions } : {}),
-      }),
+      body,
       signal,
     })
 
@@ -231,7 +240,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     projected?: { embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }
   }> {
     const send = async (dimensions: number | undefined): Promise<OpenAIEmbeddingResponse> => {
-      if (this.isFullUrl) {
+      if (!this.embeddingsClient || this.isFullUrl) {
         return this.makeDirectEmbeddingRequest(this.baseUrl, texts, model, dimensions, options.signal)
       }
       const body = {

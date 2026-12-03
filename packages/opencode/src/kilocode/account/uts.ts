@@ -172,6 +172,8 @@ class OAuthError extends AccountError {
       status === 503 && code === "temporarily_unavailable"
         ? "Kilo sign-in is temporarily unavailable; try again later"
         : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
+      status === 400 || status === 401 || status === 403 ? "not_available_in_this_mode" : "unavailable",
+      status === 503 && retryAfter > 0 ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retryAfter / 1000)) : undefined,
     )
   }
 }
@@ -258,7 +260,6 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
-  gatewayToken: (grant: Grant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number }>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -309,9 +310,8 @@ export function client(
       const code = parsed.success ? parsed.data.error : "request_failed"
       const retry = retryAfter(response.headers.get("Retry-After"))
       if (
-        path === "/device_authorization" &&
         response.status === 429 &&
-        (code === "slow_down" || code === "rate_limited")
+        (path === "/device_authorization" || path === "/introspect" || body.get("grant_type") === "refresh_token")
       ) {
         const seconds = Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retry / 1000) || 60)
         throw new AccountError(
@@ -622,11 +622,7 @@ export function client(
     return response
   }
 
-  async function gatewayToken(grant: Grant, signal: AbortSignal) {
-    return scopedToken(grant, "gateway", signal)
-  }
-
-  return { acquire, status, revoke, profile, balance, gateway, gatewayToken, forget }
+  return { acquire, status, revoke, profile, balance, gateway, forget }
 }
 
 export type Display = (

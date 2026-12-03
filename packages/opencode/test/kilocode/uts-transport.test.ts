@@ -16,13 +16,13 @@ async function run(args: string[], env: NodeJS.ProcessEnv) {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ])
-  expect(status, diagnostic).toBe(0)
+  expect(status).toBe(0)
   return { output, diagnostic }
 }
 
-test("does not emit a managed issuer form or bearer in Bun curl traces", async () => {
-  const { output, diagnostic } = await run(["trace"], { BUN_CONFIG_VERBOSE_FETCH: "curl" })
-  expect(output).toContain("scoped bearer delivered")
+test.each(["trace", "trace-indexing"])("%s does not emit a managed issuer form or bearer in Bun curl traces", async (mode) => {
+  const { output, diagnostic } = await run([mode, tmpdir()], { BUN_CONFIG_VERBOSE_FETCH: "curl" })
+  expect(output).toContain(mode === "trace" ? "scoped bearer delivered" : "managed embedding delivered")
   expect(/refresh_token=|authorization: Bearer|DPoP:/i.test(diagnostic)).toBe(false)
 })
 
@@ -54,11 +54,14 @@ test.skipIf(!Bun.which("openssl"))(
       )
       expect(made.exitCode).toBe(0)
       const env = { NODE_TLS_REJECT_UNAUTHORIZED: "0" }
-      const rejected = await run(["tls", root], env)
-      expect(rejected.output).toContain("legacy 200")
-      expect(rejected.output).toContain("managed certificate refused")
-      const trusted = await run(["tls", root], { ...env, NODE_EXTRA_CA_CERTS: cert })
-      expect(trusted.output).toContain("managed scoped bearer delivered")
+      for (const [mode, delivered] of [["tls", "scoped bearer delivered"], ["tls-indexing", "embedding delivered"]]) {
+        const rejected = await run([mode, root], env)
+        expect(rejected.output).toContain("legacy 200")
+        expect(rejected.output).toContain("managed certificate refused after mint")
+        expect(rejected.output).not.toContain(delivered)
+        const trusted = await run([mode, root], { ...env, NODE_EXTRA_CA_CERTS: cert })
+        expect(trusted.output).toContain("managed " + delivered)
+      }
     } finally {
       await rm(root, { recursive: true, force: true })
     }

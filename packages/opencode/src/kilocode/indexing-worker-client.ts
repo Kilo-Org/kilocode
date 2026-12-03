@@ -1,5 +1,5 @@
 import type {
-  EmbeddingCredential,
+  EmbeddingTransport,
   IndexingConfigInput,
   IndexingTelemetryEvent,
   VectorStoreSearchResult,
@@ -7,7 +7,7 @@ import type {
 import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
 import { zeroID } from "@opencode-ai/core/kilocode/zero-id"
 import { withTimeout } from "@/util/timeout"
-import type { Authorization, Authorize, Event, Log, Message, Request, Result } from "./indexing-worker-protocol"
+import type { Embedding, EmbeddingReply, EmbeddingResponse, Event, Log, Message, Request, Result } from "./indexing-worker-protocol"
 import type { IndexingWarning } from "./indexing-warning"
 
 declare global {
@@ -21,7 +21,7 @@ export namespace IndexingWorker {
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
-    authorize?(): Promise<EmbeddingCredential | undefined>
+    transport?: EmbeddingTransport
   }
 
   export type Driver = {
@@ -35,7 +35,7 @@ export namespace IndexingWorker {
   type Host = Driver & {
     use(hooks: Hooks): void
     event(message: Event): void
-    authorize(message: Authorize): Promise<EmbeddingCredential | undefined>
+    embedding(message: Embedding, signal: AbortSignal): Promise<EmbeddingResponse | undefined>
     fail(err: unknown): void
   }
 
@@ -69,11 +69,14 @@ export namespace IndexingWorker {
       id: 0,
       stopped: false,
     }
+    const embeddings = new Map<number, AbortController>()
 
     const fail = (err: unknown) => {
       if (state.stopped) return
       state.stopped = true
       for (const item of state.pending.values()) item.reject(err)
+      for (const ctl of embeddings.values()) ctl.abort()
+      embeddings.clear()
       state.pending.clear()
       for (const host of state.hosts.values()) host.fail(err)
       state.hosts.clear()
@@ -83,17 +86,27 @@ export namespace IndexingWorker {
 
     state.task.onmessage = (event: MessageEvent<Message>) => {
       const message = event.data
-      if (message.type === "authorize") {
+      if (message.type === "embedding-cancel") {
+        embeddings.get(message.id)?.abort()
+        embeddings.delete(message.id)
+        return
+      }
+      if (message.type === "embedding") {
         const host = state.hosts.get(message.key)
-        const send = (error?: string, credential?: EmbeddingCredential) =>
-          state.task.postMessage({ type: "authorization", id: message.id, error, credential } satisfies Authorization)
+        const ctl = new AbortController()
+        embeddings.set(message.id, ctl)
+        const send = (result: Omit<Extract<EmbeddingReply, { ok: true }>, "type" | "id"> | Omit<Extract<EmbeddingReply, { ok: false }>, "type" | "id">) => {
+          if (!embeddings.delete(message.id)) return
+          const reply: EmbeddingReply = { type: "embedding-reply", id: message.id, ...result }
+          state.task.postMessage(reply, result.ok && result.response?.body ? [result.response.body] : [])
+        }
         if (!host) {
-          send("Indexing configuration is no longer current.")
+          send({ ok: false, error: "Indexing configuration is no longer current." })
           return
         }
-        void host.authorize(message).then(
-          (credential) => send(undefined, credential),
-          (err: unknown) => send(err instanceof Error ? err.message : "Embedding authorization failed."),
+        void host.embedding(message, ctl.signal).then(
+          (response) => send({ ok: true, response }),
+          (err: unknown) => send({ ok: false, error: err instanceof Error ? err.message : "Embedding request failed." }),
         )
         return
       }
@@ -146,6 +159,7 @@ export namespace IndexingWorker {
     let active = true
     let callbacks = hooks
     let generation: string | undefined
+    let lifetime = new AbortController()
 
     const host: Host = {
       use(next) {
@@ -160,19 +174,26 @@ export namespace IndexingWorker {
         if (message.event === "warning") callbacks.warning(message.data)
         if (message.event === "log") callbacks.log(message.data)
       },
-      async authorize(message) {
-        const current = () => active && message.generation === generation
-        if (!current()) throw new Error("Indexing configuration is no longer current.")
-        const credential = await callbacks.authorize?.()
-        if (!current()) throw new Error("Indexing configuration is no longer current.")
-        return credential
+      async embedding(message, signal) {
+        if (!active || message.generation !== generation) throw new Error("Indexing configuration is no longer current.")
+        const transport = callbacks.transport
+        if (message.body === undefined) {
+          if (transport && "beforeEmbedding" in transport) await transport.beforeEmbedding()
+          return
+        }
+        if (!transport || !("managed" in transport)) throw new Error("Managed indexing transport is unavailable.")
+        const response = await transport.managed(message.body, AbortSignal.any([signal, lifetime.signal]))
+        return { status: response.status, headers: [...response.headers], body: response.body && await response.arrayBuffer() }
       },
       fail(err) {
         if (!active) return
         active = false
+        lifetime.abort()
         callbacks.failure(err)
       },
       init(config, baselineDirectory) {
+        lifetime.abort()
+        lifetime = new AbortController()
         active = true
         generation = crypto.randomUUID()
         state.hosts.set(key, host)
@@ -188,6 +209,7 @@ export namespace IndexingWorker {
               config,
               baselineDirectory,
               lancedbPath: process.env.KILO_LANCEDB_PATH,
+              managed: !!callbacks.transport && "managed" in callbacks.transport,
               generation,
             },
           },
@@ -206,6 +228,7 @@ export namespace IndexingWorker {
       async dispose() {
         if (!active || state.stopped) return
         active = false
+        lifetime.abort()
         if (state.hosts.get(key) === host) state.hosts.delete(key)
         if (pool.get(key) === host) pool.delete(key)
         try {

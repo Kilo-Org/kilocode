@@ -1,7 +1,7 @@
-import type { CodeIndexManager, EmbeddingCredential } from "@kilocode/kilo-indexing/engine"
+import type { CodeIndexManager } from "@kilocode/kilo-indexing/engine"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { format } from "node:util"
-import type { Request, Message, Authorization, Log } from "./indexing-worker-protocol"
+import type { Request, Message, EmbeddingReply, EmbeddingResponse, Log } from "./indexing-worker-protocol"
 import { parseQdrantWarning } from "./indexing-warning"
 
 type Entry = {
@@ -10,7 +10,7 @@ type Entry = {
   telemetry: { dispose(): void }
 }
 
-type Gate = PromiseWithResolvers<EmbeddingCredential | undefined>
+type Gate = PromiseWithResolvers<EmbeddingResponse | undefined>
 
 const managers = new Map<string, Entry>()
 const context = new AsyncLocalStorage<string>()
@@ -46,6 +46,25 @@ async function dispose(key: string) {
   await entry.manager.dispose()
 }
 
+async function dispatch(request: Extract<Request, { method: "init" }>, body?: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const id = next++
+  const gate = Promise.withResolvers<EmbeddingResponse | undefined>()
+  const abort = () => {
+    pending.delete(id)
+    gate.reject(signal?.reason)
+    send({ type: "embedding-cancel", id })
+  }
+  pending.set(id, gate)
+  signal?.addEventListener("abort", abort, { once: true })
+  send({ type: "embedding", id, key: request.key, generation: request.input.generation, body })
+  try {
+    return await gate.promise
+  } finally {
+    signal?.removeEventListener("abort", abort)
+  }
+}
+
 async function init(request: Extract<Request, { method: "init" }>) {
   await dispose(request.key)
   if (request.input.lancedbPath) process.env.KILO_LANCEDB_PATH = request.input.lancedbPath
@@ -57,13 +76,15 @@ async function init(request: Extract<Request, { method: "init" }>) {
     request.input.directory,
     request.input.root,
     request.input.baselineDirectory,
-    () => {
-      const id = next++
-      const gate = Promise.withResolvers<EmbeddingCredential | undefined>()
-      pending.set(id, gate)
-      send({ type: "authorize", id, key: request.key, generation: request.input.generation })
-      return gate.promise
-    },
+    request.input.managed
+      ? {
+          async managed(body, signal) {
+            const response = await dispatch(request, body, signal)
+            if (!response) throw new Error("Managed indexing transport did not return a response.")
+            return new Response(response.body, { status: response.status, headers: response.headers })
+          },
+        }
+      : { async beforeEmbedding() { await dispatch(request) } },
   )
   const progress = manager.onProgressUpdate.on(() => {
     send({ type: "event", key: request.key, event: "status", data: status.normalizeIndexingStatus(manager) })
@@ -99,13 +120,13 @@ async function handle(request: Request) {
   }
 }
 
-onmessage = (event: MessageEvent<Request | Authorization>) => {
+onmessage = (event: MessageEvent<Request | EmbeddingReply>) => {
   const request = event.data
-  if (request.type === "authorization") {
+  if (request.type === "embedding-reply") {
     const gate = pending.get(request.id)
     pending.delete(request.id)
-    if (request.error) gate?.reject(new Error(request.error))
-    else gate?.resolve(request.credential)
+    if (request.ok) gate?.resolve(request.response)
+    else gate?.reject(new Error(request.error))
     return
   }
   const prior = queues.get(request.key) ?? Promise.resolve()

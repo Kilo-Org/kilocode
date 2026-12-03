@@ -1,10 +1,7 @@
 import type { EmbedderProvider } from "./manager"
 
-/**
- * A short-lived credential a host refreshes before each embedder call. A managed
- * account mints one per operation instead of handing the embedder a stored key.
- */
-export type EmbeddingCredential = { apiKey: string; baseUrl?: string; organizationId?: string }
+export type ManagedEmbedding = (body: string, signal: AbortSignal) => Promise<Response>
+export type EmbeddingTransport = { managed: ManagedEmbedding } | { beforeEmbedding(): Promise<void> }
 
 /**
  * Configuration state for the code indexing feature.
