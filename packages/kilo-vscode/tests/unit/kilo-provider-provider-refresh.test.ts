@@ -60,6 +60,7 @@ function connection(online: boolean | (() => boolean) = true, custom?: unknown) 
     onClearPendingPrompts: () => () => undefined,
     onLanguageChanged: () => () => undefined,
     onProfileChanged: () => () => undefined,
+    onEnrollmentChanged: () => () => undefined,
     onFavoritesChanged: () => () => undefined,
     onModelSelectorExpandedChanged: () => () => undefined,
     registerDirectoryProvider: () => () => undefined,

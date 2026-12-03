@@ -50,19 +50,21 @@ function log(findings, reason = "stop") {
 }
 
 async function fixture(t) {
-  const state = { head: sha, draft: false, diff, reviews: [], calls: [] }
+  const state = { head: sha, draft: false, diff, status: 200, reviews: [], calls: [] }
   const server = createServer(async (req, res) => {
     const route = req.url.replace("/repos/Kilo-Org/kilocode/", "")
     state.calls.push(`${req.method} ${route}`)
     if (req.method === "GET" && route === "pulls/42") {
+      if (req.headers.accept.endsWith(".diff")) {
+        res.writeHead(state.status).end(state.diff)
+        return
+      }
       res.end(
-        req.headers.accept.endsWith(".diff")
-          ? state.diff
-          : JSON.stringify({
-              state: "open",
-              draft: state.draft,
-              head: { sha: state.head },
-            }),
+        JSON.stringify({
+          state: "open",
+          draft: state.draft,
+          head: { sha: state.head },
+        }),
       )
       return
     }
@@ -82,7 +84,31 @@ async function fixture(t) {
   return { state, url, api: github(url, "test-token", "Kilo-Org/kilocode") }
 }
 
-test("collects the current diff as text and skips stale, draft, or oversized inputs", async (t) => {
+async function runner(t, url) {
+  const dir = await mkdtemp(path.join(tmpdir(), "kilo-review-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const out = path.join(dir, "outputs")
+  const script = fileURLToPath(new URL("./review.mjs", import.meta.url))
+  const run = (env) =>
+    promisify(execFile)(process.execPath, [script, "collect"], {
+      env: {
+        ...process.env,
+        PR_NUMBER: "42",
+        HEAD_SHA: sha,
+        GH_TOKEN: "test-token",
+        GITHUB_API_URL: url,
+        GITHUB_REPOSITORY: "Kilo-Org/kilocode",
+        GITHUB_OUTPUT: out,
+        RUNNER_TEMP: dir,
+        KILO_ACTION_REVIEWER_MODEL: "",
+        KILO_ACTION_REVIEWER_MAX_DIFF_KIB: undefined,
+        ...env,
+      },
+    })
+  return { dir, out, run }
+}
+
+test("collects the current diff as text and skips stale or draft inputs", async (t) => {
   const { api, state } = await fixture(t)
   const review = await collect(api, 42, sha)
   assert.ok(review.input.endsWith(diff))
@@ -94,35 +120,69 @@ test("collects the current diff as text and skips stale, draft, or oversized inp
   assert.deepEqual(state.calls, ["GET pulls/42"])
 
   state.draft = false
-  state.diff = "x".repeat(100_000)
-  assert.match((await collect(api, 42, sha)).skip, /size limit/)
-
   state.head = "b".repeat(40)
   state.calls.length = 0
   assert.match((await collect(api, 42, sha)).skip, /newer head/)
   assert.deepEqual(state.calls, ["GET pulls/42"])
 })
 
+test("accepts exactly the configured byte limit and skips one byte over", async (t) => {
+  const { state, url } = await fixture(t)
+  for (const [label, value, bytes] of [
+    ["unset", undefined, 655_360],
+    ["empty", "", 655_360],
+    ["whitespace", " \t", 655_360],
+    ["override", "2", 2048],
+  ]) {
+    await t.test(label, async (t) => {
+      const { dir, out, run } = await runner(t, url)
+      const env = { KILO_ACTION_REVIEWER_MAX_DIFF_KIB: value }
+      const prefix = `${diff}\n+\u00e9`
+      const exact = prefix + "x".repeat(bytes - Buffer.byteLength(prefix))
+      state.diff = `${exact}x`
+      assert.deepEqual(await run(env), {
+        stdout: `PR diff exceeds the configured limit of ${bytes} bytes; stopped reading early\n`,
+        stderr: "",
+      })
+      await assert.rejects(readFile(out), { code: "ENOENT" })
+      await assert.rejects(readFile(path.join(dir, "kilo-review", "prompt.txt")), { code: "ENOENT" })
+
+      state.diff = exact
+      assert.deepEqual(await run(env), { stdout: `Received PR diff: ${bytes} bytes\n`, stderr: "" })
+      assert.equal(await readFile(out, "utf8"), `ready=true\nmodel=${config.model}\n`)
+      assert.equal(await readFile(path.join(dir, "kilo-review", "diff.patch"), "utf8"), exact)
+    })
+  }
+})
+
+test("rejects invalid KiB overrides with a fixed diagnostic before fetching the diff", async (t) => {
+  const { api, state } = await fixture(t)
+  for (const value of ["0", "-1", "1.5", "1.0", "1e3", "0x10", "Infinity", "8796093022208", "untrusted value"]) {
+    await assert.rejects(collect(api, 42, sha, value), {
+      message:
+        "Set KILO_ACTION_REVIEWER_MAX_DIFF_KIB to a positive whole number in KiB that converts to a safe integer byte count, or leave it blank for the 640 KiB default",
+    })
+  }
+  assert.deepEqual(state.calls, [])
+})
+
+test("skips GitHub HTTP 406 separately from the local cutoff without logging the response body", async (t) => {
+  const { state, url } = await fixture(t)
+  const { out, run } = await runner(t, url)
+  state.status = 406
+  assert.deepEqual(await run(), {
+    stdout: "GitHub returned HTTP 406 for the PR diff; skipping review\n",
+    stderr: "",
+  })
+  await assert.rejects(readFile(out), { code: "ENOENT" })
+})
+
 test("passes the model and prompt from the config to the workflow", async (t) => {
   const { url } = await fixture(t)
   const guidance = await readFile(new URL("../../REVIEW.md", import.meta.url), "utf8")
   for (const model of ["", "kilo/anthropic/claude-sonnet-4.6"]) {
-    const dir = await mkdtemp(path.join(tmpdir(), "kilo-review-"))
-    t.after(() => rm(dir, { recursive: true, force: true }))
-    const out = path.join(dir, "outputs")
-    await promisify(execFile)(process.execPath, [fileURLToPath(new URL("./review.mjs", import.meta.url)), "collect"], {
-      env: {
-        ...process.env,
-        PR_NUMBER: "42",
-        HEAD_SHA: sha,
-        GH_TOKEN: "test-token",
-        GITHUB_API_URL: url,
-        GITHUB_REPOSITORY: "Kilo-Org/kilocode",
-        GITHUB_OUTPUT: out,
-        RUNNER_TEMP: dir,
-        KILO_ACTION_REVIEWER_MODEL: model,
-      },
-    })
+    const { dir, out, run } = await runner(t, url)
+    await run({ KILO_ACTION_REVIEWER_MODEL: model })
     assert.equal(await readFile(out, "utf8"), `ready=true\nmodel=${model || config.model}\n`)
     assert.equal(await readFile(path.join(dir, "kilo-review", "diff.patch"), "utf8"), diff)
     const prompt = await readFile(path.join(dir, "kilo-review", "prompt.txt"), "utf8")
