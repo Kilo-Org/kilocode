@@ -1984,12 +1984,13 @@ describe("RemoteWS", () => {
     })
   })
 
-  test("a session left out of a full heartbeat rejects its attach instead of waiting", async () => {
+  test("a session left out of a heartbeat rejects its attach with the reason instead of waiting", async () => {
     await withFakeWebSocket(async (clock) => {
+      let frame: { sessions: RemoteWS.SessionInfo[]; omitted?: RemoteWS.Omitted } = { sessions: [] }
       const c = (conn = RemoteWS.connect({
         url: "ws://example.test",
         getToken: async () => "tok",
-        getSessions: async () => ({ sessions: [], omitted: ["target"] }),
+        getSessions: async () => frame,
         log: nolog(),
         heartbeat: 60_000,
         timers: clock,
@@ -1998,7 +1999,17 @@ describe("RemoteWS", () => {
       }))
       await flush()
       FakeWebSocket.instances[0].open()
-      await expect(c.heartbeat({ requireSessionId: "target" })).rejects.toThrow(
+      // The root's detach settles on a frame without it.
+      await c.heartbeat({ detachSessionId: "root" })
+      frame = {
+        sessions: [],
+        omitted: [
+          { id: "child", reason: "Its root session was detached" },
+          { id: "extra", reason: "Too many remote sessions to advertise this one" },
+        ],
+      }
+      await expect(c.heartbeat({ requireSessionId: "child" })).rejects.toThrow("Its root session was detached")
+      await expect(c.heartbeat({ requireSessionId: "extra" })).rejects.toThrow(
         "Too many remote sessions to advertise this one",
       )
     })

@@ -121,11 +121,11 @@ describe("KiloSessions.enableRemote managed credential", () => {
         heartbeat: async (opts) => {
           if (account.heartbeatError) throw account.heartbeatError
           if (!opts?.requireSessionId && !opts?.detachSessionId) return
-          // Like the real socket: an attach fails when the frame left it out for capacity, and a
+          // Like the real socket: an attach fails with the reason when the frame left it out, and a
           // detach settles only once a sent heartbeat omits the session.
           const frame = await value.getSessions()
-          if (opts.requireSessionId && frame.omitted?.includes(opts.requireSessionId))
-            throw new Error("Too many remote sessions to advertise this one")
+          const omitted = frame.omitted?.find((item) => item.id === opts.requireSessionId)
+          if (omitted) throw new Error(omitted.reason)
           const detached = opts.detachSessionId
           if (detached && frame.sessions.some((session) => session.id === detached))
             throw new Error("Detached session is still advertised")
@@ -395,6 +395,16 @@ describe("KiloSessions.enableRemote managed credential", () => {
           const ids = (await options?.getSessions())?.sessions.map((session) => session.id)
           expect(ids).not.toContain(root)
           expect(ids).not.toContain(child)
+
+          // A new child under the detached root is refused rather than left waiting, and the root
+          // stays detached.
+          const late = await createSession(tmp.path, { parentID: root })
+          expect(await attach()(late).catch((cause: unknown) => String(cause))).toContain("Its root session was detached")
+          expect(KiloSessions.hasRemoteSession(late)).toBe(false)
+          KiloSessions.setAttachedSessions([root, child])
+          const after = (await options?.getSessions())?.sessions.map((session) => session.id)
+          expect(after).not.toContain(root)
+          expect(after).not.toContain(late)
         } finally {
           sender.dispose()
         }
@@ -423,7 +433,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
         expect(ids).toContain(extra)
         expect(ids).not.toContain(child)
         expect(ids).not.toContain(root)
-        expect(frame?.omitted).toEqual([child])
+        expect(frame?.omitted).toEqual([{ id: child, reason: "Too many remote sessions to advertise this one" }])
         expect(await attach()(child).catch((cause: unknown) => String(cause))).toContain(
           "Too many remote sessions to advertise this one",
         )

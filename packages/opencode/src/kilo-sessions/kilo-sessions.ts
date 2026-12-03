@@ -1083,7 +1083,9 @@ export namespace KiloSessions {
       // heartbeat's `instance` field stays consistent with the flag at the
       // moment of sending. The flag may be set after this closure is created
       // (race-proof) — `getSessions` reads the current value each tick.
-      const getSessions = async (): Promise<RemoteProtocol.Heartbeat & { omitted: string[] }> => {
+      const getSessions = async (): Promise<
+        RemoteProtocol.Heartbeat & { omitted: Array<{ id: string; reason: string }> }
+      > => {
         // The instance advertisement describes the host process's own project,
         // so it keeps the launch-directory (Vcs) branch. Session rows derive
         // their repository metadata from each session's own directory below.
@@ -1103,9 +1105,9 @@ export namespace KiloSessions {
         // Advertise both presence-owned and pending-created ids so the relay learns about new
         // sessions before the next periodic heartbeat and the create_session response can be sent.
         // The relay accepts a child only when its root is claimed in the same heartbeat, so each
-        // claim carries its ancestors (registration checks each one's owner). A child whose
-        // ancestor is being detached is left out with it, and a claim that would exceed the
-        // relay's limit is skipped and reported so its attach fails instead of waiting.
+        // claim carries its ancestors (registration checks each one's owner). A claim whose
+        // ancestor was detached, or that would exceed the relay's limit, is skipped and reported
+        // so its attach fails instead of waiting.
         const parentOf = (id: string) =>
           AppRuntime.runPromise(
             Session.Service.use((svc) => svc.get(SessionID.make(id))).pipe(
@@ -1114,15 +1116,18 @@ export namespace KiloSessions {
             ),
           )
         const ids = new Set<string>()
-        const omitted: string[] = []
+        const omitted: Array<{ id: string; reason: string }> = []
         for (const id of new Set([...attachedState.union(), ...Object.keys(statuses)])) {
           if (ids.has(id)) continue
           const claim = [id]
           for (let parent = await parentOf(id); parent && !ids.has(parent) && !claim.includes(parent); parent = await parentOf(parent))
             claim.push(parent)
-          if (claim.slice(1).some((item) => attachedState.isSuppressed(item))) continue
+          if (claim.slice(1).some((item) => attachedState.isSuppressed(item))) {
+            omitted.push({ id, reason: "Its root session was detached" })
+            continue
+          }
           if (ids.size + claim.length > RemoteProtocol.MAX_HEARTBEAT_SESSIONS) {
-            omitted.push(id)
+            omitted.push({ id, reason: "Too many remote sessions to advertise this one" })
             continue
           }
           for (const item of claim) ids.add(item)
