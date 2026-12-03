@@ -177,6 +177,9 @@ const ProvidersTab: Component = () => {
 
   return (
     <div>
+      <Show when={provider.byokRestricted?.()}>
+        <Card>{language.t("settings.providers.byokRestricted")}</Card>
+      </Show>
       <Show when={!disabledIds().has(KILO_PROVIDER_ID)}>
         {/* Kilo Gateway — always at the top, not editable */}
         <Card>

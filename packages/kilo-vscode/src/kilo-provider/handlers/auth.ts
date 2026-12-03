@@ -9,7 +9,7 @@ import type { KiloClient } from "@kilocode/sdk/v2/client"
 import { getErrorMessage } from "../../kilo-provider-utils"
 import type { DeviceAuthFailedMessage } from "../../../webview-ui/src/types/messages"
 import type { ProfileData } from "../../../webview-ui/src/types/messages/profile"
-import type { AccountPhase, AccountPhaseSnapshot } from "../account-generation"
+import { withAccountTransition, type AccountPhase, type AccountPhaseSnapshot } from "../account-generation"
 
 export interface AuthContext {
   readonly client: KiloClient | null
@@ -147,26 +147,27 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     })
 
     // Step 2: Wait for callback (blocks until polling completes)
-    const settlement = { providerID: "kilo", method: 0, directory: dir }
-    try {
-      await client.provider.oauth.callback({ ...settlement, attemptID }, { throwOnError: true })
-    } finally {
-      ctx.clearManagedAttempt?.(attemptID)
-    }
-
-    await commitLogin(
-      ctx,
-      client,
-      attempt,
-      getAttempt,
-      start.generation,
-      start.signOuts,
-      start.signOutRequest,
-      start.cliVersion,
-      (generation) => {
-        claimed = generation
-      },
-    )
+    await withAccountTransition(async () => {
+      const settlement = { providerID: "kilo", method: 0, directory: dir }
+      try {
+        await client.provider.oauth.callback({ ...settlement, attemptID }, { throwOnError: true })
+      } finally {
+        ctx.clearManagedAttempt?.(attemptID)
+      }
+      await commitLogin(
+        ctx,
+        client,
+        attempt,
+        getAttempt,
+        start.generation,
+        start.signOuts,
+        start.signOutRequest,
+        start.cliVersion,
+        (generation) => {
+          claimed = generation
+        },
+      )
+    })
   } catch (error) {
     await failLogin(
       ctx,

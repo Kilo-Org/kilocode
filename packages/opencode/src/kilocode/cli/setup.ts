@@ -101,7 +101,7 @@ export namespace KiloCli {
       enabled: cfg.experimental?.openTelemetry !== false,
     })
 
-    Telemetry.trackCliStart()
+    Telemetry.trackCliStart(Telemetry.neutral)
     // Overlap the event upload with command execution so exit is not delayed by
     // a network round trip (#10242).
     Telemetry.flushInBackground()
@@ -112,7 +112,7 @@ export namespace KiloCli {
     if (info) return
     const { Telemetry } = await import("@kilocode/kilo-telemetry")
     const code = typeof process.exitCode === "number" ? process.exitCode : undefined
-    Telemetry.trackCliExit(code)
+    Telemetry.trackCliExit(code, Telemetry.neutral)
     const { SessionExport } = await import("@/kilocode/session-export")
     try {
       await SessionExport.shutdown()

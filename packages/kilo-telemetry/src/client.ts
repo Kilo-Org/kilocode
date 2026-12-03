@@ -1,40 +1,110 @@
-import { PostHog } from "posthog-node"
+import { PostHog, type PostHogOptions } from "posthog-node"
 import { Identity } from "./identity.js"
-import { TelemetryEvent } from "./events.js"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 const POSTHOG_API_KEY = "phc_GK2Pxl0HPj5ZPfwhLRjXrtdz8eD7e9MKnXiFrOqnB6z"
 const POSTHOG_HOST = "https://us.i.posthog.com"
 
+export interface Scope {
+  readonly distinctId: string | null
+  readonly organization: string | null
+  readonly current: () => boolean
+  readonly check: (signal?: AbortSignal) => Promise<boolean>
+}
+
+class Sink extends PostHog {
+  enqueueEvent(uuid: string, id: string, event: string, properties?: Record<string, unknown>) {
+    this.captureStateless(id, event, properties, { uuid })
+  }
+
+  enqueueAlias(uuid: string, id: string, alias: string) {
+    this.aliasStateless(alias, id, undefined, { uuid })
+  }
+}
+
 export namespace Client {
-  let client: PostHog | null = null
+  let client: Sink | null = null
   let enabled = true
   let directory = ""
+  let revision = 0
+  type Entry = { scope?: Scope; revision: number; file?: string }
+  const entries = new Map<string, Entry>()
   const pending = new Set<string>()
 
-  export function init(dir = "") {
+  export function init(dir = "", options?: Pick<PostHogOptions, "host" | "fetchRetryDelay">) {
     directory = dir
     pending.clear()
-    client = new PostHog(POSTHOG_API_KEY, {
+    entries.clear()
+    revision++
+    client = new Sink(POSTHOG_API_KEY, {
       host: POSTHOG_HOST,
       disableGeoip: false,
+      ...options,
+      fetch: send,
     })
-    client.on("flush", (messages) => {
-      if (!directory) return
-      for (const message of messages) {
-        if (message.event !== "$create_alias") continue
-        const file = marker(message.distinct_id, message.properties.alias)
-        try {
-          // Remember the link only after a successful upload.
-          writeFileSync(file, "1", { mode: 0o600 })
-        } catch (err) {
-          if (process.env.KILO_PRINT_LOGS) console.warn("telemetry cache write failed", err)
+  }
+
+  function forget(uuid: string) {
+    const file = entries.get(uuid)?.file
+    if (file) pending.delete(file)
+    entries.delete(uuid)
+  }
+
+  function remember(scope?: Scope, file?: string) {
+    const uuid = randomUUID()
+    // The SDK bounds its queue and silently drops old items. Bound our matching metadata too.
+    const oldest = entries.size >= 2_048 ? entries.keys().next().value : undefined
+    if (oldest) forget(oldest)
+    entries.set(uuid, { scope, revision, file })
+    return uuid
+  }
+
+  const send: NonNullable<PostHogOptions["fetch"]> = async (url, options) => {
+    // The SDK serializes once for all retries. Filter at the transport boundary on every attempt.
+    const data = JSON.parse(options.body ?? "null") as { batch?: { uuid: string }[] } | null
+    if (!Array.isArray(data?.batch)) return new Response(null, { status: 204 })
+    const permits = new Map<Scope, Promise<boolean>>()
+    const current = (entry?: Entry): entry is Entry =>
+      !!entry && enabled && entry.revision === revision && (entry.scope?.current() ?? true)
+    const results = await Promise.all(
+      data.batch.map(async (message) => {
+        const entry = entries.get(message.uuid)
+        if (!current(entry)) return false
+        const scope = entry.scope
+        if (!scope) return true
+        const check =
+          permits.get(scope) ??
+          Promise.resolve()
+            .then(() => scope.check(options.signal))
+            .catch(() => false)
+        permits.set(scope, check)
+        return check
+      }),
+    )
+    const batch = data.batch.filter((message, index) => {
+      if (results[index] && current(entries.get(message.uuid))) return true
+      forget(message.uuid)
+      return false
+    })
+    if (batch.length === 0) return new Response(null, { status: 204 })
+    const response = await fetch(url, { ...options, body: JSON.stringify({ ...data, batch }), redirect: "error" })
+    if (response.ok) {
+      for (const message of batch) {
+        const file = entries.get(message.uuid)?.file
+        if (directory && file) {
+          try {
+            // Only acknowledge aliases that were actually sent, not the SDK's unfiltered batch.
+            writeFileSync(file, "1", { mode: 0o600 })
+          } catch (err) {
+            if (process.env.KILO_PRINT_LOGS) console.warn("telemetry cache write failed", err)
+          }
         }
+        forget(message.uuid)
       }
-    })
-    client.on("error", () => pending.clear())
+    }
+    return response
   }
 
   function marker(id: string, alias: string) {
@@ -49,6 +119,13 @@ export namespace Client {
   }
 
   export function setEnabled(value: boolean) {
+    if (enabled !== value) {
+      revision++
+      if (!value) {
+        entries.clear()
+        pending.clear()
+      }
+    }
     enabled = value
     if (!client) return
     if (value) client.optIn()
@@ -59,24 +136,27 @@ export namespace Client {
     return enabled && client !== null
   }
 
-  export function capture(event: TelemetryEvent, properties?: Record<string, unknown>) {
-    if (!enabled || !client) return
-
-    const distinctId = Identity.getDistinctId()
-    const orgId = Identity.getOrganizationId()
-
-    client.capture({
-      distinctId,
-      event,
-      properties: {
-        ...properties,
-        ...(orgId && { kilocodeOrganizationId: orgId }),
-      },
-    })
+  export function consent() {
+    const stamp = revision
+    return () => stamp === revision && isEnabled()
   }
 
-  export function alias(distinctId: string, aliasId: string) {
-    if (!enabled || !client) return
+  export function capture(event: string, properties?: Record<string, unknown>, scope?: Scope | null) {
+    if (!enabled || !client || scope === null || (scope && !scope.current())) return false
+
+    const id = scope ? (scope.distinctId ?? Identity.getAnonymousId()) : Identity.getDistinctId()
+    const org = scope ? scope.organization : Identity.getOrganizationId()
+    const data = { ...properties }
+    delete data.kilocodeOrganizationId
+    client.enqueueEvent(remember(scope), id, event, {
+      ...data,
+      ...(org && { kilocodeOrganizationId: org }),
+    })
+    return true
+  }
+
+  export function alias(distinctId: string, aliasId: string, scope?: Scope | null) {
+    if (!enabled || !client || scope === null || (scope && !scope.current())) return
     const file = marker(distinctId, aliasId)
     if (pending.has(file)) return
     try {
@@ -86,10 +166,7 @@ export namespace Client {
     }
     pending.add(file)
 
-    client.alias({
-      distinctId,
-      alias: aliasId,
-    })
+    client.enqueueAlias(remember(scope, file), distinctId, aliasId)
   }
 
   export async function shutdown(timeoutMs?: number): Promise<void> {
@@ -103,6 +180,9 @@ export namespace Client {
         await client.shutdown(timeoutMs)
       } finally {
         client = null
+        entries.clear()
+        pending.clear()
+        revision++
       }
     }
   }

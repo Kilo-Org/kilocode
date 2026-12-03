@@ -26,7 +26,7 @@ export type Credential = {
 type Policy = Extract<PolicyState, { status: "active" | "disabled" }>
 
 const messages = {
-  byok: "This organization does not allow locally supplied inference credentials.",
+  byok: "This organization does not allow locally supplied inference credentials. Select a model configured for your organization and try again.",
   scope: "The organization or account changed. Select a model in the current organization and try again.",
   policy: "The organization policy is unavailable. Inference was not sent.",
   catalog:

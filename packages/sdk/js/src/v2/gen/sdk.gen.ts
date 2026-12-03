@@ -10708,6 +10708,10 @@ export class Telemetry extends HeyApiClient {
       properties?: {
         [key: string]: unknown
       }
+      target?: {
+        sessionID: string
+        messageID?: string
+      }
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10720,6 +10724,7 @@ export class Telemetry extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "event" },
             { in: "body", key: "properties" },
+            { in: "body", key: "target" },
           ],
         },
       ],

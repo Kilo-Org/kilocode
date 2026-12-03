@@ -4,6 +4,10 @@ import { fileCredentials } from "@/kilocode/account/file"
 import { accountLocation, accountVersionStamp } from "@/kilocode/account/local"
 import { withAccountStore } from "@/kilocode/account/store"
 import { admit, catalog, context, resolve, sessionOrganization } from "@/kilocode/permission/managed-context"
+import * as Optional from "@/kilocode/telemetry"
+import { SessionID } from "@/session/schema"
+import { Telemetry } from "@kilocode/kilo-telemetry"
+import { Client } from "../../../../kilo-telemetry/src/client"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import * as mode from "@opencode-ai/core/kilocode/managed-account-mode"
 import { expect, spyOn } from "bun:test"
@@ -448,12 +452,18 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
     yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve()))
     let waiting = false
     let bearer = ""
+    let telemetry: "allow" | "restrict" | "unavailable" | undefined
+    const batches: { event: string }[][] = []
     let clock = Math.ceil(Date.now() / 1000) * 1000
     yield* Effect.acquireRelease(
       Effect.sync(() => spyOn(Date, "now").mockImplementation(() => clock)),
       (spy) => Effect.sync(() => spy.mockRestore()),
     )
     const server = yield* serve(async (url, auth, req) => {
+      if (url === "/batch/") {
+        batches.push((await req.json()).batch)
+        return new Response(null, { status: 204 })
+      }
       requests.push(url)
       if (url === "/token") {
         const form = new URLSearchParams(await req.text())
@@ -479,6 +489,14 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
       }
       expect(url).toBe(route(org))
       expect(auth).toBe(`Bearer ${bearer}`)
+      if (telemetry === "unavailable") return new Response(null, { status: 503 })
+      if (telemetry === "restrict") {
+        return response(
+          { ...policy, revision: 2, policy: { client_configuration: { disable_telemetry: true } } },
+          '"restricted"',
+        )
+      }
+      if (telemetry === "allow") return response()
       expect(req.headers.get("if-none-match")).toBeNull()
       if (waiting) {
         ready.resolve()
@@ -544,6 +562,34 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
     if (second.status !== "active") throw new Error(JSON.stringify(second))
     expect(second.stamp).not.toBe(first.stamp)
     expect(requests).toEqual(["/token", route(org), "/token", route(org), route(org)])
+
+    // UTS selection is not proof of a session's actual billing organization.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        Client.init("", { host: server.url.origin, fetchRetryDelay: 0 })
+        Client.setEnabled(true)
+      }),
+      () => Effect.promise(() => Client.shutdown()),
+    )
+    telemetry = "allow"
+    const id = SessionID.descending()
+    Optional.created(id)
+    expect(yield* Optional.turn(auth, cfg, id, null, Optional.revision())).toBeNull()
+    const permit = yield* Optional.account(auth, cfg)
+    if (!permit) throw new Error("Expected a permit for the authorized organization grant")
+    expect(permit.organization).toBe(org)
+    expect(Telemetry.track("allowed before policy change", { kilocodeOrganizationId: other }, permit)).toBe(true)
+    telemetry = "restrict"
+    expect(yield* Optional.account(auth, cfg)).toBeNull()
+    expect(Telemetry.track("already revoked before capture", undefined, permit)).toBe(false)
+    telemetry = "allow"
+    const stale = yield* Optional.account(auth, cfg)
+    if (!stale) throw new Error("Expected the restored organization grant to allow telemetry")
+    expect(Telemetry.track("unavailable during export", undefined, stale)).toBe(true)
+    telemetry = "unavailable"
+    expect(Telemetry.track("neutral", undefined, Telemetry.neutral)).toBe(true)
+    yield* Effect.promise(() => Client.shutdown(2000))
+    expect(batches.map((batch) => batch.map((entry) => entry.event))).toEqual([["neutral"]])
   }),
 )
 

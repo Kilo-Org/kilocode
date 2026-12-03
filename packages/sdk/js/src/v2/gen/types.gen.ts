@@ -21710,6 +21710,10 @@ export type TelemetryCaptureData = {
     properties?: {
       [key: string]: unknown
     }
+    target?: {
+      sessionID: string
+      messageID?: string
+    }
   }
   path?: never
   query?: {

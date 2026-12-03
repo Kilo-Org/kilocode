@@ -1,5 +1,6 @@
 import type { KiloConnectionService } from "../services/cli-backend/connection-service"
 import { getErrorMessage } from "../kilo-provider-utils"
+import { byok, byokError, byokUnavailable, policyScope, readPolicy } from "../kilo-provider/managed-policy"
 import { type SpeechToTextModelDef } from "./models"
 import { hasCustomSource, sourceHeaders, sourceUrl, type SpeechToTextSource } from "./source"
 
@@ -18,7 +19,14 @@ export async function fetchSpeechToTextModels(
   signal?: AbortSignal,
   source?: SpeechToTextSource,
 ): Promise<SpeechToTextCatalogResult> {
-  if (hasCustomSource(source)) return await fetchCustomModels(source, signal)
+  if (hasCustomSource(source)) {
+    const { client, current } = policyScope(connection)
+    const policy = client && current() ? await readPolicy(client, dir, signal) : undefined
+    const error = byokError(current() ? byok(policy) : "unavailable")
+    if (error) return fail(error)
+    const result = await fetchCustomModels(source, signal)
+    return current() ? result : fail(byokUnavailable)
+  }
 
   const cfg = connection.getServerConfig()
   if (!cfg) return fail("Not connected to the Kilo backend")

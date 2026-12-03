@@ -24536,6 +24536,21 @@
                   },
                   "properties": {
                     "type": "object"
+                  },
+                  "target": {
+                    "type": "object",
+                    "properties": {
+                      "sessionID": {
+                        "type": "string",
+                        "pattern": "^ses"
+                      },
+                      "messageID": {
+                        "type": "string",
+                        "pattern": "^msg"
+                      }
+                    },
+                    "required": ["sessionID"],
+                    "additionalProperties": false
                   }
                 },
                 "required": ["event"],
