@@ -1,5 +1,4 @@
 import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
-import { resolveFimTarget } from "@kilocode/kilo-gateway/fim"
 
 // kilocode_change - routes whose account state belongs to the local CLI.
 //
@@ -91,21 +90,4 @@ export function isLocalAccountRoute(method: string, pathname: string, matched?: 
     return true
   if (verb === "POST" && path === "/kilo/cloud/session/import") return true
   return false
-}
-
-// kilocode_change - FIM routing follows the payload's actual target.
-//
-// Only a Kilo-targeted FIM request depends on the managed account, so only it
-// stays local to receive the typed refusal. An explicit direct provider keeps
-// its normal remote-workspace forwarding. Unknown providers fall back to the
-// default Kilo target inside resolveFimTarget and therefore stay local too.
-export function isManagedFimRoute(method: string, pathname: string, matched?: MatchedRoute): boolean {
-  if (!usesManagedKiloAccount()) return false
-  const raw = matched?.path ?? pathname
-  const path = raw.length > 1 && raw.endsWith("/") ? raw.replace(/\/+$/, "") : raw
-  return method.toUpperCase() === "POST" && path === "/kilo/fim"
-}
-
-export function fimTargetStaysLocal(provider?: string, model?: string): boolean {
-  return resolveFimTarget(provider, model).provider === "kilo"
 }
