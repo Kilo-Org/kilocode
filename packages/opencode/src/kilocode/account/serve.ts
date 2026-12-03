@@ -57,7 +57,7 @@ type FlowState =
   | { phase: "cooldown"; retryNotBefore: number }
 
 type Lease = { version: string | null; oauth: AccountClient; grant: Grant }
-type RelayBinding = { accountVersion: string; environment: Environment }
+type RelayBinding = { accountVersion: string; environment: Environment; owner: string }
 type Snapshot = {
   lease: Lease
   projection: Extract<AccountRead, { state: SignedIn }>
@@ -654,9 +654,9 @@ export function managedAccount(
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
     if (status.state === "signed_out") return undefined
     if (status.state === "pending") throw fail("sign_in_in_progress")
-    const binding = { accountVersion: status.version, environment: env }
     const lease = cached?.lease
-    if (!lease || lease.version === null || accountVersionStamp(lease.version) !== binding.accountVersion) throw fail("inactive")
+    if (!lease || lease.version === null || accountVersionStamp(lease.version) !== status.version) throw fail("inactive")
+    const binding = { accountVersion: status.version, environment: env, owner: ingestOwnerId(env, lease.grant.sub) }
     const owner = state
     checkLiveConnectBinding(binding)
     const credential = await lease.oauth.liveConnectCredential(lease.grant, signal)

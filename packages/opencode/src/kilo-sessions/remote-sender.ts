@@ -98,6 +98,7 @@ type CreateSessionInput = {
     variant?: string
   }
   metadata?: { orgId: string }
+  ingestOwner?: string
 }
 
 const SessionRenamedData = z.object({
@@ -227,6 +228,8 @@ export namespace RemoteSender {
     }
     // Attach is bound to the sender's relay lifecycle, never a later one.
     attachSession?: (sessionID: SessionID, keepForReconnect?: boolean) => Promise<void>
+    // New sessions belong to the sender's relay account, even after a switch.
+    ingestOwner?: string
     detachSession?: (sessionID: SessionID) => Promise<void>
     hasSession?: (sessionID: SessionID) => boolean
     ownedCount?: () => number
@@ -1020,6 +1023,7 @@ export namespace RemoteSender {
               }
             : {}),
           ...(parsed.data.orgId ? { metadata: { orgId: parsed.data.orgId } } : {}),
+          ...(options.ingestOwner ? { ingestOwner: options.ingestOwner } : {}),
         }
         // kilocode_change - k1: a present `directory` starts the session in a
         // contained relative path under the launch directory. Resolve it before

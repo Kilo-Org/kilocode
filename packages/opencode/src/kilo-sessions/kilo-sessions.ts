@@ -1064,6 +1064,9 @@ export namespace KiloSessions {
           const { AppRuntime } = await import("@/effect/app-runtime")
           const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
           if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
+          // One owner rule with session sync: a session stays with the account that created it.
+          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== binding.owner)
+            throw new Error("Session belongs to another Kilo account")
           if (session.parentID) await register(session.parentID)
           if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
           if (keepForReconnect) {
@@ -1267,6 +1270,7 @@ export namespace KiloSessions {
         // back to KiloSessions. The sender does NOT spawn a process per
         // session — concurrent remote sessions share this CLI process with
         // per-directory InstanceRef isolation.
+        ingestOwner: binding.owner,
         attachSession: async (id, keepForReconnect) => {
           checkHost()
           await register(id, keepForReconnect)
@@ -1541,11 +1545,22 @@ export namespace KiloSessions {
       return
     }
 
+    // Register the parent first and name it, as relay registration does, so
+    // whichever path wins stores the same parent.
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const parentID = await AppRuntime.runPromise(
+      Session.Service.use((svc) => svc.get(SessionID.make(sessionId))).pipe(
+        Effect.map((session) => session.parentID),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    )
+    if (parentID && !(await get(parentID).catch(() => undefined))?.ingestPath) await ensureSharedSession(parentID)
+
     log.info("creating session", { sessionId })
 
     const response = await client.fetch(`${client.url}/api/session`, {
       method: "POST",
-      body: JSON.stringify({ sessionId }),
+      body: JSON.stringify({ sessionId, ...(parentID ? { parentSessionId: parentID } : {}) }),
     })
 
     if (!response.ok) {

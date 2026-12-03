@@ -528,6 +528,7 @@ export interface Interface {
     platform?: string // kilocode_change - per-session platform override for telemetry attribution
     workspaceID?: WorkspaceV2.ID
     sandboxInheritanceToken?: string
+    ingestOwner?: string // kilocode_change - a relay create keeps its relay account's owner
   }) => Effect.Effect<Info>
   // kilocode_change end
   readonly fork: (input: { sessionID: SessionID; messageID?: MessageID }) => Effect.Effect<Info, NotFound>
@@ -834,8 +835,15 @@ export const layer: Layer.Layer<
       platform?: string // kilocode_change - per-session platform override for telemetry attribution
       workspaceID?: WorkspaceV2.ID
       sandboxInheritanceToken?: string
+      ingestOwner?: string
     }) {
-      const captureOwner = input?.metadata?.orgId === undefined ? serveAccount.captureSessionIngestOwner() : undefined
+      const pinned = input?.ingestOwner
+      const captureOwner =
+        input?.metadata?.orgId !== undefined
+          ? undefined
+          : pinned !== undefined
+            ? () => Promise.resolve(pinned)
+            : serveAccount.captureSessionIngestOwner()
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
       const grant = SandboxInheritance.consume(input?.sandboxInheritanceToken)
