@@ -483,7 +483,8 @@ describe("guided v2 reconnect", () => {
       profile.refresh()
       await flush()
       expect(profile.data()).toBeNull()
-      expect(profile.status()).toBeUndefined()
+      // A stored legacy row with no managed account is the guided Reconnect, not a plain sign-out.
+      expect(profile.status()).toBe("reconnect")
       const delayed = site.authReads() + 3
       const release = site.deferAuthRead(delayed)
       Object.assign(site.account, { signedIn: true, version: "candidate" })

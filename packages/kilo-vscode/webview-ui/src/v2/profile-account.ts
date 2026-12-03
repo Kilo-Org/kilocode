@@ -222,18 +222,20 @@ export function accountAction(
 ): AccountAction {
   if (shown === undefined) return "none"
   const managed = current?.uts
-  if (managed) return managedAction(managed, shown, status !== undefined)
+  // "reconnect" is not a stale account state: the offer card already owns that surface.
+  const stale = status === "expired" || status === "unavailable"
+  if (managed) return managedAction(managed, shown, stale)
   if (current?.authenticated) {
     const matches =
       shown &&
       shown.profile.accountVersion === undefined &&
       shown.profile.organizationID === current.organizationID &&
       Boolean(shown.cleanupPending) === cleanupPending(current.uts)
-    return matches && status === undefined ? "none" : "refresh"
+    return matches && !stale ? "none" : "refresh"
   }
-  // A legacy-only account has an offer to reconnect, so the sign-out card must follow it.
-  if (current?.legacyAccount) return "refresh"
-  if (shown === null && status === undefined) return "none"
+  // A legacy-only account has an offer to reconnect, so a shown sign-out card must follow it.
+  if (current?.legacyAccount && shown !== null) return "refresh"
+  if (shown === null && !stale && status !== "reconnect") return "none"
   return held ? "clear" : "hold"
 }
 
