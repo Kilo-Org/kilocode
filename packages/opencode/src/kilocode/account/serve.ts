@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
 import {
   enroll,
   localAccount,
@@ -8,7 +9,14 @@ import {
   type LogoutOutcome,
 } from "./local"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
-import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
+import {
+  AccountError,
+  environment,
+  type AccountClient,
+  type Environment,
+  type Grant,
+  type PersonalProfile,
+} from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -60,6 +68,7 @@ export type PresenceSession = {
 
 const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
+const STORE_BUSY_RETRY_MS = 100
 
 export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
@@ -78,6 +87,12 @@ function project(profile: PersonalProfile, stamp: string | null): Snapshot["proj
   // Keep the native record handle private; the public version is only for equality checks.
   const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
   return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
+}
+
+function ingestOwnerId(env: Environment, subject: string) {
+  return createHash("sha256")
+    .update(JSON.stringify(["session-ingest", env, subject]))
+    .digest("hex")
 }
 
 /**
@@ -133,6 +148,20 @@ export function managedAccount(
       throw fail("store_unavailable")
     }
     signal.throwIfAborted()
+  }
+
+  async function coordinateStoreRead<T>(open: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    while (storeReadReleased) {
+      if (signal) await waitForStoreRead(storeReadReleased, signal)
+      else await storeReadReleased
+    }
+    signal?.throwIfAborted()
+    const reading = open()
+    const clear = () => {
+      storeReadReleased = undefined
+    }
+    storeReadReleased = reading.then(clear, clear)
+    return reading
   }
 
   function retryRemaining(retryNotBefore: number) {
@@ -275,18 +304,14 @@ export function managedAccount(
 
   async function load(owner: Extract<FlowState, { phase: "idle" }>): Promise<Snapshot | AccountRead> {
     const signal = AbortSignal.timeout(40_000)
-    while (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-    if (owner !== state) throw staleRead
-    const reading = run(async (store, oauth) => ({
-      record: await store.read(signal),
-      version: store.version(),
-      oauth,
-    }))
-    const clear = () => {
-      storeReadReleased = undefined
-    }
-    storeReadReleased = reading.then(clear, clear)
-    const local = await reading
+    const local = await coordinateStoreRead(() => {
+      if (owner !== state) throw staleRead
+      return run(async (store, oauth) => ({
+        record: await store.read(signal),
+        version: store.version(),
+        oauth,
+      }))
+    }, signal)
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
       if (!local.record && settled?.state === "failed" && settled.reason === "unavailable") {
@@ -468,6 +493,69 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
+  function ingestAccountSnapshot() {
+    const owner = state
+    if (owner.phase !== "idle") return
+    let env: Environment
+    let stamp: string | null
+    try {
+      env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+      stamp = version()
+    } catch {
+      return
+    }
+    if (stamp === null || owner.failure?.stamp === stamp) return
+    const isCurrent = () =>
+      state === owner && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env && version() === stamp
+    return { env, stamp, isCurrent }
+  }
+
+  function captureSessionIngestOwner() {
+    const snapshot = ingestAccountSnapshot()
+    if (!snapshot) return
+    return async () => {
+      let retry: AbortSignal | undefined
+      while (true) {
+        try {
+          return await coordinateStoreRead(async () => {
+            if (retry?.aborted || !snapshot.isCurrent()) return
+            return run(async (store) => {
+              if (retry?.aborted || store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
+              const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
+              if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
+                return
+              return ingestOwnerId(snapshot.env, record.grant.sub)
+            })
+          }, retry)
+        } catch (error) {
+          if (retry?.aborted && error === retry.reason) return
+          if (!(error instanceof AccountError) || error.reason !== "account_busy") throw error
+        }
+        retry ??= AbortSignal.timeout(STORE_READ_WAIT_MS)
+        try {
+          await sleep(STORE_BUSY_RETRY_MS, undefined, { signal: retry })
+        } catch (error) {
+          if (retry.aborted) return
+          throw error
+        }
+      }
+    }
+  }
+
+  async function sessionIngestCredential(expectedOwner: string) {
+    const snapshot = ingestAccountSnapshot()
+    if (!snapshot) return
+    const { state: status } = await read()
+    const lease = cached?.lease
+    if (status.state !== "signed_in" || lease?.version !== snapshot.stamp || !snapshot.isCurrent()) return
+    const { grant, oauth } = lease
+    const owner = ingestOwnerId(snapshot.env, grant.sub)
+    if (owner !== expectedOwner) return
+    const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
+    if (!snapshot.isCurrent()) return
+    return { token, owner, isCurrent: snapshot.isCurrent }
+  }
+
   /** Captures the account generation before any issuer or receiver request. */
   function presenceSession(): PresenceSession | undefined {
     if (state.phase !== "idle") return undefined
@@ -557,6 +645,8 @@ export function managedAccount(
     },
     read,
     gateway,
+    sessionIngestCredential,
+    captureSessionIngestOwner,
     presenceSession,
     complete,
     confirm,

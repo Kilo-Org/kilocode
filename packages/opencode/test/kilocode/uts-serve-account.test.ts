@@ -1,11 +1,23 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { managedAccount } from "../../src/kilocode/account/serve"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { SessionProjector } from "@opencode-ai/core/session/projector"
+import { Effect, Fiber, Layer } from "effect"
+import { Auth } from "../../src/auth"
+import { Config } from "../../src/config/config"
+import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
+import { Session } from "../../src/session/session"
+import { Storage } from "../../src/storage/storage"
+import { TestConfig } from "../fixture/config"
+import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
 
@@ -77,6 +89,9 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async ingestCredential() {
+      throw new Error("unexpected Session Ingest call")
+    },
     async eventTicket() { counts.events++; return Response.json({ ticket: "fixture-ticket" }) },
     forget() {},
   }
@@ -87,6 +102,239 @@ function fixture(timeout?: number) {
   }, store.version, () => clock.now, timeout)
   return { account: create(), create, issued, events, faults, store, storeState, issuer, counts, clock }
 }
+
+test("missing and unreadable accounts cannot upload; switching accounts retires an in-flight mint", async () => {
+  const { account, issuer, storeState, faults } = fixture()
+  const started = Promise.withResolvers<void>()
+  const token = Promise.withResolvers<string>()
+  issuer.ingestCredential = async () => {
+    started.resolve()
+    return token.promise
+  }
+  expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
+  faults.locked = true
+  expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
+  faults.locked = false
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const owner = await account.captureSessionIngestOwner()?.()
+  if (!owner) throw new Error("missing fixture account")
+  expect(await account.sessionIngestCredential("other-owner")).toBeUndefined()
+  const minting = account.sessionIngestCredential(owner)
+  await started.promise
+  storeState.version = randomUUID()
+  token.resolve("fixture-write-token")
+  expect(await minting).toBeUndefined()
+})
+
+test("profile cache expiry does not retire an unchanged upload lease", async () => {
+  const { account, issuer, storeState, clock } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  issuer.ingestCredential = async () => {
+    clock.now += 101
+    return "fixture-write-token"
+  }
+  const owner = await account.captureSessionIngestOwner()?.()
+  if (!owner) throw new Error("missing fixture account")
+  const lease = await account.sessionIngestCredential(owner)
+  expect(lease?.token).toBe("fixture-write-token")
+  expect(lease?.isCurrent()).toBe(true)
+  storeState.version = randomUUID()
+  expect(lease?.isCurrent()).toBe(false)
+})
+
+test("owner capture survives an issuer outage without skipping online validation at mint", async () => {
+  const { account, issuer, storeState, counts } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const status = issuer.status
+  issuer.status = async () => {
+    throw new AccountError("fixture outage", "unavailable")
+  }
+  const owner = await account.captureSessionIngestOwner()?.()
+  if (!owner) throw new Error("local owner was not captured during the outage")
+  expect(counts.profile).toBe(0)
+  expect(await account.sessionIngestCredential(owner)).toBeUndefined()
+  issuer.status = status
+  issuer.ingestCredential = async () => "fixture-token"
+  expect(await account.sessionIngestCredential(owner)).toMatchObject({ owner, token: "fixture-token" })
+})
+
+test("owner capture refuses a replacement account during the local store read", async () => {
+  const { account, store, storeState } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = randomUUID()
+  storeState.subject = grant.sub
+  const entered = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  const read = store.read
+  store.read = async () => {
+    entered.resolve()
+    await released.promise
+    return read()
+  }
+  const pending = account.captureSessionIngestOwner()?.()
+  if (!pending) throw new Error("missing fixture account snapshot")
+  await entered.promise
+  const replacement = { ...grant, sub: "replacement-subject" }
+  storeState.record = { phase: "active", grant: replacement }
+  storeState.version = randomUUID()
+  storeState.subject = replacement.sub
+  released.resolve()
+  expect(await pending).toBeUndefined()
+})
+
+const sessionTest = testEffect(Layer.mergeAll(AppNodeBuilder.build(CrossSpawnSpawner.node), AppNodeBuilder.build(Auth.node)))
+const sessionLayer = AppNodeBuilder.build(LayerNode.group([Session.node, SessionProjector.node, Storage.node]), [
+  [Config.node, TestConfig.layer({})],
+])
+
+for (const replacement of [false, true]) {
+  sessionTest.instance(
+    replacement
+      ? "session creation leaves its owner unbound if the account changes while waiting for the keyring"
+      : "session creation retains its owner while an ordinary keyring read is paused",
+    () => {
+      const { account, store, storeState } = fixture()
+      storeState.record = { phase: "active", grant }
+      storeState.version = randomUUID()
+      storeState.subject = grant.sub
+      const readingKeyring = Promise.withResolvers<void>()
+      const releaseKeyring = Promise.withResolvers<void>()
+      const captureStarted = Promise.withResolvers<void>()
+      const readStore = store.read
+      store.read = async () => {
+        readingKeyring.resolve()
+        await releaseKeyring.promise
+        return readStore()
+      }
+      const capture = spyOn(serveAccount, "captureSessionIngestOwner").mockImplementation(() => {
+        const owner = account.captureSessionIngestOwner()
+        return () => {
+          captureStarted.resolve()
+          return owner?.() ?? Promise.resolve(undefined)
+        }
+      })
+      return Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const storage = yield* Storage.Service
+        const reading = account.read()
+        yield* Effect.promise(() => readingKeyring.promise)
+        const creating = yield* Effect.forkChild(sessions.create({}))
+        yield* Effect.promise(() => captureStarted.promise)
+        if (replacement) {
+          const otherGrant = { ...grant, sub: "replacement-subject" }
+          storeState.record = { phase: "active", grant: otherGrant }
+          storeState.subject = otherGrant.sub
+          storeState.version = randomUUID()
+        }
+        releaseKeyring.resolve()
+        const session = yield* Fiber.join(creating)
+        yield* Effect.promise(() => reading)
+        const boundOwner = yield* readIngestOwner(storage, session.id)
+        if (replacement) {
+          expect(boundOwner).toBeUndefined()
+        } else {
+          const currentOwner = yield* Effect.promise(async () => await account.captureSessionIngestOwner()?.())
+          expect(currentOwner).toBeDefined()
+          expect(boundOwner).toBe(currentOwner)
+        }
+      }).pipe(
+        Effect.provide(sessionLayer),
+        Effect.ensuring(Effect.sync(() => {
+          releaseKeyring.resolve()
+          capture.mockRestore()
+        })),
+      )
+    },
+  )
+}
+
+test.each([false, true])("owner capture waits for another account instance on a shared store (replacement=%s)", async (replacement) => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-ingest-owner-lock-"))
+  const dir = join(root, "store")
+  const values = new Map<string, string>()
+  const { issuer } = fixture()
+  const native = (_env: string, handle: string) => ({
+    async read() {
+      return values.get(handle)
+    },
+    async write(value: string) {
+      values.set(handle, value)
+    },
+    async clear() {
+      return values.delete(handle)
+    },
+  })
+  const version = () => accountStoreVersion(dir, "development")
+  const readingStore = Promise.withResolvers<void>()
+  const releaseStore = Promise.withResolvers<void>()
+  const sawBusy = Promise.withResolvers<void>()
+  const operations: Promise<unknown>[] = []
+  let replaceOnRelease = replacement
+  const first = managedAccount(
+    (run) =>
+      withAccountStore(dir, "development", (store) =>
+        run({
+          ...store,
+          async read(signal) {
+            readingStore.resolve()
+            await releaseStore.promise
+            if (replaceOnRelease) {
+              replaceOnRelease = false
+              const next = { ...grant, sub: "replacement-subject" }
+              store.verify(next.sub)
+              await store.write({ phase: "active", grant: next }, signal)
+            }
+            return store.read(signal)
+          },
+        }, issuer),
+      native),
+    version,
+    () => 0,
+  )
+  const second = managedAccount(async (run) => {
+    try {
+      return await withAccountStore(dir, "development", (store) => run(store, issuer), native)
+    } catch (error) {
+      if (error instanceof AccountError && error.reason === "account_busy") sawBusy.resolve()
+      throw error
+    }
+  }, version)
+
+  try {
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant })
+    }, native)
+    const reading = first.read()
+    operations.push(reading)
+    await readingStore.promise
+    const capturedOwner = second.captureSessionIngestOwner()
+    if (!capturedOwner) throw new Error("Missing fixture account snapshot")
+    const pending = capturedOwner()
+    operations.push(pending)
+    void pending.catch(() => {})
+    await sawBusy.promise
+    releaseStore.resolve()
+    const boundOwner = await pending
+    expect(await reading).toMatchObject({ state: signedIn })
+    if (replacement) {
+      expect(boundOwner).toBeUndefined()
+    } else {
+      expect(boundOwner).toEqual(expect.any(String))
+      expect(boundOwner).toBe(await second.captureSessionIngestOwner()?.())
+    }
+  } finally {
+    releaseStore.resolve()
+    await Promise.allSettled(operations)
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test("refuses concurrent enrollment and correlates authorize, callback, and cancellation", async () => {
   const { account, issued, events } = fixture()
