@@ -5,6 +5,7 @@ import { keyringFor } from "./keyring"
 import { withAccountStore } from "./store"
 import { ingestOwnerId } from "./serve"
 import { AccountError, client, managedSessionIngestBase, type Display, type Grant } from "./uts"
+import { RemoteAccessError } from "@/kilo-sessions/remote-access"
 
 export type TenantRoster = {
   base: string
@@ -35,8 +36,9 @@ export async function openTenantRoster(
   const account = await localAccount(async (store, oauth) => {
     const record = await store.read(AbortSignal.timeout(10_000))
     const version = store.version()
-    if (record?.phase !== "active" || version === null || record.grant.sub !== store.verifiedSubject()) {
-      throw new AccountError("Sign in to Kilo before authorizing a roster", "inactive")
+    if (!record) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
+    if (record.phase !== "active" || version === null || record.grant.sub !== store.verifiedSubject()) {
+      throw new AccountError("Your Kilo sign-in is inactive", "inactive")
     }
     if (!(await oauth.status(record.grant, AbortSignal.timeout(10_000)))) {
       throw new AccountError("Your Kilo sign-in is inactive", "inactive")

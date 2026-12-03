@@ -97,9 +97,9 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
           try {
             toast.show({ message: "Authorize the personal roster in your browser", variant: "info" })
             const result = await sdk.client.remote.enable({ tenant: "personal" })
-            if (result.error) {
-              const msg = typeof result.error.message === "string" ? result.error.message : "Failed to enable remote."
-              dialog.replace(() => <DialogAlert title="Error" message={msg} />)
+            if (!result.data?.connected) {
+              const message = result.error?.message ?? "Could not connect to the personal roster. Try again."
+              dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }
             toast.show({ message: "Personal roster enabled", variant: "success" })

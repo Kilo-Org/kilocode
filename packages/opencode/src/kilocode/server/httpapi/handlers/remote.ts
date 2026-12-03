@@ -3,7 +3,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { HttpServerResponse } from "effect/unstable/http"
 import { EffectBridge } from "@/effect/bridge"
 import { KiloSessions } from "@/kilo-sessions/kilo-sessions"
-import { remoteAccessError } from "@/kilo-sessions/remote-access"
+import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
 import { RemoteEnableQuery } from "@/kilocode/server/httpapi/groups/remote"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import * as Log from "@opencode-ai/core/util/log"
@@ -28,7 +28,11 @@ export const remoteHandlers = HttpApiBuilder.group(InstanceHttpApi, "remote", (h
             )
             await KiloSessions.enableRemote(roster)
           }
-          return HttpServerResponse.jsonUnsafe(KiloSessions.remoteStatus())
+          const status = KiloSessions.remoteStatus()
+          if (ctx.query.tenant !== undefined && !status.connected) {
+            throw new RemoteAccessError("unavailable", "Could not connect to the personal roster. Try again.")
+          }
+          return HttpServerResponse.jsonUnsafe(status)
         } catch (error) {
           const { outcome, message, retryAfterSeconds } = remoteAccessError(error)
           const status = { signed_out: 401, reconnect_required: 403, rate_limited: 429, unavailable: 503 }[outcome]

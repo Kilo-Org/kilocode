@@ -1032,7 +1032,6 @@ export namespace KiloSessions {
     if (remote || enabling) {
       if ((roster ? "personal" : undefined) !== remoteTenant)
         throw new RemoteAccessError("reconnect_required", "Turn remote off before changing the selected roster.")
-      if (remote) return
       return enabling
     }
     remoteTenant = roster ? "personal" : undefined
@@ -1302,9 +1301,9 @@ export namespace KiloSessions {
         onDisconnect: () => {
           void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: !!remote, connected: false })
         },
-        onMessage: (msg) => {
+        onMessage: (msg, interruptCurrent) => {
           // Restore the directory context before dispatching an async remote message.
-          void provide({ directory, fn: () => sender.handle(msg) })
+          void provide({ directory, fn: () => sender.handle(msg, interruptCurrent) })
         },
         onClose: (_code, _reason, failure) => {
           if (remoteSeq === seq) disableRemote("disconnected", failure?.message)
@@ -1373,6 +1372,8 @@ export namespace KiloSessions {
       }
 
       remote = { conn, sender, register }
+      if (conn.initialUpgrade) await conn.initialUpgrade
+      if (roster && (seq !== remoteSeq || !conn.connected)) throw remoteAccessError(undefined)
       log.info("remote connection enabled", { connected: conn.connected })
       Telemetry.trackRemoteConnectionOpened()
       void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: conn.connected })
