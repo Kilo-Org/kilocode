@@ -141,6 +141,7 @@ const SessionErrors = [
   InvalidRequestError,
   ApiNotFoundError,
   UnauthorizedError,
+  ForbiddenError,
   ConflictError,
   UpstreamError,
   ServiceUnavailableError,
@@ -344,7 +345,7 @@ export const SessionHostApi = HttpApi.make("session-host")
         HttpApiEndpoint.post("createWorkspace", SessionHostPaths.workspace, {
           payload: CreateWorkspaceInput,
           success: described(CreateWorkspaceResult, "Hosted workspace created"),
-          error: [...SessionErrors, ForbiddenError, SessionHostCreateConflictError],
+          error: [...SessionErrors, SessionHostCreateConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "sessionHost.createWorkspace",
@@ -380,7 +381,7 @@ export const SessionHostApi = HttpApi.make("session-host")
         HttpApiEndpoint.get("listWorkspaceRepositories", SessionHostPaths.workspaceRepositories, {
           query: WorkspaceRepositoriesQuery,
           success: described(WorkspaceRepositoryPage, "Eligible additional repositories"),
-          error: [...SessionErrors, ForbiddenError],
+          error: SessionErrors,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "sessionHost.listWorkspaceRepositories",
@@ -392,7 +393,7 @@ export const SessionHostApi = HttpApi.make("session-host")
         HttpApiEndpoint.get("listWorkspaceRepositoryCatalog", SessionHostPaths.workspaceRepositoryCatalog, {
           query: WorkspaceRepositoryCatalogQuery,
           success: described(WorkspaceRepositoryCatalog, "GitHub repositories in the resolved scope"),
-          error: [...SessionErrors, ForbiddenError],
+          error: SessionErrors,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "sessionHost.listWorkspaceRepositoryCatalog",
