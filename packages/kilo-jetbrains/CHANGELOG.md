@@ -798,6 +798,14 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.13] - 2026-12-03
+
+### Fixed
+
+- Restore solid, theme-matched backgrounds for Agent Manager section headers so they remain easy to distinguish from worktree rows, whether expanded or collapsed.
+
+### Changed
+
 ## [7.2.1-rc.12] - 2026-12-03
 
 ### Added
