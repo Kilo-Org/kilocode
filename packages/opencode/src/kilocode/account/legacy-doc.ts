@@ -66,6 +66,7 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     removeProperty(authorize, "reconnect")
     removeProperty(callback, "attemptID")
     removeProperty(schemas.ProviderAuthAuthorization, "attemptID")
+    removeProperty(schemas.ProviderAuthAuthorization, "expiresAt")
 
     for (const name in schemas) {
       // Detach the managed field from any numbered variant of the shared provider error.

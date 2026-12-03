@@ -2,7 +2,7 @@ import { Component, createSignal, createMemo, createEffect, Switch, Match, Show,
 import { DataProvider } from "@kilocode/kilo-ui/context/data"
 import { BoardNavigationProvider } from "@kilocode/kilo-ui/context/board-navigation"
 import Settings from "./components/settings/Settings"
-import ProfileView from "./components/profile/ProfileView"
+import MountedProfileView from "./components/profile/MountedProfileView"
 import { useVSCode } from "./context/vscode"
 import { useServer } from "./context/server"
 import { useProvider } from "./context/provider"
@@ -501,17 +501,7 @@ const AppContent: Component = () => {
               <HistoryView onSelectSession={handleSelectSession} onBack={() => setCurrentView("newTask")} />
             </Match>
             <Match when={currentView() === "profile"}>
-              <ProfileView
-                profileData={server.profileData()}
-                profileStatus={server.profileStatus()}
-                providerUsage={server.providerUsage()}
-                providerUsageLoading={server.providerUsageLoading()}
-                providerUsageError={server.providerUsageError()}
-                deviceAuth={server.deviceAuth()}
-                onLogin={server.startLogin}
-                onRequestProviderUsage={server.requestProviderUsage}
-                onRefreshProviderUsage={server.refreshProviderUsage}
-              />
+              <MountedProfileView profileStatus={server.profileStatus()} />
             </Match>
             <Match when={currentView() === "settings"}>
               <Settings

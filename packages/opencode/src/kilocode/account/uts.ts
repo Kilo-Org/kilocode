@@ -15,10 +15,13 @@ const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+const EVENT_SCOPE = "event-service:events.subscribe"
+const EVENT_AUDIENCE = "event-service"
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const policyTarget = { scope: POLICY_SCOPE, audience: PROFILE_AUDIENCE }
+const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -69,6 +72,20 @@ export function managedGatewayBase(env: Environment): string {
   return location(env).gateway
 }
 
+export function managedEventServiceBase(env: Environment): string | undefined {
+  if (env === "production") return "https://events.kiloapps.io"
+  // Event Service has no staging receiver. Never send a staging bearer to production.
+  if (env === "staging") return undefined
+  const base = process.env.KILO_EVENT_SERVICE_URL || process.env.EVENT_SERVICE_URL || "http://localhost:8809"
+  const url = new URL(base.replace(/^ws:/, "http:"))
+  if (
+    url.protocol !== "http:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new AccountError("Invalid development Event Service endpoint")
+  return url.origin
+}
+
 export class AccountError extends Error {
   constructor(
     message: string,
@@ -82,6 +99,12 @@ export class AccountError extends Error {
 export class GatewayReauthorizationRequired extends AccountError {
   constructor() {
     super("Sign out of Kilo and sign in again to authorize Kilo Gateway.")
+  }
+}
+
+export class EventsReauthorizationRequired extends AccountError {
+  constructor() {
+    super("To share which sessions you are viewing, run `kilo account logout` and `kilo account login`.")
   }
 }
 
@@ -111,10 +134,10 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, EVENT_SCOPE]),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]) })]),
+  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, EVENT_AUDIENCE]) })]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
@@ -122,9 +145,9 @@ type Issued = { answer: z.infer<typeof TokenResponse>; sub: string; sid: string;
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, EVENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, EVENT_SCOPE]),
   exp: z.number().int().positive(),
   org: z.uuid().optional(),
   act: z.never().optional(),
@@ -272,6 +295,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  eventTicket: (grant: Grant, base: string, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -459,12 +483,12 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo device verification URL")
     }
-    display({ kind: "device", url: verify, code: challenge.user_code })
+    const deadline = started + challenge.expires_in * 1000
+    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
     const params = tokenParams({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: challenge.device_code,
     })
-    const deadline = started + challenge.expires_in * 1000
     const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     let interval = challenge.interval * 1000
     let delay = interval
@@ -517,14 +541,24 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(grant: Grant, destination: Destination | "events", signal: AbortSignal): Promise<ScopedToken> {
     const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
-    const target = destination === "policy" ? policyTarget : destination === "gateway" ? gatewayTarget : profileTarget
+    const target =
+      destination === "policy"
+        ? policyTarget
+        : destination === "gateway"
+          ? gatewayTarget
+          : destination === "events"
+            ? eventTarget
+            : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
+        }
+        if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new EventsReauthorizationRequired()
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -636,6 +670,29 @@ export function client(
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
+  async function eventTicket(grant: Grant, base: string, signal: AbortSignal, check: () => void) {
+    if (base !== managedEventServiceBase(env)) throw new AccountError("Unexpected Event Service destination")
+    signal.throwIfAborted()
+    check()
+    const { access } = await mintScopedToken(grant, "events", signal)
+    signal.throwIfAborted()
+    check()
+    const response = await request(base + "/connect-ticket", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${access}` },
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+      ...secureFetch,
+    } satisfies BunFetchRequestInit)
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
+  }
+
   async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
     const url = new URL(input)
     if (
@@ -683,6 +740,7 @@ export function client(
     profile,
     balance,
     gateway,
+    eventTicket,
     forget,
     async policy(grant, signal) {
       return { ...(await scopedToken(grant, "policy", signal)), origin: new URL(where.profile).origin }
@@ -691,7 +749,7 @@ export function client(
 }
 
 export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
+  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
 ) => void
 
 type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }
