@@ -77,7 +77,7 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
-    async eventsCredential() { counts.events++; return "fixture-events-token" },
+    async eventTicket() { counts.events++; return Response.json({ ticket: "fixture-ticket" }) },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
@@ -110,20 +110,24 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
 })
 
-test("presence credential is minted only for a signed-in account", async () => {
+test("a managed account generation cannot request tickets after logout", async () => {
   const { account, issued, counts } = fixture()
-  expect(await account.presenceCredential()).toBeUndefined()
+  const base = "http://127.0.0.1:8809"
+  const signal = new AbortController().signal
+  expect(await account.presenceSession()?.requestTicket(base, signal)).toBeUndefined()
   const challenge = await account.start("device")
   const completed = account.complete(challenge.attemptID)
   issued.resolve(grant)
   await completed
-  const credential = await account.presenceCredential()
-  expect(credential?.isCurrent()).toBe(true)
-  expect(credential).toMatchObject({ token: "fixture-events-token" })
-  expect(credential?.owner).toMatch(/^[0-9a-f]{64}$/)
+  const session = account.presenceSession()
+  if (!session) throw new Error("No account generation after sign-in")
+  expect((await session.requestTicket(base, signal))?.status).toBe(200)
+  const loggingOut = account.logout()
+  expect(session.signal.aborted).toBe(true)
+  await expect(session.requestTicket(base, signal)).rejects.toThrow()
+  await loggingOut
+  expect(await account.presenceSession()?.requestTicket(base, signal)).toBeUndefined()
   expect(counts.events).toBe(1)
-  await account.logout()
-  expect(await account.presenceCredential()).toBeUndefined()
 })
 
 test("enrollment waits for its own pending status store read", async () => {

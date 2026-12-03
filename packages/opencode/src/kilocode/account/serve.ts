@@ -9,7 +9,7 @@ import {
 } from "./local"
 import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
-import { AccountError, environment, type AccountClient, type Environment, type Grant, type PersonalProfile } from "./uts"
+import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -53,6 +53,11 @@ type Snapshot = {
   projection: Extract<AccountRead, { state: SignedIn }>
   expiresAt: number
 }
+export type PresenceSession = {
+  signal: AbortSignal
+  isCurrent: () => boolean
+  requestTicket: (base: string, signal: AbortSignal) => Promise<Response | undefined>
+}
 
 const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
@@ -74,11 +79,6 @@ function project(profile: PersonalProfile, stamp: string | null): Snapshot["proj
   // Keep the native record handle private; the public version is only for equality checks.
   const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
   return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
-}
-
-/** The presence socket's identity: an opaque per-environment account key, never the issuer subject. */
-function presenceOwnerId(env: Environment, subject: string) {
-  return createHash("sha256").update(JSON.stringify(["kilo-presence", env, subject])).digest("hex")
 }
 
 /**
@@ -110,6 +110,13 @@ export function managedAccount(
   let cached: Snapshot | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
   let storeReadReleased: Promise<void> | undefined
+  let presence: { owner: FlowState; stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
+
+  function retirePresence() {
+    const previous = presence
+    presence = undefined
+    previous?.cancel.abort()
+  }
 
   async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
     try {
@@ -248,6 +255,7 @@ export function managedAccount(
     } satisfies FlowState
     cached = undefined
     state = owner
+    retirePresence()
     return challenge.promise
   }
 
@@ -439,24 +447,45 @@ export function managedAccount(
     return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
   }
 
-  /**
-   * The credential of the presence socket: a UTS access token for `event-service:events.subscribe`, minted from the
-   * signed-in grant and cached by the account client. Undefined means signed out; every other non-signed-in state
-   * throws so the caller can tell a retryable account failure from a refusal.
-   */
-  async function presenceCredential() {
-    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+  /** Captures the account generation before any issuer or receiver request. */
+  function presenceSession(): PresenceSession | undefined {
+    const owner = state
+    if (owner.phase !== "idle") return undefined
     const stamp = version()
-    if (stamp === null) return undefined
-    const { state: status } = await read()
-    if (status.state === "signed_out") return undefined
-    if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
-    const snapshot = cached
-    if (snapshot?.lease.version !== stamp || version() !== stamp) throw fail("account_busy")
-    const { grant, oauth } = snapshot.lease
-    const token = await oauth.eventsCredential(grant, AbortSignal.timeout(25_000))
-    if (version() !== stamp) throw fail("account_busy")
-    return { token, owner: presenceOwnerId(env, grant.sub), isCurrent: () => version() === stamp }
+    if (presence?.owner === owner && presence.stamp === stamp) return presence.session
+    retirePresence()
+    const cancel = new AbortController()
+    const check = () => {
+      cancel.signal.throwIfAborted()
+      if (state !== owner || version() !== stamp) throw fail("account_busy")
+    }
+    const session: PresenceSession = {
+      signal: cancel.signal,
+      isCurrent: () => {
+        try {
+          check()
+          return true
+        } catch {
+          return false
+        }
+      },
+      async requestTicket(base, attempt) {
+        const signal = AbortSignal.any([cancel.signal, attempt])
+        signal.throwIfAborted()
+        check()
+        if (stamp === null) return undefined
+        const { state: status } = await waitForAccount(read(), signal)
+        check()
+        if (status.state === "signed_out") return undefined
+        if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
+        const snapshot = cached
+        if (snapshot?.lease.version !== stamp) throw fail("account_busy")
+        const { grant, oauth } = snapshot.lease
+        return oauth.eventTicket(grant, base, signal, check)
+      },
+    }
+    presence = { owner, stamp, cancel, session }
+    return session
   }
 
   function logout() {
@@ -482,6 +511,7 @@ export function managedAccount(
     })
     cached = undefined
     state = { phase: "logging_out", finished }
+    retirePresence()
     if (previous.phase === "enrolling") previous.cancel.abort()
     return finished
   }
@@ -499,7 +529,7 @@ export function managedAccount(
     },
     read,
     gateway,
-    presenceCredential,
+    presenceSession,
     complete,
     confirm,
     cancelEnrollment,

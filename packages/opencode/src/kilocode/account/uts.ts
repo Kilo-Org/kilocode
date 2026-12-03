@@ -70,6 +70,20 @@ export function managedGatewayBase(env: Environment): string {
   return location(env).gateway
 }
 
+export function managedEventServiceBase(env: Environment): string | undefined {
+  if (env === "production") return "https://events.kiloapps.io"
+  // Event Service has no staging receiver. Never send a staging bearer to production.
+  if (env === "staging") return undefined
+  const base = process.env.KILO_EVENT_SERVICE_URL || process.env.EVENT_SERVICE_URL || "http://localhost:8809"
+  const url = new URL(base.replace(/^ws:/, "http:"))
+  if (
+    url.protocol !== "http:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new AccountError("Invalid development Event Service endpoint")
+  return url.origin
+}
+
 export class AccountError extends Error {
   constructor(
     message: string,
@@ -267,7 +281,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
-  eventsCredential: (grant: Grant, signal: AbortSignal) => Promise<string>
+  eventTicket: (grant: Grant, base: string, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -280,7 +294,7 @@ export function client(
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
-  type Destination = "profile" | "balance" | "gateway" | "events"
+  type Destination = "profile" | "balance" | "gateway"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -475,7 +489,7 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(grant: Grant, destination: Destination | "events", signal: AbortSignal): Promise<ScopedToken> {
     const target =
       destination === "gateway" ? gatewayTarget : destination === "events" ? eventTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
@@ -596,8 +610,27 @@ export function client(
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
-  async function eventsCredential(grant: Grant, signal: AbortSignal) {
-    return (await scopedToken(grant, "events", signal)).access
+  async function eventTicket(grant: Grant, base: string, signal: AbortSignal, check: () => void) {
+    if (base !== managedEventServiceBase(env)) throw new AccountError("Unexpected Event Service destination")
+    signal.throwIfAborted()
+    check()
+    const { access } = await mintScopedToken(grant, "events", signal)
+    signal.throwIfAborted()
+    check()
+    const response = await request(base + "/connect-ticket", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${access}` },
+      redirect: "error",
+      signal,
+      ...secureFetch,
+    } satisfies BunFetchRequestInit)
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
   }
 
   async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
@@ -639,7 +672,7 @@ export function client(
     return response
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, eventsCredential, forget }
+  return { acquire, status, revoke, profile, balance, gateway, eventTicket, forget }
 }
 
 export type Display = (

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileCredentials } from "../../src/kilocode/account/file"
 import { withAccountStore } from "../../src/kilocode/account/store"
 
 import { secretServiceTools } from "../fixture/uts-process"
@@ -453,3 +455,96 @@ linux(
   },
   15_000,
 )
+
+linux("managed HTTP logout closes the presence socket before issuer revocation finishes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-presence-"))
+  const dir = join(root, "data", "kilo-uts")
+  const sid = randomUUID()
+  const sub = "presence-fixture"
+  const grant = {
+    sid, sub,
+    refresh: "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
+    key: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
+  }
+  const profileScope = "kilo-api:profile.read"
+  const eventScope = "event-service:events.subscribe"
+  const hold = Promise.withResolvers<void>()
+  const revoking = Promise.withResolvers<void>()
+  const subscribed = Promise.withResolvers<unknown>()
+  const closed = Promise.withResolvers<void>()
+  let expectedBearer = ""
+  let eventMints = 0
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req, server) {
+      const url = new URL(req.url)
+      const binding = { iss: url.origin, env: "development", sub, sid, client_id: "kilo-cli", exp: Math.floor(Date.now() / 1000) + 600 }
+      switch (url.pathname) {
+        case "/introspect": return Response.json({ ...binding, active: true, token_type: "refresh_token", scope: profileScope })
+        case "/token": {
+          const form = await req.formData()
+          const scope = form.get("scope")
+          const aud = scope === profileScope ? "kilo-api" : scope === eventScope ? "event-service" : undefined
+          if (!aud || form.get("resource") !== `urn:kilo:service:${aud}`) return new Response(null, { status: 400 })
+          const access = "eyJ9." + Buffer.from(JSON.stringify({ ...binding, aud, scope, jti: randomUUID() })).toString("base64url") + ".c2ln"
+          if (aud === "event-service") {
+            eventMints++
+            expectedBearer = `Bearer ${access}`
+          }
+          const token = { access_token: access, scope, expires_in: 600, token_type: "Bearer" }
+          return Response.json({ ...token, issued_tokens: [{ ...token, audience: aud }] })
+        }
+        case "/api/profile": return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+        case "/connect-ticket":
+          if (!expectedBearer || req.headers.get("Authorization") !== expectedBearer) return new Response(null, { status: 403 })
+          return Response.json({ ticket: "fixture-ticket" })
+        case "/connect":
+          if (url.searchParams.get("ticket") === "fixture-ticket" && server.upgrade(req, { headers: { "Sec-WebSocket-Protocol": "kilo.events.v1" } })) return
+          return new Response(null, { status: 403 })
+        case "/revoke":
+          revoking.resolve()
+          await hold.promise
+          return Response.json({ error: "invalid_grant" }, { status: 400 })
+        default: return new Response(null, { status: 404 })
+      }
+    },
+    websocket: {
+      message(_ws, message) { subscribed.resolve(JSON.parse(String(message))) },
+      close() { closed.resolve() },
+    },
+  })
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+  try {
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined,
+      async () => ({ name: "file", factory: fileCredentials(dir) }))
+    child = serve(root, {
+      KILO_SERVER_PASSWORD: password,
+      KILO_CLI_UTS_DEV_ISSUER: server.url.origin,
+      KILO_CLI_UTS_DEV_PROFILE: server.url.origin + "/api/profile",
+      KILO_EVENT_SERVICE_URL: server.url.origin,
+      KILO_PLATFORM: "cli",
+    })
+    const base = await listening(child.stdout)
+    const host = (path: string, method: string, payload?: object) => request(base, root, path, method, payload, basic(password))
+    const viewer = { viewer: { id: randomUUID(), active: true }, attached: ["ses_a"], visible: ["ses_a"] }
+    expect((await host("/session/viewed", "POST", viewer)).status).toBe(200)
+    expect(await subscribed.promise).toEqual({ type: "context.subscribe", contexts: ["/presence/cli", "/presence/cli-session/ses_a"] })
+    const logout = host("/auth/kilo", "DELETE")
+    void logout.catch(() => {})
+    await revoking.promise
+    await closed.promise
+    expect((await host("/session/viewed", "POST", viewer)).status).toBe(200)
+    expect(eventMints).toBe(1)
+    hold.resolve()
+    const reply = await logout
+    expect(reply.status).toBe(409)
+    expect(await reply.json()).toEqual({ error: "revocation_pending" })
+  } finally {
+    hold.resolve()
+    child?.kill()
+    await child?.exited
+    await server.stop(true)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15_000)

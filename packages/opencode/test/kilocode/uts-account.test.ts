@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client } from "../../src/kilocode/account/uts"
+import { client, managedEventServiceBase } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -536,23 +536,54 @@ test("a stored profile-only grant gives a sign-out and sign-in remedy without se
   expect(targets).toEqual([`${issuer}/token`])
 })
 
-test("presence mints only the event-service scope and reuses one token", async () => {
-  const mints: { scope: string | null; resource: string | null }[] = []
-  const answer = tokens(undefined, {}, "event-service")
-  const { access_token: access } = await answer.clone().json()
-  const oauth = client("development", transport(async (request) => {
-    const body = new URLSearchParams(await request.text())
-    mints.push({ scope: body.get("scope"), resource: body.get("resource") })
-    return answer.clone()
-  }))
-  expect(await oauth.eventsCredential(grant, signal)).toBe(access)
-  expect(await oauth.eventsCredential(grant, signal)).toBe(access)
-  expect(mints).toEqual([{ scope: eventScope, resource: "urn:kilo:service:event-service" }])
+test("presence mints a fresh scoped bearer on every ticket request over the pinned transport", async () => {
+  const mints: string[] = []
+  const jtis: string[] = []
+  const base = "https://events.kiloapps.io"
+  const oauth = client("production", async (url, init: BunFetchRequestInit) => {
+    const request = new Request(url, init)
+    if (url === "https://uts.kiloapps.io/token") {
+      const form = new URLSearchParams(await request.text())
+      expect(form.get("scope")).toBe(eventScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:event-service")
+      const jti = randomUUID()
+      mints.push(jti)
+      return tokens(undefined, { iss: "https://uts.kiloapps.io", env: "production", jti }, "event-service")
+    }
+    expect(url).toBe(base + "/connect-ticket")
+    expect(init.redirect).toBe("error")
+    expect(init.verbose).toBe(false)
+    expect(init.tls?.rejectUnauthorized).toBe(true)
+    const payload = request.headers.get("Authorization")?.split(".")[1] ?? ""
+    const claims = z.object({ jti: z.uuid() }).parse(JSON.parse(Buffer.from(payload, "base64url").toString()))
+    jtis.push(claims.jti)
+    return new Response(null, { status: jtis.length === 1 ? 503 : 200 })
+  })
+  await expect(oauth.eventTicket(grant, "https://untrusted.invalid", signal, () => {})).rejects.toThrow()
+  expect((await oauth.eventTicket(grant, base, signal, () => {})).status).toBe(503)
+  expect((await oauth.eventTicket(grant, base, signal, () => {})).status).toBe(200)
+  expect(jtis).toEqual(mints)
+  expect(new Set(jtis).size).toBe(2)
+})
+
+test("Event Service overrides cannot change the production receiver or enable a non-loopback development receiver", () => {
+  const prior = process.env.KILO_EVENT_SERVICE_URL
+  process.env.KILO_EVENT_SERVICE_URL = "https://untrusted.invalid"
+  try {
+    expect(managedEventServiceBase("production")).toBe("https://events.kiloapps.io")
+    expect(managedEventServiceBase("staging")).toBeUndefined()
+    expect(() => managedEventServiceBase("development")).toThrow("Invalid development Event Service endpoint")
+  } finally {
+    if (prior === undefined) delete process.env.KILO_EVENT_SERVICE_URL
+    else process.env.KILO_EVENT_SERVICE_URL = prior
+  }
 })
 
 test("a grant without the event scope gives a sign-in remedy", async () => {
   const oauth = client("development", transport(() => failure("invalid_scope")))
-  await expect(oauth.eventsCredential(grant, signal)).rejects.toThrow(
+  const base = managedEventServiceBase("development")
+  if (!base) throw new Error("No development event endpoint")
+  await expect(oauth.eventTicket(grant, base, signal, () => {})).rejects.toThrow(
     "run `kilo account logout` and `kilo account login`",
   )
 })

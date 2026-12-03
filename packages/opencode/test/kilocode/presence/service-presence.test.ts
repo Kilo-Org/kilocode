@@ -1,255 +1,160 @@
-import { describe, expect, mock, setSystemTime, test } from "bun:test"
+import { expect, setSystemTime, spyOn, test } from "bun:test"
 import { Effect } from "effect"
-import type { PresenceCredential } from "@/kilocode/presence/credential"
+import { GlobalBus } from "@/bus/global"
+import type { PresenceSession } from "@/kilocode/account/serve"
+import { KiloViewers } from "@/kilocode/presence/service"
+import { KiloSessions } from "@/kilo-sessions/kilo-sessions"
 
-// Each KiloViewers.layer construction reads these env vars (post-refactor), so
-// setting them here controls presence wiring per test.
-process.env.KILO_EVENT_SERVICE_URL = "wss://test-presence"
-process.env.KILO_PLATFORM = "cli"
-
-const attachedCalls: string[][] = []
-
-type Call = { type: "subscribe" | "unsubscribe" | "connect" | "disconnect"; contexts: string[] }
-
-// Ordering log shared across FakeClient instances, so ordering can be asserted
-// across a disconnect on one client and a connect on its replacement.
-const sequence: string[] = []
-let clientSeq = 0
-
-class FakeClient {
-  calls: Call[] = []
-  id = ++clientSeq
-  constructor() {}
-  async connect(): Promise<void> {
-    this.calls.push({ type: "connect", contexts: [] })
-    sequence.push(`connect:${this.id}`)
-  }
-  disconnect(): void {
-    this.calls.push({ type: "disconnect", contexts: [] })
-    sequence.push(`disconnect:${this.id}`)
-  }
-  subscribe(contexts: string[]): void {
-    this.calls.push({ type: "subscribe", contexts: [...contexts] })
-  }
-  unsubscribe(contexts: string[]): void {
-    this.calls.push({ type: "unsubscribe", contexts: [...contexts] })
-  }
-  onReconnect(): () => void {
-    return () => {}
-  }
+const active = {
+  viewer: { id: "11111111-1111-4111-8111-111111111111", active: true },
+  attached: ["ses_a"],
+  visible: ["ses_a"],
 }
 
-const realSessions = await import("@/kilo-sessions/kilo-sessions")
-const realSetAttached = realSessions.KiloSessions.setAttachedSessions
-mock.module("@/kilo-sessions/kilo-sessions", () => ({
-  ...realSessions,
-  KiloSessions: {
-    ...realSessions.KiloSessions,
-    setAttachedSessions: (ids: readonly string[]) => {
-      attachedCalls.push([...ids])
-      realSetAttached(ids)
-    },
-  },
-}))
-
-let current = new FakeClient()
-mock.module("@/kilocode/event-service/client", () => ({
-  EventServiceClient: class {
-    constructor() {
-      // The service constructs one client per layer; expose it for assertions.
-      current = new FakeClient()
-    }
-    async connect() {
-      await current.connect()
-    }
-    disconnect() {
-      current.disconnect()
-    }
-    subscribe(c: string[]) {
-      current.subscribe(c)
-    }
-    unsubscribe(c: string[]) {
-      current.unsubscribe(c)
-    }
-    onReconnect() {
-      return current.onReconnect()
-    }
-  },
-}))
-
-let credential: () => Promise<PresenceCredential | undefined> = async () => ({
-  token: "tok",
-  owner: "acct-a",
-  isCurrent: () => true,
-})
-mock.module("@/kilocode/account/serve", () => ({
-  serveAccount: { presenceCredential: () => credential() },
-}))
-
-const { KiloViewers } = await import("@/kilocode/presence/service")
-
-const layer = KiloViewers.layer
-
-const uid = "11111111-1111-4111-8111-111111111111"
-
-function run(body: (viewers: {
-  update: (s: {
-    viewer: { id: string; active: boolean }
-    attached: readonly string[]
-    visible: readonly string[]
-  }) => Effect.Effect<void>
-  invalidateAuth: () => Effect.Effect<void>
-}) => Effect.Effect<void>, l: typeof layer = layer) {
+function run(body: (viewers: KiloViewers.Interface) => Effect.Effect<void>, presenceSession: () => PresenceSession | undefined) {
   return Effect.gen(function* () {
-    const v = yield* KiloViewers.Service
-    yield* body(v)
-  }).pipe(Effect.provide(l), Effect.runPromise)
+    yield* body(yield* KiloViewers.Service)
+  }).pipe(Effect.provide(KiloViewers.layerWithAccount({ presenceSession })), Effect.runPromise)
 }
 
-function subscribeCalls(): string[][] {
-  return current.calls.filter((c) => c.type === "subscribe").map((c) => c.contexts)
-}
-
-function unsubscribeCalls(): string[][] {
-  return current.calls.filter((c) => c.type === "unsubscribe").map((c) => c.contexts)
-}
-
-describe("KiloViewers.Service presence contexts", () => {
-  test("active viewer subscribes platform plus its visible session context", async () => {
-    attachedCalls.length = 0
-    current = new FakeClient()
-    await run((v) =>
-      v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] }),
-    )
-    const subs = subscribeCalls()
-    expect(subs.length).toBe(1)
-    expect(subs[0]).toContain("/presence/cli")
-    expect(subs[0]).toContain("/presence/cli-session/ses_a")
-    expect(attachedCalls).toEqual([["ses_a"], []])
-  })
-
-  test("inactive viewer opens no presence socket but keeps attachment", async () => {
-    attachedCalls.length = 0
-    current = new FakeClient()
-    await run((v) =>
-      v.update({ viewer: { id: uid, active: false }, attached: ["ses_a"], visible: ["ses_a"] }),
-    )
-    expect(subscribeCalls().length).toBe(0)
-    expect(current.calls.some((c) => c.type === "connect")).toBe(false)
-    expect(attachedCalls).toEqual([["ses_a"], []])
-  })
-
-  test("replacing the visible set unsubscribes old contexts before subscribing new ones", async () => {
-    attachedCalls.length = 0
-    current = new FakeClient()
-    const olds = Array.from({ length: 199 }, (_, i) => `ses_old_${i}`)
-    const next = Array.from({ length: 199 }, (_, i) => `ses_new_${i}`)
-    await run((v) =>
-      Effect.gen(function* () {
-        yield* v.update({ viewer: { id: uid, active: true }, attached: olds, visible: olds })
-        yield* v.update({ viewer: { id: uid, active: true }, attached: next, visible: next })
-      }),
-    )
-    const order = current.calls.filter((c) => c.type === "subscribe" || c.type === "unsubscribe")
-    const firstUnsubIdx = order.findIndex((c) => c.type === "unsubscribe")
-    const lastSubIdx = order.map((c) => c.type).lastIndexOf("subscribe")
-    expect(firstUnsubIdx).toBeGreaterThan(-1)
-    expect(lastSubIdx).toBeGreaterThan(firstUnsubIdx)
-    const unsub = unsubscribeCalls().at(-1)!
-    const sub = subscribeCalls().at(-1)!
-    expect(unsub.length).toBe(199)
-    expect(sub.length).toBe(199)
-    expect(sub.every((c) => c.startsWith("/presence/cli-session/ses_new_"))).toBe(true)
-    expect(unsub.every((c) => c.startsWith("/presence/cli-session/ses_old_"))).toBe(true)
-  })
-
-  test("kill switch blocks the presence socket but attached union still reaches KiloSessions", async () => {
-    attachedCalls.length = 0
-    current = new FakeClient()
-    const prev = process.env.KILO_DISABLE_PRESENCE
-    process.env.KILO_DISABLE_PRESENCE = "1"
-    try {
-      await run((v) =>
-        v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] }),
-      )
-      expect(subscribeCalls().length).toBe(0)
-      expect(current.calls.some((c) => c.type === "connect")).toBe(false)
-      expect(attachedCalls).toEqual([["ses_a"], []])
-    } finally {
-      if (prev === undefined) delete process.env.KILO_DISABLE_PRESENCE
-      else process.env.KILO_DISABLE_PRESENCE = prev
+async function withEnv(env: Record<string, string | undefined>, body: () => Promise<void>) {
+  const prior = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
+  const apply = (settings: typeof env) => {
+    for (const [key, value] of Object.entries(settings)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
     }
+  }
+  apply(env)
+  try {
+    await body()
+  } finally {
+    apply(prior)
+  }
+}
+
+function receiver(answer: () => Response | Promise<Response>) {
+  const subscribed = Promise.withResolvers<unknown>()
+  const closed = Promise.withResolvers<void>()
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req, server) {
+      if (req.method === "POST" && new URL(req.url).pathname === "/connect-ticket") return answer()
+      if (server.upgrade(req, { headers: { "Sec-WebSocket-Protocol": "kilo.events.v1" } })) return
+      return new Response(null, { status: 400 })
+    },
+    websocket: {
+      message(_ws, message) { subscribed.resolve(JSON.parse(String(message))) },
+      close() { closed.resolve() },
+    },
   })
+  return { server, subscribed: subscribed.promise, closed: closed.promise }
+}
+
+function eventEnv(url: URL) {
+  return {
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_EVENT_SERVICE_URL: url.origin,
+    KILO_PLATFORM: "cli",
+    KILO_DISABLE_PRESENCE: undefined,
+  }
+}
+
+test("disabled, unsupported, invalid, and inactive snapshots do no account work", async () => {
+  const attachment = spyOn(KiloSessions, "setAttachedSessions")
+  let accountReads = 0
+  const account = () => { accountReads++; return undefined }
+  const env = eventEnv(new URL("http://127.0.0.1:1"))
+  try {
+    await withEnv({ ...env, KILO_DISABLE_PRESENCE: "1" }, () => run((v) => v.update(active), account))
+    await withEnv({ ...env, KILO_PLATFORM: "unsupported" }, () => run((v) => v.update(active), account))
+    await withEnv(env, () => run((v) => Effect.gen(function* () {
+      yield* v.update({ ...active, viewer: { ...active.viewer, id: "invalid" } })
+      yield* v.update({ ...active, viewer: { ...active.viewer, active: false } })
+    }), account))
+    expect(accountReads).toBe(0)
+    expect(attachment.mock.calls).toEqual([[["ses_a"]], [[]], [["ses_a"]], [[]], [["ses_a"]], [[]]])
+  } finally {
+    attachment.mockRestore()
+  }
 })
 
-const uidB = "22222222-2222-4222-8222-222222222222"
-
-describe("KiloViewers.Service viewer lifecycle", () => {
-  test("viewer expires at lastSeen + 120s", async () => {
-    attachedCalls.length = 0
-    current = new FakeClient()
-    const base = 1_700_000_000_000
-    try {
-      setSystemTime(base)
-      await run((v) =>
-        Effect.gen(function* () {
-          yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
-          setSystemTime(base + 119_999)
-          yield* v.update({ viewer: { id: uidB, active: true }, attached: ["ses_b"], visible: ["ses_b"] })
-          setSystemTime(base + 120_000)
-          yield* v.update({ viewer: { id: uidB, active: true }, attached: ["ses_b"], visible: ["ses_b"] })
-        }),
-      )
-      expect(attachedCalls.length).toBe(4)
-      // One tick before the TTL the first viewer is still present.
-      expect(attachedCalls[1]).toContain("ses_a")
-      expect(attachedCalls[1]).toContain("ses_b")
-      // At exactly lastSeen + TTL it is pruned (boundary inclusive).
-      expect(attachedCalls[2]).toEqual(["ses_b"])
-      expect(attachedCalls[3]).toEqual([])
-    } finally {
-      setSystemTime()
-    }
+test("real ticket handshake retries temporary failures, but latches refusal until the account changes", async () => {
+  let requests = 0
+  const { server, subscribed, closed } = receiver(() => {
+    requests++
+    if (requests === 1) return new Response(null, { status: 503 })
+    if (requests === 2) return new Response(null, { status: 403 })
+    return Response.json({ ticket: "fixture-ticket" })
   })
+  const warning = Promise.withResolvers<string>()
+  const listen = (event: { payload?: { type?: string; properties?: { message?: string } } }) => {
+    if (event.payload?.type === "tui.toast.show" && event.payload.properties?.message)
+      warning.resolve(event.payload.properties.message)
+  }
+  GlobalBus.on("event", listen)
+  try {
+    let handshakes = 0
+    const makeSession = (): PresenceSession => ({
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      requestTicket(base, signal) {
+        handshakes++
+        return fetch(base + "/connect-ticket", { method: "POST", signal })
+      },
+    })
+    let session = makeSession()
+    await withEnv(eventEnv(server.url), () => run((v) => Effect.gen(function* () {
+      yield* v.update(active)
+      expect(yield* Effect.promise(() => warning.promise)).toContain("kilo account logout")
+      expect(requests).toBe(2)
+      setSystemTime(Date.now() + 65_000)
+      yield* v.update(active)
+      yield* v.invalidateAuth()
+      expect(handshakes).toBe(2)
+      session = makeSession()
+      yield* v.update(active)
+      expect(yield* Effect.promise(() => subscribed)).toEqual({
+        type: "context.subscribe", contexts: ["/presence/cli", "/presence/cli-session/ses_a"],
+      })
+      expect(requests).toBe(3)
+    }), () => session)
+    await closed
+  } finally {
+    setSystemTime()
+    GlobalBus.off("event", listen)
+    await server.stop(true)
+  }
+})
 
-  test("account switch disconnects the old client before connecting the new one", async () => {
-    attachedCalls.length = 0
-    sequence.length = 0
-    current = new FakeClient()
-    credential = async () => ({ token: "tok1", owner: "acct-a", isCurrent: () => true })
-    let first: FakeClient | undefined
-    let second: FakeClient | undefined
-    await run((v) =>
-      Effect.gen(function* () {
-        yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
-        first = current
-        credential = async () => ({ token: "tok2", owner: "acct-b", isCurrent: () => true })
-        yield* v.invalidateAuth()
-        second = current
-        yield* v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] })
-      }),
-    )
-    expect(first).toBeDefined()
-    expect(second).toBeDefined()
-    expect(second).not.toBe(first)
-    const oldConnect = sequence.indexOf(`connect:${first!.id}`)
-    const oldDisconnect = sequence.indexOf(`disconnect:${first!.id}`)
-    const newConnect = sequence.indexOf(`connect:${second!.id}`)
-    expect(oldConnect).toBeGreaterThan(-1)
-    expect(oldDisconnect).toBeGreaterThan(oldConnect)
-    expect(newConnect).toBeGreaterThan(oldDisconnect)
-  })
-
-  test("scope disposal runs the finalizer", async () => {
-    attachedCalls.length = 0
-    current = new FakeClient()
-    await run((v) =>
-      v.update({ viewer: { id: uid, active: true }, attached: ["ses_a"], visible: ["ses_a"] }),
-    )
-    const types = current.calls.map((c) => c.type)
-    expect(types).toContain("connect")
-    expect(types.at(-1)).toBe("disconnect")
-    expect(types.indexOf("disconnect")).toBeGreaterThan(types.indexOf("connect"))
-    expect(attachedCalls).toEqual([["ses_a"], []])
-  })
+test("retiring a generation during a ticket request ignores its late response", async () => {
+  const pending = Promise.withResolvers<Response>()
+  const entered = Promise.withResolvers<void>()
+  const { server, subscribed } = receiver(() => Response.json({ ticket: "fixture-ticket" }))
+  const cancel = new AbortController()
+  let session: PresenceSession = {
+    signal: cancel.signal,
+    isCurrent: () => !cancel.signal.aborted,
+    requestTicket: () => { entered.resolve(); return pending.promise },
+  }
+  try {
+    await withEnv(eventEnv(server.url), () => run((v) => Effect.gen(function* () {
+      yield* v.update(active)
+      yield* Effect.promise(() => entered.promise)
+      cancel.abort()
+      session = {
+        signal: new AbortController().signal,
+        isCurrent: () => true,
+        requestTicket: (base, signal) => fetch(base + "/connect-ticket", { method: "POST", signal }),
+      }
+      pending.resolve(new Response(null, { status: 401 }))
+      yield* v.update(active)
+      expect(yield* Effect.promise(() => subscribed)).toMatchObject({ type: "context.subscribe" })
+      expect(server.pendingWebSockets).toBe(1)
+    }), () => session))
+  } finally {
+    pending.resolve(new Response(null, { status: 503 }))
+    await server.stop(true)
+  }
 })

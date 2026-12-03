@@ -37,11 +37,14 @@ export type EventHandler = (context: string, payload: unknown) => void
 
 export type EventServiceConfig = {
   url: string
-  getToken: () => Promise<string>
   onUnauthorized?: () => void
+  isCurrent?: () => boolean
   onServerError?: (error: unknown) => void
   handshakeTimeoutMs?: number
-}
+} & ({ getToken: () => Promise<string>; requestTicket?: never } | {
+  requestTicket: (signal: AbortSignal) => Promise<Response>
+  getToken?: never
+})
 
 function toHttpBase(wsBase: string): string {
   const trimmed = wsBase.replace(/\/$/, "")
@@ -52,7 +55,9 @@ function toHttpBase(wsBase: string): string {
 
 export class EventServiceClient {
   private readonly url: string
-  private readonly getToken: () => Promise<string>
+  private readonly getToken: (() => Promise<string>) | undefined
+  private readonly requestTicket: ((signal: AbortSignal) => Promise<Response>) | undefined
+  private readonly isCurrent: (() => boolean) | undefined
   private readonly onUnauthorized: (() => void) | undefined
   private readonly onServerError: ((error: unknown) => void) | undefined
   private readonly handshakeTimeoutMs: number
@@ -76,6 +81,8 @@ export class EventServiceClient {
   constructor(config: EventServiceConfig) {
     this.url = config.url
     this.getToken = config.getToken
+    this.requestTicket = config.requestTicket
+    this.isCurrent = config.isCurrent
     this.onUnauthorized = config.onUnauthorized
     this.onServerError = config.onServerError
     this.handshakeTimeoutMs = config.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS
@@ -166,18 +173,25 @@ export class EventServiceClient {
     return false
   }
 
+  private checkCurrent(): boolean {
+    if (!this.isCurrent || this.isCurrent()) return true
+    this.disconnect()
+    return false
+  }
+
   private async connectOnce(): Promise<void> {
     const gen = this.generation
+    if (!this.checkCurrent()) return
     if (this.ws) {
       const old = this.ws
       this.ws = null
       old.close()
     }
 
-    const token = await this.getToken()
-    if (this.destroyed || this.generation !== gen) return
+    const token = await this.getToken?.()
+    if (this.destroyed || this.generation !== gen || !this.checkCurrent()) return
     const ticket = await this.fetchTicket(token)
-    if (this.destroyed || this.generation !== gen) return
+    if (this.destroyed || this.generation !== gen || !this.checkCurrent()) return
 
     return new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(`${this.url}/connect?ticket=${encodeURIComponent(ticket)}`, [WS_SUBPROTOCOL])
@@ -207,7 +221,7 @@ export class EventServiceClient {
       }, this.handshakeTimeoutMs)
 
       ws.addEventListener("open", () => {
-        if (this.ws !== ws) return
+        if (this.ws !== ws || !this.checkCurrent()) return
         const isReconnect = this.hasConnectedBefore
         this.connected = true
         this.hasConnectedBefore = true
@@ -241,6 +255,10 @@ export class EventServiceClient {
           }
           return
         }
+        if (this.requestTicket && isAuthCloseCode(event.code)) {
+          this.handleAuthFailure(new WebSocketAuthError())
+          return
+        }
         if (!this.destroyed) this.scheduleReconnect()
       })
 
@@ -248,16 +266,18 @@ export class EventServiceClient {
     })
   }
 
-  private async fetchTicket(token: string): Promise<string> {
+  private async fetchTicket(token: string | undefined): Promise<string> {
     const ctrl = new AbortController()
     this.tickets.add(ctrl)
     const timer = setTimeout(() => ctrl.abort(), TICKET_FETCH_TIMEOUT_MS)
     try {
-      const res = await fetch(toHttpBase(this.url) + "/connect-ticket", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        signal: ctrl.signal,
-      })
+      const res = this.requestTicket
+        ? await this.requestTicket(ctrl.signal)
+        : await fetch(toHttpBase(this.url) + "/connect-ticket", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+            signal: ctrl.signal,
+          })
       if (res.status === 401 || res.status === 403) {
         throw new WebSocketAuthError(`Event-service rejected ticket request: ${res.status}`)
       }
@@ -289,7 +309,7 @@ export class EventServiceClient {
   }
 
   private sendJson(msg: unknown): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.checkCurrent() && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg))
     }
   }
@@ -320,7 +340,7 @@ export class EventServiceClient {
   private startPing(): void {
     this.stopPing()
     this.pingTimer = setInterval(() => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (this.checkCurrent() && this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send("ping")
       }
     }, PING_INTERVAL_MS)
