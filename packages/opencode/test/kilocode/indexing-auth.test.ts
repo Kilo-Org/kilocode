@@ -7,14 +7,18 @@ import {
 } from "../../src/kilocode/indexing-auth"
 
 describe("Kilo indexing auth resolution", () => {
-  test("uses the managed account instead of a stored Kilo token", () => {
-    const auth = resolveKiloIndexingAuth({
-      config: { indexing: { kilo: { apiKey: "idx-token", baseUrl: "https://idx.test", organizationId: "org_idx" } } },
-      env: { KILO_API_KEY: "env-token", KILO_ORG_ID: "org_env" },
-    })
-
-    expect(auth).toEqual({ managed: true })
-    expect(hasKiloIndexingAuth({ config: { indexing: { kilo: { apiKey: "idx-token" } } } })).toBe(true)
+  test("never resolves legacy Kilo indexing auth in managed mode", () => {
+    const inputs = [
+      { config: { indexing: { kilo: { apiKey: "idx-token", baseUrl: "https://idx.test", organizationId: "org_idx" } } } },
+      { config: { provider: { kilo: { options: { apiKey: "cfg-token" } } } } },
+      { provider: { options: { kilocodeToken: "provider-token" } } },
+      { auth: { type: "oauth", access: "oauth-token", accountId: "org_oauth" } },
+      { env: { KILO_API_KEY: "env-token", KILO_ORG_ID: "org_env" } },
+    ]
+    for (const input of inputs) {
+      expect(resolveKiloIndexingAuth(input)).toEqual({ managed: true })
+      expect(hasKiloIndexingAuth(input)).toBe(true)
+    }
   })
 
   test("defaults embedding to managed Kilo only when no other embedder is configured", () => {

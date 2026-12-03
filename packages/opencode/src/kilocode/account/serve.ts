@@ -429,6 +429,7 @@ export function managedAccount(
   ): Promise<Response> {
     const owner = state
     const signal = init.signal ?? AbortSignal.timeout(300_000)
+    signal.throwIfAborted()
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)

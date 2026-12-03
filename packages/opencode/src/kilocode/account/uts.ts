@@ -318,7 +318,9 @@ export function client(
       const retry = retryAfter(response.headers.get("Retry-After"))
       if (
         response.status === 429 &&
-        (path === "/device_authorization" || path === "/introspect" || body.get("grant_type") === "refresh_token")
+        ((path === "/device_authorization" && (code === "slow_down" || code === "rate_limited")) ||
+          path === "/introspect" ||
+          body.get("grant_type") === "refresh_token")
       ) {
         const seconds = Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retry / 1000) || 60)
         throw new AccountError(
