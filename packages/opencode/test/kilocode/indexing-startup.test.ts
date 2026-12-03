@@ -899,7 +899,7 @@ describe("indexing startup degradation", () => {
           throttleScan = false
           return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
         }
-        if (version === "first" && input.includes("watcherRefusal")) return new Response(null, { status: 403 })
+        if (input.includes("refused search")) return new Response(null, { status: 403 })
         const data = {
           data: body.input.map((text) => ({
             embedding: text.includes("function ") ? [0.25, 0.25] : [0.25, 0.2],
@@ -991,12 +991,11 @@ describe("indexing startup degradation", () => {
         expect(throttled).toBeInstanceOf(EmbeddingProblem)
         expect(throttled).toMatchObject({ retryAfterSeconds: 2 })
         await wait(() => KiloIndexing.current(), "Complete", 5_000)
-        await Bun.write(path.join(tmp.path, "watcher.ts"), sample.replace("function sample", "function watcherRefusal"))
-        const refused = await wait(() => KiloIndexing.current(), "Error", 5_000)
-        expect(refused.message).toContain("kilo account logout")
-        expect(delivered.filter(({ input }) => input.includes("watcherRefusal"))).toHaveLength(1)
-        const count = delivered.length
         await expect(KiloIndexing.search("refused search")).rejects.toThrow("kilo account logout")
+        expect((await KiloIndexing.current()).message).toContain("kilo account logout")
+        expect(delivered.filter(({ input }) => input.includes("refused search"))).toHaveLength(1)
+        const count = delivered.length
+        await expect(KiloIndexing.search("blocked after refusal")).rejects.toThrow("kilo account logout")
         expect(delivered).toHaveLength(count)
 
         version = "second"
