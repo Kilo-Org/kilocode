@@ -159,7 +159,8 @@
     "effect": "catalog:",
     "open": "11.0.4",
     "solid-js": "catalog:",
-    "@xmldom/xmldom": ">=0.9.12 <0.10.0"
+    "@xmldom/xmldom": ">=0.9.12 <0.10.0",
+    "ws": ">=8.23.1 <9.0.0"
   },
   "patchedDependencies": {
     "@ai-sdk/openai-compatible@2.0.41": "patches/@ai-sdk%2Fopenai-compatible@2.0.41.patch",

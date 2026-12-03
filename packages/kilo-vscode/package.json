@@ -1052,7 +1052,7 @@
     "simple-git": "4.0.2",
     "solid-js": "catalog:",
     "virtua": "0.49.1",
-    "ws": "8.21.0"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@babel/core": "7.29.7",
