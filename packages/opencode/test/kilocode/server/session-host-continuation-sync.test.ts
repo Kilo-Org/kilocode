@@ -2,7 +2,7 @@
 // with only the request's Effect instance — no ambient AsyncLocalStorage.
 //
 // The route resolves the worktree with InstanceStore; the acknowledged sync
-// crosses an Effect→Promise→AppRuntime boundary where the request fiber is gone.
+// crosses an Effect→Promise boundary into the application runtime, where the request fiber is gone.
 // This drives the real handler, the real syncForContinuation/fullSync, and a
 // local fake ingest/Cloud boundary, and asserts every message/part/diff is
 // acknowledged before the provider dispatch (and never on failure).
@@ -12,7 +12,8 @@ import { sessionHostHandlers } from "@/kilocode/server/httpapi/handlers/session-
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
 import { schemaErrorLayer } from "@/server/routes/instance/httpapi/middleware/schema-error"
 import { InstanceRef } from "@/effect/instance-ref"
-import { AppRuntime } from "@/effect/app-runtime"
+import { AppNodeBuilderV1 } from "@/effect/app-node-builder-v1"
+import { attach } from "@/effect/run-service"
 import { fileCredentials } from "@/kilocode/account/file"
 import type { LocalAccount } from "@/kilocode/account/local"
 import { managedAccount, serveAccount } from "@/kilocode/account/serve"
@@ -29,12 +30,14 @@ import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { Storage } from "@/storage/storage"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { memoMap } from "@opencode-ai/core/effect/memo-map"
 import { Database } from "@opencode-ai/core/database/database"
 import { afterAll, expect, spyOn } from "bun:test"
 import { $ } from "bun"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { tmpdir as systemTmpdir } from "node:os"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, ManagedRuntime } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
 import { NodeHttpServer } from "@effect/platform-node"
@@ -44,6 +47,17 @@ import { testEffect } from "../../lib/effect"
 import { KiloSessions } from "@/kilo-sessions/kilo-sessions"
 import { MessageV2 } from "@/session/message-v2"
 import { tmpdir } from "../../fixture/fixture"
+
+// The services the seeds and reads use, built on the process-wide memo map so they are the same instances the
+// route and the production session sync resolve.
+const runtime = ManagedRuntime.make(
+  AppNodeBuilderV1.build(LayerNode.group([Session.node, Storage.node, InstanceStore.node])),
+  { memoMap },
+)
+const services = {
+  runPromise: <A, E>(effect: Effect.Effect<A, E, ManagedRuntime.ManagedRuntime.Services<typeof runtime>>) =>
+    runtime.runPromise(attach(effect)),
+}
 
 const ACCOUNT = "oauth/route-account"
 const OTHER_ACCOUNT = "oauth/other-route-account"
@@ -282,7 +296,7 @@ const prepared = spyOn(MessageV2, "stream").mockImplementation((id) => {
 
 /** Whether the session has a recorded share. */
 function shared(session: string) {
-  return AppRuntime.runPromise(Storage.Service.use((storage) => storage.read(["session_share", session]))).then(
+  return services.runPromise(Storage.Service.use((storage) => storage.read(["session_share", session]))).then(
     () => true,
     () => false,
   )
@@ -307,12 +321,12 @@ function onInstance<T, E, R>(ctx: InstanceContext, effect: Effect.Effect<T, E, R
 
 /** Resolve the request instance exactly as the route does: from the directory. */
 async function context(directory: string) {
-  return AppRuntime.runPromise(InstanceStore.Service.use((store) => store.load({ directory })))
+  return services.runPromise(InstanceStore.Service.use((store) => store.load({ directory })))
 }
 
 async function seed(ctx: InstanceContext) {
   const directory = ctx.directory
-  const session = await AppRuntime.runPromise(
+  const session = await services.runPromise(
     onInstance(
       ctx,
       Session.Service.use((svc) => svc.create({ agent: "code" })),
@@ -322,7 +336,7 @@ async function seed(ctx: InstanceContext) {
   for (let index = 0; index < 2; index++) {
     const id = MessageID.ascending()
     messages.push(id)
-    await AppRuntime.runPromise(
+    await services.runPromise(
       onInstance(
         ctx,
         Session.Service.use((svc) =>
@@ -343,7 +357,7 @@ async function seed(ctx: InstanceContext) {
         ),
       ),
     )
-    await AppRuntime.runPromise(
+    await services.runPromise(
       onInstance(
         ctx,
         Session.Service.use((svc) =>
@@ -360,7 +374,7 @@ async function seed(ctx: InstanceContext) {
     )
   }
   // A real stored diff row, read by fullSync through Storage.
-  await AppRuntime.runPromise(
+  await services.runPromise(
     onInstance(
       ctx,
       Storage.Service.use((storage) =>
@@ -577,7 +591,7 @@ it.live(
         yield* Effect.promise(() => settleWatchers([seeded.session]))
         // The continuation creates this session's share itself.
         yield* Effect.promise(() =>
-          AppRuntime.runPromise(Storage.Service.use((storage) => storage.remove(["session_share", seeded.session]))),
+          services.runPromise(Storage.Service.use((storage) => storage.remove(["session_share", seeded.session]))),
         )
 
         relay.sessionHold = hold.promise

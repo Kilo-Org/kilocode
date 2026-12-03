@@ -17,18 +17,21 @@ import { schemaErrorLayer } from "@/server/routes/instance/httpapi/middleware/sc
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
-import { AppRuntime } from "@/effect/app-runtime"
+import { memoMap } from "@opencode-ai/core/effect/memo-map"
 import { ContinuationIntentTable } from "@opencode-ai/core/kilocode/continuation/sql"
 import { createKiloClient } from "@kilocode/sdk/v2"
 import { NodeHttpServer } from "@effect/platform-node"
 import { afterAll, afterEach, describe, expect } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, ManagedRuntime, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
 import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
 import { testEffect, pollWithTimeout } from "../../lib/effect"
 import { parse } from "../../server/httpapi-exercise/assertions"
 import { hosted, provider as fixture } from "./hosted-fixture"
 import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
+
+// The database the continuation route reads its stored intents from, built on the process-wide memo map.
+const services = ManagedRuntime.make(AppNodeBuilder.build(Database.node), { memoMap })
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
@@ -2252,7 +2255,7 @@ describe("session host HttpApi", () => {
           // A matching intent makes the route take the replay path straight to
           // the provider, so the real handler and Cloud mapping are exercised.
           yield* Effect.promise(() =>
-            AppRuntime.runPromise(
+            services.runPromise(
               Database.Service.use((db) =>
                 db.db
                   .insert(ContinuationIntentTable)

@@ -475,7 +475,7 @@ export const kiloScenarios: Scenario[] = [
         agent: { mode: "build", model: "test/fake" },
       },
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/session/{providerID}/{sessionID}", "sessionHost.get")
     .at((ctx) => ({
@@ -485,7 +485,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/session/{providerID}/{sessionID}/message", "sessionHost.transcript")
     .at((ctx) => ({
@@ -495,7 +495,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .post("/kilocode/session-host/session/{providerID}/{sessionID}/attach", "sessionHost.attach")
     .at((ctx) => ({
@@ -505,7 +505,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .delete("/kilocode/session-host/attachment/{attachmentID}", "sessionHost.detach")
     .at((ctx) => ({
@@ -519,11 +519,11 @@ export const kiloScenarios: Scenario[] = [
     .get("/kilocode/session-host/workspace", "sessionHost.listWorkspaces")
     .probe({ path: "/kilocode/session-host/workspace?limit=0" })
     .at((ctx) => ({ path: "/kilocode/session-host/workspace", headers: ctx.headers() }))
-    .status(503),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/profiles", "sessionHost.listWorkspaceProfiles")
     .probe({ path: "/path" })
-    .status(503),
+    .status(401),
   // A shared attachment selector must not route the catalog to a hosted session.
   http.protected
     .get("/kilocode/session-host/workspace/repositories", "sessionHost.listWorkspaceRepositories")
@@ -532,7 +532,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories?organizationID=22222222-2222-4222-8222-222222222222&primaryRepo=owner%2Frepo&page=1",
       headers: ctx.headers({ "x-kilo-workspace": "wrk_att_0000000000000000000000000Z" }),
     }))
-    .status(503),
+    .status(400),
   http.protected
     .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
     .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })
@@ -540,7 +540,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories/catalog?personal=true",
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .post(
       "/kilocode/session-host/workspace/profiles/personal-default",
@@ -551,7 +551,7 @@ export const kiloScenarios: Scenario[] = [
       headers: ctx.headers(),
       body: { id: "33333333-3333-4333-8333-333333333333" },
     }))
-    .status(503),
+    .status(401),
   http.protected
     .delete(
       "/kilocode/session-host/workspace/profiles/personal-default/{profileID}",
@@ -563,7 +563,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .post("/kilocode/session-host/workspace", "sessionHost.createWorkspace")
     .at((ctx) => ({
@@ -578,7 +578,7 @@ export const kiloScenarios: Scenario[] = [
         messageID: "msg_00000000000000000000000002",
       },
     }))
-    .status(503),
+    .status(401),
   http.protected
     .post("/kilocode/session-host/workspace/continue", "sessionHost.continueWorkspace")
     .at((ctx) => ({
@@ -591,7 +591,7 @@ export const kiloScenarios: Scenario[] = [
         activeSessionID: "ses_00000000000000000000000001",
       },
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}", "sessionHost.getWorkspace")
     .at((ctx) => ({
@@ -601,7 +601,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .delete("/kilocode/session-host/workspace/{providerID}/{workspaceID}", "sessionHost.deleteWorkspace")
     .at((ctx) => ({
@@ -611,7 +611,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}/status", "sessionHost.getWorkspaceStatus")
     .at((ctx) => ({
@@ -621,7 +621,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/pull-request",
@@ -642,8 +642,8 @@ export const kiloScenarios: Scenario[] = [
         body.id.workspaceID === "worktree_00000000-0000-4000-8000-000000000001",
         "PR read should preserve the workspace identity",
       )
-      check(body.state === "unavailable", "harnessed Cloud access must report unavailable")
-      check(body.pullRequest === null, "unavailable PR read must contain an explicit nullable projection")
+      check(body.state === "signed_out", "a signed-out PR read must report signed_out")
+      check(body.pullRequest === null, "a signed-out PR read must contain an explicit nullable projection")
       check(body.refresh === undefined, "passive PR read must not request a refresh")
     }),
   http.protected
@@ -667,8 +667,8 @@ export const kiloScenarios: Scenario[] = [
         body.id.workspaceID === "worktree_00000000-0000-4000-8000-000000000001",
         "PR refresh should preserve the workspace identity",
       )
-      check(body.state === "unavailable", "harnessed Cloud access must report unavailable")
-      check(body.pullRequest === null, "unavailable PR refresh must contain an explicit nullable projection")
+      check(body.state === "signed_out", "a signed-out PR refresh must report signed_out")
+      check(body.pullRequest === null, "a signed-out PR refresh must contain an explicit nullable projection")
       check(body.refresh === undefined, "passive PR refresh must not request a refresh")
     }),
   http.protected
@@ -680,7 +680,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .post(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/changes/refresh",
@@ -693,7 +693,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/changes/file",
@@ -707,7 +707,7 @@ export const kiloScenarios: Scenario[] = [
         }) + "?path=src%2Findex.ts&expectedRevision=1",
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/pull-request-diff",
@@ -720,7 +720,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get(
       "/kilocode/session-host/workspace/{providerID}/{workspaceID}/pull-request-diff/file",
@@ -736,7 +736,7 @@ export const kiloScenarios: Scenario[] = [
         "a".repeat(40),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}/session", "sessionHost.listWorkspaceSessions")
     .probe({
@@ -753,7 +753,7 @@ export const kiloScenarios: Scenario[] = [
       }),
       headers: ctx.headers(),
     }))
-    .status(503),
+    .status(401),
   http.protected
     .post("/kilocode/session-host/workspace/{providerID}/{workspaceID}/session", "sessionHost.startWorkspaceSession")
     .at((ctx) => ({
@@ -769,7 +769,7 @@ export const kiloScenarios: Scenario[] = [
         messageID: "msg_00000000000000000000000003",
       },
     }))
-    .status(503),
+    .status(401),
   http.protected.get("/network", "network.list").json(200, array),
   http.protected
     .post("/network/{requestID}/reply", "network.reply")

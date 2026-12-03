@@ -6,15 +6,19 @@
 
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { memoMap } from "@opencode-ai/core/effect/memo-map"
 import { Database } from "@opencode-ai/core/database/database"
 import { ContinuationIntentTable } from "@opencode-ai/core/kilocode/continuation/sql"
 import { eq } from "drizzle-orm"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, ManagedRuntime } from "effect"
 import { Auth } from "../../../src/auth"
 import { Bus } from "../../../src/bus"
 import { GlobalBus } from "../../../src/bus/global"
 import type { Config } from "../../../src/config/config"
-import { AppRuntime } from "../../../src/effect/app-runtime"
+import { AppNodeBuilderV1 } from "../../../src/effect/app-node-builder-v1"
+import { attach } from "../../../src/effect/run-service"
+import { EventV2Bridge } from "../../../src/event-v2-bridge"
 import { Git } from "../../../src/git"
 import { clearInFlightCache } from "../../../src/kilo-sessions/inflight-cache"
 import { serveAccount } from "../../../src/kilocode/account/serve"
@@ -22,6 +26,8 @@ import { provide } from "../../../src/kilocode/instance"
 import * as SessionVisibility from "../../../src/kilocode/session/visibility"
 import { Continuation } from "../../../src/kilocode/session-hosting/continuation"
 import { HostedFailure } from "../../../src/kilocode/session-hosting/types"
+import { Permission } from "../../../src/permission"
+import { InstanceStore } from "../../../src/project/instance-store"
 import { Question } from "../../../src/question"
 import { MessageID, PartID } from "../../../src/session/schema"
 import { Session } from "../../../src/session/session"
@@ -31,6 +37,29 @@ import { TestConfig } from "../../fixture/config"
 import { tmpdir } from "../../fixture/fixture"
 
 const { KiloSessions } = await import("../../../src/kilo-sessions/kilo-sessions")
+
+// The services Continuation.run and the seeds use, built on the process-wide memo map so they are the same
+// instances the production session sync resolves.
+const shared = ManagedRuntime.make(
+  AppNodeBuilderV1.build(
+    LayerNode.group([
+      Session.node,
+      SessionStatus.node,
+      Question.node,
+      Permission.node,
+      Git.node,
+      Database.node,
+      EventV2Bridge.node,
+      InstanceStore.node,
+      Storage.node,
+    ]),
+  ),
+  { memoMap },
+)
+const services = {
+  runPromise: <A, E>(effect: Effect.Effect<A, E, ManagedRuntime.ManagedRuntime.Services<typeof shared>>) =>
+    shared.runPromise(attach(effect)),
+}
 
 const token = "continuation-run-token"
 const INGEST_ORIGIN = "http://localhost:8821"
@@ -185,7 +214,7 @@ afterEach(() => {
 })
 
 // Keep every KiloSessions runtime alive for the file: disposing one disposes the
-// shared memo map that also backs AppRuntime, which would break fullSync.
+// shared memo map that also backs the application runtime, which would break fullSync.
 const runtimes: unknown[] = []
 
 async function boot() {
@@ -252,7 +281,7 @@ function attempt(input: {
   git?: unknown
   timeoutMs?: number
 }) {
-  return AppRuntime.runPromise(
+  return services.runPromise(
     Continuation.run({
       provider: input.provider as never,
       operationKey: input.operationKey,
@@ -279,7 +308,7 @@ function attempt(input: {
 type Attempt = Awaited<ReturnType<typeof attempt>>
 
 const newSession = (options: { agent?: string; parentID?: string } = {}) =>
-  AppRuntime.runPromise(
+  services.runPromise(
     Session.Service.use((svc) =>
       svc.create({
         agent: options.agent ?? "code",
@@ -290,7 +319,7 @@ const newSession = (options: { agent?: string; parentID?: string } = {}) =>
 
 const addAssistant = async (sessionID: string, directory: string) => {
   const id = MessageID.ascending()
-  await AppRuntime.runPromise(
+  await services.runPromise(
     Session.Service.use((svc) =>
       svc.updateMessage({
         id,
@@ -308,7 +337,7 @@ const addAssistant = async (sessionID: string, directory: string) => {
       } as never),
     ),
   )
-  await AppRuntime.runPromise(
+  await services.runPromise(
     Session.Service.use((svc) =>
       svc.updatePart({
         id: PartID.ascending(),
@@ -323,7 +352,7 @@ const addAssistant = async (sessionID: string, directory: string) => {
 }
 
 const rowCount = (operationKey: string) =>
-  AppRuntime.runPromise(
+  services.runPromise(
     Database.Service.use((db) =>
       db.db
         .select()
@@ -362,7 +391,7 @@ test("refuses organization-local continuation without dispatch", async () => {
   await withInstance(only.path, async () => {
     await boot()
     const session = await newSession()
-    await AppRuntime.runPromise(
+    await services.runPromise(
       Storage.Service.use((storage) =>
         SessionVisibility.remember(storage, session.id, "11111111-1111-4111-8111-111111111111"),
       ),
@@ -405,7 +434,7 @@ test("rejects a busy session in the requested worktree, not the launching instan
     const session = await withInstance(inner.path, () => newSession())
     // The session is busy in the requested instance only.
     await withInstance(inner.path, () =>
-      AppRuntime.runPromise(SessionStatus.Service.use((svc) => svc.set(session.id as never, { type: "busy" }))),
+      services.runPromise(SessionStatus.Service.use((svc) => svc.set(session.id as never, { type: "busy" }))),
     )
     const out = await attempt({
       directory: inner.path,
@@ -426,7 +455,7 @@ test("rejects a session with a pending question in the requested worktree", asyn
     const session = await withInstance(inner.path, () => newSession())
     // Ask a question in the requested instance and leave it pending.
     const pending = withInstance(inner.path, () =>
-      AppRuntime.runPromise(
+      services.runPromise(
         Question.Service.use((svc) =>
           svc.ask({
             sessionID: session.id as never,
@@ -440,7 +469,7 @@ test("rejects a session with a pending question in the requested worktree", asyn
       await new Promise<void>((resolve, reject) => {
         const start = Date.now()
         const timer = setInterval(async () => {
-          const list = await AppRuntime.runPromise(Question.Service.use((svc) => svc.list()))
+          const list = await services.runPromise(Question.Service.use((svc) => svc.list()))
           if (list.length > 0) {
             clearInterval(timer)
             resolve()
@@ -460,9 +489,9 @@ test("rejects a session with a pending question in the requested worktree", asyn
     })
     expect(failCode(out)).toBe("session_busy")
     await withInstance(inner.path, async () => {
-      const list = await AppRuntime.runPromise(Question.Service.use((svc) => svc.list()))
+      const list = await services.runPromise(Question.Service.use((svc) => svc.list()))
       for (const request of list) {
-        await AppRuntime.runPromise(Question.Service.use((svc) => svc.reject(request.id)))
+        await services.runPromise(Question.Service.use((svc) => svc.reject(request.id)))
       }
     })
   })
@@ -715,7 +744,7 @@ test("rejects a hidden empty-string mode without writing a row", async () => {
 
 /** A user message drives the captured agent mode/model; `variant` may be empty. */
 const addUser = (sessionID: string, model: { providerID: string; modelID: string; variant?: string }) =>
-  AppRuntime.runPromise(
+  services.runPromise(
     Session.Service.use((svc) =>
       svc.updateMessage({
         id: MessageID.ascending(),
