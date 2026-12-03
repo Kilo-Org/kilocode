@@ -11,9 +11,7 @@ import { provide } from "../../../src/kilocode/instance"
 import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { RemoteSender } from "../../../src/kilo-sessions/remote-sender"
 import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
-import { AppRuntime } from "../../../src/effect/app-runtime"
-import type { RemoteProtocol } from "../../../src/kilo-sessions/remote-protocol"
-import { Session } from "../../../src/session/session"
+import { RemoteProtocol } from "../../../src/kilo-sessions/remote-protocol"
 import { SessionID } from "../../../src/session/schema"
 import { tmpdir } from "../../fixture/fixture"
 import { Server } from "../../../src/server/server"
@@ -38,6 +36,21 @@ const createSender = RemoteSender.create
 const ownerOf = (version: string) => createHash("sha256").update(version).digest("hex")
 // Session Ingest POST /api/session bodies, from the automatic path.
 const posts: Array<{ sessionId: string; parentSessionId?: string }> = []
+const SessionRow = z.object({ id: z.string() })
+
+async function request(directory: string, path: string, body?: unknown) {
+  const response = await Server.Default().app.request(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "x-kilo-directory": directory, "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  expect(response.status).toBe(200)
+  return (await response.json()) as unknown
+}
+
+async function createSession(directory: string, body: { parentID?: string } = {}) {
+  return SessionID.make(SessionRow.parse(await request(directory, "/session", body)).id)
+}
 
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
@@ -105,8 +118,12 @@ describe("KiloSessions.enableRemote managed credential", () => {
       return {
         connectionId: "test-conn",
         send() {},
-        heartbeat: async () => {
+        heartbeat: async (opts) => {
           if (account.heartbeatError) throw account.heartbeatError
+          // The real socket settles a detach only once a sent heartbeat omits the session.
+          const detached = opts?.detachSessionId
+          if (detached && (await value.getSessions()).sessions.some((session) => session.id === detached))
+            throw new Error("Detached session is still advertised")
         },
         close() {},
         get connected() {
@@ -244,7 +261,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
       directory: tmp.path,
       fn: async () => {
         await KiloSessions.enableRemote()
-        const { id } = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create()))
+        const id = await createSession(tmp.path)
         account.registrationError = new Error("Registration response was interrupted")
         const error = await attach()(id, true).catch((cause: unknown) => cause)
         expect(error).toBe(account.registrationError)
@@ -266,7 +283,6 @@ describe("KiloSessions.enableRemote managed credential", () => {
         if (!original) throw new Error("Missing original sender fixture")
         const started = Promise.withResolvers<void>()
         const resume = Promise.withResolvers<void>()
-        const created = Promise.withResolvers<SessionID>()
         const finished = Promise.withResolvers<RemoteProtocol.Outbound>()
         const sender = createSender({
           ...original,
@@ -276,19 +292,14 @@ describe("KiloSessions.enableRemote managed credential", () => {
               if (message.type === "response") finished.resolve(message)
             },
           },
-          session: {
-            get: (id) => AppRuntime.runPromise(Session.Service.use((svc) => svc.get(id))),
-            children: async () => [],
-            create: async (input) => {
-              started.resolve()
-              await resume.promise
-              const session = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create(input)))
-              created.resolve(session.id)
-              return session
-            },
+          provide: async (input) => {
+            started.resolve()
+            await resume.promise
+            return provide(input)
           },
         })
         try {
+          const before = new Set(z.array(SessionRow).parse(await request(tmp.path, "/session")).map((row) => row.id))
           sender.handle({ type: "command", id: "previous-account", command: "create_session", data: { protocolVersion: 1 } })
           await started.promise
           KiloSessions.disableRemote()
@@ -299,8 +310,9 @@ describe("KiloSessions.enableRemote managed credential", () => {
           expect(await finished.promise).toMatchObject({
             error: "Remote ownership was not confirmed. The session was kept locally.",
           })
-          const id = await created.promise
-          expect((await AppRuntime.runPromise(Session.Service.use((svc) => svc.get(id)))).id).toBe(id)
+          const created = z.array(SessionRow).parse(await request(tmp.path, "/session")).filter((row) => !before.has(row.id))
+          expect(created).toHaveLength(1)
+          const id = SessionID.make(created[0]?.id ?? "")
           // Neither registration path gives the previous account's session to the next account.
           await KiloSessions.create(id)
           expect(await attach()(id).catch((cause: unknown) => String(cause))).toContain("another Kilo account")
@@ -321,29 +333,92 @@ describe("KiloSessions.enableRemote managed credential", () => {
       directory: tmp.path,
       fn: async () => {
         await KiloSessions.enableRemote()
-        const parent = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create()))
-        const child = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create({ parentID: parent.id })))
+        const parent = await createSession(tmp.path)
+        const child = await createSession(tmp.path, { parentID: parent })
         // The automatic path wins: the parent row exists first and the child names it.
-        await KiloSessions.create(child.id)
+        await KiloSessions.create(child)
         const ids = posts.map((post) => post.sessionId)
-        expect(ids.indexOf(parent.id)).toBeGreaterThanOrEqual(0)
-        expect(ids.indexOf(parent.id)).toBeLessThan(ids.lastIndexOf(child.id))
-        const childPosts = posts.filter((post) => post.sessionId === child.id)
+        expect(ids.indexOf(parent)).toBeGreaterThanOrEqual(0)
+        expect(ids.indexOf(parent)).toBeLessThan(ids.lastIndexOf(child))
+        const childPosts = posts.filter((post) => post.sessionId === child)
         expect(childPosts.length).toBeGreaterThan(0)
-        expect(childPosts).toEqual(childPosts.map(() => ({ sessionId: child.id, parentSessionId: parent.id })))
+        expect(childPosts).toEqual(childPosts.map(() => ({ sessionId: child, parentSessionId: parent })))
 
-        await attach()(child.id)
+        await attach()(child)
         expect(register.mock.calls.map(([, session]) => session)).toContainEqual({
-          sessionId: child.id,
-          parentSessionId: parent.id,
+          sessionId: child,
+          parentSessionId: parent,
         })
         // The root is idle and unattached, but the relay only accepts the child with its root claimed alongside.
-        expect(KiloSessions.hasRemoteSession(child.id)).toBe(true)
-        expect(KiloSessions.hasRemoteSession(parent.id)).toBe(false)
+        expect(KiloSessions.hasRemoteSession(child)).toBe(true)
+        expect(KiloSessions.hasRemoteSession(parent)).toBe(false)
         const advertised = (await options?.getSessions())?.sessions ?? []
-        expect(advertised.find((session) => session.id === parent.id)).toMatchObject({ status: "idle" })
-        expect(advertised.find((session) => session.id === child.id)).toMatchObject({ parentSessionId: parent.id })
+        expect(advertised.find((session) => session.id === parent)).toMatchObject({ status: "idle" })
+        expect(advertised.find((session) => session.id === child)).toMatchObject({ parentSessionId: parent })
       },
     })
   })
+
+  test("exiting a root whose child is attached is acknowledged and stops advertising both", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        await KiloSessions.enableRemote()
+        const original = senderOptions
+        if (!original) throw new Error("Missing original sender fixture")
+        const root = await createSession(tmp.path)
+        const child = await createSession(tmp.path, { parentID: root })
+        await attach()(root)
+        await attach()(child)
+        const reply = Promise.withResolvers<RemoteProtocol.Outbound>()
+        const sender = createSender({
+          ...original,
+          conn: {
+            ...original.conn,
+            send: (message) => {
+              if (message.type === "response") reply.resolve(message)
+            },
+          },
+        })
+        try {
+          sender.handle({ type: "command", id: "exit-root", command: "exit_cli", sessionId: root, data: { protocolVersion: 1 } })
+          expect(await reply.promise).toEqual({ type: "response", id: "exit-root", result: {} })
+          const ids = (await options?.getSessions())?.sessions.map((session) => session.id)
+          expect(ids).not.toContain(root)
+          expect(ids).not.toContain(child)
+        } finally {
+          sender.dispose()
+        }
+      },
+    })
+  })
+
+  test("a full heartbeat never carries a child without its root", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        await KiloSessions.enableRemote()
+        for (let index = 0; index < RemoteProtocol.MAX_HEARTBEAT_SESSIONS - 2; index++)
+          await attach()(await createSession(tmp.path))
+        const root = await createSession(tmp.path)
+        const child = await createSession(tmp.path, { parentID: root })
+        await attach()(child)
+        const full = (await options?.getSessions())?.sessions.map((session) => session.id) ?? []
+        expect(full).toHaveLength(RemoteProtocol.MAX_HEARTBEAT_SESSIONS)
+        expect(full).toContain(child)
+        expect(full).toContain(root)
+
+        // One more attached root would exceed the limit, so the claim is left for a later heartbeat.
+        const extra = await createSession(tmp.path)
+        await attach()(extra)
+        const capped = (await options?.getSessions())?.sessions ?? []
+        expect(capped).toHaveLength(RemoteProtocol.MAX_HEARTBEAT_SESSIONS)
+        expect(capped.map((session) => session.id)).not.toContain(extra)
+        const advertised = new Set(capped.map((session) => session.id))
+        expect(capped.every((session) => !session.parentSessionId || advertised.has(session.parentSessionId))).toBe(true)
+      },
+    })
+  }, 120_000)
 })

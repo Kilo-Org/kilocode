@@ -1102,23 +1102,26 @@ export namespace KiloSessions {
         const questionSessions = new Set(questions.map((q) => q.sessionID as string))
         // Advertise both presence-owned and pending-created ids so the relay learns about new
         // sessions before the next periodic heartbeat and the create_session response can be sent.
-        const ids = new Set(Object.keys(statuses))
-        for (const id of attachedState.union()) ids.add(id)
-        // The relay accepts a child only when its root is claimed in the same heartbeat,
-        // so advertise every ancestor too (registration checks each one's owner).
-        for (const id of [...ids]) {
-          let parent: SessionID | undefined = SessionID.make(id)
-          while (parent) {
-            const sid: SessionID = parent
-            parent = await AppRuntime.runPromise(
-              Session.Service.use((svc) => svc.get(sid)).pipe(
-                Effect.map((session) => session.parentID),
-                Effect.orElseSucceed(() => undefined),
-              ),
-            )
-            if (!parent || ids.has(parent)) break
-            ids.add(parent)
-          }
+        // The relay accepts a child only when its root is claimed in the same heartbeat, so each
+        // claim carries its ancestors (registration checks each one's owner). A child whose
+        // ancestor is being detached is left out with it, and claims stop before the frame
+        // would exceed the relay's limit.
+        const parentOf = (id: string) =>
+          AppRuntime.runPromise(
+            Session.Service.use((svc) => svc.get(SessionID.make(id))).pipe(
+              Effect.map((session) => session.parentID),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          )
+        const ids = new Set<string>()
+        for (const id of new Set([...attachedState.union(), ...Object.keys(statuses)])) {
+          if (ids.has(id)) continue
+          const claim = [id]
+          for (let parent = await parentOf(id); parent && !ids.has(parent) && !claim.includes(parent); parent = await parentOf(parent))
+            claim.push(parent)
+          if (claim.slice(1).some((item) => attachedState.isSuppressed(item))) continue
+          if (ids.size + claim.length > RemoteProtocol.MAX_HEARTBEAT_SESSIONS) break
+          for (const item of claim) ids.add(item)
         }
         const results = await AppRuntime.runPromise(
           Session.Service.use((svc) =>

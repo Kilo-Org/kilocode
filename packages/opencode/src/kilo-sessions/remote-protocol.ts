@@ -1,6 +1,9 @@
 import z from "zod"
 
 export namespace RemoteProtocol {
+  // The relay rejects a whole heartbeat above this many session rows.
+  export const MAX_HEARTBEAT_SESSIONS = 256
+
   // --- Shared ---
 
   export const SessionInfo = z.object({
@@ -142,7 +145,7 @@ export namespace RemoteProtocol {
   export const HeartbeatAck = z.object({
     type: z.literal("heartbeat_ack"),
     confirmationId: z.uuid().optional(),
-    confirmedSessionIds: z.array(z.string()).max(256).optional(),
+    confirmedSessionIds: z.array(z.string()).max(MAX_HEARTBEAT_SESSIONS).optional(),
   })
   export type HeartbeatAck = z.infer<typeof HeartbeatAck>
 

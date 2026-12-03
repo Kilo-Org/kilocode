@@ -81,6 +81,8 @@ export namespace AttachedState {
     union(): ReadonlySet<string>
     /** True iff the id is in either the presence or pending set. */
     has(id: string): boolean
+    /** True while a detach of the id is in flight or its tombstone is held. */
+    isSuppressed(id: string): boolean
     /** Clear both sets across a connection lifecycle. The next setPresence
      *  call after reset will fire a heartbeat because the baseline key is
      *  empty. Also clears the suppressions. */
@@ -352,6 +354,10 @@ export namespace AttachedState {
 
       has(id) {
         return presence.has(id) || pending.has(id)
+      },
+
+      isSuppressed(id) {
+        return suppressed.has(id)
       },
 
       reset() {
