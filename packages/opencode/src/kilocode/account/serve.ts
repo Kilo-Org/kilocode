@@ -36,6 +36,13 @@ export interface HostedAccount {
   credential(scope: HostedScope, signal: AbortSignal): Promise<string>
 }
 
+/** The account has an organization selected (`kilo account select-organization`), which hosted sessions cannot use yet. */
+export class HostedOrganizationSelected extends AccountError {
+  constructor() {
+    super("Hosted sessions do not support the selected organization", "not_available_in_this_mode")
+  }
+}
+
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
@@ -641,7 +648,30 @@ export function managedAccount(
     return session
   }
 
-  async function hostedAccount(): Promise<HostedAccount> {
+  // The stored organization selection per account store version, read locally: no issuer request and no policy mint.
+  let selection: { stamp: string | null; org: string | undefined } | undefined
+  async function selectedOrganization() {
+    if (selection?.stamp === version()) return selection.org
+    const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
+    selection = await coordinateStoreRead(
+      () =>
+        run(async (store) => {
+          const record = await store.read(signal)
+          return { stamp: store.version(), org: record?.phase === "active" ? record.policy?.org : undefined }
+        }),
+      signal,
+    )
+    return selection.org
+  }
+
+  /**
+   * The managed account for hosted work. Unless the action is explicitly personal, a stored organization selection
+   * refuses it before any account validation, credential mint or Cloud request.
+   */
+  async function hostedAccount(options?: { personal?: boolean }): Promise<HostedAccount> {
+    if (!options?.personal && state.phase === "idle" && (await selectedOrganization())) {
+      throw new HostedOrganizationSelected()
+    }
     const { state: status } = await read()
     const owner = state
     const snapshot = cached

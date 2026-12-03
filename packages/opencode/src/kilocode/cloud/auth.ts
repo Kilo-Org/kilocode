@@ -1,5 +1,5 @@
 import { Auth } from "@/auth"
-import { serveAccount, type HostedAccount } from "@/kilocode/account/serve"
+import { HostedOrganizationSelected, serveAccount, type HostedAccount } from "@/kilocode/account/serve"
 import { AccountError, environment, type HostedScope } from "@/kilocode/account/uts"
 import { DEFAULT_CLOUD_AGENT_ORIGIN, parseServiceOrigin } from "./origin"
 import { Effect, Redacted, Schema } from "effect"
@@ -26,11 +26,15 @@ export namespace CloudAuth {
 
   const Uuid = z.uuid()
 
-  export type LoadHostedAccount = () => Promise<HostedAccount>
+  /** `personal` marks an explicitly personal action, which a stored organization selection does not refuse. */
+  export type LoadHostedAccount = (options?: { personal?: boolean }) => Promise<HostedAccount>
   /** `organizationID` belongs to an organization-bound sign-in, which `hosted` does not produce yet. */
   export type Hosted = { account: HostedAccount; organizationID?: string }
 
   export function hostedFailure(error: unknown) {
+    if (error instanceof HostedOrganizationSelected) {
+      return new ResolutionError({ kind: "organization", message: ORGANIZATION_SIGN_IN_REQUIRED })
+    }
     if (error instanceof AccountError) {
       switch (error.reason) {
         case "inactive":
@@ -56,8 +60,9 @@ export namespace CloudAuth {
     "Organization hosted sessions need an organization sign-in, which this version does not support yet. Clear the selected organization to use your personal hosted sessions."
 
   /**
-   * The managed account for a hosted action. The CLI's grant is personal, so an action with an
-   * organization selected is refused here, before any account read, mint or Cloud request.
+   * The managed account for a hosted action. The CLI's grant is personal, so an action with an organization selected
+   * (by the request, KILO_ORG_ID, or the account's stored selection) is refused before any account validation, mint or
+   * Cloud request.
    */
   export const hosted = Effect.fn("CloudAuth.hosted")(function* (
     input: Input & { readonly personal?: boolean } = {},
@@ -67,7 +72,7 @@ export namespace CloudAuth {
     if (org !== undefined) {
       return yield* new ResolutionError({ kind: "organization", message: ORGANIZATION_SIGN_IN_REQUIRED })
     }
-    const account = yield* Effect.tryPromise({ try: load, catch: hostedFailure })
+    const account = yield* Effect.tryPromise({ try: () => load({ personal: input.personal }), catch: hostedFailure })
     const hosted: Hosted = { account }
     return hosted
   })

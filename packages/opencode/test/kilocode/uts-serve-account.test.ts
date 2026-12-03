@@ -416,6 +416,53 @@ test.each(["logout", "replace"] as const)("retires a held hosted response and op
   }
 })
 
+test("a stored organization selection refuses hosted work before any issuer or Worker call, but not personal work", async () => {
+  const { account, issued, issuer, storeState, counts } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const mints: string[] = []
+  issuer.hostedCredential = async (_grant, scope) => {
+    mints.push(scope)
+    return "fixture-hosted-bearer"
+  }
+  const paths: string[] = []
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname)
+      return Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
+    },
+  })
+  // `kilo account select-organization` in another process stores the selection with the account.
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.version = randomUUID()
+  const before = { ...counts }
+  const env = testHostedEnv(peer.url.origin)
+  expect(env.KILO_ORG_ID).toBeUndefined()
+  const cloud = provider({ env, account: account.hostedAccount })
+
+  expect(await Effect.runPromise(Effect.flip(cloud.list()))).toMatchObject({
+    code: "organization_sign_in_required",
+    message: expect.stringContaining("Clear the selected organization"),
+  })
+  expect({ status: counts.status, profile: counts.profile, mints, paths }).toEqual({
+    status: before.status,
+    profile: before.profile,
+    mints: [],
+    paths: [],
+  })
+
+  expect(await Effect.runPromise(cloud.listWorkspaceRepositoryCatalog!({ personal: true }))).toMatchObject({
+    repositories: [],
+  })
+  expect(mints).toEqual(["kilo-api:cloud-agent.repositories.read"])
+  expect(paths).toHaveLength(1)
+})
+
 test("polls the account store only while hosted work is in flight", async () => {
   const { create, issued, issuer, store } = fixture()
   const polls = spyOn(store, "version")
