@@ -219,6 +219,23 @@ export interface ValidateFilesRequest {
 
 export interface CancelLoginRequest {
   type: "cancelLogin"
+  /** The exact reconnect attempt to cancel, when the card or chooser being cancelled names one. */
+  attemptID?: string
+}
+
+export interface ReconnectKiloRequest {
+  type: "reconnectKilo"
+}
+
+/** Approve the account the CLI verified for exactly the held reconnect attempt the chooser displayed. */
+export interface ConfirmReconnectRequest {
+  type: "confirmReconnect"
+  attemptID: string
+}
+
+/** Ask whether this CLI/account may offer Reconnect Kilo. */
+export interface RequestReconnectAvailability {
+  type: "requestReconnectAvailability"
 }
 
 export interface SetOrganizationRequest {
@@ -1816,6 +1833,9 @@ export type WebviewMessage =
   | OpenFileRequest
   | ValidateFilesRequest
   | CancelLoginRequest
+  | ReconnectKiloRequest
+  | ConfirmReconnectRequest
+  | RequestReconnectAvailability
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
