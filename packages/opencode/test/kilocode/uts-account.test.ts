@@ -15,11 +15,13 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { resolve } from "@/kilocode/permission/managed-context"
 import { Effect } from "effect"
 import { TestConfig } from "../fixture/config"
+import { createSessionIngestWriter } from "@/kilo-sessions/session-ingest-writer"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
 const policyScope = "kilo-api:permission-policy.read"
+const ingestScope = "session-ingest:sessions.write"
 const eventScope = "event-service:events.subscribe"
 const sub = "synthetic-subject"
 const sid = randomUUID()
@@ -33,7 +35,14 @@ const signal = new AbortController().signal
 
 function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
   const tokenScope =
-    extra.scope ?? (audience === "kilo-gateway" ? gatewayScope : audience === "event-service" ? eventScope : scope)
+    extra.scope ??
+    (audience === "session-ingest"
+      ? ingestScope
+      : audience === "kilo-gateway"
+        ? gatewayScope
+        : audience === "event-service"
+          ? eventScope
+          : scope)
   const claims = {
     iss: issuer,
     env: "development",
@@ -147,7 +156,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
-  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope])
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope, ingestScope])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -244,7 +253,12 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope])
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          gatewayScope,
+          eventScope,
+          ingestScope,
+        ])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -385,6 +399,68 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
   )
   expect((await oauth.profile(grant, signal)).profile).toEqual({ email: "fixture@example.invalid", name: null })
   expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("old consent prompts once and reconnect sends the retained diff with the write token", async () => {
+  const newSid = randomUUID()
+  const renewed = { ...grant, sid: newSid, refresh: refreshOf(newSid) }
+  const minted = tokens(undefined, { sid: newSid }, "session-ingest")
+  const { access_token } = z.object({ access_token: z.string() }).parse(await minted.clone().json())
+  const mints: string[] = []
+  const sent: unknown[] = []
+  const notices: string[] = []
+  let active = grant
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      proof(request)
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("scope")).toBe(ingestScope)
+      expect(body.get("resource")).toBe("urn:kilo:service:session-ingest")
+      const old = body.get("refresh_token") === grant.refresh
+      mints.push(old ? "old" : "new")
+      return old ? failure("invalid_scope") : minted.clone()
+    }),
+  )
+  const writer = createSessionIngestWriter({
+    async credential() {
+      const lease = active
+      return {
+        token: await oauth.ingestCredential(lease, signal),
+        owner: "fixture-owner",
+        isCurrent: () => active === lease,
+      }
+    },
+    notice: (message) => {
+      notices.push(message)
+    },
+    async request(url, init) {
+      const request = new Request(url, init)
+      expect(request.url).toBe("http://localhost:8821/api/session/fixture/ingest")
+      expect(request.headers.get("authorization")).toBe(`Bearer ${access_token}`)
+      expect(request.redirect).toBe("error")
+      sent.push(await request.json())
+      return new Response(null, { status: 200 })
+    },
+  })
+  const data = [{ type: "session_diff", data: [{ file: "offline.ts", additions: 1, deletions: 0 }] }]
+  expect(await writer.client("development", undefined, "fixture-owner")).toBeUndefined()
+  expect(await writer.client("development", undefined, "fixture-owner")).toBeUndefined()
+  expect(mints).toEqual(["old"])
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain("reconnect session sync")
+  expect(sent).toEqual([])
+
+  active = renewed
+  const established = await writer.client("development", undefined, "fixture-owner")
+  if (!established) throw new Error("fresh grant did not enable ingest")
+  await established.fetch(`${established.url}/api/session/fixture/ingest`, {
+    method: "POST",
+    body: JSON.stringify({ data }),
+  })
+  expect(mints).toEqual(["old", "new"])
+  expect(sent).toEqual([{ data }])
 })
 
 test("mints separately for pinned balance and rejects a different receiver subject", async () => {
