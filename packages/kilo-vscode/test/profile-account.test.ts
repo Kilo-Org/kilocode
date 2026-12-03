@@ -115,6 +115,23 @@ describe("readProfile", () => {
     ).toEqual({ kind: "signedOut" })
   })
 
+  test("an unconfirmed managed sign-out is unavailable, never a cleared account", async () => {
+    const authStatus = (uts: KiloGatewayRpc.ManagedAuthStatus) => async () => ({
+      authenticated: false,
+      organizationID: null,
+      server: "uts",
+      uts,
+    })
+    // The CLI sends a signed-out status without the explicit null version while the stored handle has no
+    // usable record yet; that must not clear the shown account.
+    expect(await readProfile(mockRpc({ authStatus: authStatus({ state: "signed_out" }) }))).toEqual({
+      kind: "unavailable",
+    })
+    expect(await readProfile(mockRpc({ authStatus: authStatus({ state: "signed_out", version: null }) }))).toEqual({
+      kind: "signedOut",
+    })
+  })
+
   test("a legacy-only account offers Reconnect without requesting profile data", async () => {
     const unexpected = async () => {
       throw new Error("unexpected account read")
@@ -196,69 +213,92 @@ describe("readProfile", () => {
     }
   })
 
-  test("re-reads for the replacement account when sign-in changed under a held profile", async () => {
-    const other: KiloGatewayRpc.Profile = { ...profile, email: "other@example.test", name: "Other User" }
-    let authCalls = 0
-    let profileCalls = 0
-    const signedIn = (displayName: string) => ({
-      authenticated: true,
-      organizationID: null,
-      server: "https://api.kilo.ai",
-      uts: { state: "signed_in" as const, displayName },
-    })
-    expect(
-      await readProfile(
-        mockRpc({
-          // First framing check sees A; by the recheck B has replaced A, and the re-read sees B throughout.
-          authStatus: async () => signedIn(authCalls++ === 0 ? "Test User" : "Other User"),
-          profile: async () => (profileCalls++ === 0 ? profile : other),
-        }),
-      ),
-    ).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 4.25 }, kiloPass: null } })
+  const managed = (version?: string): KiloGatewayRpc.AuthStatus => ({
+    authenticated: true,
+    organizationID: null,
+    server: "fixture",
+    uts: { state: "signed_in", displayName: "Test User", ...(version === undefined ? {} : { version }) },
   })
 
-  test("re-reads when the replacement account shares the display name but not the email", async () => {
-    const other: KiloGatewayRpc.Profile = { ...profile, email: "b@example.test" } // same name "Test User"
-    let profileCalls = 0
-    expect(
-      await readProfile(
-        mockRpc({
-          // Both accounts frame as uts:Test User, so only the confirmation read's email can tell them apart:
-          // held response A, then confirmation and every later read produce B.
-          authStatus: async () => ({
-            authenticated: true,
-            organizationID: null,
-            server: "https://api.kilo.ai",
-            uts: { state: "signed_in" as const, displayName: "Test User" },
-          }),
-          profile: async () => (profileCalls++ === 0 ? profile : other),
-        }),
-      ),
-    ).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 4.25 }, kiloPass: null } })
-  })
-
-  test("discards a confirmation batch whose balance was produced after an account swap", async () => {
-    const other: KiloGatewayRpc.Profile = { ...profile, email: "b@example.test" }
-    let current = profile
+  test("discards old profile and mixed balance after a same-email, same-organization grant swap", async () => {
+    const a = { ...profile, accountVersion: "a" }
+    const b = { ...profile, accountVersion: "b" }
+    const balanceB = { balance: 9.5, accountVersion: "b" }
+    let current = a
     let balanceCalls = 0
-    const heldBalance = Promise.withResolvers<{ balance: number }>()
+    const heldBalance = Promise.withResolvers<KiloGatewayRpc.Balance>()
     const reading = readProfile(
       mockRpc({
-        authStatus: async () => ({
-          authenticated: true,
-          organizationID: null,
-          server: "https://api.kilo.ai",
-          uts: { state: "signed_in" as const, displayName: "Test User" },
-        }),
+        authStatus: async () => managed(current.accountVersion),
         profile: async () => current,
-        // The first batch's balance is held before it reaches the server; later reads answer for B at once.
-        balance: async () => (balanceCalls++ === 0 ? heldBalance.promise : { balance: 9.5 }),
+        balance: async () => (balanceCalls++ === 0 ? heldBalance.promise : balanceB),
       }),
     )
     while (balanceCalls < 1) await Promise.resolve()
-    current = other // sign out A and in as B in another client while the balance request is held
-    heldBalance.resolve({ balance: 9.5 }) // B's balance, against both of A's profiles
-    expect(await reading).toEqual({ kind: "ok", data: { profile: other, balance: { balance: 9.5 }, kiloPass: null } })
+    current = b
+    heldBalance.resolve(balanceB)
+    expect(await reading).toEqual({ kind: "ok", data: { profile: b, balance: balanceB, kiloPass: null } })
+  })
+
+  test("does not approve a mismatched payload even when both status checks agree", async () => {
+    for (const [profileVersion, balanceVersion] of [
+      ["old", "b"],
+      ["b", "old"],
+    ]) {
+      expect(
+        await readProfile(
+          mockRpc({
+            authStatus: async () => managed("b"),
+            profile: async () => ({ ...profile, accountVersion: profileVersion }),
+            balance: async () => ({ balance: 4.25, accountVersion: balanceVersion }),
+          }),
+        ),
+      ).toEqual({ kind: "unavailable" })
+    }
+  })
+
+  test("missing managed versions are unknown, never equal or a legacy fallback", async () => {
+    for (const [statusVersion, profileVersion, balanceVersion] of [
+      [undefined, undefined, undefined],
+      ["b", undefined, "b"],
+      ["b", "b", undefined],
+    ]) {
+      expect(
+        await readProfile(
+          mockRpc({
+            authStatus: async () => managed(statusVersion),
+            profile: async () => ({
+              ...profile,
+              ...(profileVersion !== undefined && { accountVersion: profileVersion }),
+            }),
+            balance: async () => ({
+              balance: 4.25,
+              ...(balanceVersion !== undefined && { accountVersion: balanceVersion }),
+            }),
+          }),
+        ),
+      ).toEqual({ kind: "unavailable" })
+    }
+    expect(accountAction(shown(null), managed(), false)).toBe("refresh")
+  })
+
+  test("a stale managed profile denial cannot clear a replacement grant", async () => {
+    let authReads = 0
+    let profileReads = 0
+    const b = { ...profile, accountVersion: "b" }
+    const balance = { balance: 4.25, accountVersion: "b" }
+    expect(
+      await readProfile(
+        mockRpc({
+          authStatus: async () => managed(authReads++ === 0 ? "a" : "b"),
+          profile: async () => {
+            if (profileReads++ === 0) throw { type: "unauthorized" }
+            return b
+          },
+          balance: async () => balance,
+        }),
+      ),
+    ).toEqual({ kind: "ok", data: { profile: b, balance, kiloPass: null } })
   })
 
   test("discards a confirmation batch whose balance was produced after an organization switch", async () => {

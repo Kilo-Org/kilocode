@@ -32,48 +32,63 @@ function isUnauthorized(error: unknown) {
   return typeof error === "object" && error !== null && "type" in error && error.type === "unauthorized"
 }
 
-type ManagedStatus = { state: string; cleanupPending?: boolean }
-
-function nonterminal(status: ManagedStatus | undefined) {
-  return status?.state === "pending" || status?.state === "failed"
+/** A managed status that is neither signed in nor confirmed signed out: an enrollment or revocation in flight. */
+function nonterminal(auth: KiloGatewayRpc.AuthStatus) {
+  return auth.uts?.state === "pending" || auth.uts?.state === "failed"
 }
+
+type AccountRead =
+  | { ok: true; value: KiloGatewayRpc.AuthStatus }
+  | { ok: false; outcome: Extract<ProfileRead, { kind: "unavailable" | "reconnect" | "signedOut" }> }
+
+async function readAccount(rpc: ProfileRpc): Promise<AccountRead> {
+  try {
+    const value = await rpc.authStatus()
+    // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
+    // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
+    if (nonterminal(value)) return { ok: false, outcome: { kind: "unavailable" } }
+    if (!value.authenticated) {
+      // Only a confirmed managed sign-out (an explicit null version) may clear the shown account. A signed-out
+      // status without one means the stored handle has no usable record yet: the account is unreadable, not gone.
+      const confirmed = value.uts === undefined || (value.uts.state === "signed_out" && value.uts.version === null)
+      if (!confirmed) return { ok: false, outcome: { kind: "unavailable" } }
+      // A stored legacy row with no managed account is the guided Reconnect every client offers.
+      return { ok: false, outcome: { kind: value.legacyAccount ? "reconnect" : "signedOut" } }
+    }
+    return { ok: true, value }
+  } catch (error) {
+    return { ok: false, outcome: { kind: isUnauthorized(error) ? "signedOut" : "unavailable" } }
+  }
+}
+
+/** The account framing of a managed status; the wire type is a narrower union of these same fields. */
+type ManagedStatus = { state: string; version?: string | null; cleanupPending?: boolean; reason?: string }
 
 function cleanupPending(status: ManagedStatus | undefined) {
   return status?.state === "signed_in" && status.cleanupPending === true
 }
 
-async function readAccount(rpc: ProfileRpc) {
-  try {
-    const value = await rpc.authStatus()
-    if (nonterminal(value.uts)) return { ok: false, outcome: { kind: "unavailable" } } as const
-    if (!value.authenticated)
-      return { ok: false, outcome: { kind: value.legacyAccount ? "reconnect" : "signedOut" } } as const
-    return { ok: true, value } as const
-  } catch (error) {
-    return { ok: false, outcome: { kind: isUnauthorized(error) ? "signedOut" : "unavailable" } } as const
-  }
-}
-
-/**
- * The identity a profile snapshot belongs to, from the auth reading that framed it. The v2 wire has no
- * account version, so this is the strongest available key: a changed key after the read means the snapshot
- * belongs to a replaced account and must be re-read, never published.
- */
+/** Legacy identity framing: a changed key after a read means the snapshot belongs to another account. */
 function accountKey(auth: KiloGatewayRpc.AuthStatus) {
-  if (auth.uts?.state === "signed_in") return `uts:${auth.uts.displayName}`
   return auth.identity ?? `org:${auth.organizationID ?? ""}:${auth.method ?? ""}`
 }
 
 /**
  * Read the Kilo profile and classify failures so the UI can tell a rejected
- * OAuth login ("expired") apart from nobody being signed in ("signedOut") and
- * from a temporary outage ("unavailable"). An API-key or env login rejected
- * with `unauthorized` maps to "signedOut", not "expired".
+ * OAuth login ("expired") apart from nobody being signed in ("signedOut"), a
+ * legacy-only account that must reconnect ("reconnect"), and a temporary outage
+ * ("unavailable"). An API-key or env login rejected with `unauthorized` maps to
+ * "signedOut", not "expired".
  */
 export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
-  while (true) {
+  for (let read = 0; read < 2; ++read) {
     const auth = await readAccount(rpc)
     if (!auth.ok) return auth.outcome
+    if (auth.value.uts !== undefined) {
+      const managed = await readManagedProfile(rpc, auth.value.uts)
+      if (managed === undefined) continue
+      return managed
+    }
     const profile = await rpc.profile().then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
@@ -82,25 +97,82 @@ export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
       // The profile is a snapshot already in transit: the server fence cannot invalidate it, so the CLI's
       // current account decides. A failed recheck proves nothing and must not approve the snapshot from the
       // initial reading; a different account now signed in means re-read for that account instead.
-      const latest = await readAccount(rpc)
-      if (!latest.ok) return latest.outcome
+      const latest = await rpc.authStatus().then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+      if (!latest.ok) return isUnauthorized(latest.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+      if (latest.value.uts !== undefined || profile.value.accountVersion !== undefined) continue
+      if (!latest.value.authenticated) return { kind: "signedOut" }
       if (accountKey(latest.value) !== accountKey(auth.value)) continue
       const confirmed = await confirmSnapshot(rpc, profile.value)
       if (confirmed === undefined) continue
-      if (confirmed.kind !== "ok") return confirmed
-      return {
-        kind: "ok",
-        data: {
-          ...confirmed.data,
-          ...(cleanupPending(latest.value.uts) ? { cleanupPending: true } : {}),
-        },
-      }
+      return confirmed
     }
     if (!isUnauthorized(profile.error)) return { kind: "unavailable" }
     if (auth.value.method !== "oauth") return { kind: "signedOut" }
     const latest = await rpc.authStatus().catch(() => auth.value)
+    if (latest.uts !== undefined) continue
     return latest.authenticated && latest.method === "oauth" ? { kind: "expired" } : { kind: "signedOut" }
   }
+  return { kind: "unavailable" }
+}
+
+async function readManagedProfile(
+  rpc: ProfileRpc,
+  status: KiloGatewayRpc.ManagedAuthStatus,
+): Promise<ProfileRead | undefined> {
+  if (status.state === "signed_out") return status.version === null ? { kind: "signedOut" } : { kind: "unavailable" }
+  if (status.state !== "signed_in") return { kind: "unavailable" }
+  // A cleanup-pending grant has not published the version that fences its snapshot yet.
+  if (typeof status.version !== "string")
+    return status.cleanupPending === true ? readPendingCleanup(rpc) : { kind: "unavailable" }
+  const [profile, balance] = await Promise.all([rpc.profile().catch(() => undefined), rpc.balance().catch(() => null)])
+  const latest = await rpc.authStatus().then(
+    (current) => current.uts,
+    () => undefined,
+  )
+  return fenceSnapshot(latest, status.version, profile, balance)
+}
+
+/**
+ * Approve one version-fenced snapshot against the latest managed reading: a sign-out wins, an unavailable or a
+ * replaced status discards the snapshot (`undefined`), and an unchanged one publishes with its cleanup warning.
+ */
+function fenceSnapshot(
+  latest: KiloGatewayRpc.ManagedAuthStatus | undefined,
+  version: string,
+  profile: KiloGatewayRpc.Profile | undefined,
+  balance: KiloGatewayRpc.Balance | null,
+): ProfileRead | undefined {
+  if (latest?.state === "signed_out" && latest.version === null) return { kind: "signedOut" }
+  if (latest?.state !== "signed_in" || typeof latest.version !== "string") return { kind: "unavailable" }
+  if (latest.version !== version) return undefined
+  if (typeof profile?.accountVersion !== "string" || (balance && typeof balance.accountVersion !== "string"))
+    return { kind: "unavailable" }
+  if (profile.accountVersion !== version || (balance && balance.accountVersion !== version)) return undefined
+  return {
+    kind: "ok",
+    data: {
+      profile,
+      balance,
+      kiloPass: null,
+      ...(latest.cleanupPending === true ? { cleanupPending: true } : {}),
+    },
+  }
+}
+
+/** The identity-confirmed fallback for a cleanup-pending grant whose snapshot version is not known yet. */
+async function readPendingCleanup(rpc: ProfileRpc): Promise<ProfileRead | undefined> {
+  const profile = await rpc.profile().then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
+  if (!profile.ok) return isUnauthorized(profile.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+  const confirmed = await confirmSnapshot(rpc, profile.value)
+  if (confirmed === undefined) return undefined
+  if (confirmed.kind !== "ok") return confirmed
+  return { kind: "ok", data: { ...confirmed.data, cleanupPending: true } }
 }
 
 /** The account a profile belongs to: its email and the organization its balance and Kilo Pass are scoped by. */
@@ -108,19 +180,7 @@ function sameAccount(a: KiloGatewayRpc.Profile, b: KiloGatewayRpc.Profile) {
   return a.email === b.email && a.organizationID === b.organizationID
 }
 
-/**
- * Confirm one profile snapshot against the account's own identity (email and organization). The framing key
- * can collide (two accounts sharing a display name, or one org and method), so it cannot approve the snapshot
- * alone: a second profile read, produced after the recheck, must agree on the identity, and that confirmed
- * snapshot is the one published. The batch is not atomic either: its balance can be produced after a swap
- * its profiles predate, so a final profile read, produced after every part of the batch returned, must still
- * name the same account, or the whole batch is discarded (`undefined`: re-read for the replacing account).
- *
- * Residual until the M235 snapshot version reaches this wire: profile and balance are separate RPCs, so a
- * same-email, same-organization grant replacement, or an A→B→A sequence inside one batch span, cannot be
- * distinguished from an unchanged account here. The later host repin matches explicit status/profile/balance
- * versions instead (absent = unknown, with this identity confirmation as the older-CLI fallback).
- */
+/** Legacy profile and ancillary reads are bracketed by matching profile identities. */
 async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile): Promise<ProfileRead | undefined> {
   const [confirm, balance, kiloPass] = await Promise.all([
     rpc.profile().then(
@@ -131,13 +191,14 @@ async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile
     rpc.kiloPass().catch(() => null),
   ])
   if (!confirm.ok) return isUnauthorized(confirm.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+  if (confirm.value.accountVersion !== undefined || balance?.accountVersion !== undefined) return undefined
   if (!sameAccount(confirm.value, snapshot)) return undefined
   const guard = await rpc.profile().then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   )
   if (!guard.ok) return isUnauthorized(guard.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-  if (!sameAccount(guard.value, confirm.value)) return undefined
+  if (guard.value.accountVersion !== undefined || !sameAccount(guard.value, confirm.value)) return undefined
   return { kind: "ok", data: { profile: confirm.value, balance, kiloPass } }
 }
 
@@ -150,7 +211,10 @@ async function confirmSnapshot(rpc: ProfileRpc, snapshot: KiloGatewayRpc.Profile
  * reading, which makes the next one a real sign-out.
  */
 export function accountAction(
-  shown: { profile: { organizationID: string | null }; cleanupPending?: boolean } | null | undefined,
+  shown:
+    | { profile: { organizationID: string | null; accountVersion?: string }; cleanupPending?: boolean }
+    | null
+    | undefined,
   current:
     | {
         authenticated: boolean
@@ -163,17 +227,37 @@ export function accountAction(
   status?: ProfileStatus,
 ): AccountAction {
   if (shown === undefined) return "none"
-  // A nonterminal managed reading is not a sign-out reading: keep the shown account without escalating the hold.
-  if (nonterminal(current?.uts)) return "none"
+  const managed = current?.uts
+  // "reconnect" is not a stale account state: the offer card already owns that surface.
+  const stale = status === "expired" || status === "unavailable"
+  if (managed) return managedAction(managed, shown, stale)
   if (current?.authenticated) {
-    return shown &&
+    const matches =
+      shown &&
+      shown.profile.accountVersion === undefined &&
       shown.profile.organizationID === current.organizationID &&
-      status === undefined &&
       Boolean(shown.cleanupPending) === cleanupPending(current.uts)
-      ? "none"
-      : "refresh"
+    return matches && !stale ? "none" : "refresh"
   }
-  if (current?.legacyAccount) return "refresh"
-  if (shown === null && status === undefined) return "none"
+  // A legacy-only account has an offer to reconnect, so a shown sign-out card must follow it.
+  if (current?.legacyAccount && shown !== null) return "refresh"
+  if (shown === null && !stale && status !== "reconnect") return "none"
   return held ? "clear" : "hold"
+}
+
+function managedAction(
+  managed: ManagedStatus,
+  shown: { profile: { accountVersion?: string }; cleanupPending?: boolean } | null,
+  stale: boolean,
+): AccountAction {
+  if (managed.state === "signed_out") return managed.version === null && (shown || stale) ? "clear" : "none"
+  if (managed.state !== "signed_in") return "none"
+  const pending = managed.cleanupPending === true
+  const shownPending = shown?.cleanupPending === true
+  // A change in the owed legacy removal changes the profile card even when the grant version is unchanged.
+  if (pending !== shownPending) return "refresh"
+  if (typeof managed.version === "string")
+    return shown?.profile.accountVersion === managed.version && !stale ? "none" : "refresh"
+  // The version is unknown, so it cannot approve the snapshot: only the already-pending cleanup makes it current.
+  return shownPending ? "none" : "refresh"
 }
