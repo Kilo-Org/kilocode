@@ -114,6 +114,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [usage, setUsage] = createSignal<ProviderUsage.Info>()
   const [usageLoading, setUsageLoading] = createSignal(false)
   const [usageError, setUsageError] = createSignal<string>()
+  const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
   const [offer, setOffer] = createSignal<number>()
   let generation = 0
   let readGeneration = 0
@@ -190,7 +191,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
       setProfileStatus("unavailable")
     } else {
       setData(null)
-      setProfileStatus(next.kind === "expired" ? "expired" : undefined)
+      setProfileStatus(
+        next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined,
+      )
     }
     if (phase.status === "success") setAuth({ status: "idle" })
     updateOffer(current)
@@ -685,6 +688,18 @@ export function createProfile(v2: V2 = useV2()): Profile {
     usage,
     usageLoading,
     usageError,
+    cleanupRetrying,
+    retryLegacyCleanup() {
+      if (cleanupRetrying()) return
+      setCleanupRetrying(true)
+      // Retries only the legacy token removal a reconnect still owes; it never enrolls again. The refresh after
+      // it shows the warning again only while the server still reports the cleanup as pending.
+      void rpc["auth.retryLegacyCleanup"]({}, { location })
+        .catch(v2.report)
+        .then(() => refresh())
+        .catch(v2.report)
+        .finally(() => setCleanupRetrying(false))
+    },
     requestUsage: () => loadUsage(false),
     refreshUsage: () => loadUsage(true),
     offer,
@@ -801,6 +816,8 @@ export type Profile = {
   usage: () => ProviderUsage.Info | undefined
   usageLoading: () => boolean
   usageError: () => string | undefined
+  cleanupRetrying: () => boolean
+  retryLegacyCleanup: () => void
   requestUsage: () => void
   refreshUsage: () => void
   offer: () => number | undefined

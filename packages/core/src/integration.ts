@@ -221,6 +221,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<Info[]>
   /** Whether a registered method completes without a credential this process stores; the plugin owns that connection. */ // kilocode_change(managed-account) - generic boundary query
   readonly managed: (id: ID) => Effect.Effect<boolean> // kilocode_change(managed-account) - generic boundary query
+  readonly managedIDs: Effect.Effect<readonly ID[]> // kilocode_change(managed-account)
   readonly connection: {
     /** Returns the active connection for one integration. */
     readonly active: (id: ID) => Effect.Effect<IntegrationConnection.Info | undefined>
@@ -330,8 +331,7 @@ type PendingAttempt = {
   integrationID: ID
   methodID: MethodID
   managed: boolean // kilocode_change(managed-account) - settlement skips the credential store
-  // kilocode_change start - managed-account: only an explicit reconnect holds this exact attempt's grant
-  reconnect: boolean
+  // kilocode_change start - managed-account: a credentialless attempt can hold its grant for confirmation
   confirmation?: {
     displayName: string
     email: string
@@ -462,6 +462,12 @@ const layer = Layer.effect(
       return false
     }
 
+    const managedIDs = (entries: Iterable<Entry>) => {
+      const ids: ID[] = []
+      for (const entry of entries) if (managedIntegration(entry)) ids.push(entry.ref.id)
+      return ids
+    }
+
     // A managed integration never exposes a stored credential or env connection: the plugin owns the connection.
     const resolveConnections = (
       entry: Entry | undefined,
@@ -568,7 +574,7 @@ const layer = Layer.effect(
     ) {
       const pending = (yield* SynchronizedRef.get(attempts)).get(attemptID)
       const managed = pending?.status === "pending" && pending.managed
-      if (allowHold && managed && pending.reconnect && Exit.isSuccess(exit)) {
+      if (allowHold && managed && Exit.isSuccess(exit)) {
         const value = exit.value
         if (value.type === "confirm") {
           yield* SynchronizedRef.update(attempts, (current) => {
@@ -601,10 +607,10 @@ const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const value = settlement.value
         if (attempt.managed) {
-          // kilocode_change(managed-account): a confirmation without the explicit selection cannot be held
+          // kilocode_change(managed-account): the confirmation action cannot hold the same grant again
           if (value.type === "confirm") {
             const failure = new ManagedFailure({
-              cause: new Error("A held reconnect requires an explicit reconnect selection"),
+              cause: new Error("The managed confirmation did not publish the account"),
             })
             yield* record(attempts, attemptID, attempt, Exit.fail(failure))
             return yield* Effect.fail(new AuthorizationError({ cause: failure }))
@@ -623,11 +629,7 @@ const layer = Layer.effect(
         }
         if (isManagedCompletion(value)) {
           const failure = new ManagedFailure({
-            cause: new Error(
-              value.type === "confirm"
-                ? "A held reconnect requires an explicit reconnect selection"
-                : "A managed completion requires a managed method",
-            ),
+            cause: new Error("A managed completion requires a managed method"),
           })
           yield* record(attempts, attemptID, attempt, Exit.fail(failure))
           return yield* Effect.fail(new AuthorizationError({ cause: failure }))
@@ -767,7 +769,6 @@ const layer = Layer.effect(
           integrationID: input.integrationID,
           methodID: input.methodID,
           managed: method.managed === true, // kilocode_change(managed-account) - remembers the credentialless settlement
-          reconnect: input.reconnect === true, // kilocode_change(managed-account) - the explicit host selection
           label: input.label,
           scope: attemptScope,
           time,
@@ -870,10 +871,13 @@ const layer = Layer.effect(
       list: Effect.fn("Integration.list")(function* () {
         // kilocode_change start - managed-account: managed entries never read the credential store
         const entries = sortedEntries()
-        // A catalog of only managed integrations never reads the credential store.
-        const saved = entries.every((entry) => managedIntegration(entry))
-          ? new Map<ID, Credential.Info[]>()
-          : Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
+        const managed = managedIDs(entries)
+        // A catalog of only managed integrations never reads the credential store; otherwise the managed IDs are
+        // excluded in the query, so a legacy value is never selected or decoded on the model-selection path.
+        const saved =
+          managed.length === entries.length
+            ? new Map<ID, Credential.Info[]>()
+            : Map.groupBy(yield* credentials.all(managed), (credential) => credential.integrationID)
         return yield* Effect.forEach(entries, (entry) =>
           Effect.map(resolveConnections(entry, saved.get(entry.ref.id) ?? []), (connections) =>
             project(entry, connections),
@@ -885,6 +889,7 @@ const layer = Layer.effect(
       managed: Effect.fn("Integration.managed")((id) =>
         Effect.succeed(managedIntegration(state.get().integrations.get(id))),
       ),
+      managedIDs: Effect.sync(() => managedIDs(state.get().integrations.values())),
       // kilocode_change end
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
@@ -1049,7 +1054,7 @@ const layer = Layer.effect(
                 const match = current.get(input.attemptID)
                 if (!match || match.integrationID !== input.integrationID || match.status !== "pending")
                   return [{ kind: "missing" }, current]
-                if (!match.confirmation || !match.managed || !match.reconnect || match.completing || match.persisting)
+                if (!match.confirmation || !match.managed || match.completing || match.persisting)
                   return [{ kind: "not_held" }, current]
                 const now = clock.currentTimeMillisUnsafe()
                 if (match.time.expires <= now)

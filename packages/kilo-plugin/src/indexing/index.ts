@@ -1,5 +1,4 @@
 import path from "path"
-import { KiloModels, KiloServer } from "@kilocode/gateway-core"
 import type { IndexingConfig } from "@kilocode/kilo-indexing/config"
 import { EMPTY_KILO_EMBEDDING_MODEL_CATALOG } from "@kilocode/kilo-indexing/embedding-models"
 import { Config } from "@opencode/core/config"
@@ -10,8 +9,6 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { Effect, Option, Stream, type Scope } from "effect"
-import { KiloGatewayAccounts } from "../gateway/accounts"
-import { hasKiloIndexingAuth, resolveKiloIndexingAuth } from "./indexing-auth"
 import { ensure } from "./lancedb"
 import { primaryWorktree } from "./primary-worktree"
 import { IndexingRuntime } from "./runtime"
@@ -38,13 +35,6 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       if (Option.isNone(config)) return undefined
       return KiloConfigPolicy.indexingConfig(yield* config.value.entries()) as IndexingConfig | undefined
     })
-
-    // The Gateway plugin registers the account reader after its first catalog load; wait for it on a cold start.
-    const account = async () => {
-      const deadline = Date.now() + 30_000
-      while (!KiloGatewayAccounts.registered(directory) && Date.now() < deadline) await Bun.sleep(50)
-      return KiloGatewayAccounts.get(directory)
-    }
 
     const log = (level: "debug" | "info" | "warn" | "error", message: string, extra?: Record<string, unknown>) => {
       const effect =
@@ -82,9 +72,6 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         return holder.runtime?.restart() ?? Promise.resolve()
       },
     })
-    const accountAuth = (current: Awaited<ReturnType<typeof account>>) =>
-      current ? { type: "oauth", access: current.token, accountId: current.organizationID ?? undefined } : undefined
-
     const runtime = new IndexingRuntime.Runtime({
       directory,
       home: global.home,
@@ -94,25 +81,10 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         state.enabled = cfg?.enabled
         return cfg
       },
-      auth: async () => {
-        const [cfg, current] = await Promise.all([Effect.runPromise(indexing()), account()])
-        const auth = resolveKiloIndexingAuth({ config: { indexing: cfg }, auth: accountAuth(current), env: {} })
-        return { ...auth, baseUrl: auth.baseUrl ?? (current ? current.server : undefined) }
-      },
-      catalog: (auth) =>
-        Effect.runPromise(
-          KiloModels.embeddingModels({
-            server: auth.baseUrl ?? KiloGatewayAccounts.get(directory)?.baseURL ?? KiloServer.aiGatewayFromEnv(),
-            version: ctx.app.version,
-          }).pipe(
-            Effect.map((catalog) => ({
-              defaultModel: catalog.defaultModel,
-              models: catalog.models.map((item) => ({ ...item })),
-              aliases: { ...catalog.aliases },
-            })),
-            Effect.orElseSucceed(() => EMPTY_KILO_EMBEDDING_MODEL_CATALOG),
-          ),
-        ),
+      // The legacy Kilo embedder keyed an API token to the Gateway and is not part of the managed account. Every other
+      // embedder (Ollama, OpenAI, Voyage, and the rest) keeps working: the engine only asks this for its own provider.
+      auth: async () => ({}),
+      catalog: async () => EMPTY_KILO_EMBEDDING_MODEL_CATALOG,
       lancedb: (store) => Effect.runPromise(ensure(store, Option.getOrUndefined(npm))),
       primary: (dir) => Effect.runPromise(primaryWorktree(dir)),
       publish: async (status) => {
@@ -136,15 +108,11 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
           }),
         config: () =>
           Effect.gen(function* () {
-            const effective = yield* indexing()
             return {
               global: yield* files.read("global").pipe(Effect.orElseSucceed(() => ({}))),
               project: yield* files.read("project").pipe(Effect.orElseSucceed(() => ({}))),
-              kilo: hasKiloIndexingAuth({
-                config: { indexing: effective },
-                auth: accountAuth(KiloGatewayAccounts.get(directory)),
-                env: {},
-              }),
+              // No legacy Kilo embedder credential exists in this client; show every non-Kilo embedder as available.
+              kilo: false,
             }
           }),
         "config.update": (input, context) =>

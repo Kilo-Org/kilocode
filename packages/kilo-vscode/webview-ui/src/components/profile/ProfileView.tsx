@@ -140,6 +140,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const notice = () => {
     if (profileStatus() === "expired") return language.t("profile.expired")
     if (profileStatus() === "unavailable") return language.t("profile.unavailable")
+    if (profileStatus() === "reconnect") return language.t("profile.reconnect")
     return language.t("profile.notLoggedIn")
   }
 
@@ -231,7 +232,9 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                           when={profileStatus() === "unavailable"}
                           fallback={
                             <Button variant="primary" onClick={handleLogin}>
-                              {language.t("profile.action.login")}
+                              {language.t(
+                                profileStatus() === "reconnect" ? "profile.action.reconnect" : "profile.action.login",
+                              )}
                             </Button>
                           }
                         >
@@ -333,6 +336,26 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 >
                   {language.t("profile.stale")}
                 </p>
+              </Show>
+              <Show when={data().cleanupPending}>
+                <Card>
+                  <p
+                    style={{
+                      "font-size": "var(--kilo-font-size-13)",
+                      color: "var(--vscode-foreground)",
+                      margin: "0 0 8px 0",
+                    }}
+                  >
+                    {language.t("profile.cleanupPending")}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => props.profile.retryLegacyCleanup()}
+                    disabled={props.profile.cleanupRetrying()}
+                  >
+                    {language.t("common.retry")}
+                  </Button>
+                </Card>
               </Show>
               {/* User header */}
               <Card>

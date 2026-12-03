@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
-import type { ReconnectSettlement } from "../../webview-ui/src/v2/profile"
+import type { ProfileData, ReconnectSettlement } from "../../webview-ui/src/v2/profile"
 
 const window = new Window({ url: "http://localhost" })
 Object.defineProperty(window, "origin", { configurable: true, value: "http://localhost" })
@@ -188,7 +188,7 @@ const REJECTED_BODY = JSON.stringify({
 // 4. ProfilePanel: sends profileReady on mount and starts login (showing DeviceAuthCard even if stale profile data exists) when profileLogin arrives.
 {
   posted.length = 0
-  const [data, setData] = createSignal<unknown>({
+  const [data, setData] = createSignal<ProfileData | null>({
     profile: {
       email: "stale@example.com",
       name: "Stale User",
@@ -204,6 +204,7 @@ const REJECTED_BODY = JSON.stringify({
   })
   let logins = 0
   const visibility: boolean[] = []
+  let retries = 0
   const fakeProfile = {
     data,
     status: () => undefined,
@@ -216,6 +217,11 @@ const REJECTED_BODY = JSON.stringify({
     refreshUsage: () => undefined,
     offer: () => undefined,
     setVisible: (visible: boolean) => visibility.push(visible),
+    cleanupRetrying: () => false,
+    retryLegacyCleanup: () => {
+      retries++
+      setData((current) => current && { ...current, cleanupPending: false })
+    },
     login: () => {
       logins++
       setData(null)
@@ -242,6 +248,18 @@ const REJECTED_BODY = JSON.stringify({
     ),
     root,
   )
+
+  assert.ok(root.textContent?.includes("Stale User"))
+  assert.ok(!root.textContent?.includes("old Kilo token"))
+  setData((current) => current && { ...current, cleanupPending: true })
+  assert.ok(root.textContent?.includes("old Kilo token"))
+  const retryButton = Array.from(root.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "Retry",
+  )
+  assert.ok(retryButton)
+  retryButton.click()
+  assert.equal(retries, 1)
+  assert.ok(!root.textContent?.includes("old Kilo token"))
 
   assert.deepEqual(
     posted.filter((msg) => (msg as { type?: string }).type === "profileReady"),
@@ -350,7 +368,6 @@ const REJECTED_BODY = JSON.stringify({
   const [auth, setAuth] = createSignal<
     ReconnectSettlement | { status: "error"; mode: "login"; flow: number; rateLimitedSeconds: number }
   >({ status: "error", mode: "login", flow: 1, rateLimitedSeconds: 42 })
-  const fakeProfile = {
     data: () => null,
     status: () => undefined,
     auth,
@@ -361,6 +378,8 @@ const REJECTED_BODY = JSON.stringify({
     requestUsage: () => undefined,
     refreshUsage: () => undefined,
     offer: () => undefined,
+    cleanupRetrying: () => false,
+    retryLegacyCleanup: () => undefined,
     login: () => undefined,
     cancel: () => undefined,
     logout: () => undefined,

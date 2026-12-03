@@ -17,6 +17,7 @@ type Scope = {
   v2: V2
   account: {
     signedIn: boolean
+    cleanupPending: boolean
     legacy?: boolean
     version?: string
     unavailable?: boolean
@@ -39,10 +40,12 @@ type Scope = {
   connectCalls(): number
   deferConnect(): () => void
   failConnect(error: unknown): void
+  retryCalls(): number
+  failRetry(error: unknown): void
 }
 
 function scope(): Scope {
-  const account: Scope["account"] = { signedIn: false }
+  const account: Scope["account"] = { signedIn: false, cleanupPending: false }
   const selectors: Scope["selectors"] = []
   const confirms: string[] = []
   const statuses: Scope["statuses"] = new Map()
@@ -55,6 +58,8 @@ function scope(): Scope {
   let connectError: unknown
   let authReads = 0
   let statusReads = 0
+  let retryCalls = 0
+  let retryError: unknown
   const authGates = new Map<number, Promise<void>>()
   const lazyReads = new Set<number>()
   const exactGates: Promise<void>[] = []
@@ -70,9 +75,12 @@ function scope(): Scope {
           uts:
             account.managed ??
             (account.signedIn
-              ? { state: "signed_in", displayName: "Dev", version: account.version }
-              : { state: "signed_out", version: null }),
+              ? { state: "signed_in" as const, displayName: "Dev", version: account.version }
+              : { state: "signed_out" as const, version: null }),
         }),
+        ...(!account.legacy && account.signedIn && account.cleanupPending
+          ? { uts: { state: "signed_in" as const, displayName: "dev@example.test", cleanupPending: true } }
+          : {}),
       })
       if (options?.signal?.aborted) throw options.signal.reason
       if (lazyReads.has(read)) {
@@ -82,6 +90,13 @@ function scope(): Scope {
       const value = snapshot()
       await authGates.get(read)
       return value
+    },
+    "auth.retryLegacyCleanup": async () => {
+      retryCalls++
+      if (retryError !== undefined) throw retryError
+      // The real removal makes the next authStatus terminal for the account; never enrolls.
+      account.cleanupPending = false
+      return { authenticated: account.signedIn, organizationID: null }
     },
     profile: async () => {
       if (account.unavailable) throw new Error("profile unavailable")
@@ -209,6 +224,10 @@ function scope(): Scope {
       confirm = fn
     },
     connectCalls: () => connectCalls,
+    retryCalls: () => retryCalls,
+    failRetry: (error: unknown) => {
+      retryError = error
+    },
     deferConnect: () => {
       const { promise, resolve } = Promise.withResolvers<void>()
       gates.push(promise)
@@ -1282,4 +1301,65 @@ describe("guided v2 reconnect", () => {
         expect(profile.data()?.profile.accountVersion).toBe(unavailable ? undefined : "replacement-same-email")
       }))
   }
+})
+
+describe("profile managed cleanup", () => {
+  it("shows the owed removal and retries it without enrolling", async () => {
+    const result = await run(async (profile, site) => {
+      site.account.signedIn = true
+      site.account.cleanupPending = true
+      profile.refresh()
+      await flush()
+      expect(profile.data()?.cleanupPending).toBe(true)
+      // A pending removal is not a sign-in failure: the account is shown with its warning.
+      expect(profile.auth().status).toBe("idle")
+
+      profile.retryLegacyCleanup()
+      await flush()
+      return {
+        retries: site.retryCalls(),
+        connects: site.connectCalls(),
+        pending: profile.data()?.cleanupPending,
+        retrying: profile.cleanupRetrying(),
+      }
+    })
+    // The retry is the only request: no second enrollment and no device attempt starts behind it.
+    expect(result).toEqual({ retries: 1, connects: 0, pending: undefined, retrying: false })
+  })
+
+  it("keeps the warning and releases the retry after a failed removal", async () => {
+    const result = await run(async (profile, site) => {
+      site.account.signedIn = true
+      site.account.cleanupPending = true
+      profile.refresh()
+      await flush()
+
+      site.failRetry(new Error("the legacy row could not be removed"))
+      profile.retryLegacyCleanup()
+      await flush()
+      const failed = {
+        retries: site.retryCalls(),
+        connects: site.connectCalls(),
+        pending: profile.data()?.cleanupPending,
+        retrying: profile.cleanupRetrying(),
+      }
+
+      // The same surface retries again once the block clears, still without enrolling.
+      site.failRetry(undefined)
+      profile.retryLegacyCleanup()
+      await flush()
+      return {
+        failed,
+        retries: site.retryCalls(),
+        connects: site.connectCalls(),
+        pending: profile.data()?.cleanupPending,
+      }
+    })
+    expect(result).toEqual({
+      failed: { retries: 1, connects: 0, pending: true, retrying: false },
+      retries: 2,
+      connects: 0,
+      pending: undefined,
+    })
+  })
 })
