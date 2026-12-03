@@ -895,22 +895,24 @@ describe("indexing startup degradation", () => {
         })
         if (!authorized) return new Response(null, { status: 401 })
         if (version === "second") second.resolve()
-        if ((throttleScan && input.includes("export function sample")) || input.includes("throttled search")) {
+        if ((throttleScan && input.includes("function sample(")) || input.includes("throttled search")) {
           throttleScan = false
           return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
         }
         if (version === "first" && input.includes("watcherRefusal")) return new Response(null, { status: 403 })
         const data = {
           data: body.input.map((text) => ({
-            embedding: text.includes("export function") ? [0.25, 0.25] : [0.25, 0.20],
+            embedding: text.includes("function ") ? [0.25, 0.25] : [0.25, 0.2],
           })),
         }
         if (input.includes("slow receiver")) await preparationExpired.promise
         if (input.includes("held body")) {
           const bytes = new TextEncoder()
           return new Response(new ReadableStream({
-            async start(controller) {
+            start(controller) {
               controller.enqueue(bytes.encode(" "))
+            },
+            async pull(controller) {
               await releaseBody.promise
               controller.enqueue(bytes.encode(JSON.stringify(data)))
               controller.close()
@@ -977,7 +979,7 @@ describe("indexing startup degradation", () => {
         await wait(() => KiloIndexing.current(), "Error", 4_000, "temporarily limiting requests")
         await wait(() => KiloIndexing.current(), "Complete", 8_000)
         expect(minted[1] - minted[0]).toBeGreaterThanOrEqual(950)
-        const attempts = delivered.filter(({ input }) => input.includes("export function sample"))
+        const attempts = delivered.filter(({ input }) => input.includes("function sample("))
         expect(attempts).toHaveLength(2)
         expect(attempts[1].at - attempts[0].at).toBeGreaterThanOrEqual(1_950)
         expect(delivered[0]).toMatchObject({ input: "test", version: "first", authorized: true, organization: false, model })
