@@ -315,6 +315,16 @@ async function fenced() {
       return new Response(null, { status: 418 })
     },
   })
+  let catalogRequests = 0
+  using gateway = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname !== "/api/v1/embedding-models") return new Response(null, { status: 404 })
+      catalogRequests++
+      return Response.json({ defaultModel: "", models: [], aliases: {} })
+    },
+  })
   let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
   try {
     await mkdir(join(data, "kilo"), { recursive: true })
@@ -329,6 +339,7 @@ async function fenced() {
     await writeFile(join(root, "config", "kilo", "kilo.json"), config, { mode: 0o600 })
     child = serve(root, {
       KILO_API_URL: legacy.url.toString(),
+      KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", gateway.url).href,
       KILO_API_KEY: "test-env-canary",
       KILO_ORG_ID: "test-org-canary",
       KILO_CLI_TOKEN_ISSUER: "uts",
@@ -388,6 +399,7 @@ async function fenced() {
       legacyAccount: false,
     })
     expect(legacyRequests).toBe(0)
+    expect(catalogRequests).toBe(0)
   } finally {
     child?.kill()
     await child?.exited

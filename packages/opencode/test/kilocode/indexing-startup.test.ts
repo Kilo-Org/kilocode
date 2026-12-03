@@ -191,8 +191,6 @@ describe("indexing model catalog", () => {
     })
 
     const catalogs = calls.filter((url) => url.includes("embedding-models"))
-    // Without a managed indexing grant the route refuses and no catalog is requested, so the
-    // project-scoped origin can never be reached.
     expect(response.status).toBe(401)
     expect(catalogs).toHaveLength(0)
     expect(calls.some((url) => url.includes("127.0.0.1:4567"))).toBe(false)

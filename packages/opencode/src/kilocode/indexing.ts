@@ -826,7 +826,6 @@ export namespace KiloIndexing {
   }
 
   export async function models() {
-    if (usesManagedKiloAccount()) return fetchKiloEmbeddingModelCatalog({ managedBaseURL: gatewayBase() })
     try {
       const cfg = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
       const auth = await kiloAuth(cfg)
