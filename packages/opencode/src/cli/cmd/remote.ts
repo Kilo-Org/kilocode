@@ -1,6 +1,7 @@
 // kilocode_change - new file
 import { cmd } from "./cmd"
 import { buildInstanceAdvertisement } from "@/kilo-sessions/instance-advertisement"
+import { Bus } from "@/bus"
 
 // Re-export so existing unit tests that import from this module keep working.
 export { buildInstanceAdvertisement }
@@ -54,7 +55,20 @@ export const RemoteCommand = cmd({
       process.on("SIGTERM", shutdown)
       process.on("SIGINT", shutdown)
       process.on("SIGHUP", shutdown)
-      await new Promise((resolve) => abort.signal.addEventListener("abort", resolve))
+      const unsubscribe = Bus.subscribe(KiloSessions.Event.RemoteStatusChanged, ({ properties }) => {
+        if (properties.notice) console.error(properties.notice)
+        if (!properties.enabled && properties.notice) void shutdown()
+      })
+      try {
+        const { promise, resolve } = Promise.withResolvers<void>()
+        abort.signal.addEventListener("abort", () => resolve(), { once: true })
+        await promise
+      } finally {
+        unsubscribe()
+        process.off("SIGTERM", shutdown)
+        process.off("SIGINT", shutdown)
+        process.off("SIGHUP", shutdown)
+      }
     })
   },
 })

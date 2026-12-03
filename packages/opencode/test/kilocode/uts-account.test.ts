@@ -20,6 +20,7 @@ import { createSessionIngestWriter } from "@/kilo-sessions/session-ingest-writer
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
+const liveScope = "session-ingest:live.connect"
 const policyScope = "kilo-api:permission-policy.read"
 const ingestScope = "session-ingest:sessions.write"
 const eventScope = "event-service:events.subscribe"
@@ -160,6 +161,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     scope,
     gatewayScope,
     eventScope,
+    liveScope,
     ingestScope,
     ...Object.values(HostedScopes),
   ])
@@ -263,6 +265,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           scope,
           gatewayScope,
           eventScope,
+          liveScope,
           ingestScope,
           ...Object.values(HostedScopes),
         ])

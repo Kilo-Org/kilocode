@@ -21,6 +21,7 @@ import type * as SDK from "@kilocode/sdk/v2"
 import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
+import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
 import { Config } from "@/config/config"
 import { serveAccount } from "@/kilocode/account/serve"
 import { readIngestOwner } from "@/kilocode/session/ingest-owner"
@@ -77,6 +78,7 @@ export namespace KiloSessions {
       Schema.Struct({
         enabled: Schema.Boolean,
         connected: Schema.Boolean,
+        notice: Schema.optionalKey(Schema.String),
       }),
     ),
   }
@@ -431,7 +433,7 @@ export namespace KiloSessions {
   }
 
   const remoteEnabled = process.env["KILO_REMOTE"] === "1"
-  let remote: { conn: RemoteWS.Connection; sender: RemoteSender.Sender } | undefined
+  let remote: { conn: RemoteWS.Connection; sender: RemoteSender.Sender; register: (id: string) => Promise<void> } | undefined
   let enabling: Promise<void> | undefined
   let remoteSeq = 0
   // kilocode_change - K1 W1: module-level instance advertisement flag.
@@ -444,9 +446,7 @@ export namespace KiloSessions {
   // Separate presence-owned attached session ids from newly-created (pending)
   // session announcements so a concurrent presence update cannot drop a pending
   // id and a heartbeat failure cannot delete a presence-owned id. The heartbeat
-  // closure throws when no remote connection is available so `announce` cannot
-  // silently mark a session as attached; create_session's catch block turns that
-  // into the sanitized failure response and the user retries manually.
+  // closure requires a live connection; a failed heartbeat is never proof of ownership.
   const attachedState = AttachedState.create({
     heartbeat: (opts) =>
       remote ? remote.conn.heartbeat(opts) : Promise.reject(new Error("attachRemoteSession: no remote connection")),
@@ -492,8 +492,10 @@ export namespace KiloSessions {
       }
       // A delete that fired while we awaited the enable must cancel this
       // announce so the dead session never lands in the live list.
-      if (entry.deleted) return
-      await attachRemoteSession(id)
+      const host = remote
+      if (!host || entry.deleted || attachedState.has(id)) return
+      await host.register(id)
+      if (!entry.deleted && remote === host) await attachedState.announce(id, { confirmOwnership: true })
     } catch (error) {
       log.warn("local session announce failed", { sessionID: id, error: String(error) })
     } finally {
@@ -1039,20 +1041,19 @@ export namespace KiloSessions {
     const seq = ++remoteSeq
     void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: false })
     enabling = (async () => {
-      const token = await kilocodeToken()
-      if (!token) {
-        throw new Error("Unable to enable remote: no Kilo credentials found. Run `kilo auth login`.")
-      }
-
-      const valid = await authValid(token)
-      if (valid === false) {
-        throw new Error("Unable to enable remote: invalid or expired Kilo credentials. Run `kilo auth login`.")
-      }
-      if (valid === undefined) throw new Error("Unable to enable remote: failed to verify Kilo credentials.")
-
-      const url = (process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai")
-        .replace(/^https:\/\//, "wss://")
-        .replace(/^http:\/\//, "ws://")
+      // kilocode_change - the relay socket sends a UTS token scoped to exactly this operation,
+      // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
+      const { serveAccount } = await import("@/kilocode/account/serve")
+      const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
+      const base = managedSessionIngestBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+      if (!base) throw new RemoteAccessError("reconnect_required", "Remote access is unavailable in staging.")
+      const credential = await serveAccount.liveConnectCredential().catch((error: unknown) => {
+        throw remoteAccessError(error)
+      })
+      if (!credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
+      const { binding, expiresAt } = credential
+      let first: string | undefined = credential.token
+      const url = base.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://")
 
       const [{ RemoteWS }, { RemoteSender }] = await Promise.all([
         import("@/kilo-sessions/remote-ws"),
@@ -1062,11 +1063,39 @@ export namespace KiloSessions {
       // Capture directory so the heartbeat timer can re-enter the Instance context
       // (setInterval runs outside AsyncLocalStorage scope)
       const directory = Instance.directory
+      const registrations = new Map<string, Promise<void>>()
+      function register(id: string, keepForReconnect = false): Promise<void> {
+        const current = registrations.get(id)
+        if (current) {
+          if (keepForReconnect) attachedState.remember(id)
+          return current
+        }
+        const registration = (async () => {
+          const { AppRuntime } = await import("@/effect/app-runtime")
+          const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
+          if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
+          // One owner rule with session sync: a session stays with the account that created it.
+          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== binding.owner)
+            throw new Error("Session belongs to another Kilo account")
+          if (session.parentID) await register(session.parentID)
+          if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
+          if (keepForReconnect) {
+            serveAccount.checkLiveConnectBinding(binding)
+            attachedState.remember(id)
+          }
+          await serveAccount.registerRelaySession(binding, { sessionId: id, parentSessionId: session.parentID })
+        })()
+        registrations.set(id, registration)
+        void registration.catch(() => registrations.delete(id))
+        return registration
+      }
       // kilocode_change - K1 W1: capture module-level advertisement so each
       // heartbeat's `instance` field stays consistent with the flag at the
       // moment of sending. The flag may be set after this closure is created
       // (race-proof) — `getSessions` reads the current value each tick.
-      const getSessions = async (): Promise<RemoteProtocol.Heartbeat> => {
+      const getSessions = async (): Promise<
+        RemoteProtocol.Heartbeat & { omitted: Array<{ id: string; reason: string }> }
+      > => {
         // The instance advertisement describes the host process's own project,
         // so it keeps the launch-directory (Vcs) branch. Session rows derive
         // their repository metadata from each session's own directory below.
@@ -1085,8 +1114,34 @@ export namespace KiloSessions {
         const questionSessions = new Set(questions.map((q) => q.sessionID as string))
         // Advertise both presence-owned and pending-created ids so the relay learns about new
         // sessions before the next periodic heartbeat and the create_session response can be sent.
-        const ids = new Set(Object.keys(statuses))
-        for (const id of attachedState.union()) ids.add(id)
+        // The relay accepts a child only when its root is claimed in the same heartbeat, so each
+        // claim carries its ancestors (registration checks each one's owner). A claim whose
+        // ancestor was detached, or that would exceed the relay's limit, is skipped and reported
+        // so its attach fails instead of waiting.
+        const parentOf = (id: string) =>
+          AppRuntime.runPromise(
+            Session.Service.use((svc) => svc.get(SessionID.make(id))).pipe(
+              Effect.map((session) => session.parentID),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          )
+        const ids = new Set<string>()
+        const omitted: Array<{ id: string; reason: string }> = []
+        for (const id of new Set([...attachedState.union(), ...Object.keys(statuses)])) {
+          if (ids.has(id)) continue
+          const claim = [id]
+          for (let parent = await parentOf(id); parent && !ids.has(parent) && !claim.includes(parent); parent = await parentOf(parent))
+            claim.push(parent)
+          if (claim.slice(1).some((item) => attachedState.isSuppressed(item))) {
+            omitted.push({ id, reason: "Its root session was detached" })
+            continue
+          }
+          if (ids.size + claim.length > RemoteProtocol.MAX_HEARTBEAT_SESSIONS) {
+            omitted.push({ id, reason: "Too many remote sessions to advertise this one" })
+            continue
+          }
+          for (const item of claim) ids.add(item)
+        }
         const results = await AppRuntime.runPromise(
           Session.Service.use((svc) =>
             Effect.all(
@@ -1135,7 +1190,17 @@ export namespace KiloSessions {
             gitPairs.set(directory, { gitUrl, gitBranch: sessionGitBranch })
           }),
         )
-        const sessions = results
+        const registered = await Promise.all(results.map(async row => {
+          if (!row) return undefined
+          try {
+            await register(row.id)
+            return row
+          } catch (error) {
+            log.warn("Could not register a remote session", { sessionId: row.id, error: String(error) })
+            return undefined
+          }
+        }))
+        const sessions = registered
           .filter((r): r is NonNullable<typeof r> => !!r)
           .map((r) => ({
             id: r.id,
@@ -1151,7 +1216,7 @@ export namespace KiloSessions {
           // Truncate the launch-directory branch without splitting a surrogate pair.
           gitBranch: gitBranch?.slice(0, 24).replace(/[\uD800-\uDBFF]$/, ""),
         }
-        if (!prEnabled()) return { type: "heartbeat", sessions, ...(instance ? { instance } : {}) }
+        if (!prEnabled()) return { type: "heartbeat", sessions, ...(instance ? { instance } : {}), omitted }
 
         // kilocode_change - A PR link is per session and only from that
         // session's own hard evidence (see the PartUpdated watcher). Read the
@@ -1184,12 +1249,21 @@ export namespace KiloSessions {
           await syncSessionPrLink(row.id, record, pending)
         }
         await settleLegacyPrLinks(pending)
-        return { type: "heartbeat", sessions: advertised, ...(instance ? { instance } : {}) }
+        return { type: "heartbeat", sessions: advertised, ...(instance ? { instance } : {}), omitted }
       }
 
       const conn = RemoteWS.connect({
         url,
-        getToken: kilocodeToken,
+        checkBinding: () => serveAccount.checkLiveConnectBinding(binding),
+        getToken: async (signal) => {
+          serveAccount.checkLiveConnectBinding(binding)
+          if (first !== undefined) {
+            const token = first
+            first = undefined
+            if (expiresAt > Date.now() + 1_000) return token
+          }
+          return (await serveAccount.liveConnectCredential(binding, signal))?.token
+        },
         withContext: (fn) => provide({ directory, fn }),
         getSessions,
         log,
@@ -1216,8 +1290,15 @@ export namespace KiloSessions {
           // Restore the directory context before dispatching an async remote message.
           void provide({ directory, fn: () => sender.handle(msg) })
         },
-        onClose: () => disableRemote("disconnected"),
+        onClose: (_code, _reason, failure) => {
+          if (remoteSeq === seq) disableRemote("disconnected", failure?.message)
+        },
       })
+
+      const checkHost = () => {
+        if (remote?.conn !== conn) throw new Error("Remote relay has changed")
+        serveAccount.checkLiveConnectBinding(binding)
+      }
 
       const sender = RemoteSender.create({
         conn,
@@ -1227,7 +1308,14 @@ export namespace KiloSessions {
         // back to KiloSessions. The sender does NOT spawn a process per
         // session — concurrent remote sessions share this CLI process with
         // per-directory InstanceRef isolation.
-        attachSession: (id, opts) => KiloSessions.attachRemoteSession(id, opts),
+        ingestOwner: binding.owner,
+        attachSession: async (id, keepForReconnect) => {
+          checkHost()
+          await register(id, keepForReconnect)
+          checkHost()
+          await attachedState.announce(id, { confirmOwnership: true })
+          checkHost()
+        },
         detachSession: (id) => KiloSessions.detachRemoteSession(id),
         hasSession: (id) => KiloSessions.hasRemoteSession(id),
         ownedCount: () => KiloSessions.ownedRemoteSessionCount(),
@@ -1268,7 +1356,7 @@ export namespace KiloSessions {
         return
       }
 
-      remote = { conn, sender }
+      remote = { conn, sender, register }
       log.info("remote connection enabled", { connected: conn.connected })
       Telemetry.trackRemoteConnectionOpened()
       void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: conn.connected })
@@ -1289,7 +1377,7 @@ export namespace KiloSessions {
   // user-initiated `remote/disable` (the default — the caller turned remote off
   // while the process stays up), "disconnected" when the relay connection went
   // away, and "shutdown" for the process/instance teardown.
-  export function disableRemote(reason = "disabled") {
+  export function disableRemote(reason = "disabled", notice?: string) {
     // kilocode_change - the attached state is cleared below, so this is the
     // last moment this run hosts these sessions. Pair every open start line
     // here; otherwise the entry survives the disconnect and a later `endAll`
@@ -1309,7 +1397,7 @@ export namespace KiloSessions {
     remote.conn.close()
     remote = undefined
     log.info("remote connection disabled")
-    void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: false, connected: false })
+    void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: false, connected: false, ...(notice ? { notice } : {}) })
   }
 
   export function remoteStatus() {
@@ -1385,21 +1473,6 @@ export namespace KiloSessions {
   function assertShared(outcome: BootstrapOutcome): void {
     if (outcome.ok || outcome.skipped || !outcome.refused) return
     throw new Error(outcome.reason)
-  }
-
-  // Duplicate-safe single-session attach used by the remote create_session command. Delegates to
-  // the two-set state so the announcement is preserved across a concurrent presence replacement
-  // and a heartbeat failure rolls back only the entry this call added (a presence-owned id is never
-  // reachable here because the factory guards it).
-  //
-  // `opts.requireShare` is set by the create_session path: the session was just
-  // created for the relay, so the relay must have accepted its ingest bootstrap
-  // before this CLI announces it (see ensureSharedSession). The clone path and
-  // locally started sessions pass no opts — their session already exists on the
-  // relay or was never created for it.
-  export async function attachRemoteSession(id: string, opts?: { requireShare?: boolean }) {
-    if (opts?.requireShare) await ensureSharedSession(id)
-    await attachedState.announce(id)
   }
 
   // kilocode_change - K1 W1: session-detach semantics. The exit_cli handler
@@ -1516,11 +1589,22 @@ export namespace KiloSessions {
       return
     }
 
+    // Register the parent first and name it, as relay registration does, so
+    // whichever path wins stores the same parent.
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const parentID = await AppRuntime.runPromise(
+      Session.Service.use((svc) => svc.get(SessionID.make(sessionId))).pipe(
+        Effect.map((session) => session.parentID),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    )
+    if (parentID && !(await get(parentID).catch(() => undefined))?.ingestPath) await ensureSharedSession(parentID, lease)
+
     log.info("creating session", { sessionId })
 
     const response = await client.fetch(`${client.url}/api/session`, {
       method: "POST",
-      body: JSON.stringify({ sessionId }),
+      body: JSON.stringify({ sessionId, ...(parentID ? { parentSessionId: parentID } : {}) }),
       ...(lease ? { signal: lease } : {}),
     })
 

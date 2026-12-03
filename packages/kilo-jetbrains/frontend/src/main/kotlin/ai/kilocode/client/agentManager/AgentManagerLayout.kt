@@ -29,6 +29,7 @@ internal class AgentManagerLayout(private val properties: PropertiesComponent? =
         override val title get() = section.title
         override val badges get() = listOf(ActiveBadge(count.toString(), style = UiStyle.Badge.ListCount))
         override val inlineBadges get() = true
+        override val fixedBackdrop get() = true
     }
 
     @Serializable

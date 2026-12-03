@@ -9,6 +9,7 @@ import {
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
+import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import {
   AccountError,
@@ -79,6 +80,7 @@ type FlowState =
 
 /** `organization` is the stored organization selection of the record this lease was read from. */
 type Lease = { version: string | null; oauth: AccountClient; grant: Grant; organization?: string }
+type RelayBinding = { accountVersion: string; environment: Environment; owner: string }
 type Snapshot = {
   lease: Lease
   projection: Extract<AccountRead, { state: SignedIn }>
@@ -725,6 +727,56 @@ export function managedAccount(
     }
   }
 
+  function checkLiveConnectBinding(binding: RelayBinding) {
+    if (state.phase === "logging_out") throw fail("inactive")
+    const stamp = version()
+    if ((process.env.KILO_CLI_UTS_ENVIRONMENT ?? "production") !== binding.environment || stamp === null || accountVersionStamp(stamp) !== binding.accountVersion)
+      throw fail("inactive")
+  }
+
+  async function relayLease(binding: RelayBinding, signal: AbortSignal): Promise<Lease> {
+    checkLiveConnectBinding(binding)
+    const lease = cached?.lease ?? await run(async (store, oauth) => {
+      const record = await store.read(signal)
+      if (record?.phase !== "active") throw fail("inactive")
+      return { grant: record.grant, oauth, version: store.version() }
+    })
+    signal.throwIfAborted()
+    checkLiveConnectBinding(binding)
+    if (lease.version === null || accountVersionStamp(lease.version) !== binding.accountVersion) throw fail("inactive")
+    return lease
+  }
+
+  async function registerRelaySession(binding: RelayBinding, session: { sessionId: string; parentSessionId?: string }) {
+    const signal = AbortSignal.timeout(20_000)
+    const lease = await relayLease(binding, signal)
+    await lease.oauth.registerRelaySession(lease.grant, session, signal, () => checkLiveConnectBinding(binding))
+  }
+
+  async function liveConnectCredential(expected?: RelayBinding, signal = AbortSignal.timeout(30_000)) {
+    if (expected) {
+      const lease = await relayLease(expected, signal)
+      const credential = await lease.oauth.liveConnectCredential(lease.grant, signal)
+      signal.throwIfAborted()
+      checkLiveConnectBinding(expected)
+      return { ...credential, binding: expected }
+    }
+    const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+    const { state: status } = await read()
+    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+    if (status.state === "signed_out") return undefined
+    if (status.state === "pending") throw fail("sign_in_in_progress")
+    const lease = cached?.lease
+    if (!lease || lease.version === null || accountVersionStamp(lease.version) !== status.version) throw fail("inactive")
+    const binding = { accountVersion: status.version, environment: env, owner: ingestOwnerId(env, lease.grant.sub) }
+    const owner = state
+    checkLiveConnectBinding(binding)
+    const credential = await lease.oauth.liveConnectCredential(lease.grant, signal)
+    if (state !== owner) throw fail("inactive")
+    checkLiveConnectBinding(binding)
+    return { ...credential, binding }
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
@@ -775,6 +827,9 @@ export function managedAccount(
     read,
     gateway,
     hostedAccount,
+    liveConnectCredential,
+    checkLiveConnectBinding,
+    registerRelaySession,
     revision,
     sessionIngestCredential,
     captureSessionIngestOwner,
