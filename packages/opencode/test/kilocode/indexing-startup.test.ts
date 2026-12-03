@@ -855,7 +855,10 @@ describe("indexing startup degradation", () => {
     const preparationExpired = Promise.withResolvers<void>()
     let scalePreparation = false
     let firstCatalog = true
-    let throttleScan = true
+    let scanRequests = 0
+    const concurrentScan = Promise.withResolvers<void>()
+    const firstThrottle = Promise.withResolvers<void>()
+    const scanDeadlines: number[] = []
     const second = Promise.withResolvers<void>()
     using peer = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
       const url = new URL(request.url)
@@ -895,10 +898,21 @@ describe("indexing startup degradation", () => {
         })
         if (!authorized) return new Response(null, { status: 401 })
         if (version === "second") second.resolve()
-        if ((throttleScan && input.includes("function sample(")) || input.includes("throttled search")) {
-          throttleScan = false
-          return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
+        if (input.includes("function sample") && ++scanRequests <= 2) {
+          const first = scanRequests === 1
+          if (first) {
+            await concurrentScan.promise
+          } else {
+            concurrentScan.resolve()
+            await firstThrottle.promise
+            // Stagger the real responses by more than the one-second account poll, without letting the first deadline pass.
+            await Bun.sleep(2_500)
+          }
+          const seconds = first ? 5 : 4
+          scanDeadlines.push(performance.now() + seconds * 1_000)
+          return new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } })
         }
+        if (input.includes("throttled search")) return new Response(null, { status: 429, headers: { "Retry-After": "2" } })
         if (input.includes("refused search")) return new Response(null, { status: 403 })
         const data = {
           data: body.input.map((text) => ({
@@ -960,15 +974,20 @@ describe("indexing startup degradation", () => {
         },
         dispatchSignal,
       )
+      if (response.status === 429 && scanDeadlines.length === 1) firstThrottle.resolve()
       if (typeof init.body === "string" && init.body.includes("held body")) headersReceived.resolve()
       return response
     })
     IndexingWorker.override()
     try {
       await using tmp = await tmpdir({ git: true, config: { ...kilo, indexing: {
-        ...kilo.indexing, vectorStore: "lancedb", kilo: { baseUrl: "http://127.0.0.1:1/api/gateway", organizationId: "retired-org" },
+        ...kilo.indexing,
+        vectorStore: "lancedb",
+        embeddingBatchSize: 1,
+        kilo: { baseUrl: "http://127.0.0.1:1/api/gateway", organizationId: "retired-org" },
       } } })
       await Bun.write(path.join(tmp.path, "sample.ts"), sample)
+      await Bun.write(path.join(tmp.path, "another.ts"), sample.replace("function sample(", "function sampleOther("))
       process.env.KILO_CONFIG_DIR = tmp.path
       await provideTestInstance({ directory: tmp.path, fn: async () => {
         expect(await KiloIndexing.current()).toMatchObject({ state: "Disabled", message: expect.stringContaining("kilo account login") })
@@ -977,11 +996,14 @@ describe("indexing startup degradation", () => {
         const deadline = await wait(() => KiloIndexing.current(), "Error", 4_000)
         expect(deadline.message).toContain("timed out")
         await wait(() => KiloIndexing.current(), "Error", 4_000, "temporarily limiting requests")
-        await wait(() => KiloIndexing.current(), "Complete", 8_000)
+        await wait(() => KiloIndexing.current(), "Complete", 12_000)
         expect(minted[1] - minted[0]).toBeGreaterThanOrEqual(950)
-        const attempts = delivered.filter(({ input }) => input.includes("function sample("))
-        expect(attempts).toHaveLength(2)
-        expect(attempts[1].at - attempts[0].at).toBeGreaterThanOrEqual(1_950)
+        expect(delivered.filter(({ input }) => input.includes("function sample"))).toHaveLength(4)
+        const validations = delivered.filter(({ input }) => input === "test")
+        expect(validations).toHaveLength(2)
+        expect(scanDeadlines).toHaveLength(2)
+        expect(scanDeadlines[1]).toBeGreaterThan(scanDeadlines[0])
+        expect(validations[1].at).toBeGreaterThanOrEqual(scanDeadlines[1])
         expect(delivered[0]).toMatchObject({ input: "test", version: "first", authorized: true, organization: false, model })
         scalePreparation = true
         const matches = await KiloIndexing.search("slow receiver")
@@ -1015,6 +1037,8 @@ describe("indexing startup degradation", () => {
         expect(await KiloIndexing.search("after logout")).toEqual([])
       } })
     } finally {
+      concurrentScan.resolve()
+      firstThrottle.resolve()
       releaseBody.resolve()
       catalogExpired.resolve()
       preparationExpired.resolve()

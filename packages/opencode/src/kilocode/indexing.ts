@@ -387,6 +387,18 @@ export namespace KiloIndexing {
     return entry
   }
 
+  function rememberProblem(managed: NonNullable<Cache["managed"]>, problem: EmbeddingProblem) {
+    const seconds = problem.retryAfterSeconds
+    const retryAt =
+      seconds === undefined
+        ? undefined
+        : performance.now() + Math.max(seconds * 1_000, Math.min(30_000, 1_000 * 2 ** managed.attempt))
+    if (managed.problem && (managed.retryAt ?? Infinity) >= (retryAt ?? Infinity)) return false
+    managed.problem = problem
+    managed.retryAt = retryAt
+    return true
+  }
+
   const boot = async (hit: Cache, attempt: number): Promise<Entry> => {
     const instance = Instance.current
     const dir = instance.directory
@@ -451,20 +463,13 @@ export namespace KiloIndexing {
         const account = await readIndexingAccount()
         if ("problem" in account) {
           const { problem } = account
-          managed.problem = problem
+          rememberProblem(managed, problem)
           return track(hit, await inert(() => (account.disabled ? disabledIndexingStatus(problem.message) : failed(problem))))
         }
         const endpoint = managedBaseURL.replace(/\/$/, "") + "/embeddings"
         const capture = (err: unknown) => {
           const problem = accountProblem(err)
-          if (!lifetime.aborted) {
-            const previous = managed.problem?.retryAfterSeconds
-            if (!managed.problem || (previous !== undefined && (problem.retryAfterSeconds ?? Infinity) > previous)) {
-              managed.problem = problem
-              managed.retryAt = undefined
-              status(failed(problem))
-            }
-          }
+          if (!lifetime.aborted && rememberProblem(managed, problem)) status(failed(problem))
           return problem
         }
         const checkCurrent = () => {
@@ -544,7 +549,7 @@ export namespace KiloIndexing {
       if (!lifetime.aborted && catalogDeadline?.aborted) {
         err = new EmbeddingProblem("Loading Kilo embedding models timed out. Codebase indexing will retry.", 1)
       }
-      if (hit.managed && err instanceof EmbeddingProblem) hit.managed.problem = err
+      if (hit.managed && err instanceof EmbeddingProblem) rememberProblem(hit.managed, err)
       log.warn("indexing model resolution failed", { err })
       return track(hit, await inert(() => failed(err)))
     }
@@ -727,11 +732,6 @@ export namespace KiloIndexing {
   function watch(dir: string, hit: Cache) {
     const managed = hit.managed
     if (!managed || hit.disposed) return
-    const seconds = managed.problem?.retryAfterSeconds
-    if (seconds !== undefined && managed.retryAt === undefined) {
-      const retryMs = Math.max(seconds * 1_000, Math.min(30_000, 1_000 * 2 ** managed.attempt))
-      managed.retryAt = performance.now() + retryMs
-    }
     const remaining = managed.retryAt === undefined ? ACCOUNT_CHECK_MS : managed.retryAt - performance.now()
     managed.timer = setTimeout(
       Instance.bind(async () => {
