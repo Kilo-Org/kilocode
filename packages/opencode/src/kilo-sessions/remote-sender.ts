@@ -236,11 +236,8 @@ export namespace RemoteSender {
     // shims so the production call sites stay the only places that
     // actually touch the AttachedState).
     //
-    // `attachSession`'s `requireShare` option belongs to the create_session
-    // command: it makes the attach fail unless the relay accepted the
-    // session's ingest bootstrap, so the command rolls the new session back
-    // instead of hosting one the relay refuses (KiloSessions.ensureSharedSession).
-    attachSession?: (sessionID: SessionID, opts?: { requireShare?: boolean }) => Promise<void>
+    // Attaching registers the session and waits for its ownership acknowledgement.
+    attachSession?: (sessionID: SessionID) => Promise<void>
     detachSession?: (sessionID: SessionID) => Promise<void>
     hasSession?: (sessionID: SessionID) => boolean
     ownedCount?: () => number
@@ -403,9 +400,9 @@ export namespace RemoteSender {
       })
     const attachSession =
       options.attachSession ??
-      (async (id: SessionID, opts?: { requireShare?: boolean }) => {
+      (async (id: SessionID) => {
         const { KiloSessions } = await import("@/kilo-sessions/kilo-sessions")
-        await KiloSessions.attachRemoteSession(id, opts)
+        await KiloSessions.attachRemoteSession(id)
       })
     const detachSession =
       options.detachSession ??
@@ -1143,17 +1140,9 @@ export namespace RemoteSender {
               directory: targetDirectory,
               fn: async () => {
                 const created = await sessionCreate(createInput)
-                // attachSession is the duplicate-safe seam: it mutates the
-                // attached set exactly once and fires conn.heartbeat() only
-                // when the set actually changes, so the relay learns about
-                // the new session before we respond.
-                //
-                // requireShare makes the attach wait for the relay's answer to
-                // the session's ingest bootstrap (POST /api/session). A relay
-                // that refuses the session leaves nothing to share, so the
-                // session is rolled back below and never logged as started.
+                // Do not report a session until the relay confirms it can route commands.
                 try {
-                  await attachSession(created.id, { requireShare: true })
+                  await attachSession(created.id)
                 } catch (attachError) {
                   // Roll back the newly-created root session so the DB does
                   // not keep an orphan the relay never accepted.

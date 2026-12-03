@@ -35,10 +35,13 @@ import { MessageV2 } from "../../src/session/message-v2"
 // kilocode_change - /remote mints a live-connect token from the managed Kilo account. These
 // tests fake the relay socket, so the credential comes from a fixed token instead of the
 // machine's real account store.
-const liveCredential = { token: "uts-live-token" }
+const liveCredential: { token: string; registrationError?: Error } = { token: "uts-live-token" }
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
     checkLiveConnectBinding: () => {},
+    registerRelaySession: async () => {
+      if (liveCredential.registrationError) throw liveCredential.registrationError
+    },
     liveConnectCredential: async () => ({
       token: liveCredential.token,
       expiresAt: Date.now() + 600_000,
@@ -2120,13 +2123,7 @@ describe("KiloSessions PR link (per-session hard evidence)", () => {
   )
 })
 
-// The create_session command hosts a session on the relay, so the relay must
-// first accept that session's ingest bootstrap (POST /api/session). A refused
-// bootstrap must fail the attach, so the command rolls the local session back
-// instead of advertising and logging a session the relay never accepted.
-describe("KiloSessions create_session share gate", () => {
-  let sessionStatus = 200
-  let sessionNetworkDown = false
+describe("KiloSessions remote registration", () => {
 
   beforeEach(() => {
     process.env["KILO_DISABLE_SESSION_INGEST"] = "0"
@@ -2134,8 +2131,7 @@ describe("KiloSessions create_session share gate", () => {
     process.env["KILO_API_KEY"] = "tok"
     reset("tok")
     KiloSessions.resetInstanceAdvertisementForTests()
-    sessionStatus = 200
-    sessionNetworkDown = false
+    liveCredential.registrationError = undefined
 
     spyOn(RemoteSender, "create").mockImplementation(
       () =>
@@ -2157,33 +2153,6 @@ describe("KiloSessions create_session share gate", () => {
         }) as RemoteWS.Connection,
     )
 
-    clearInFlightCache("kilo-sessions:token")
-    clearInFlightCache("kilo-sessions:token-valid:tok")
-
-    // spyOn (not a raw `globalThis.fetch = ...` assignment) so `mock.restore()`
-    // in afterEach puts the original fetch back instead of leaking this stub
-    // into every test that runs after this describe block.
-    const fetch: typeof globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url.endsWith("/api/user")) return new Response(null, { status: 200 })
-        if (url.endsWith("/api/session")) {
-          // A request that never reaches the relay is a transient failure, not
-          // a refusal.
-          if (sessionNetworkDown) throw new TypeError("fetch failed")
-          if (sessionStatus !== 200) {
-            return new Response(JSON.stringify({ error: `session status ${sessionStatus}` }), {
-              status: sessionStatus,
-              headers: { "content-type": "application/json" },
-            })
-          }
-          return Response.json({ id: "remote-test", ingestPath: "/api/ingest/test" })
-        }
-        return new Response("{}", { status: 200 })
-      },
-      { preconnect: globalThis.fetch.preconnect },
-    )
-    spyOn(globalThis, "fetch").mockImplementation(fetch)
   })
 
   afterEach(async () => {
@@ -2202,6 +2171,7 @@ describe("KiloSessions create_session share gate", () => {
     delete process.env["KILO_PLATFORM"]
     delete process.env["KILO_API_KEY"]
     reset("tok")
+    liveCredential.registrationError = undefined
   })
 
   async function setupSession() {
@@ -2211,24 +2181,22 @@ describe("KiloSessions create_session share gate", () => {
     return chat.id
   }
 
-  test("requireShare fails and leaves the session unattached when the relay refuses the ingest bootstrap", async () => {
+  test("a refused registration leaves the session unattached", async () => {
     await using tmp = await tmpdir({ git: true })
     await provide({
       directory: tmp.path,
       fn: async () => {
         await KiloSessions.enableRemote()
         const id = await setupSession()
-        // The relay now answers POST /api/session with 409 Conflict.
-        sessionStatus = 409
-
-        await expect(KiloSessions.attachRemoteSession(id, { requireShare: true })).rejects.toThrow(/409/)
+        liveCredential.registrationError = new Error("Relay registration refused")
+        await expect(KiloSessions.attachRemoteSession(id)).rejects.toThrow("Relay registration refused")
 
         expect(KiloSessions.hasRemoteSession(id)).toBe(false)
       },
     })
   }, 30000)
 
-  test("requireShare attaches once the relay accepts the ingest bootstrap", async () => {
+  test("an accepted registration can be attached", async () => {
     await using tmp = await tmpdir({ git: true })
     await provide({
       directory: tmp.path,
@@ -2236,60 +2204,7 @@ describe("KiloSessions create_session share gate", () => {
         await KiloSessions.enableRemote()
         const id = await setupSession()
 
-        await KiloSessions.attachRemoteSession(id, { requireShare: true })
-
-        expect(KiloSessions.hasRemoteSession(id)).toBe(true)
-      },
-    })
-  }, 30000)
-
-  test("requireShare still hosts the session when the relay fails transiently", async () => {
-    await using tmp = await tmpdir({ git: true })
-    await provide({
-      directory: tmp.path,
-      fn: async () => {
-        await KiloSessions.enableRemote()
-        const id = await setupSession()
-        // A 5xx is a transient bootstrap failure, not a refusal: the session
-        // must be hosted (and retried later), never rolled back.
-        sessionStatus = 503
-
-        await KiloSessions.attachRemoteSession(id, { requireShare: true })
-
-        expect(KiloSessions.hasRemoteSession(id)).toBe(true)
-      },
-    })
-  }, 30000)
-
-  test("requireShare still hosts the session when the relay answers 429", async () => {
-    await using tmp = await tmpdir({ git: true })
-    await provide({
-      directory: tmp.path,
-      fn: async () => {
-        await KiloSessions.enableRemote()
-        const id = await setupSession()
-        // 429 (Too Many Requests) is retryable, unlike the other 4xx refusals.
-        sessionStatus = 429
-
-        await KiloSessions.attachRemoteSession(id, { requireShare: true })
-
-        expect(KiloSessions.hasRemoteSession(id)).toBe(true)
-      },
-    })
-  }, 30000)
-
-  test("requireShare still hosts the session when the bootstrap never reaches the relay", async () => {
-    await using tmp = await tmpdir({ git: true })
-    await provide({
-      directory: tmp.path,
-      fn: async () => {
-        await KiloSessions.enableRemote()
-        const id = await setupSession()
-        // A thrown fetch is a network failure, not a refusal: also retryable,
-        // so the session must be hosted rather than rolled back.
-        sessionNetworkDown = true
-
-        await KiloSessions.attachRemoteSession(id, { requireShare: true })
+        await KiloSessions.attachRemoteSession(id)
 
         expect(KiloSessions.hasRemoteSession(id)).toBe(true)
       },

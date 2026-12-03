@@ -15,11 +15,13 @@ const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
 const LIVE_SCOPE = "session-ingest:live.connect"
+const REGISTRATION_SCOPE = "session-ingest:sessions.write"
 const LIVE_AUDIENCE = "session-ingest"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${LIVE_SCOPE}`
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${LIVE_SCOPE} ${REGISTRATION_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const liveTarget = { scope: LIVE_SCOPE, audience: LIVE_AUDIENCE }
+const registrationTarget = { scope: REGISTRATION_SCOPE, audience: LIVE_AUDIENCE }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -117,7 +119,7 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE, REGISTRATION_SCOPE]),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
@@ -131,7 +133,7 @@ const Claims = Identity.extend({
   env: Environment,
   aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, LIVE_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE, REGISTRATION_SCOPE]),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -284,6 +286,7 @@ export type AccountClient = {
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
+  registerRelaySession: (grant: Grant, session: { sessionId: string; parentSessionId?: string }, signal: AbortSignal, check: () => void) => Promise<void>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -296,7 +299,7 @@ export function client(
 ): AccountClient {
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
-  type CachedDestination = "profile" | "balance" | "gateway"
+  type CachedDestination = "profile" | "balance" | "gateway" | "registration"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -494,7 +497,7 @@ export function client(
   }
 
   async function mintScopedToken(grant: Grant, destination: CachedDestination | "live", signal: AbortSignal): Promise<ScopedToken> {
-    const target = destination === "gateway" ? gatewayTarget : destination === "live" ? liveTarget : profileTarget
+    const target = destination === "gateway" ? gatewayTarget : destination === "live" ? liveTarget : destination === "registration" ? registrationTarget : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
@@ -503,7 +506,7 @@ export function client(
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-        if (destination === "live" && error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429)
+        if ((destination === "live" || destination === "registration") && error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429)
           throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
         throw scopedRequestFailure(error)
       },
@@ -660,7 +663,25 @@ export function client(
     return { token: token.access, expiresAt: token.expiresAt }
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, liveConnectCredential, forget }
+  async function registerRelaySession(grant: Grant, session: { sessionId: string; parentSessionId?: string }, signal: AbortSignal, check: () => void) {
+    if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
+    const token = await scopedToken(grant, "registration", signal)
+    signal.throwIfAborted()
+    check()
+    const response = await request(where.ingest + "/api/session", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token.access, "Content-Type": "application/json" },
+      body: JSON.stringify(session),
+      redirect: "error",
+      signal,
+      ...secureFetch,
+    } satisfies BunFetchRequestInit)
+    void response.body?.cancel().catch(() => {})
+    check()
+    if (!response.ok) throw new AccountError("Could not register the session with the relay (HTTP " + response.status + ")")
+  }
+
+  return { acquire, status, revoke, profile, balance, gateway, liveConnectCredential, registerRelaySession, forget }
 }
 
 export type Display = (

@@ -22,6 +22,7 @@ const account = {
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
     checkLiveConnectBinding: () => {},
+    registerRelaySession: async () => {},
     liveConnectCredential: async () => {
       account.mints += 1
       if (account.signedOut) return undefined
@@ -92,7 +93,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
     const status = await enable()
 
     expect(options?.url).toBe("wss://ingest.kilosessions.ai")
-    expect(await options?.getToken()).toBe(account.token)
+    expect(await options?.getToken(AbortSignal.timeout(1000))).toBe(account.token)
     expect(account.mints).toBe(1)
     expect(status).toEqual({ enabled: true, connected: true })
   })

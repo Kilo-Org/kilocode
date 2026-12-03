@@ -95,7 +95,7 @@ async function runSession(input: {
   shareRejected?: boolean
 }) {
   const { conn } = fakeConn()
-  const attachCalls: Array<{ id: SessionID; requireShare?: boolean }> = []
+  const attachCalls: SessionID[] = []
   const sender = RemoteSender.create({
     conn,
     directory: "/tmp/process-default",
@@ -107,11 +107,9 @@ async function runSession(input: {
       create: async () => input.created,
       remove: async () => {},
     },
-    attachSession: async (id, opts) => {
-      attachCalls.push({ id, requireShare: opts?.requireShare })
-      // The relay refused the session bootstrap (POST /api/session): the
-      // production attach seam fails here with the bootstrap rejection.
-      if (input.shareRejected && opts?.requireShare) throw new Error(`Unable to create session ${id}: 409 Conflict`)
+    attachSession: async (id) => {
+      attachCalls.push(id)
+      if (input.shareRejected) throw new Error(`Unable to register session ${id}: 409 Conflict`)
       if (input.attachFails) throw new Error("attach failed with secret must-not-leak")
     },
     detachSession: async () => {
@@ -170,9 +168,7 @@ describe("kilo remote session log (two lines per session)", () => {
       created: sessionInfo(id, "/workspace/project-a", { providerID: "kilo", modelID: "claude-sonnet-4" }),
     })
 
-    // The create_session attach makes the relay's acceptance of the session
-    // bootstrap a precondition (production `attachSession` enforces it).
-    expect(attachCalls).toEqual([{ id, requireShare: true }])
+    expect(attachCalls).toEqual([id])
 
     const started = lineOf(lines, "remote session started")
     expect(started).toBeDefined()

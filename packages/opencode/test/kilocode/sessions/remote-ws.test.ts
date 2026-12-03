@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
+import { RemoteAccessError } from "../../../src/kilo-sessions/remote-access"
 import type { ServerWebSocket } from "bun"
 
 function nolog() {
@@ -659,7 +660,6 @@ describe("RemoteWS", () => {
         timers: clock,
         now: () => clock.now,
         timeout: 300_000,
-        tokenTimeout: 15_000,
       })
 
       // The rejected getToken settles before the token deadline.
@@ -679,12 +679,17 @@ describe("RemoteWS", () => {
     })
   })
 
-  test("AC2b: getToken() that never settles triggers a bounded retry and later succeeds", async () => {
+  test("cancels at the deadline without overlapping acquisitions", async () => {
     await withFakeWebSocket(async (clock) => {
       let attempt = 0
-      const getToken = async () => {
+      const released = Promise.withResolvers<string>()
+      let firstSignal: AbortSignal | undefined
+      const getToken = async (signal: AbortSignal) => {
         attempt++
-        if (attempt === 1) return new Promise<string | undefined>(() => {}) // never resolves
+        if (attempt === 1) {
+          firstSignal = signal
+          return released.promise
+        }
         return "tok"
       }
 
@@ -697,13 +702,20 @@ describe("RemoteWS", () => {
         timers: clock,
         now: () => clock.now,
         timeout: 300_000,
-        tokenTimeout: 1000,
+        connectTimeout: 1000,
       })
 
       // First token attempt times out.
       clock.advance(1000)
       await flush()
       expect(attempt).toBe(1)
+      expect(FakeWebSocket.instances.length).toBe(0)
+      expect(firstSignal?.aborted).toBe(true)
+      clock.advance(1000)
+      await flush()
+      expect(attempt).toBe(1)
+      released.resolve("discarded")
+      await flush()
       expect(FakeWebSocket.instances.length).toBe(0)
 
       // Retry fires after backoff.
@@ -1000,19 +1012,11 @@ describe("RemoteWS", () => {
     })
   })
 
-  test("AC3g: a token that resolves after the connect deadline fired does not assign a stale socket", async () => {
+  test("honors a rate limit arriving after the old fifteen-second deadline", async () => {
     await withFakeWebSocket(async (clock) => {
       let attempt = 0
-      let lateResolve!: (v: string) => void
-      const getToken = () => {
-        attempt++
-        if (attempt === 1) {
-          return new Promise<string>((r) => {
-            lateResolve = r
-          })
-        }
-        return Promise.resolve("tok")
-      }
+      const first = Promise.withResolvers<string>()
+      const getToken = () => ++attempt === 1 ? first.promise : Promise.resolve("tok")
 
       conn = RemoteWS.connect({
         url: "ws://example.test",
@@ -1023,41 +1027,24 @@ describe("RemoteWS", () => {
         timers: clock,
         now: () => clock.now,
         timeout: 300_000,
-        connectTimeout: 1000,
-        tokenTimeout: 15000,
+        connectTimeout: 30_000,
       })
 
-      // Gen1: getToken() is still pending; no socket has been constructed yet.
+      clock.advance(16_000)
       await flush()
       expect(attempt).toBe(1)
-      expect(FakeWebSocket.instances.length).toBe(0)
-
-      // The connect deadline fires while getToken() is pending, settling gen1
-      // and scheduling a retry. ws is still undefined at this point, so the
-      // deadline's ws.close() is a no-op.
-      clock.advance(1000)
+      first.reject(new RemoteAccessError("rate_limited", "Try again", 4))
       await flush()
-      expect(FakeWebSocket.instances.length).toBe(0)
-
-      // Gen2 fires after the initial backoff (1000ms). Its getToken()
-      // resolves immediately and a socket is constructed.
-      clock.advance(1000)
+      clock.advance(3_999)
+      await flush()
+      expect(attempt).toBe(1)
+      expect(FakeWebSocket.instances).toHaveLength(0)
+      clock.advance(1)
       await flush()
       expect(attempt).toBe(2)
-      expect(FakeWebSocket.instances.length).toBe(1)
-      const gen2Socket = FakeWebSocket.instances[0]
-      gen2Socket.open()
+      const socket = FakeWebSocket.instances[0]
+      socket.open()
       expect(conn.connected).toBe(true)
-
-      // Now gen1's late token resolves. The guarded continuation must
-      // observe g.settled and return without constructing a stale socket
-      // and without clobbering the live ws pointer.
-      lateResolve("tok-late")
-      await flush()
-      expect(FakeWebSocket.instances.length).toBe(1)
-      expect(conn.connected).toBe(true)
-      expect(FakeWebSocket.instances[0]).toBe(gen2Socket)
-      expect(gen2Socket.readyState).toBe(FakeWebSocket.OPEN)
     })
   })
 
@@ -1791,7 +1778,7 @@ describe("RemoteWS", () => {
   // `Effect.orElseSucceed`) must NOT resolve an announce waiter that
   // required that id. The waiter stays pending and is re-evaluated on
   // the next fresh cycle whose payload actually contains the id.
-  test("AC6d: heartbeat({ requireSessionId }) stays pending on a fresh send that omits the id and resolves on the next fresh send containing it", async () => {
+  test("a session heartbeat resolves only after a matching claim acknowledgement", async () => {
     await withFakeWebSocket(async (clock) => {
       let mode: "without" | "with" = "without"
       const otherSession = { id: "other", status: "active" as const, title: "Other" }
@@ -1857,11 +1844,23 @@ describe("RemoteWS", () => {
       const secondPayload = JSON.parse(socket.sent[1])
       expect(secondPayload.type).toBe("heartbeat")
       expect(secondPayload.sessions.map((s: { id: string }) => s.id).sort()).toEqual(["other", "target"])
-      // The id-gated waiter resolved on this fresh send that includes the id.
+      expect(idResolved).toBe(false)
+      socket.onmessage?.({ data: JSON.stringify({ type: "heartbeat_ack" }) })
+      await flushLong()
+      expect(idResolved).toBe(false)
+      socket.onmessage?.({ data: JSON.stringify({ type: "heartbeat_ack", confirmationId: secondPayload.confirmationId, confirmedSessionIds: ["target"] }) })
+      await flushLong()
       expect(idResolved).toBe(true)
       expect(idRejected).toBe(false)
       // The no-id waiter also resolved (it is satisfied by any fresh send).
       expect(noIdResolved).toBe(true)
+
+      const refused = conn.heartbeat({ requireSessionId: "target" })
+      const refusedResult = expect(refused).rejects.toThrow("Relay did not accept session ownership")
+      await flushLong()
+      const refusedPayload = JSON.parse(socket.sent[2])
+      socket.onmessage?.({ data: JSON.stringify({ type: "heartbeat_ack", confirmationId: refusedPayload.confirmationId, confirmedSessionIds: ["other"] }) })
+      await refusedResult
     })
   })
 

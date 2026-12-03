@@ -42,6 +42,7 @@ const liveCredential: { gate?: Promise<void>; token: string } = { token: "uts-li
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
     checkLiveConnectBinding: () => {},
+    registerRelaySession: async () => {},
     liveConnectCredential: async () => {
       if (liveCredential.gate) await liveCredential.gate
       return { token: liveCredential.token, expiresAt: Date.now() + 600_000, binding: { accountVersion: "fixture", environment: "production" } }
@@ -168,6 +169,11 @@ describe("KiloSessions locally started session announce", () => {
   const enable = (directory: string) =>
     Effect.promise(() => provide({ directory, fn: async () => KiloSessions.enableRemote() }))
 
+  const createSession = (directory: string) => Effect.promise(async () => {
+    const { AppRuntime } = await import("../../../src/effect/app-runtime")
+    return await provide({ directory, fn: () => AppRuntime.runPromise(Session.Service.use(svc => svc.create({}))) })
+  })
+
   let eventId = 0
   function emit(directory: string, type: string, properties: unknown) {
     GlobalBus.emit("event", {
@@ -193,9 +199,9 @@ describe("KiloSessions locally started session announce", () => {
   it.instance(
     "first turn announces a locally started session to the remote connection",
     () => {
-      const id = SessionID.descending("ses_local_announce_first_turn")
       return Effect.gen(function* () {
         const instance = yield* TestInstance
+        const { id } = yield* createSession(instance.directory)
         const kilo = yield* KiloSessions.Service
         yield* kilo.init()
         yield* enable(instance.directory)
@@ -219,9 +225,9 @@ describe("KiloSessions locally started session announce", () => {
   it.instance(
     "announce is idempotent: repeated turns keep one heartbeat and a turn close stays attached",
     () => {
-      const id = SessionID.descending("ses_local_announce_idempotent")
       return Effect.gen(function* () {
         const instance = yield* TestInstance
+        const { id } = yield* createSession(instance.directory)
         const kilo = yield* KiloSessions.Service
         yield* kilo.init()
         yield* enable(instance.directory)
@@ -268,9 +274,9 @@ describe("KiloSessions locally started session announce", () => {
   it.instance(
     "a first turn that races bootstrap remote enable waits for the in-flight enable and still announces",
     () => {
-      const id = SessionID.descending("ses_local_announce_race")
       return Effect.gen(function* () {
         const instance = yield* TestInstance
+        const { id } = yield* createSession(instance.directory)
         const kilo = yield* KiloSessions.Service
         yield* kilo.init()
 
@@ -358,17 +364,14 @@ describe("KiloSessions locally started session announce", () => {
   it.instance(
     "announce heartbeat failure rolls the attach back and the next turn retries",
     () => {
-      const id = SessionID.descending("ses_local_announce_retry")
-      let attachAttempts = 0
-      heartbeatImpl = (opts) => {
-        if (opts?.requireSessionId === id && attachAttempts++ === 0) {
-          return Promise.reject(new Error("relay unreachable"))
-        }
-        return Promise.resolve()
-      }
-
       return Effect.gen(function* () {
         const instance = yield* TestInstance
+        const { id } = yield* createSession(instance.directory)
+        let attachAttempts = 0
+        heartbeatImpl = (opts) => {
+          if (opts?.requireSessionId === id && attachAttempts++ === 0) return Promise.reject(new Error("relay unreachable"))
+          return Promise.resolve()
+        }
         const kilo = yield* KiloSessions.Service
         yield* kilo.init()
         yield* enable(instance.directory)
@@ -399,10 +402,10 @@ describe("KiloSessions locally started session announce", () => {
   it.instance(
     "dispose detaches an announced local session and is a no-op for an unowned id",
     () => {
-      const id = SessionID.descending("ses_local_announce_detach")
       const unowned = SessionID.descending("ses_local_announce_detach_unowned")
       return Effect.gen(function* () {
         const instance = yield* TestInstance
+        const { id } = yield* createSession(instance.directory)
         const kilo = yield* KiloSessions.Service
         yield* kilo.init()
         yield* enable(instance.directory)
@@ -436,14 +439,10 @@ describe("KiloSessions locally started session announce", () => {
   it.instance(
     "detach heartbeat failure rolls back so the session stays in the live list",
     () => {
-      const id = SessionID.descending("ses_local_announce_detach_rollback")
-      heartbeatImpl = (opts) => {
-        if (opts?.detachSessionId === id) return Promise.reject(new Error("relay unreachable"))
-        return Promise.resolve()
-      }
-
       return Effect.gen(function* () {
         const instance = yield* TestInstance
+        const { id } = yield* createSession(instance.directory)
+        heartbeatImpl = (opts) => opts?.detachSessionId === id ? Promise.reject(new Error("relay unreachable")) : Promise.resolve()
         const kilo = yield* KiloSessions.Service
         yield* kilo.init()
         yield* enable(instance.directory)
