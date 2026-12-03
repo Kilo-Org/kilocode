@@ -11,6 +11,7 @@ const CALLBACK = "/callback"
 const SIGN_IN_TIMEOUT = 600_000
 const HTTP_TIMEOUT = 10_000
 const PROFILE_SCOPE = "kilo-api:profile.read"
+const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
@@ -21,9 +22,10 @@ const EVENT_AUDIENCE = "event-service"
 const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
+const policyTarget = { scope: POLICY_SCOPE, audience: PROFILE_AUDIENCE }
 const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
 const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
-type Target = typeof profileTarget | typeof gatewayTarget | typeof ingestTarget | typeof eventTarget
+type Target = typeof profileTarget | typeof gatewayTarget | typeof policyTarget | typeof ingestTarget | typeof eventTarget
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -143,11 +145,13 @@ export const Grant = Identity.extend({ refresh: RefreshToken, key: DeviceKey }).
     refresh.slice(prefix.length, prefix.length + 22),
 )
 export type Grant = z.infer<typeof Grant>
+export const PolicyGrant = Grant.safeExtend({ org: z.uuid() })
+export type PolicyGrant = z.infer<typeof PolicyGrant>
 const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE, EVENT_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, INGEST_SCOPE, EVENT_SCOPE]),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
@@ -156,14 +160,15 @@ const TokenResponse = Access.extend({
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
+type Issued = { answer: z.infer<typeof TokenResponse>; sub: string; sid: string; org?: string; expiresAt: number }
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
   aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE, EVENT_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, INGEST_SCOPE, EVENT_SCOPE]),
   exp: z.number().int().positive(),
-  org: z.never().optional(),
+  org: z.uuid().optional(),
   act: z.never().optional(),
   req: z.never().optional(),
   bot_user: z.never().optional(),
@@ -298,6 +303,15 @@ export type AccountClient = {
     signal: AbortSignal,
     browserFallback?: boolean,
   ) => Promise<Grant>
+  acquirePolicy: (
+    org: string,
+    grant: Grant,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+    receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+  ) => Promise<PolicyGrant>
+  policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
@@ -317,6 +331,10 @@ export type AccountClient = {
 
 export const utsFetchOptions = { verbose: false, tls: { rejectUnauthorized: true } } as const
 
+export function managedFetch(url: URL, init: RequestInit) {
+  return fetch(url, { ...init, ...utsFetchOptions } satisfies BunFetchRequestInit)
+}
+
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
 export function client(
   env: Environment,
@@ -325,7 +343,7 @@ export function client(
 ): AccountClient {
   const where = location(env)
   const grantScope = where.ingest ? `${GRANT_SCOPE} ${INGEST_SCOPE}` : GRANT_SCOPE
-  type Destination = "profile" | "balance" | "gateway" | "ingest"
+  type Destination = "profile" | "balance" | "gateway" | "ingest" | "policy"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
@@ -385,7 +403,7 @@ export function client(
     device: ReturnType<typeof signer>,
     signal: AbortSignal,
     target: Target = profileTarget,
-  ) {
+  ): Promise<Issued> {
     const requestedAt = Date.now()
     const answer = checked(TokenResponse, await json(await post("/token", params, signal, device)))
     const [issued] = answer.issued_tokens
@@ -416,8 +434,52 @@ export function client(
       answer,
       sub: claims.sub,
       sid: claims.sid,
+      org: claims.org,
       expiresAt: Math.min(claims.exp * 1000, requestedAt + answer.expires_in * 1000),
     }
+  }
+
+  async function redeem(
+    code: AuthorizationCode,
+    device: ReturnType<typeof signer>,
+    signal: AbortSignal,
+    target = profileTarget,
+  ) {
+    const params = tokenParams(
+      {
+        grant_type: "authorization_code",
+        code: code.code,
+        code_verifier: code.verifier,
+        redirect_uri: code.redirect,
+      },
+      target,
+    )
+    const deadline = code.receivedAt + 45_000
+    const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+    // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
+    return retryUnavailable(() => tokens(params, device, exchangeSignal, target), deadline, exchangeSignal, wait)
+  }
+
+  async function acquirePolicy(
+    org: string,
+    grant: Grant,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+    receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+  ) {
+    const device = signer(grant.key)
+    const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
+    if (!code) throw new AccountError("Kilo callback listener unavailable")
+    const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget)
+    const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
+    if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
+    const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
+    await receive(policy.data, authorized)
+    if (!authorized) {
+      throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+    }
+    return policy.data
   }
 
   async function acquire(
@@ -429,8 +491,8 @@ export function client(
     browserFallback = true,
   ) {
     const device = signer(key)
-    async function complete(params: URLSearchParams, signal: AbortSignal) {
-      const { answer, sub, sid } = await tokens(params, device, signal)
+    function complete({ answer, sub, sid, org }: Issued) {
+      if (org !== undefined) throw new AccountError("Unexpected Kilo token binding")
       if (!answer.refresh_token_expires_in) throw new AccountError("Kilo did not issue a refresh grant")
       const grant = Grant.safeParse({ sub, sid, refresh: answer.refresh_token, key })
       if (!grant.success) throw new AccountError("Unexpected Kilo refresh grant binding")
@@ -439,18 +501,7 @@ export function client(
     const code =
       kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
-    if (code) {
-      const params = tokenParams({
-        grant_type: "authorization_code",
-        code: code.code,
-        code_verifier: code.verifier,
-        redirect_uri: code.redirect,
-      })
-      const deadline = code.receivedAt + 45_000
-      const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
-      // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
-      return retryUnavailable(() => complete(params, exchangeSignal), deadline, exchangeSignal, wait)
-    }
+    if (code) return complete(await redeem(code, device, signal))
     const started = Date.now()
     const challenge = checked(
       Device,
@@ -477,7 +528,7 @@ export function client(
       try {
         if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired", "expired")
         await wait(delay, pollSignal)
-        return await complete(params, pollSignal)
+        return complete(await tokens(params, device, pollSignal))
       } catch (error) {
         signal.throwIfAborted()
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
@@ -523,16 +574,19 @@ export function client(
   }
 
   async function mintScopedToken(grant: Grant, destination: Destination | "events", signal: AbortSignal): Promise<ScopedToken> {
+    const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
     const target =
-      destination === "ingest"
-        ? ingestTarget
+      destination === "policy"
+        ? policyTarget
+        : destination === "ingest"
+          ? ingestTarget
         : destination === "gateway"
           ? gatewayTarget
           : destination === "events"
             ? eventTarget
             : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
-    const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
+    const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
@@ -552,6 +606,7 @@ export function client(
       answer.refresh_token !== undefined ||
       answer.refresh_token_expires_in !== undefined ||
       sub !== grant.sub ||
+      issuedOrg !== org ||
       sid !== grant.sid
     ) {
       throw new AccountError("Unexpected Kilo grant binding")
@@ -739,7 +794,21 @@ export function client(
     return (await scopedToken(grant, "ingest", signal)).access
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, eventTicket, ingestCredential, forget }
+  return {
+    acquire,
+    acquirePolicy,
+    status,
+    revoke,
+    profile,
+    balance,
+    gateway,
+    eventTicket,
+    ingestCredential,
+    forget,
+    async policy(grant, signal) {
+      return { ...(await scopedToken(grant, "policy", signal)), origin: new URL(where.profile).origin }
+    },
+  }
 }
 
 export type Display = (
@@ -747,6 +816,7 @@ export type Display = (
 ) => void
 
 type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }
+type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
 
 async function loopback(
   issuer: string,
@@ -755,6 +825,7 @@ async function loopback(
   display: Display,
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
+  org?: string,
 ) {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
@@ -810,6 +881,7 @@ async function loopback(
       code_challenge_method: "S256",
       dpop_jkt: jkt,
     })
+    if (org) params.set("org", org)
     const url = issuer + "/authorize?" + params.toString()
     display({ kind: "browser", url })
     const ready = Promise.withResolvers<Callback>()

@@ -2,16 +2,25 @@ import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client, managedEventServiceBase } from "../../src/kilocode/account/uts"
+import { client, managedEventServiceBase, type PolicyGrant } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { localAccount } from "../../src/kilocode/account/local"
+import { Auth } from "@/auth"
+import { Config } from "@/config/config"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { ModelsDev } from "@/provider/models"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { resolve } from "@/kilocode/permission/managed-context"
+import { Effect } from "effect"
+import { TestConfig } from "../fixture/config"
 import { createSessionIngestWriter } from "@/kilo-sessions/session-ingest-writer"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
+const policyScope = "kilo-api:permission-policy.read"
 const ingestScope = "session-ingest:sessions.write"
 const eventScope = "event-service:events.subscribe"
 const sub = "synthetic-subject"
@@ -26,13 +35,14 @@ const signal = new AbortController().signal
 
 function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
   const tokenScope =
-    audience === "session-ingest"
+    extra.scope ??
+    (audience === "session-ingest"
       ? ingestScope
       : audience === "kilo-gateway"
         ? gatewayScope
         : audience === "event-service"
           ? eventScope
-          : scope
+          : scope)
   const claims = {
     iss: issuer,
     env: "development",
@@ -169,6 +179,59 @@ test("validates callback origin and state, then retries an explicit issuer outag
   expect(ids.size).toBe(2)
   expect(waits).toEqual([3000])
 })
+
+test.each(["match", "wrong-organization", "wrong-subject"] as const)(
+  "browser organization selection validates the issued binding: %s",
+  async (binding) => {
+    const org = randomUUID()
+    const policySid = randomUUID()
+    const policyRefresh = refreshOf(policySid)
+    let challenge: URL | undefined
+    let recorded: PolicyGrant | undefined
+    const oauth = client("development", transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      expect(request.url).toBe(issuer + "/token")
+      expect(form.get("scope")).toBe(policyScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+      const signed = proof(request)
+      expect(signed.jkt).toBe(challenge?.searchParams.get("dpop_jkt") ?? "")
+      if (form.get("grant_type") === "refresh_token") {
+        expect(form.get("refresh_token") === policyRefresh).toBe(true)
+        return tokens(undefined, { scope: policyScope, org, sid: policySid })
+      }
+      expect(form.get("grant_type")).toBe("authorization_code")
+      const verifier = form.get("code_verifier") ?? ""
+      expect(createHash("sha256").update(verifier).digest("base64url")).toBe(challenge?.searchParams.get("code_challenge") ?? "")
+      return tokens(policyRefresh, {
+        scope: policyScope,
+        org: binding === "wrong-organization" ? randomUUID() : org,
+        sub: binding === "wrong-subject" ? "other-subject" : sub,
+        sid: policySid,
+      })
+    }))
+
+    const selected = oauth.acquirePolicy(org, grant, () => {}, async (url) => {
+      challenge = new URL(url)
+      expect(challenge.searchParams.get("scope")).toBe(policyScope)
+      expect(challenge.searchParams.get("org")).toBe(org)
+      const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
+      callback.searchParams.set("code", "approved_code")
+      callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
+      callback.searchParams.set("iss", issuer)
+      expect((await fetch(callback)).status).toBe(200)
+    }, signal, async (policy) => { recorded = policy })
+    if (binding !== "match") {
+      await expect(selected).rejects.toThrow()
+      expect(recorded?.sid).toBe(policySid)
+      return
+    }
+    const policy = await selected
+    expect(policy.org).toBe(org)
+    expect(policy.sid).toBe(policySid)
+    expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
+    expect(recorded?.sid).toBe(policySid)
+  },
+)
 
 test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
   const requests: string[] = []
@@ -762,6 +825,102 @@ test.skipIf(process.platform !== "linux")("Gateway mint is shared across native 
     expect(mints).toBe(1)
     expect(sends).toBe(2)
   } finally {
+    fetchFixture.mockRestore()
+    if (priorDir === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = priorDir
+    if (priorEnv === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = priorEnv
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "linux")("policy checks share an issuer mint and respect the account version", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-policy-lease-"))
+  const priorDir = process.env.XDG_DATA_HOME
+  const priorEnv = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.XDG_DATA_HOME = root
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
+  let entered = Promise.withResolvers<void>()
+  let release = Promise.withResolvers<void>()
+  let mints = 0
+  let requests = 0
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === `${issuer}/introspect`) {
+      return Response.json({
+        active: true, iss: issuer, sub, sid, client_id: "kilo-cli", token_type: "refresh_token",
+        scope, exp: Math.floor(Date.now() / 1000) + 600,
+      })
+    }
+    if (String(input) === "http://localhost:3000/api/profile") {
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: "Fixture" } })
+    }
+    if (String(input) === "http://localhost:3010/api/v1/models") {
+      return Response.json({ data: [{ id: "fixture/model", name: "Fixture", context_length: 4_096 }] })
+    }
+    if (String(input) === `${issuer}/token`) {
+      const requested = init?.body instanceof URLSearchParams ? init.body.get("scope") : undefined
+      if (requested === scope) return tokens()
+      if (requested === gatewayScope) return tokens(undefined, {}, "kilo-gateway")
+      mints++
+      entered.resolve()
+      await release.promise
+      return tokens(undefined, { scope: policyScope, org, sid: policySid })
+    }
+    if (String(input) !== `http://localhost:3000/api/organizations/${org}/policy/permission?os=linux`) {
+      return new Response(null, { status: 404 })
+    }
+    requests++
+    return Response.json(
+      { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+      { headers: { etag: '"policy"' } },
+    )
+  }, { preconnect: fetch.preconnect }))
+  try {
+    await localAccount(async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant, policy })
+    })
+    const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+    const config = TestConfig.make()
+    const check = () => Effect.runPromise(resolve(auth, config))
+    const first = check()
+    await entered.promise
+    // A credential lease is available while the issuer is deciding the mint.
+    await localAccount(async (store) => expect((await store.read())?.phase).toBe("active"))
+    const second = check()
+    release.resolve()
+    expect((await Promise.all([first, second])).map(({ status }) => status)).toEqual(["disabled", "disabled"])
+    expect(mints).toBe(1)
+    expect(requests).toBe(1)
+
+    const checkInference = ManagedInference.check(auth, config)
+    const verifyCatalog = Effect.gen(function* () {
+      const models = yield* ModelsDev.Service
+      yield* checkInference({ credential: { local: false }, verify: ManagedInference.verify(models, "fixture/model") })
+      const denied = yield* checkInference({
+        credential: { local: false },
+        verify: ManagedInference.verify(models, "fixture/unknown"),
+      }).pipe(Effect.flip)
+      expect(denied.reason).toBe("catalog")
+    })
+    await Effect.runPromise(verifyCatalog.pipe(
+      Effect.provide(AppNodeBuilder.build(ModelsDev.node, [[Config.node, TestConfig.layer()]])),
+    ))
+
+    await localAccount(async (_store, oauth) => oauth.forget(policySid))
+    entered = Promise.withResolvers<void>()
+    release = Promise.withResolvers<void>()
+    const inFlight = check()
+    await entered.promise
+    await localAccount(async (store) => store.fenceRevocation())
+    release.resolve()
+    expect((await inFlight).status).toBe("unavailable")
+    expect(requests).toBe(1)
+  } finally {
+    release.resolve()
     fetchFixture.mockRestore()
     if (priorDir === undefined) delete process.env.XDG_DATA_HOME
     else process.env.XDG_DATA_HOME = priorDir

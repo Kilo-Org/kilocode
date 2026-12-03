@@ -1,5 +1,6 @@
 // kilocode_change - new file
-import { client } from "../../src/kilocode/account/uts"
+import { client, managedFetch } from "../../src/kilocode/account/uts"
+import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import { CacheManager, CodeIndexConfigManager, CodeIndexServiceFactory } from "@kilocode/kilo-indexing/engine"
 import { createSessionIngestWriter } from "../../src/kilo-sessions/session-ingest-writer"
 import { randomBytes, randomUUID, generateKeyPairSync } from "node:crypto"
@@ -8,6 +9,8 @@ import { join } from "node:path"
 const mode = process.argv[2]
 const root = process.argv[3]
 const sid = randomUUID()
+const org = randomUUID()
+const policyBearer = "fixture-policy-" + randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
   .privateKey.export({ type: "pkcs8", format: "der" })
   .toString("base64url")
@@ -37,6 +40,13 @@ using peer = Bun.serve({
   ...(mode.startsWith("tls") ? { tls: { key: Bun.file(join(root, "key")), cert: Bun.file(join(root, "cert")) } } : {}),
   async fetch(request) {
     const path = new URL(request.url).pathname
+    if (path === `/api/organizations/${org}/policy/permission`) {
+      if (request.headers.get("authorization") !== `Bearer ${policyBearer}`) return new Response(null, { status: 401 })
+      return Response.json(
+        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+        { headers: { etag: '"policy"' } },
+      )
+    }
     if (path === uploadPath) {
       if (
         request.method !== "POST" ||
@@ -99,6 +109,15 @@ try {
   if (!mode.startsWith("tls") || process.env.NODE_EXTRA_CA_CERTS || minted !== 1) throw error
   console.log("managed certificate refused after mint")
 }
+const policy = await createPolicyClient({ fetch: managedFetch }).get({
+  origin: peer.url.origin,
+  organization: org,
+  account: grant.sub,
+  token: policyBearer,
+  os: "linux",
+  grantVersion: "fixture-version",
+})
+console.log("policy", policy.status === "ok" ? "scoped bearer delivered" : policy.reason)
 
 const writer = createSessionIngestWriter({
   credential: async (owner) => ({ token: uploadBearer, owner, isCurrent: () => true }),
