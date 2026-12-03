@@ -85,18 +85,22 @@ describe("KiloSessions.enableRemote managed credential", () => {
 
   async function enable() {
     await using tmp = await tmpdir({ git: true })
-    return provide({
+    return await provide({
       directory: tmp.path,
       fn: async () => {
-        await KiloSessions.enableRemote()
-        return KiloSessions.remoteStatus()
+        try {
+          await KiloSessions.enableRemote()
+          return { status: KiloSessions.remoteStatus() }
+        } catch (failure) {
+          return { failure }
+        }
       },
     })
   }
 
   test("connects with a minted token for the pinned relay host", async () => {
     process.env.KILO_CLI_UTS_ENVIRONMENT = "production"
-    const status = await enable()
+    const { status } = await enable()
 
     expect(options?.url).toBe("wss://ingest.kilosessions.ai")
     expect(await options?.getToken(AbortSignal.timeout(1000))).toBe(account.token)
@@ -115,7 +119,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
   test("a signed-out account gets a sign-in prompt and no connection", async () => {
     account.signedOut = true
 
-    const failure = await enable().catch((error: unknown) => error)
+    const { failure } = await enable()
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).toMatchObject({ outcome: "signed_out", message: expect.stringContaining("kilo account login") })
@@ -125,7 +129,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
   test("a retryable failure reports the mint error", async () => {
     account.error = new AccountError("Kilo is temporarily unavailable; try again later", "unavailable", 30)
 
-    const failure = await enable().catch((error: unknown) => error)
+    const { failure } = await enable()
 
     expect(failure).toMatchObject({ outcome: "unavailable", retryAfterSeconds: 30 })
     expect(options).toBeUndefined()
@@ -134,7 +138,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
   test("a refusal names the reconnect commands", async () => {
     account.error = new AccountError("To reconnect remote access.", "reconnect_required")
 
-    const failure = await enable().catch((error: unknown) => error)
+    const { failure } = await enable()
 
     expect(String(failure)).toContain("kilo account logout")
     expect(String(failure)).toContain("kilo account login")
