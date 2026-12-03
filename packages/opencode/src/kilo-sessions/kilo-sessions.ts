@@ -1155,15 +1155,22 @@ export namespace KiloSessions {
       // (setInterval runs outside AsyncLocalStorage scope)
       const directory = Instance.directory
       const registrations = new Map<string, Promise<void>>()
-      function register(id: string): Promise<void> {
+      function register(id: string, keepForReconnect = false): Promise<void> {
         const current = registrations.get(id)
-        if (current) return current
+        if (current) {
+          if (keepForReconnect) attachedState.remember(id)
+          return current
+        }
         const registration = (async () => {
           const { AppRuntime } = await import("@/effect/app-runtime")
           const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
           if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
           if (session.parentID) await register(session.parentID)
           if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
+          if (keepForReconnect) {
+            serveAccount.checkLiveConnectBinding(binding)
+            attachedState.remember(id)
+          }
           await serveAccount.registerRelaySession(binding, { sessionId: id, parentSessionId: session.parentID })
         })()
         registrations.set(id, registration)
@@ -1348,6 +1355,11 @@ export namespace KiloSessions {
         },
       })
 
+      const checkHost = () => {
+        if (remote?.conn !== conn) throw new Error("Remote relay has changed")
+        serveAccount.checkLiveConnectBinding(binding)
+      }
+
       const sender = RemoteSender.create({
         conn,
         directory: Instance.directory,
@@ -1356,7 +1368,13 @@ export namespace KiloSessions {
         // back to KiloSessions. The sender does NOT spawn a process per
         // session — concurrent remote sessions share this CLI process with
         // per-directory InstanceRef isolation.
-        attachSession: KiloSessions.attachRemoteSession,
+        attachSession: async (id, keepForReconnect) => {
+          checkHost()
+          await register(id, keepForReconnect)
+          checkHost()
+          await attachedState.announce(id, { confirmOwnership: true })
+          checkHost()
+        },
         detachSession: (id) => KiloSessions.detachRemoteSession(id),
         hasSession: (id) => KiloSessions.hasRemoteSession(id),
         ownedCount: () => KiloSessions.ownedRemoteSessionCount(),
@@ -1513,15 +1531,6 @@ export namespace KiloSessions {
   function assertShared(outcome: BootstrapOutcome): void {
     if (outcome.ok || outcome.skipped || !outcome.refused) return
     throw new Error(outcome.reason)
-  }
-
-  export async function attachRemoteSession(id: string, keepForReconnect = false) {
-    const host = remote
-    if (!host) throw new Error("No remote relay connection")
-    await host.register(id)
-    if (remote !== host) throw new Error("Remote relay has changed")
-    await attachedState.announce(id, { confirmOwnership: true, keepForReconnect })
-    if (remote !== host) throw new Error("Remote relay has changed")
   }
 
   // kilocode_change - K1 W1: session-detach semantics. The exit_cli handler

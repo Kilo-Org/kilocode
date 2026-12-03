@@ -10,12 +10,17 @@ import { provide } from "../../../src/kilocode/instance"
 import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { RemoteSender } from "../../../src/kilo-sessions/remote-sender"
 import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
+import { AppRuntime } from "../../../src/effect/app-runtime"
+import type { RemoteProtocol } from "../../../src/kilo-sessions/remote-protocol"
+import { Session } from "../../../src/session/session"
+import { SessionID } from "../../../src/session/schema"
 import { tmpdir } from "../../fixture/fixture"
 import { Server } from "../../../src/server/server"
 import z from "zod"
 
 const account = {
   mints: 0,
+  version: "fixture",
   token: "uts-live-token",
   signedOut: false,
   error: undefined as unknown,
@@ -23,40 +28,52 @@ const account = {
   heartbeatError: undefined as Error | undefined,
 }
 
+const register = mock(async (_binding: { accountVersion: string }, _session: { sessionId: string }) => {
+  if (account.registrationError) throw account.registrationError
+})
+const createSender = RemoteSender.create
+
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
-    checkLiveConnectBinding: () => {},
-    registerRelaySession: async () => {
-      if (account.registrationError) throw account.registrationError
+    checkLiveConnectBinding: (binding: { accountVersion: string }) => {
+      if (binding.accountVersion !== account.version) throw new AccountError("Inactive account", "inactive")
     },
+    registerRelaySession: register,
     liveConnectCredential: async () => {
       account.mints += 1
       if (account.signedOut) return undefined
       if (account.error) throw account.error
-      return { token: account.token, expiresAt: Date.now() + 600_000, binding: { accountVersion: "fixture", environment: "production" } }
+      return { token: account.token, expiresAt: Date.now() + 600_000, binding: { accountVersion: account.version, environment: "production" } }
     },
   },
 }))
 
 describe("KiloSessions.enableRemote managed credential", () => {
   let options: RemoteWS.Options | undefined
+  let senderOptions: Parameters<typeof createSender>[0] | undefined
+
+  function attach() {
+    const callback = senderOptions?.attachSession
+    if (!callback) throw new Error("Missing relay attach fixture")
+    return callback
+  }
 
   beforeEach(() => {
     account.mints = 0
+    account.version = "fixture"
+    register.mockClear()
     account.signedOut = false
     account.error = undefined
     account.registrationError = undefined
     account.heartbeatError = undefined
     options = undefined
+    senderOptions = undefined
     KiloSessions.resetInstanceAdvertisementForTests()
 
-    spyOn(RemoteSender, "create").mockImplementation(
-      () =>
-        ({
-          handle() {},
-          dispose() {},
-        }) as RemoteSender.Sender,
-    )
+    spyOn(RemoteSender, "create").mockImplementation((value) => {
+      senderOptions = value
+      return { handle() {}, dispose() {} }
+    })
     spyOn(RemoteWS, "connect").mockImplementation((value) => {
       options = value
       return {
@@ -163,11 +180,12 @@ describe("KiloSessions.enableRemote managed credential", () => {
         expect(created.status).toBe(200)
         const { id } = z.object({ id: z.string() }).parse(await created.json())
         account.registrationError = new Error("Relay registration refused")
-        await expect(KiloSessions.attachRemoteSession(id)).rejects.toThrow("Relay registration refused")
+        const error = await attach()(SessionID.make(id)).catch((cause: unknown) => cause)
+        expect(error).toBe(account.registrationError)
         expect(KiloSessions.hasRemoteSession(id)).toBe(false)
 
         account.registrationError = undefined
-        await KiloSessions.attachRemoteSession(id)
+        await attach()(SessionID.make(id))
         expect(KiloSessions.hasRemoteSession(id)).toBe(true)
       },
     })
@@ -187,9 +205,82 @@ describe("KiloSessions.enableRemote managed credential", () => {
         expect(created.status).toBe(200)
         const { id } = z.object({ id: z.string() }).parse(await created.json())
         account.heartbeatError = new Error("Ownership was not acknowledged")
-        const error = await KiloSessions.attachRemoteSession(id, true).catch((cause: unknown) => cause)
+        const error = await attach()(SessionID.make(id), true).catch((cause: unknown) => cause)
         expect(error).toBe(account.heartbeatError)
         expect((await options?.getSessions())?.sessions.map((session) => session.id)).toContain(id)
+      },
+    })
+  })
+
+  test("retries registration for a retained root before advertising it", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        await KiloSessions.enableRemote()
+        const { id } = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create()))
+        account.registrationError = new Error("Registration response was interrupted")
+        const error = await attach()(id, true).catch((cause: unknown) => cause)
+        expect(error).toBe(account.registrationError)
+        expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+
+        account.registrationError = undefined
+        expect((await options?.getSessions())?.sessions.map((session) => session.id)).toContain(id)
+      },
+    })
+  })
+
+  test("a create from the previous account keeps its local root without registering it to the next account", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        await KiloSessions.enableRemote()
+        const original = senderOptions
+        if (!original) throw new Error("Missing original sender fixture")
+        const started = Promise.withResolvers<void>()
+        const resume = Promise.withResolvers<void>()
+        const created = Promise.withResolvers<SessionID>()
+        const finished = Promise.withResolvers<RemoteProtocol.Outbound>()
+        const sender = createSender({
+          ...original,
+          conn: {
+            ...original.conn,
+            send: (message) => {
+              if (message.type === "response") finished.resolve(message)
+            },
+          },
+          session: {
+            get: (id) => AppRuntime.runPromise(Session.Service.use((svc) => svc.get(id))),
+            children: async () => [],
+            create: async () => {
+              started.resolve()
+              await resume.promise
+              const session = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create()))
+              created.resolve(session.id)
+              return session
+            },
+          },
+        })
+        try {
+          sender.handle({ type: "command", id: "previous-account", command: "create_session", data: { protocolVersion: 1 } })
+          await started.promise
+          KiloSessions.disableRemote()
+          account.version = "next-account"
+          await KiloSessions.enableRemote()
+          resume.resolve()
+
+          expect(await finished.promise).toMatchObject({
+            error: "Remote ownership was not confirmed. The session was kept locally.",
+          })
+          const id = await created.promise
+          expect((await AppRuntime.runPromise(Session.Service.use((svc) => svc.get(id)))).id).toBe(id)
+          expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+          expect(register).not.toHaveBeenCalled()
+        } finally {
+          resume.resolve()
+          sender.dispose()
+        }
       },
     })
   })

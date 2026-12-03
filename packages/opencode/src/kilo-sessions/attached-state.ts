@@ -52,11 +52,10 @@ export namespace AttachedState {
      *  is recorded into `lastSentKey` synchronously (the current union
      *  already includes any in-flight pending ids). */
     setPresence(ids: readonly string[]): void
-    /** Awaitable duplicate-safe announcement. No-ops when the id is already
-     *  present in either set unless confirmation is required. A failed
-     *  heartbeat leaves `lastSentKey` unchanged and drops its pending entry
-     *  unless the caller keeps it for the next connection. */
-    announce(id: string, opts?: { confirmOwnership: boolean; keepForReconnect?: boolean }): Promise<void>
+    /** Remember a new root for the current relay lifecycle before registration. */
+    remember(id: string): void
+    /** Announce a session and, when requested, wait for the relay's acknowledgement. */
+    announce(id: string, opts?: { confirmOwnership: boolean }): Promise<void>
     /**
      * Awaitable session-detach. Removes the id from BOTH the presence and
      * pending sets and awaits a fresh heartbeat whose payload no longer
@@ -147,7 +146,13 @@ export namespace AttachedState {
         .catch((err) => options.log?.warn("attached-state heartbeat failed", { error: String(err) }))
     }
 
+    function remember(id: string) {
+      suppressed.delete(id)
+      pending.add(id)
+    }
+
     return {
+      remember,
       setPresence(ids) {
         const next = new Set(ids)
         // kilocode_change - K1 W1: suppression tombstone. Any id in `next`
@@ -213,8 +218,7 @@ export namespace AttachedState {
           // kilocode_change - K1 W1: an explicit announce is a deliberate
           // (re)attach that overrides any lingering detach tombstone, so
           // presence can adopt this id again. No-op when not suppressed.
-          suppressed.delete(id)
-          pending.add(id)
+          remember(id)
           try {
             // kilocode_change - forward the announced id so the relay only
             // resolves the attach once a fresh heartbeat whose payload
@@ -231,11 +235,8 @@ export namespace AttachedState {
               if (opts?.confirmOwnership) throw err
               return
             }
-            // A pending entry for an already registered root is also the
-            // next live socket's ownership claim. Keep it when the caller
-            // is keeping the local session, but do not report an ACK.
             if (presence.has(id) && !opts?.confirmOwnership) return
-            if (!opts?.keepForReconnect) pending.delete(id)
+            pending.delete(id)
             throw err
           }
           // Success: the relay now has the union that includes this id.
