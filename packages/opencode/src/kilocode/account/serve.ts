@@ -7,7 +7,6 @@ import {
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
-import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import { AccountError, type AccountClient, type Grant, type PersonalProfile } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
@@ -110,7 +109,7 @@ export function managedAccount(
   let cached: Snapshot | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
   let storeReadReleased: Promise<void> | undefined
-  let presence: { owner: FlowState; stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
+  let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
 
   function retirePresence() {
     const previous = presence
@@ -255,7 +254,6 @@ export function managedAccount(
     } satisfies FlowState
     cached = undefined
     state = owner
-    retirePresence()
     return challenge.promise
   }
 
@@ -449,15 +447,14 @@ export function managedAccount(
 
   /** Captures the account generation before any issuer or receiver request. */
   function presenceSession(): PresenceSession | undefined {
-    const owner = state
-    if (owner.phase !== "idle") return undefined
+    if (state.phase !== "idle") return undefined
     const stamp = version()
-    if (presence?.owner === owner && presence.stamp === stamp) return presence.session
+    if (presence?.stamp === stamp) return presence.session
     retirePresence()
     const cancel = new AbortController()
     const check = () => {
       cancel.signal.throwIfAborted()
-      if (state !== owner || version() !== stamp) throw fail("account_busy")
+      if (state.phase !== "idle" || version() !== stamp) throw fail("account_busy")
     }
     const session: PresenceSession = {
       signal: cancel.signal,
@@ -484,7 +481,7 @@ export function managedAccount(
         return oauth.eventTicket(grant, base, signal, check)
       },
     }
-    presence = { owner, stamp, cancel, session }
+    presence = { stamp, cancel, session }
     return session
   }
 

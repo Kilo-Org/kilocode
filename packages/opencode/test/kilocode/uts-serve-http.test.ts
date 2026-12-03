@@ -516,8 +516,10 @@ linux("managed HTTP logout closes the presence socket before issuer revocation f
   })
   let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
   try {
-    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), undefined,
-      async () => ({ name: "file", factory: fileCredentials(dir) }))
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+    }, undefined, async () => ({ name: "file", factory: fileCredentials(dir) }))
     child = serve(root, {
       KILO_SERVER_PASSWORD: password,
       KILO_CLI_UTS_DEV_ISSUER: server.url.origin,

@@ -122,9 +122,11 @@ test("a managed account generation cannot request tickets after logout", async (
   const session = account.presenceSession()
   if (!session) throw new Error("No account generation after sign-in")
   expect((await session.requestTicket(base, signal))?.status).toBe(200)
+  await expect(account.start("device")).rejects.toMatchObject({ reason: "already_signed_in" })
+  expect(account.presenceSession()).toBe(session)
   const loggingOut = account.logout()
   expect(session.signal.aborted).toBe(true)
-  await expect(session.requestTicket(base, signal)).rejects.toThrow()
+  await expect(session.requestTicket(base, signal)).rejects.toMatchObject({ name: "AbortError" })
   await loggingOut
   expect(await account.presenceSession()?.requestTicket(base, signal)).toBeUndefined()
   expect(counts.events).toBe(1)

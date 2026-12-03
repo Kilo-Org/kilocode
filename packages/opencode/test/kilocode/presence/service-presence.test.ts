@@ -112,6 +112,7 @@ test("real ticket handshake retries temporary failures, but latches refusal unti
       setSystemTime(Date.now() + 65_000)
       yield* v.update(active)
       yield* v.invalidateAuth()
+      yield* Effect.yieldNow
       expect(handshakes).toBe(2)
       session = makeSession()
       yield* v.update(active)
@@ -119,7 +120,7 @@ test("real ticket handshake retries temporary failures, but latches refusal unti
         type: "context.subscribe", contexts: ["/presence/cli", "/presence/cli-session/ses_a"],
       })
       expect(requests).toBe(3)
-    }), () => session)
+    }), () => session))
     await closed
   } finally {
     setSystemTime()
