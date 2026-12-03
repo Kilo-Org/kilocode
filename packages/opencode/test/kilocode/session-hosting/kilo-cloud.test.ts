@@ -193,19 +193,22 @@ it.effect("normalizes an idle-stopped transcript into native models without a li
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("applies an explicit organization scope to every read operation", () => {
+it.effect("refuses an organization for every read operation before any Cloud request", () => {
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url, signedIn())
-    yield* cloud.list({ organizationID: ORG })
-    yield* cloud.get({ id: hosted, organizationID: ORG })
-    yield* cloud.transcript({ id: hosted, organizationID: ORG })
-    yield* cloud.attach({ id: hosted, organizationID: ORG })
     if (!cloud.membership) throw new Error("Kilo Cloud must resolve workspace membership")
-    yield* cloud.membership({ id: hosted, organizationID: ORG })
-
-    expect(app.calls).toHaveLength(5)
-    expect(app.calls.every((call) => call.org === ORG)).toBe(true)
+    const reads: Effect.Effect<unknown, unknown>[] = [
+      cloud.list({ organizationID: ORG }),
+      cloud.get({ id: hosted, organizationID: ORG }),
+      cloud.transcript({ id: hosted, organizationID: ORG }),
+      cloud.attach({ id: hosted, organizationID: ORG }),
+      cloud.membership({ id: hosted, organizationID: ORG }),
+    ]
+    for (const read of reads) {
+      expect(yield* Effect.flip(read)).toMatchObject({ code: "invalid_request", retryable: false })
+    }
+    expect(app.calls).toHaveLength(0)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
@@ -241,7 +244,6 @@ it.effect("starts the proven flow with a retry-safe key and never returns a Clou
     repository: { type: "github" as const, repo: "Kilo-Org/kilocode", branch: "main" },
     prompt: "Do the thing",
     agent: { mode: "code", model: "kilo/test-model" },
-    organizationID: ORG,
     origin: "desktop" as const,
     operationKey: OPERATION,
     messageID: MESSAGE,
@@ -260,13 +262,13 @@ it.effect("starts the proven flow with a retry-safe key and never returns a Clou
     expect(JSON.stringify(first)).not.toContain(TOKEN)
 
     const call = app.calls[0]
-    expect(call).toMatchObject({ method: "POST", path: "/trpc/start", auth: `Bearer ${CONTROL}`, org: ORG })
+    expect(call).toMatchObject({ method: "POST", path: "/trpc/start", auth: `Bearer ${CONTROL}`, org: null })
     const body = Schema.decodeUnknownSync(StartBody)(JSON.parse(call.body))
     expect(body).toMatchObject({
       message: { prompt: "Do the thing", id: MESSAGE },
       agent: { mode: "code", model: "kilo/test-model" },
       repository: { type: "github", repo: "Kilo-Org/kilocode", branch: "main" },
-      options: { createdOnPlatform: "desktop", kilocodeOrganizationId: ORG },
+      options: { createdOnPlatform: "desktop" },
       operationKey: OPERATION,
     })
 

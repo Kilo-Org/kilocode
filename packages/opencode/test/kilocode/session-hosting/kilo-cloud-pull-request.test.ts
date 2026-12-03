@@ -15,7 +15,6 @@ const it = testEffect(Layer.empty)
 const WORKSPACE = "worktree_12345678-1234-1234-1234-123456789abc"
 const OTHER = "worktree_87654321-4321-4321-8321-cba987654321"
 const ORG = "22222222-2222-4222-8222-222222222222"
-const SAVED = "33333333-3333-4333-8333-333333333333"
 const NOW = Date.parse("2026-10-21T12:00:00.000Z")
 const ID = { providerID: PROVIDER, workspaceID: WORKSPACE }
 const INPUT = { id: ID }
@@ -153,40 +152,16 @@ it.live("reads the cached PR passively with exact personal auth and never refres
   }),
 )
 
-it.live("scopes Worker auth to an organization without adding keys to strict PR payloads", () =>
+it.live("reports an organization-selected PR read or refresh as rejected without a Cloud request", () =>
   Effect.gen(function* () {
     const app = yield* fixture
-    const cloud = client(app)
     const input = { ...INPUT, organizationID: ORG }
+    const rejected = { id: ID, state: "rejected" as const, pullRequest: null }
 
-    expect(yield* cloud.getWorkspacePullRequest!(input)).toEqual({ id: ID, state: "available", pullRequest: summary() })
-    expect(yield* cloud.refreshWorkspacePullRequest!(input)).toEqual({
-      id: ID,
-      state: "available",
-      pullRequest: summary(),
-      refresh: { status: "refreshed", retryAt: null },
-    })
-
-    expect(app.worker.calls).toEqual([
-      {
-        method: "GET",
-        path: "/trpc/getHostedWorkspace",
-        search: `?input=${encodeURIComponent(JSON.stringify({ workspaceId: WORKSPACE, sessionLimit: 1 }))}`,
-        auth: `Bearer ${HostedScopes.read}`,
-        org: ORG,
-        content: null,
-        body: "",
-      },
-      {
-        method: "POST",
-        path: "/trpc/refreshHostedWorkspacePullRequest",
-        search: "",
-        auth: `Bearer ${HostedScopes.write}`,
-        org: ORG,
-        content: "application/json",
-        body: JSON.stringify({ workspaceId: WORKSPACE }),
-      },
-    ])
+    expect(yield* client(app).getWorkspacePullRequest!(input)).toEqual(rejected)
+    expect(yield* client(app).refreshWorkspacePullRequest!(input)).toMatchObject(rejected)
+    expect(yield* client(app, true, { KILO_ORG_ID: ORG }).getWorkspacePullRequest!(INPUT)).toEqual(rejected)
+    expect(app.worker.calls).toEqual([])
   }),
 )
 
@@ -196,12 +171,12 @@ it.live("keeps personal refresh payloads strict and separates read and write sco
     const cloud = client(app)
 
     yield* cloud.refreshWorkspacePullRequest!(INPUT)
-    yield* cloud.refreshWorkspacePullRequest!({ ...INPUT, organizationID: ORG })
+    yield* cloud.refreshWorkspacePullRequest!(INPUT)
     yield* cloud.getWorkspacePullRequest!(INPUT)
 
     expect(app.worker.calls.map((call) => ({ path: call.path, org: call.org, body: call.body }))).toEqual([
       { path: "/trpc/refreshHostedWorkspacePullRequest", org: null, body: JSON.stringify({ workspaceId: WORKSPACE }) },
-      { path: "/trpc/refreshHostedWorkspacePullRequest", org: ORG, body: JSON.stringify({ workspaceId: WORKSPACE }) },
+      { path: "/trpc/refreshHostedWorkspacePullRequest", org: null, body: JSON.stringify({ workspaceId: WORKSPACE }) },
       { path: "/trpc/getHostedWorkspace", org: null, body: "" },
     ])
     expect(app.worker.calls.map((call) => call.auth)).toEqual([
@@ -209,23 +184,6 @@ it.live("keeps personal refresh payloads strict and separates read and write sco
       `Bearer ${HostedScopes.write}`,
       `Bearer ${HostedScopes.read}`,
     ])
-  }),
-)
-
-it.live("uses environment organization selection while honoring an explicit organization override", () =>
-  Effect.gen(function* () {
-    const app = yield* fixture
-    yield* client(app, true, { KILO_ORG_ID: SAVED }).getWorkspacePullRequest!(INPUT)
-    yield* client(app, true, { KILO_ORG_ID: ORG }).refreshWorkspacePullRequest!(INPUT)
-    yield* client(app, true, { KILO_ORG_ID: SAVED }).getWorkspacePullRequest!({ ...INPUT, organizationID: ORG })
-    expect(app.worker.calls.map((call) => call.org)).toEqual([SAVED, ORG, ORG])
-    expect(JSON.parse(app.worker.calls.at(1)!.body)).toEqual({ workspaceId: WORKSPACE })
-    for (const call of app.worker.calls.filter((call) => call.method === "GET")) {
-      expect(JSON.parse(new URLSearchParams(call.search).get("input")!)).toEqual({
-        workspaceId: WORKSPACE,
-        sessionLimit: 1,
-      })
-    }
   }),
 )
 

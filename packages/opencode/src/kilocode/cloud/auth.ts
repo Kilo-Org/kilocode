@@ -27,6 +27,7 @@ export namespace CloudAuth {
   const Uuid = z.uuid()
 
   export type LoadHostedAccount = () => Promise<HostedAccount>
+  /** `organizationID` belongs to an organization-bound sign-in, which `hosted` does not produce yet. */
   export type Hosted = { account: HostedAccount; organizationID?: string }
 
   export function hostedFailure(error: unknown) {
@@ -50,16 +51,25 @@ export namespace CloudAuth {
     })
   }
 
+  /**
+   * The managed account for a hosted action. The CLI's grant is personal, so an action with an
+   * organization selected is refused here, before any account read, mint or Cloud request.
+   */
   export const hosted = Effect.fn("CloudAuth.hosted")(function* (
     input: Input & { readonly personal?: boolean } = {},
     load: LoadHostedAccount = serveAccount.hostedAccount,
   ) {
     const org = input.personal ? undefined : (input.orgID ?? input.env?.KILO_ORG_ID?.trim()) || undefined
-    if (org !== undefined && !Uuid.safeParse(org).success) {
-      return yield* new ResolutionError({ kind: "organization", message: "Kilo organization ID must be a valid UUID" })
+    if (org !== undefined) {
+      return yield* new ResolutionError({
+        kind: "organization",
+        message:
+          "Organization hosted sessions need an organization sign-in, which this version does not support yet. Clear the selected organization to use your personal hosted sessions.",
+      })
     }
     const account = yield* Effect.tryPromise({ try: load, catch: hostedFailure })
-    return { account, organizationID: org?.toLowerCase() } satisfies Hosted
+    const hosted: Hosted = { account }
+    return hosted
   })
 
   export const hostedBearer = (auth: Hosted, scope: HostedScope) =>

@@ -10,11 +10,15 @@ const worker = "http://127.0.0.1:8794"
 const web = "http://127.0.0.1:3000"
 const org = "22222222-2222-4222-8222-222222222222"
 
-function client(mint: (scope: HostedScope) => Promise<string>) {
+function client(mint: (scope: HostedScope) => Promise<string>, organizationID?: string) {
   const calls: Array<{ url: string; auth: string | null; organization: string | null }> = []
+  const loads: string[] = []
   const cloud = provider({
-    env: testHostedEnv(worker, web, org),
-    account: async () => ({ userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: mint }),
+    env: testHostedEnv(worker, web, organizationID),
+    account: async () => {
+      loads.push("account")
+      return { userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: mint }
+    },
     fetch: Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
       const h = new Headers(init?.headers)
       calls.push({ url: String(url), auth: h.get("authorization"), organization: h.get("x-kilocode-organizationid") })
@@ -23,7 +27,7 @@ function client(mint: (scope: HostedScope) => Promise<string>) {
         : Response.json([])
     }, { preconnect() {} }),
   })
-  return { cloud, calls }
+  return { cloud, calls, loads }
 }
 
 it.effect("sends the Worker read and Web repository credentials only to their own audience", () =>
@@ -33,13 +37,43 @@ it.effect("sends the Worker read and Web repository credentials only to their ow
     const repo = yield* cloud.listWorkspaceRepositoryCatalog!({ personal: true })
     expect(repo.repositories).toEqual([])
     expect(calls).toEqual([
-      { url: `${worker}/kilo/session`, auth: `Bearer ${HostedScopes.read}`, organization: org },
+      { url: `${worker}/kilo/session`, auth: `Bearer ${HostedScopes.read}`, organization: null },
       {
         url: `${web}/api/trpc/cloudAgentNext.listGitHubRepositories?input=%7B%22forceRefresh%22%3Afalse%7D`,
         auth: `Bearer ${HostedScopes.repositories}`,
         organization: null,
       },
     ])
+  }),
+)
+
+it.effect("refuses an organization-selected hosted action before any account read, mint or Cloud request", () =>
+  Effect.gen(function* () {
+    const minted: HostedScope[] = []
+    const mint = async (scope: HostedScope) => {
+      minted.push(scope)
+      return scope
+    }
+    // The organization selected by configuration, then by the request itself.
+    for (const [{ cloud, calls, loads }, input] of [
+      [client(mint, org), {}],
+      [client(mint), { organizationID: org }],
+    ] as const) {
+      const refused = yield* cloud.list(input).pipe(Effect.flip)
+      expect(refused).toMatchObject({
+        code: "invalid_request",
+        retryable: false,
+        message: expect.stringContaining("Organization hosted sessions need an organization sign-in"),
+      })
+      expect({ calls, loads }).toEqual({ calls: [], loads: [] })
+    }
+    expect(minted).toEqual([])
+
+    // A personal action selects the managed UTS path and mints for its own scope.
+    const { cloud, calls } = client(mint)
+    expect(yield* cloud.list()).toEqual({ items: [] })
+    expect(minted).toEqual([HostedScopes.read])
+    expect(calls.map((call) => [call.auth, call.organization])).toEqual([[`Bearer ${HostedScopes.read}`, null]])
   }),
 )
 
