@@ -53,7 +53,6 @@ const active = new Set([
   "publish-jetbrains.yml",
   "publish.yml",
   "security-findings-notify.yml",
-  "smoke-test.yml",
   "source-check-links.yml",
   "stale-alerts-report.yml",
   "stale-bot-pr-notify.yml",
