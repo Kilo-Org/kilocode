@@ -801,21 +801,8 @@
 ## [7.2.1-rc.12] - 2026-12-03
 
 ### Added
-- feat(cli): managed Kilo catalog and inference over UTS by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16776
-- feat(vscode): start sign-in from the IDE enrollment deep link by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16772
-- feat(vscode): add the Reconnect Kilo action with post-profile confirmation by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16743
-- feat(cli): connect presence with a scoped UTS token by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16788
-- feat(cli): index with a scoped UTS Gateway token by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16789
-- feat(cli): authorize organization permission policy reads with a scoped UTS grant by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16791
-- feat(jetbrains): show voice recording controls above the prompt by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16786
 
-### Fixed
-- fix(cli): send the organization binding with session diffs by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16781
-- fix(ci): raise and configure the Kilo review diff limit by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16759
-
-### Changed
-- release(jetbrains): v7.2.1-rc.11 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16783
-
+- Voice input now shows a live microphone waveform and a Stop button above the prompt in chat and Agent Manager. After you stop recording, the prompt shows when transcription is in progress and inserts the transcript into your draft without sending it.
 
 ## [7.2.1-rc.11] - 2026-12-02
 
