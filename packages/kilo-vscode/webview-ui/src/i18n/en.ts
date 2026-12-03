@@ -638,7 +638,8 @@ export const dict = {
   "profile.reconnect.failed": "Reconnect didn't finish. Try again with the same Kilo account.",
   "profile.reconnect.cancelled": "Reconnect stopped in VS Code.",
   "profile.reconnect.stopping": "Checking this reconnect attempt…",
-  "profile.reconnect.stopUnknown": "Couldn't verify the outcome yet. Check status or try cancelling this attempt again.",
+  "profile.reconnect.stopUnknown":
+    "Couldn't verify the outcome yet. Check status or try cancelling this attempt again.",
   "profile.reconnect.cleanupPending": "Kilo hasn't confirmed that you can retry yet.",
   "profile.reconnect.releasingExpired": "The reconnect attempt expired. It must be released before trying again.",
   "profile.reconnect.releaseExpired": "Release expired attempt",
@@ -852,7 +853,6 @@ export const dict = {
   "prompt.placeholder.plainHint": "Type a message... ({{key}} {{action}})",
   "prompt.placeholder.hint": "Type a message, @ to mention files... ({{key}} {{action}})",
   "prompt.placeholder.error": "Connection failed. Check the output panel or restart the extension.",
-
 
   "context.usage.sessionCost": "Session cost",
   "context.usage.olderSessions": "{{count}} older sessions",
@@ -1516,7 +1516,8 @@ export const dict = {
   "task.backgroundAgents.openAll": "Open all background agents",
   "task.backgroundAgents.cancel": "Stop",
   "task.backgroundAgents.continueInBackground": "Continue in background",
-  "task.backgroundAgents.promoteFailed": "This agent could not continue in the background. It may have finished already.",
+  "task.backgroundAgents.promoteFailed":
+    "This agent could not continue in the background. It may have finished already.",
   "task.backgroundAgents.waiting": "A background agent needs your input",
   "task.backgroundAgents.needsInput": "Needs input",
   "task.backgroundAgents.clearFinished": "Clear finished",

@@ -739,7 +739,8 @@ describe("guided v2 reconnect", () => {
       profile.reconnect(profile.offer()!)
       await flush()
       const settlement = profile.auth()
-      if (settlement.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${settlement.status}`)
+      if (settlement.status !== "settling")
+        throw new Error(`Expected a recoverable settlement, got ${settlement.status}`)
       expect(settlement).toMatchObject({ attemptID: "attempt-1", reason: "recover", step: "ready" })
       // A transport failure releases nothing: the exact ID stays actionable.
       expect(site.cancels).toHaveLength(0)
@@ -830,7 +831,8 @@ describe("guided v2 reconnect", () => {
         profile.reconnect(profile.offer()!)
         await flush()
         const recovered = profile.auth()
-        if (recovered.status !== "settling") throw new Error(`Expected a recoverable settlement, got ${recovered.status}`)
+        if (recovered.status !== "settling")
+          throw new Error(`Expected a recoverable settlement, got ${recovered.status}`)
         const deadline = recovered.challenge?.expires
         expect(deadline).toBe(opened + 600_000)
 

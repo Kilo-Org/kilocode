@@ -191,9 +191,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       setProfileStatus("unavailable")
     } else {
       setData(null)
-      setProfileStatus(
-        next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined,
-      )
+      setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
     }
     if (phase.status === "success") setAuth({ status: "idle" })
     updateOffer(current)
@@ -393,7 +391,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
           ((current.status === "settling" && current.reason === "stop") || current.status === "cancelled") &&
           current.flow === phase.flow &&
           current.attemptID === phase.attemptID
-        if (approval?.confirmationRequired === false && (current === confirming || stoppingExact)) return complete(phase)
+        if (approval?.confirmationRequired === false && (current === confirming || stoppingExact))
+          return complete(phase)
         if (current !== confirming) return
       }
       // A lost POST response is ambiguous. Check status is read-only and addresses this same attempt.
@@ -537,7 +536,14 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   const releaseExpired = (phase: DeviceFlow & { attemptID: string }) => {
     void recoverSettlement(
-      { status: "settling", mode: phase.mode, flow: phase.flow, attemptID: phase.attemptID, reason: "expired", step: "ready" },
+      {
+        status: "settling",
+        mode: phase.mode,
+        flow: phase.flow,
+        attemptID: phase.attemptID,
+        reason: "expired",
+        step: "ready",
+      },
       true,
     )
   }
