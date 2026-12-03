@@ -19454,6 +19454,7 @@ export type RemoteEnableData = {
   query?: {
     directory?: string
     workspace?: string
+    tenant?: "personal"
   }
   url: "/remote/enable"
 }

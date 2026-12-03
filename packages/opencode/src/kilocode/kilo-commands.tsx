@@ -84,6 +84,33 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
           }
         },
       },
+      // /remote-personal: host this process's personal sessions on the selected personal roster.
+      // Only the personal tenant exists; an organization roster cannot be selected. It needs the
+      // Kilo sign-in, not the model catalog: a signed-out run shows the server's sign-in error.
+      {
+        name: "remote.personal",
+        title: "Remote: personal roster",
+        desc: "Share this process's personal sessions on your personal roster",
+        category: "Kilo",
+        slashName: "remote-personal",
+        run: async () => {
+          try {
+            toast.show({ message: "Authorize the personal roster in your browser", variant: "info" })
+            const result = await sdk.client.remote.enable({ tenant: "personal" })
+            if (result.error) {
+              const msg = typeof result.error.message === "string" ? result.error.message : "Failed to enable remote."
+              dialog.replace(() => <DialogAlert title="Error" message={msg} />)
+              return
+            }
+            toast.show({ message: "Personal roster enabled", variant: "success" })
+            dialog.clear()
+          } catch (error) {
+            dialog.replace(() => (
+              <DialogAlert title="Error" message={`Failed to enable the personal roster: ${error}`} />
+            ))
+          }
+        },
+      },
 
       {
         name: "kilo.usage",
