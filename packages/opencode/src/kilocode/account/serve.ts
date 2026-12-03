@@ -12,7 +12,7 @@ import { AccountError, type AccountClient, type Grant, type PersonalProfile } fr
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
-type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
+type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -175,6 +175,14 @@ export function managedAccount(
                   value.kind === "device"
                     ? `Open URL and enter code: ${value.code}`
                     : "Open URL to sign in to your Kilo account.",
+                ...(reconnect && value.kind === "device"
+                  ? {
+                      expiresAt: Math.min(
+                        value.expiresAt,
+                        Date.now() + Math.max(0, Math.floor(until - performance.now())),
+                      ),
+                    }
+                  : {}),
               })
             },
             async () => {},
@@ -281,6 +289,9 @@ export function managedAccount(
     const local = await reading
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
+      if (!local.record && settled?.state === "failed" && settled.reason === "unavailable") {
+        return { state: { ...settled, version: null } }
+      }
       return { state: settled?.state === "failed" ? settled : { state: "signed_out" } }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
@@ -307,7 +318,9 @@ export function managedAccount(
     for (let retry = 0; retry < 2; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
-      if (owner.phase === "cancelling") return { state: failure("cancelled") }
+      // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
+      // settled cancellation, so a host cannot reopen enrollment until a later read sees the settled state.
+      if (owner.phase === "cancelling") return { state: { state: "pending" } }
       if (owner.phase === "logging_out") return { state: failure("revocation_pending") }
       if (owner.phase === "cooldown") {
         const seconds = retryRemaining(owner.retryNotBefore)

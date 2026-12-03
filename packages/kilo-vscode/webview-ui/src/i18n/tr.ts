@@ -654,6 +654,16 @@ export const dict = {
   "profile.unavailable": "Kilo profiliniz yüklenemedi. Kilo şu anda erişilemez durumda olabilir.",
   "profile.stale": "Profiliniz yenilenemedi. En son yüklenen bilgiler gösteriliyor.",
   "profile.action.login": "Kilo Code ile giriş yap",
+  "profile.reconnect.title": "Kilo hesap modu",
+  "profile.reconnect.description":
+    "Bu hesabı yeni güvenli oturum açmaya taşımak için Kilo'yu yeniden bağlayın. Hesabınız aynı kalır.",
+  "profile.reconnect.action": "Kilo'yu yeniden bağla",
+  "profile.reconnect.confirm.title": "Bu sizin Kilo hesabınız mı?",
+  "profile.reconnect.confirm.description":
+    "Kilo bu cihazda kayıtlı hesabı doğrulayamadı, bu yüzden oturum açtığınız hesabı kontrol etti. Onaylamak aynı hesabı korur.",
+  "profile.reconnect.confirm.account": "{account} olarak yeniden bağlan",
+  "profile.reconnect.cancel": "İptal",
+  "deviceAuth.title.reconnect": "Kilo hesabınız yeniden bağlanıyor",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",
   "profile.usage.title": "Planlar ve kullanım",
