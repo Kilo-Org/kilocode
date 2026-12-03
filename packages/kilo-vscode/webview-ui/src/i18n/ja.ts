@@ -698,6 +698,16 @@ export const dict = {
   "profile.unavailable": "Kilo プロフィールを読み込めませんでした。現在 Kilo に接続できない可能性があります。",
   "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
   "profile.action.login": "Kilo Codeでログイン",
+  "profile.reconnect.title": "Kilo アカウントモード",
+  "profile.reconnect.description":
+    "このアカウントを新しい安全なサインインに移行するには、Kilo を再接続します。アカウントは変わりません。",
+  "profile.reconnect.action": "Kilo を再接続",
+  "profile.reconnect.confirm.title": "これはあなたの Kilo アカウントですか？",
+  "profile.reconnect.confirm.description":
+    "Kilo はこのデバイスに保存されたアカウントを確認できなかったため、サインインしたアカウントを確認しました。承認すると同じアカウントが維持されます。",
+  "profile.reconnect.confirm.account": "{account} として再接続",
+  "profile.reconnect.cancel": "キャンセル",
+  "deviceAuth.title.reconnect": "Kilo アカウントを再接続しています",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
   "profile.usage.title": "プランと使用状況",

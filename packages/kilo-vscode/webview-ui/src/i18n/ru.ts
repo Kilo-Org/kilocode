@@ -701,6 +701,16 @@ export const dict = {
   "profile.unavailable": "Не удалось загрузить ваш профиль Kilo. Возможно, Kilo сейчас недоступен.",
   "profile.stale": "Не удалось обновить ваш профиль. Показаны последние загруженные данные.",
   "profile.action.login": "Войти через Kilo Code",
+  "profile.reconnect.title": "Режим аккаунта Kilo",
+  "profile.reconnect.description":
+    "Переподключите Kilo, чтобы перевести этот аккаунт на новый безопасный вход. Аккаунт останется прежним.",
+  "profile.reconnect.action": "Переподключить Kilo",
+  "profile.reconnect.confirm.title": "Это ваш аккаунт Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo не удалось проверить аккаунт, сохранённый на этом устройстве, поэтому он проверил аккаунт, с которым вы вошли. После подтверждения останется тот же аккаунт.",
+  "profile.reconnect.confirm.account": "Переподключиться как {account}",
+  "profile.reconnect.cancel": "Отмена",
+  "deviceAuth.title.reconnect": "Переподключение аккаунта Kilo",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Обновить баланс",
   "profile.usage.title": "Тарифы и использование",

@@ -39,6 +39,11 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
       media,
     )
     if (record(callbackResponse)) callbackResponse.schema = { type: "boolean" }
+    const authRemoveResponse = field(paths["/auth/{providerID}"], "delete", "responses", "200", "content", media)
+    if (record(authRemoveResponse)) {
+      const description = field(authRemoveResponse, "schema", "description")
+      authRemoveResponse.schema = { type: "boolean", description }
+    }
     const status = field(paths["/kilo/auth-status"], "get", "responses", "200", "content", media, "schema")
     const profile = field(paths["/kilo/profile"], "get", "responses", "200", "content", media, "schema")
     const authorization = paths["/provider/{providerID}/oauth/authorize"]
@@ -61,6 +66,7 @@ export function accountDocApi<Id extends string, Groups extends HttpApiGroup.Any
     removeProperty(authorize, "reconnect")
     removeProperty(callback, "attemptID")
     removeProperty(schemas.ProviderAuthAuthorization, "attemptID")
+    removeProperty(schemas.ProviderAuthAuthorization, "expiresAt")
 
     for (const name in schemas) {
       // Detach the managed field from any numbered variant of the shared provider error.

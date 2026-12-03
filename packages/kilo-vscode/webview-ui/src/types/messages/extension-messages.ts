@@ -472,9 +472,12 @@ export interface OrganizationSwitchResultMessage {
 
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"
+  attemptID?: string
   code?: string
   verificationUrl: string
   expiresIn: number
+  /** Set when this card belongs to Reconnect Kilo, so its copy stays about the existing account. */
+  kind?: "reconnect"
 }
 
 export interface DeviceAuthCompleteMessage {
@@ -482,8 +485,26 @@ export interface DeviceAuthCompleteMessage {
 }
 
 export type DeviceAuthFailedMessage =
-  | { type: "deviceAuthFailed"; error: string }
-  | { type: "deviceAuthFailed"; retryAfterSeconds: number }
+  | { type: "deviceAuthFailed"; error: string; reason?: string }
+  | { type: "deviceAuthFailed"; retryAfterSeconds: number; reason?: string }
+
+/**
+ * The CLI verified no prior account and holds the fresh grant. The user must
+ * approve the account it shows before anything is published.
+ */
+/** Whether this CLI/account may offer Reconnect Kilo at all. */
+export interface ReconnectAvailabilityMessage {
+  type: "reconnectAvailability"
+  available: boolean
+}
+
+export interface ReconnectConfirmRequiredMessage {
+  type: "reconnectConfirmRequired"
+  attemptID: string
+  account?: { email: string; name?: string }
+  displayName?: string
+  error?: string
+}
 
 export interface DeviceAuthCancelledMessage {
   type: "deviceAuthCancelled"
@@ -1909,6 +1930,8 @@ export type ExtensionMessage =
   | DeviceAuthCompleteMessage
   | DeviceAuthFailedMessage
   | DeviceAuthCancelledMessage
+  | ReconnectConfirmRequiredMessage
+  | ReconnectAvailabilityMessage
   | NavigateMessage
   | AgentManagerSettingsLoadedMessage
   | AgentManagerSettingsBranchesLoadedMessage

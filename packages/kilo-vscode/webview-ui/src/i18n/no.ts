@@ -665,6 +665,16 @@ export const dict = {
   "profile.unavailable": "Kunne ikke laste inn Kilo-profilen din. Kilo er kanskje ikke tilgjengelig akkurat nå.",
   "profile.stale": "Kunne ikke oppdatere profilen din. Viser de sist innlastede opplysningene.",
   "profile.action.login": "Logg inn med Kilo Code",
+  "profile.reconnect.title": "Kilo-kontomodus",
+  "profile.reconnect.description":
+    "Koble til Kilo på nytt for å flytte denne kontoen til den nye sikre påloggingen. Kontoen forblir den samme.",
+  "profile.reconnect.action": "Koble til Kilo på nytt",
+  "profile.reconnect.confirm.title": "Er dette Kilo-kontoen din?",
+  "profile.reconnect.confirm.description":
+    "Kilo kunne ikke bekrefte kontoen som er lagret på denne enheten, og kontrollerte derfor kontoen du logget inn med. Godkjenning beholder samme konto.",
+  "profile.reconnect.confirm.account": "Koble til på nytt som {account}",
+  "profile.reconnect.cancel": "Avbryt",
+  "deviceAuth.title.reconnect": "Kobler til Kilo-kontoen din på nytt",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Oppdater saldo",
   "profile.usage.title": "Abonnementer og forbruk",

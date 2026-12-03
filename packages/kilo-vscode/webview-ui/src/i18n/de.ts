@@ -717,6 +717,16 @@ export const dict = {
     "Dein Kilo-Profil konnte nicht geladen werden. Kilo ist möglicherweise gerade nicht erreichbar.",
   "profile.stale": "Dein Profil konnte nicht aktualisiert werden. Es werden die zuletzt geladenen Daten angezeigt.",
   "profile.action.login": "Mit Kilo Code anmelden",
+  "profile.reconnect.title": "Kilo-Kontomodus",
+  "profile.reconnect.description":
+    "Verbinde Kilo erneut, um dieses Konto auf die neue sichere Anmeldung umzustellen. Dein Konto bleibt dasselbe.",
+  "profile.reconnect.action": "Kilo erneut verbinden",
+  "profile.reconnect.confirm.title": "Ist das dein Kilo-Konto?",
+  "profile.reconnect.confirm.description":
+    "Kilo konnte das auf diesem Gerät gespeicherte Konto nicht bestätigen und hat deshalb das Konto geprüft, mit dem du dich angemeldet hast. Wenn du es bestätigst, bleibt dasselbe Konto erhalten.",
+  "profile.reconnect.confirm.account": "Erneut verbinden als {account}",
+  "profile.reconnect.cancel": "Abbrechen",
+  "deviceAuth.title.reconnect": "Kilo-Konto wird erneut verbunden",
   "profile.balance.title": "Guthaben",
   "profile.balance.refresh": "Guthaben aktualisieren",
   "profile.usage.title": "Tarife & Nutzung",

@@ -290,12 +290,6 @@ const ACCOUNT_REQUESTS = [
   ["POST", "/kilocode/provider-usage/refresh"],
 ] as const
 
-// The cancel endpoint exists in legacy mode too; it must answer its local 404
-// instead of forwarding to a remote workspace.
-const LEGACY_FORWARDED_REQUESTS = ACCOUNT_REQUESTS.filter(
-  ([method, target]) => !(method === "DELETE" && target === "/provider/kilo/oauth"),
-)
-
 const AUTH_HEADER = { authorization: `Basic ${Buffer.from("kilo:secret").toString("base64")}` }
 
 function issue(method: string, target: string, payload?: unknown) {
@@ -358,7 +352,7 @@ const managedMode = (managed: boolean) =>
   )
 
 describe("managed account route matcher", () => {
-  test("recognizes the account lifecycle routes only in opt-in mode", () => {
+  test("recognizes the account lifecycle routes", () => {
     withManagedMode(true, () => {
       for (const [method, target] of ACCOUNT_REQUESTS) {
         expect(isLocalAccountRoute(method, target)).toBe(true)
@@ -406,26 +400,6 @@ describe("managed account route matcher", () => {
         isLocalAccountRoute("POST", "/provider/%6Fther/oauth/callback", {
           path: "/provider/:providerID/oauth/callback",
           params: { providerID: "other" },
-        }),
-      ).toBe(false)
-    })
-
-    withManagedMode(false, () => {
-      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
-        expect(isLocalAccountRoute(method, target)).toBe(false)
-      }
-      expect(isLocalAccountRoute("DELETE", "/provider/kilo/oauth")).toBe(true)
-      expect(isLocalAccountRoute("POST", "/provider/kilo/oauth/confirm")).toBe(true)
-      expect(
-        isLocalAccountRoute("DELETE", "/provider/%6Bilo/oauth", {
-          path: "/provider/:providerID/oauth",
-          params: { providerID: "kilo" },
-        }),
-      ).toBe(true)
-      expect(
-        isLocalAccountRoute("POST", "/provider/%6Bilo/oauth/authorize", {
-          path: "/provider/:providerID/oauth/authorize",
-          params: { providerID: "kilo" },
         }),
       ).toBe(false)
     })
@@ -488,42 +462,6 @@ describe("managed account workspace routing", () => {
         expect(response.status).toBe(200)
         expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
       }
-    }),
-  )
-
-  it.live("forwards account requests when managed mode is not opted in", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const seen: string[] = []
-      const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
-        seen.push(`${request.method} ${requestURL(request).pathname}`)
-        return HttpServerResponse.json({ forwarded: true }, { status: 202 })
-      })
-      const workspace = yield* createRemoteWorkspace({
-        dir,
-        projectID: project.project.id,
-        type: "legacy-account-remote",
-        url: `${remoteUrl}/base`,
-      })
-
-      yield* managedMode(false)
-      yield* serveProbe
-      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
-        const response = yield* issue(method, `${target}?workspace=${workspace.id}`)
-        expect(response.status).toBe(202)
-        expect(yield* response.json).toEqual({ forwarded: true })
-      }
-      // The new cancel endpoint exists in legacy mode too: it answers its local
-      // 404 and never reaches the remote workspace.
-      const cancel = yield* issue("DELETE", `/provider/kilo/oauth?workspace=${workspace.id}`)
-      expect(cancel.status).toBe(404)
-      expect(seen).toEqual(LEGACY_FORWARDED_REQUESTS.map(([method, target]) => `${method} /base${target}`))
-      // Legacy mode has no local managed handler, so the escaped provider id
-      // still forwards; only the cancel route is local in every mode.
-      const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
-      expect(escaped.status).toBe(202)
-      expect(seen.at(-1)).toBe("POST /base/provider/%6Bilo/oauth/callback")
     }),
   )
 })

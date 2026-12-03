@@ -18,6 +18,8 @@ interface DeviceAuthCardProps {
   expiresIn?: number
   error?: string
   retryAfterSeconds?: number
+  /** Reconnect keeps the existing account; the card says so instead of offering a fresh sign-in. */
+  kind?: "reconnect"
   onCancel: () => void
   onRetry: () => void
 }
@@ -169,6 +171,10 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               {language.t("deviceAuth.status.initiating")}
             </span>
           </div>
+          {/* The card must always be escapable: a preflight or confirmation can outlive its client. */}
+          <Button variant="ghost" onClick={props.onCancel} style={{ width: "100%" }}>
+            {language.t("common.cancel")}
+          </Button>
         </Card>
       </Match>
 
@@ -184,7 +190,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               "text-align": "center",
             }}
           >
-            {language.t("deviceAuth.title")}
+            {language.t(props.kind === "reconnect" ? "deviceAuth.title.reconnect" : "deviceAuth.title")}
           </h3>
 
           {/* Step 1: URL */}

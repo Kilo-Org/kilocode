@@ -97,7 +97,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "boolean",
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["local_reset"]
+                    }
+                  ],
                   "description": "Successfully removed authentication credentials"
                 }
               }
@@ -14154,6 +14162,8 @@
                                 "inactive",
                                 "invalid_request",
                                 "revocation_pending",
+                                "store_inconsistent",
+                                "store_prerequisite_absent",
                                 "store_unavailable",
                                 "unavailable",
                                 "sign_in_in_progress",
@@ -32679,6 +32689,8 @@
               "inactive",
               "invalid_request",
               "revocation_pending",
+              "store_inconsistent",
+              "store_prerequisite_absent",
               "store_unavailable",
               "unavailable",
               "sign_in_in_progress",
@@ -42287,6 +42299,10 @@
           },
           "attemptID": {
             "type": "string"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "description": "Managed reconnect device deadline as Unix milliseconds"
           }
         },
         "required": ["url", "method", "instructions"],
@@ -42332,6 +42348,8 @@
                   "inactive",
                   "invalid_request",
                   "revocation_pending",
+                  "store_inconsistent",
+                  "store_prerequisite_absent",
                   "store_unavailable",
                   "unavailable",
                   "sign_in_in_progress",
