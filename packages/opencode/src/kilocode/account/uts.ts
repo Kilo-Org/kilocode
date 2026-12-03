@@ -259,7 +259,14 @@ export type AccountClient = {
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
-  gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  gateway: (
+    grant: Grant,
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void,
+    dispatchSignal?: () => AbortSignal,
+  ) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -583,7 +590,14 @@ export function client(
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
-  async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
+  async function gateway(
+    grant: Grant,
+    input: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void,
+    dispatchSignal?: () => AbortSignal,
+  ) {
     const url = new URL(input)
     if (
       url.origin !== new URL(where.gateway).origin ||
@@ -605,7 +619,7 @@ export function client(
       ...init,
       headers,
       redirect: "error",
-      signal,
+      signal: dispatchSignal?.() ?? signal,
       ...secureFetch,
     } satisfies BunFetchRequestInit)
     try {

@@ -70,7 +70,7 @@ try {
   if (mode.endsWith("indexing")) {
     const config = new CodeIndexConfigManager({ enabled: true, embedderProvider: "kilo", modelId: "fixture", modelDimension: 1 }, true)
     const factory = new CodeIndexServiceFactory(config, root, new CacheManager(root, root), root, undefined, {
-      managed: (body, signal) => send("embeddings", { method: "POST", body }, signal),
+      managed: (body, timeout) => send("embeddings", { method: "POST", body }, AbortSignal.timeout(timeout ?? 5_000)),
     })
     const { embeddings } = await factory.createEmbedder().createEmbeddings(["fixture"])
     if (embeddings[0]?.[0] !== 0.25) throw new Error("unexpected managed embedding")

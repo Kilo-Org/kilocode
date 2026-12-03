@@ -2,6 +2,7 @@ import path from "path"
 
 import { getDefaultModelId } from "./model-registry"
 import { resolveEmbeddingProfile } from "./embedding-profile"
+import { EmbeddingProblem } from "./shared/embedding-problem"
 
 import { OpenAiEmbedder } from "./embedders/openai"
 import { KiloEmbedder } from "./embedders/kilo"
@@ -204,6 +205,7 @@ export class CodeIndexServiceFactory {
       }
       return result
     } catch (err) {
+      if (err instanceof EmbeddingProblem) throw err
       log.error("embedder validation failed", { err })
       return {
         valid: false,

@@ -1,5 +1,4 @@
 import type {
-  EmbeddingTransport,
   IndexingConfigInput,
   IndexingTelemetryEvent,
   VectorStoreSearchResult,
@@ -7,16 +6,18 @@ import type {
 import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
 import { zeroID } from "@opencode-ai/core/kilocode/zero-id"
 import { withTimeout } from "@/util/timeout"
-import type {
-  Embedding,
-  EmbeddingOutcome,
-  EmbeddingReply,
-  EmbeddingResponse,
-  Event,
-  Log,
-  Message,
-  Request,
-  Result,
+import {
+  decodeError,
+  encodeError,
+  type Embedding,
+  type EmbeddingOutcome,
+  type EmbeddingReply,
+  type EmbeddingResponse,
+  type Event,
+  type Log,
+  type Message,
+  type Request,
+  type Result,
 } from "./indexing-worker-protocol"
 import type { IndexingWarning } from "./indexing-warning"
 
@@ -25,13 +26,20 @@ declare global {
 }
 
 export namespace IndexingWorker {
+  export type Transport =
+    | { beforeEmbedding(): Promise<void> }
+    | {
+        managed(body: string, signal: AbortSignal, validationTimeoutMs?: number): Promise<EmbeddingResponse>
+        checkCurrent(): void
+      }
+
   export type Hooks = {
     status(status: IndexingStatus): void
     telemetry(event: IndexingTelemetryEvent): void
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
-    transport?: EmbeddingTransport
+    transport?: Transport
   }
 
   export type Driver = {
@@ -45,7 +53,7 @@ export namespace IndexingWorker {
   type Host = Driver & {
     use(hooks: Hooks): void
     event(message: Event): void
-    embedding(message: Embedding, signal: AbortSignal): Promise<EmbeddingResponse | undefined>
+    embedding(message: Embedding, send: (result: EmbeddingOutcome) => void): Promise<void>
     fail(err: unknown): void
   }
 
@@ -65,6 +73,8 @@ export namespace IndexingWorker {
   const pool = new Map<string, Host>()
   let shared: Channel | undefined
 
+  const stale = "Indexing configuration is no longer current."
+
   const channel = () => {
     if (shared && !shared.stopped) return shared
 
@@ -79,14 +89,11 @@ export namespace IndexingWorker {
       id: 0,
       stopped: false,
     }
-    const embeddings = new Map<number, AbortController>()
 
     const fail = (err: unknown) => {
       if (state.stopped) return
       state.stopped = true
       for (const item of state.pending.values()) item.reject(err)
-      for (const ctl of embeddings.values()) ctl.abort()
-      embeddings.clear()
       state.pending.clear()
       for (const host of state.hosts.values()) host.fail(err)
       state.hosts.clear()
@@ -96,28 +103,18 @@ export namespace IndexingWorker {
 
     state.task.onmessage = (event: MessageEvent<Message>) => {
       const message = event.data
-      if (message.type === "embedding-cancel") {
-        embeddings.get(message.id)?.abort()
-        embeddings.delete(message.id)
-        return
-      }
       if (message.type === "embedding") {
         const host = state.hosts.get(message.key)
-        const ctl = new AbortController()
-        embeddings.set(message.id, ctl)
         const send = (result: EmbeddingOutcome) => {
-          if (!embeddings.delete(message.id)) return
+          if (state.stopped) return
           const reply: EmbeddingReply = { type: "embedding-reply", id: message.id, ...result }
           state.task.postMessage(reply, result.ok && result.response?.body ? [result.response.body] : [])
         }
         if (!host) {
-          send({ ok: false, error: "Indexing configuration is no longer current." })
+          send({ ok: false, error: encodeError(new Error(stale)) })
           return
         }
-        void host.embedding(message, ctl.signal).then(
-          (response) => send({ ok: true, response }),
-          (err: unknown) => send({ ok: false, error: err instanceof Error ? err.message : "Embedding request failed." }),
-        )
+        void host.embedding(message, send).catch((err) => send({ ok: false, error: encodeError(err) }))
         return
       }
       if (message.type === "event") {
@@ -136,7 +133,7 @@ export namespace IndexingWorker {
         request.resolve(message)
         return
       }
-      request.reject(new Error(message.error))
+      request.reject(decodeError(message.error))
     }
     state.task.onerror = (event) => fail(event.error ?? new Error(event.message))
     state.task.addEventListener("close", () => fail(new Error("Indexing worker exited.")))
@@ -184,16 +181,23 @@ export namespace IndexingWorker {
         if (message.event === "warning") callbacks.warning(message.data)
         if (message.event === "log") callbacks.log(message.data)
       },
-      async embedding(message, signal) {
-        if (!active || message.generation !== generation) throw new Error("Indexing configuration is no longer current.")
+      async embedding(message, send) {
+        const check = () => {
+          if (!active || message.generation !== generation || state.hosts.get(key) !== host) throw new Error(stale)
+        }
+        check()
         const transport = callbacks.transport
         if (message.body === undefined) {
           if (transport && "beforeEmbedding" in transport) await transport.beforeEmbedding()
+          check()
+          send({ ok: true })
           return
         }
         if (!transport || !("managed" in transport)) throw new Error("Managed indexing transport is unavailable.")
-        const response = await transport.managed(message.body, AbortSignal.any([signal, lifetime.signal]))
-        return { status: response.status, body: response.body && await response.arrayBuffer() }
+        const response = await transport.managed(message.body, lifetime.signal, message.validationTimeoutMs)
+        check()
+        transport.checkCurrent()
+        send({ ok: true, response })
       },
       fail(err) {
         if (!active) return

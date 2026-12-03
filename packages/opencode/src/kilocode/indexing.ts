@@ -4,11 +4,11 @@ import { realpathSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import {
   KILO_INDEXING_FEATURE,
-  type EmbeddingTransport,
   type IndexingConfigInput,
   type IndexingTelemetryEvent,
   type VectorStoreSearchResult,
 } from "@kilocode/kilo-indexing/engine"
+import { EmbeddingProblem } from "@kilocode/kilo-indexing/embedding-problem"
 import { toIndexingConfigInput, type IndexingConfig } from "@kilocode/kilo-indexing/config"
 import { hasIndexingPlugin } from "@kilocode/kilo-indexing/detect"
 import { IndexingStatus, disabledIndexingStatus } from "@kilocode/kilo-indexing/status"
@@ -38,6 +38,7 @@ import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-accou
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
+import { waitForAccount } from "@/kilocode/account/wait"
 import { MAX_RETRY_AFTER_SECONDS } from "@/kilocode/account/wire"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 
@@ -53,51 +54,48 @@ const noConsent = () =>
 const signIn = "Sign in to Kilo to use codebase indexing. Run `kilo account login`."
 const reconnect = "Reconnect to Kilo to use codebase indexing. Run `kilo account logout`, then `kilo account login`."
 const ACCOUNT_CHECK_MS = 1_000
-
-class IndexingAccountProblem extends Error {
-  constructor(message: string, readonly retryAfter?: number) {
-    super(message)
-  }
-}
+const CATALOG_TIMEOUT_MS = 10_000
+const EMBEDDING_PREPARATION_TIMEOUT_MS = 25_000
+const EMBEDDING_REQUEST_TIMEOUT_MS = 600_000
 
 function accountProblem(err: unknown) {
-  if (err instanceof IndexingAccountProblem) return err
-  if (err instanceof GatewayReauthorizationRequired) return new IndexingAccountProblem(reconnect)
-  if (err instanceof ManagedInference.ManagedInferenceError) return new IndexingAccountProblem(err.message)
+  if (err instanceof EmbeddingProblem) return err
+  if (err instanceof GatewayReauthorizationRequired) return new EmbeddingProblem(reconnect)
+  if (err instanceof ManagedInference.ManagedInferenceError) return new EmbeddingProblem(err.message)
   if (err instanceof AccountError) {
     switch (err.reason) {
       case "inactive":
       case "reconnect_required":
       case "revocation_pending":
-        return new IndexingAccountProblem(reconnect)
+        return new EmbeddingProblem(reconnect)
       case "rate_limited":
-        return new IndexingAccountProblem(
+        return new EmbeddingProblem(
           "Kilo is temporarily limiting requests. Codebase indexing will retry.",
           err.retryAfterSeconds ?? 1,
         )
       case "unavailable":
       case "account_busy":
       case "store_unavailable":
-        return new IndexingAccountProblem(
+        return new EmbeddingProblem(
           "Kilo is temporarily unavailable. Codebase indexing will retry.",
           err.retryAfterSeconds ?? 1,
         )
       default:
-        return new IndexingAccountProblem("Kilo refused to authorize codebase indexing. Check your account and settings.")
+        return new EmbeddingProblem("Kilo refused to authorize codebase indexing. Check your account and settings.")
     }
   }
-  return new IndexingAccountProblem("Kilo is temporarily unavailable. Codebase indexing will retry.", 1)
+  return new EmbeddingProblem("Kilo is temporarily unavailable. Codebase indexing will retry.", 1)
 }
 
-type IndexingAccount = { version: string } | { disabled?: true; problem: IndexingAccountProblem }
+type IndexingAccount = { version: string } | { disabled?: true; problem: EmbeddingProblem }
 
 async function readIndexingAccount(): Promise<IndexingAccount> {
   try {
     const { state } = await serveAccount.read()
     if (state.state === "signed_in") return { version: state.version }
-    if (state.state === "signed_out") return { disabled: true, problem: new IndexingAccountProblem(signIn) }
+    if (state.state === "signed_out") return { disabled: true, problem: new EmbeddingProblem(signIn) }
     if (state.state === "pending") {
-      return { disabled: true, problem: new IndexingAccountProblem("Kilo sign-in is in progress.") }
+      return { disabled: true, problem: new EmbeddingProblem("Kilo sign-in is in progress.") }
     }
     return { problem: accountProblem(new AccountError("", state.reason, state.retryAfterSeconds)) }
   } catch (err) {
@@ -214,7 +212,7 @@ async function model(input: IndexingConfigInput, managedBaseURL?: string, signal
           onError(issue) {
             const status = issue.status
             const retry = status === undefined || status === 408 || status === 425 || status === 429 || status >= 500
-            throw new IndexingAccountProblem(issue.message, retry ? retrySeconds(issue.retryAfter) : undefined)
+            throw new EmbeddingProblem(issue.message, retry ? retrySeconds(issue.retryAfter) : undefined)
           },
         }
       : { baseURL: input.kiloBaseUrl, token: input.kiloApiKey },
@@ -353,7 +351,13 @@ export namespace KiloIndexing {
     entry?: Entry
     disposed?: boolean
     controller: AbortController
-    managed?: { revision?: string; retryAfter?: number; timer?: ReturnType<typeof setTimeout> }
+    managed?: {
+      revision?: string
+      attempt: number
+      problem?: EmbeddingProblem
+      retryAt?: number
+      timer?: ReturnType<typeof setTimeout>
+    }
   }
 
   export const Event = IndexingEvent
@@ -383,7 +387,7 @@ export namespace KiloIndexing {
     return entry
   }
 
-  const boot = async (hit: Cache): Promise<Entry> => {
+  const boot = async (hit: Cache, attempt: number): Promise<Entry> => {
     const instance = Instance.current
     const dir = instance.directory
     if (process.env["KILO_DISABLE_CODEBASE_INDEXING"] === "vscode-no-workspace") {
@@ -437,59 +441,110 @@ export namespace KiloIndexing {
       )
     }
     let cfgInput: IndexingConfigInput
-    let transport: EmbeddingTransport = { beforeEmbedding: authorize }
-    let dispatchProblem: IndexingAccountProblem | undefined
+    let transport: IndexingWorker.Transport = { beforeEmbedding: authorize }
+    const lifetime = hit.controller.signal
+    let catalogDeadline: AbortSignal | undefined
     try {
       if (managedBaseURL) {
-        hit.managed = { revision: accountRevision() }
+        const managed: NonNullable<Cache["managed"]> = { revision: accountRevision(), attempt }
+        hit.managed = managed
         const account = await readIndexingAccount()
         if ("problem" in account) {
           const { problem } = account
-          hit.managed.retryAfter = problem.retryAfter
+          managed.problem = problem
           return track(hit, await inert(() => (account.disabled ? disabledIndexingStatus(problem.message) : failed(problem))))
         }
         const endpoint = managedBaseURL.replace(/\/$/, "") + "/embeddings"
+        const capture = (err: unknown) => {
+          const problem = accountProblem(err)
+          if (!lifetime.aborted) {
+            const previous = managed.problem?.retryAfterSeconds
+            if (!managed.problem || (previous !== undefined && (problem.retryAfterSeconds ?? Infinity) > previous)) {
+              managed.problem = problem
+              managed.retryAt = undefined
+              status(failed(problem))
+            }
+          }
+          return problem
+        }
+        const checkCurrent = () => {
+          lifetime.throwIfAborted()
+          const revision = accountRevision()
+          if (revision === undefined) throw capture(new AccountError("", "store_unavailable"))
+          if (revision !== managed.revision) throw capture(new EmbeddingProblem(reconnect))
+          if (managed.problem) throw managed.problem
+        }
         transport = {
-          async managed(body, signal) {
-            dispatchProblem = undefined
-            const dispatchSignal = AbortSignal.any([hit.controller.signal, signal])
+          checkCurrent,
+          async managed(body, worker, validationTimeoutMs) {
+            checkCurrent()
+            const request = AbortSignal.any(
+              validationTimeoutMs === undefined
+                ? [lifetime, worker]
+                : [lifetime, worker, AbortSignal.timeout(validationTimeoutMs)],
+            )
+            const preparation = AbortSignal.any([request, AbortSignal.timeout(EMBEDDING_PREPARATION_TIMEOUT_MS)])
+            let receiving = request
             try {
-              dispatchSignal.throwIfAborted()
-              await authorize()
-              dispatchSignal.throwIfAborted()
-              const response = await serveAccount.gateway(account.version, endpoint, {
-                method: "POST",
-                headers: { "Content-Type": "application/json", [HEADER_FEATURE]: KILO_INDEXING_FEATURE },
-                body,
-                signal: dispatchSignal,
-              })
-              if (response.status === 401 || response.status === 403) {
+              preparation.throwIfAborted()
+              await waitForAccount(authorize(), preparation)
+              preparation.throwIfAborted()
+              const response = await serveAccount.gateway(
+                account.version,
+                endpoint,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", [HEADER_FEATURE]: KILO_INDEXING_FEATURE },
+                  body,
+                  signal: preparation,
+                },
+                () => {
+                  checkCurrent()
+                  receiving = AbortSignal.any([request, AbortSignal.timeout(EMBEDDING_REQUEST_TIMEOUT_MS)])
+                  return receiving
+                },
+              )
+              if (!response.ok && response.status !== 400 && response.status !== 422) {
                 void response.body?.cancel().catch(() => {})
-                throw new IndexingAccountProblem(reconnect)
-              }
-              if (response.status === 429 || response.status === 408 || response.status >= 500) {
-                dispatchProblem = new IndexingAccountProblem(
-                  "Kilo embeddings are temporarily unavailable. Codebase indexing will retry.",
-                  retrySeconds(response.headers.get("Retry-After") ?? undefined),
+                if (response.status === 401 || response.status === 403) throw new EmbeddingProblem(reconnect)
+                if (
+                  response.status === 408 ||
+                  response.status === 425 ||
+                  response.status === 429 ||
+                  response.status >= 500
+                ) {
+                  throw new EmbeddingProblem(
+                    "Kilo embeddings are temporarily unavailable. Codebase indexing will retry.",
+                    retrySeconds(response.headers.get("Retry-After") ?? undefined),
+                  )
+                }
+                throw new EmbeddingProblem(
+                  "Kilo refused the embedding request. Check your account and indexing settings.",
                 )
               }
-              return response
+              const data = response.body === null ? null : await response.arrayBuffer()
+              receiving.throwIfAborted()
+              return { status: response.status, body: data }
             } catch (err) {
-              dispatchProblem = accountProblem(err)
-              throw dispatchProblem
+              worker.throwIfAborted()
+              throw capture(err)
             }
           },
         }
+        catalogDeadline = AbortSignal.timeout(CATALOG_TIMEOUT_MS)
       } else if (resolved.enabled && resolved.embedderProvider === "kilo") {
         await authorize()
       }
       cfgInput = await model(
         resolved,
         managedBaseURL,
-        managedBaseURL ? AbortSignal.any([hit.controller.signal, AbortSignal.timeout(10_000)]) : undefined,
+        catalogDeadline ? AbortSignal.any([lifetime, catalogDeadline]) : undefined,
       )
     } catch (err) {
-      if (hit.managed && err instanceof IndexingAccountProblem) hit.managed.retryAfter = err.retryAfter
+      if (!lifetime.aborted && catalogDeadline?.aborted) {
+        err = new EmbeddingProblem("Loading Kilo embedding models timed out. Codebase indexing will retry.", 1)
+      }
+      if (hit.managed && err instanceof EmbeddingProblem) hit.managed.problem = err
       log.warn("indexing model resolution failed", { err })
       return track(hit, await inert(() => failed(err)))
     }
@@ -615,9 +670,21 @@ export namespace KiloIndexing {
     const err = await LanceDBRuntime.ensure(cfgInput.vectorStoreProvider)
       .then(async () => {
         if (hit.disposed) return
-        const engine = IndexingWorker.create(dir, root, { status, telemetry, warning, log: output, failure, transport })
+        const engine = IndexingWorker.create(dir, root, {
+          status: (next) => {
+            if (hit.managed?.problem) return
+            if (next.state === "Complete" && hit.managed) hit.managed.attempt = 0
+            status(next)
+          },
+          telemetry,
+          warning,
+          log: output,
+          failure,
+          transport,
+        })
         base.engine = engine
-        box.status = await engine.init(cfgInput, baseline)
+        const initialized = await engine.init(cfgInput, baseline)
+        if (!hit.managed?.problem) box.status = initialized
         base.initialized = true
       })
       .then(
@@ -631,8 +698,7 @@ export namespace KiloIndexing {
         log.warn("failed to dispose failed project indexing worker", { err: disposeErr, workspacePath: dir })
       })
       base.engine = undefined
-      if (hit.managed) hit.managed.retryAfter = dispatchProblem?.retryAfter
-      const next = failed(dispatchProblem ?? err)
+      const next = failed(err)
       status(next)
       log.error("project indexing initialization failed", {
         err,
@@ -658,24 +724,25 @@ export namespace KiloIndexing {
     return hit.entry?.dispose()
   }
 
-  function watch(dir: string, hit: Cache, attempt: number, retryAt?: number) {
+  function watch(dir: string, hit: Cache) {
     const managed = hit.managed
     if (!managed || hit.disposed) return
-    if (retryAt === undefined && managed.retryAfter !== undefined) {
-      const retryMs = Math.max(managed.retryAfter * 1_000, Math.min(30_000, 1_000 * 2 ** attempt))
-      retryAt = performance.now() + retryMs
+    const seconds = managed.problem?.retryAfterSeconds
+    if (seconds !== undefined && managed.retryAt === undefined) {
+      const retryMs = Math.max(seconds * 1_000, Math.min(30_000, 1_000 * 2 ** managed.attempt))
+      managed.retryAt = performance.now() + retryMs
     }
-    const remaining = retryAt === undefined ? ACCOUNT_CHECK_MS : retryAt - performance.now()
+    const remaining = managed.retryAt === undefined ? ACCOUNT_CHECK_MS : managed.retryAt - performance.now()
     managed.timer = setTimeout(
       Instance.bind(async () => {
         if (hit.disposed) return
         const revision = accountRevision()
         const changed = revision !== undefined && revision !== managed.revision
-        if (!changed && (retryAt === undefined || performance.now() < retryAt)) {
-          watch(dir, hit, attempt, retryAt)
+        if (!changed && (managed.retryAt === undefined || performance.now() < managed.retryAt)) {
+          watch(dir, hit)
           return
         }
-        const replacement = start(dir, changed ? 0 : Math.min(attempt + 1, 5), retire(hit))
+        const replacement = start(dir, changed ? 0 : Math.min(managed.attempt + 1, 5), retire(hit))
         await replacement.promise
           .then((entry) => entry.publish())
           .catch((err) => log.error("failed to rebuild indexing", { err }))
@@ -694,10 +761,10 @@ export namespace KiloIndexing {
       reject: gate.reject,
       controller: new AbortController(),
       promise: Promise.resolve(retiring)
-        .then(Instance.bind(() => boot(next)))
+        .then(Instance.bind(() => boot(next, attempt)))
         .then(Instance.bind(async (entry) => {
           if (next.disposed) await entry.dispose()
-          else watch(dir, next, attempt)
+          else watch(dir, next)
           return entry
         }))
         .catch((err) => {
@@ -793,9 +860,11 @@ export namespace KiloIndexing {
   }
 
   export async function search(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]> {
-    const entry = await hit().promise
+    const current = hit()
+    const entry = await current.promise
     entry.scope(WorkspaceContext.workspaceID)
     if (!entry.initialized || entry.current().state === "Disabled" || !entry.engine) return []
+    if (current.managed?.problem) throw current.managed.problem
     return entry.engine.search(query, directoryPrefix)
   }
 }

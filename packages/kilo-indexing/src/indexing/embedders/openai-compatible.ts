@@ -1,6 +1,7 @@
 import { OpenAI } from "openai"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
 import type { ManagedEmbedding } from "../interfaces/config"
+import { EmbeddingProblem } from "../shared/embedding-problem"
 import {
   MAX_BATCH_TOKENS,
   MAX_ITEM_TOKENS,
@@ -181,6 +182,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     model: string,
     dimensions: number | undefined,
     signal?: AbortSignal,
+    validationTimeoutMs?: number,
   ): Promise<OpenAIEmbeddingResponse> {
     const body = JSON.stringify({
       input: batchTexts,
@@ -189,7 +191,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
       ...(dimensions !== undefined ? { dimensions } : {}),
     })
     const response = this.managed
-      ? await this.managed(body, signal ?? AbortSignal.timeout(30_000))
+      ? await this.managed(body, validationTimeoutMs)
       : await fetch(url, {
           method: "POST",
           headers: {
@@ -248,9 +250,17 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     response: OpenAIEmbeddingResponse
     projected?: { embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }
   }> {
+    const deadline = this.managed && options.timeout !== undefined ? performance.now() + options.timeout : undefined
     const send = async (dimensions: number | undefined): Promise<OpenAIEmbeddingResponse> => {
       if (!this.embeddingsClient || this.isFullUrl) {
-        return this.makeDirectEmbeddingRequest(this.baseUrl, texts, model, dimensions, options.signal)
+        return this.makeDirectEmbeddingRequest(
+          this.baseUrl,
+          texts,
+          model,
+          dimensions,
+          options.signal,
+          deadline === undefined ? undefined : Math.max(0, Math.ceil(deadline - performance.now())),
+        )
       }
       const body = {
         input: texts,
@@ -328,7 +338,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   ): Promise<{ embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }> {
     for (let attempts = 0; attempts < MAX_RETRIES; attempts++) {
       // Check global rate limit before attempting request
-      await this.waitForGlobalRateLimit()
+      if (!this.managed) await this.waitForGlobalRateLimit()
 
       try {
         const { projected } = await this.request(batchTexts, model)
@@ -336,6 +346,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 
         return projected
       } catch (error) {
+        if (error instanceof EmbeddingProblem) throw error
         log.error("OpenAI Compatible embedder batch error", {
           err: error instanceof Error ? error.message : String(error),
           location: "OpenAICompatibleEmbedder:_embedBatchWithRetries",
@@ -383,7 +394,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         let response: OpenAIEmbeddingResponse
 
         // Abort full-endpoint requests on timeout. Base URLs get an SDK timeout instead.
-        const ctl = this.isFullUrl ? new AbortController() : undefined
+        const ctl = this.isFullUrl && !this.managed ? new AbortController() : undefined
         const timer = ctl ? setTimeout(() => ctl.abort(), REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS) : undefined
 
         try {

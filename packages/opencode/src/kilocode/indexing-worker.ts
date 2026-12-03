@@ -1,7 +1,16 @@
 import type { CodeIndexManager } from "@kilocode/kilo-indexing/engine"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { format } from "node:util"
-import type { Request, Message, EmbeddingReply, EmbeddingResponse, Log } from "./indexing-worker-protocol"
+import {
+  decodeError,
+  encodeError,
+  type Request,
+  type Message,
+  type EmbeddingInput,
+  type EmbeddingReply,
+  type EmbeddingResponse,
+  type Log,
+} from "./indexing-worker-protocol"
 import { parseQdrantWarning } from "./indexing-warning"
 
 type Entry = {
@@ -46,23 +55,12 @@ async function dispose(key: string) {
   await entry.manager.dispose()
 }
 
-async function dispatch(request: Extract<Request, { method: "init" }>, body?: string, signal?: AbortSignal) {
-  signal?.throwIfAborted()
+function dispatch(request: Extract<Request, { method: "init" }>, input: EmbeddingInput) {
   const id = next++
   const gate = Promise.withResolvers<EmbeddingResponse | undefined>()
-  const abort = () => {
-    pending.delete(id)
-    gate.reject(signal?.reason)
-    send({ type: "embedding-cancel", id })
-  }
   pending.set(id, gate)
-  signal?.addEventListener("abort", abort, { once: true })
-  send({ type: "embedding", id, key: request.key, generation: request.input.generation, body })
-  try {
-    return await gate.promise
-  } finally {
-    signal?.removeEventListener("abort", abort)
-  }
+  send({ type: "embedding", id, key: request.key, generation: request.input.generation, ...input })
+  return gate.promise
 }
 
 async function init(request: Extract<Request, { method: "init" }>) {
@@ -78,15 +76,15 @@ async function init(request: Extract<Request, { method: "init" }>) {
     request.input.baselineDirectory,
     request.input.managed
       ? {
-          async managed(body, signal) {
-            const response = await dispatch(request, body, signal)
+          async managed(body, validationTimeoutMs) {
+            const response = await dispatch(request, { body, validationTimeoutMs })
             if (!response) throw new Error("Managed indexing transport did not return a response.")
             return new Response(response.body, { status: response.status })
           },
         }
       : {
           async beforeEmbedding() {
-            await dispatch(request)
+            await dispatch(request, {})
           },
         },
   )
@@ -119,8 +117,7 @@ async function handle(request: Request) {
 
     await init(request)
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err)
-    send({ type: "result", id: request.id, method: request.method, ok: false, error })
+    send({ type: "result", id: request.id, method: request.method, ok: false, error: encodeError(err) })
   }
 }
 
@@ -130,7 +127,7 @@ onmessage = (event: MessageEvent<Request | EmbeddingReply>) => {
     const gate = pending.get(request.id)
     pending.delete(request.id)
     if (request.ok) gate?.resolve(request.response)
-    else gate?.reject(new Error(request.error))
+    else gate?.reject(decodeError(request.error))
     return
   }
   const prior = queues.get(request.key) ?? Promise.resolve()

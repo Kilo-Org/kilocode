@@ -34,6 +34,7 @@ type FlowState =
         expiredHold?: boolean
       }
       failure?: Failed
+      logoutFailure?: { stamp: string | null; result: Failed }
     }
   | {
       phase: "enrolling"
@@ -300,6 +301,7 @@ export function managedAccount(
       let stamp: string | null | undefined
       try {
         stamp = version()
+        if (owner.logoutFailure?.stamp === stamp) return { state: owner.logoutFailure.result }
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
@@ -419,9 +421,15 @@ export function managedAccount(
     return finished
   }
 
-  async function gateway(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+  async function gateway(
+    accountVersion: string,
+    url: string,
+    init: RequestInit,
+    dispatchSignal?: () => AbortSignal,
+  ): Promise<Response> {
     const owner = state
-    const { state: status } = await read()
+    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
     const snapshot = cached
@@ -433,7 +441,7 @@ export function managedAccount(
       }
     }
     check()
-    return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
+    return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.
@@ -446,20 +454,26 @@ export function managedAccount(
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
     const finished = Promise.resolve().then(async () => {
+      let stamp: string | null | undefined
       try {
         if (previous.phase === "enrolling") await previous.completion
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        const outcome = await run((store, oauth) => {
+        const outcome = await run(async (store, oauth) => {
           oauth.forget()
-          return revokeAccount(store, oauth, signal)
+          try {
+            return await revokeAccount(store, oauth, signal)
+          } catch (error) {
+            stamp = store.version()
+            throw error
+          }
         })
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
         const failure = accountFailure(error)
-        state = { phase: "idle", failure }
+        state = stamp === undefined ? { phase: "idle" } : { phase: "idle", logoutFailure: { stamp, result: failure } }
         throw fail(failure.reason, failure.retryAfterSeconds)
       }
     })

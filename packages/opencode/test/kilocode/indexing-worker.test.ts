@@ -115,6 +115,9 @@ test("waits for the primary index instead of scanning a worktree independently",
   })
   const failures: unknown[] = []
   let approved = false
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let hold = false
   const engine = IndexingWorker.create(worktree, tmp.path, {
     status() {},
     telemetry() {},
@@ -126,6 +129,10 @@ test("waits for the primary index instead of scanning a worktree independently",
     transport: {
       async beforeEmbedding() {
         if (!approved) throw new Error("Embedding credentials blocked")
+        if (hold) {
+          entered.resolve()
+          await release.promise
+        }
       },
     },
   })
@@ -148,7 +155,17 @@ test("waits for the primary index instead of scanning a worktree independently",
     expect(status.state).toBe("Standby")
     expect(status.message).toContain("primary worktree index")
     expect(requests).toEqual(["/v1/embeddings"])
+
+    hold = true
+    const retired = engine.init(config, main).catch((err: unknown) => err)
+    await entered.promise
+    const disposing = engine.dispose()
+    release.resolve()
+    expect(await retired).toEqual(new Error("Indexing configuration is no longer current."))
+    await disposing
+    expect(requests).toEqual(["/v1/embeddings"])
   } finally {
+    release.resolve()
     await engine.dispose()
     server.stop(true)
   }

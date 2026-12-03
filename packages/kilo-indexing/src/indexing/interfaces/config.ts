@@ -1,6 +1,6 @@
 import type { EmbedderProvider } from "./manager"
 
-export type ManagedEmbedding = (body: string, signal: AbortSignal) => Promise<Response>
+export type ManagedEmbedding = (body: string, validationTimeoutMs?: number) => Promise<Response>
 export type EmbeddingTransport = { managed: ManagedEmbedding } | { beforeEmbedding(): Promise<void> }
 
 /**
