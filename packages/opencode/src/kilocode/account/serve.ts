@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import {
+  accountVersionStamp,
   enroll,
   localAccount,
   localAccountVersion,
@@ -8,7 +9,6 @@ import {
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
-import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import {
   AccountError,
@@ -36,7 +36,7 @@ export interface HostedAccount {
   credential(scope: HostedScope, signal: AbortSignal): Promise<string>
 }
 
-type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
+type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -56,7 +56,7 @@ type FlowState =
         projection?: ReconnectCompletion
         expiredHold?: boolean
       }
-      failure?: Failed
+      failure?: { stamp: string | null; result: Failed }
     }
   | {
       phase: "enrolling"
@@ -75,6 +75,11 @@ type Snapshot = {
   lease: Lease
   projection: Extract<AccountRead, { state: SignedIn }>
   expiresAt: number
+}
+export type PresenceSession = {
+  signal: AbortSignal
+  isCurrent: () => boolean
+  requestTicket: (base: string, signal: AbortSignal) => Promise<Response | undefined>
 }
 
 const staleRead = Symbol("stale managed account read")
@@ -96,7 +101,7 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
 function project(profile: PersonalProfile, stamp: string | null): Snapshot["projection"] {
   if (stamp === null) throw fail("store_unavailable")
   // Keep the native record handle private; the public version is only for equality checks.
-  const version = createHash("sha256").update("kilo-managed-account:v1:").update(stamp).digest("base64url")
+  const version = accountVersionStamp(stamp)
   return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
 }
 
@@ -138,6 +143,21 @@ export function managedAccount(
     | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
   let storeReadReleased: Promise<void> | undefined
+  let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
+
+  function retirePresence() {
+    const previous = presence
+    presence = undefined
+    previous?.cancel.abort()
+  }
+
+  function availableVersion(read: () => string | null) {
+    try {
+      return read()
+    } catch {
+      return undefined
+    }
+  }
 
   function retireHostedLease() {
     if (!hostedLease) return
@@ -211,6 +231,14 @@ export function managedAccount(
                   value.kind === "device"
                     ? `Open URL and enter code: ${value.code}`
                     : "Open URL to sign in to your Kilo account.",
+                ...(reconnect && value.kind === "device"
+                  ? {
+                      expiresAt: Math.min(
+                        value.expiresAt,
+                        Date.now() + Math.max(0, Math.floor(until - performance.now())),
+                      ),
+                    }
+                  : {}),
               })
             },
             async () => {},
@@ -314,7 +342,10 @@ export function managedAccount(
     }, signal)
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
-      return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
+      if (!local.record && settled?.state === "failed" && settled.reason === "unavailable") {
+        return { state: { ...settled, version: null } }
+      }
+      return { state: settled?.state === "failed" ? settled : { state: "signed_out" } }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
     const { grant } = local.record
@@ -340,7 +371,9 @@ export function managedAccount(
     for (let retry = 0; retry < 2; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
-      if (owner.phase === "cancelling") return { state: failure("cancelled") }
+      // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
+      // settled cancellation, so a host cannot reopen enrollment until a later read sees the settled state.
+      if (owner.phase === "cancelling") return { state: { state: "pending" } }
       if (owner.phase === "logging_out") return { state: failure("revocation_pending") }
       if (owner.phase === "cooldown") {
         const seconds = retryRemaining(owner.retryNotBefore)
@@ -348,11 +381,12 @@ export function managedAccount(
         state = { phase: "idle" }
         continue
       }
-      if (owner.failure) return { state: owner.failure }
       let stamp: string | null | undefined
       try {
         stamp = version()
         if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
+        if (owner.failure?.stamp === stamp) return { state: owner.failure.result }
+        if (owner.failure) delete owner.failure
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
@@ -458,10 +492,11 @@ export function managedAccount(
     const finished = current.completion.then((result) => {
       const cancelled = result.state === "failed" && result.reason !== "cancelled" ? result : failure("cancelled")
       if (state === owner) {
+        const stamp = cancelled.reason === "cancelled" ? undefined : availableVersion(version)
         state = {
           phase: "idle",
           settled: { attemptID, result: cancelled },
-          ...(cancelled.reason === "cancelled" ? {} : { failure: cancelled }),
+          ...(stamp === undefined ? {} : { failure: { stamp, result: cancelled } }),
         }
       }
       if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds)
@@ -472,9 +507,18 @@ export function managedAccount(
     return finished
   }
 
-  async function gateway(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+  async function gateway(
+    accountVersion: string,
+    url: string,
+    init: RequestInit,
+    dispatchSignal?: () => AbortSignal,
+  ): Promise<Response> {
     const owner = state
-    const { state: status } = await read()
+    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    signal.throwIfAborted()
+    const { state: status } = await waitForAccount(read(), signal)
+    if (owner !== state) throw fail("inactive")
+    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
     const snapshot = cached
     if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
     const { grant, oauth, version: stamp } = snapshot.lease
@@ -484,7 +528,117 @@ export function managedAccount(
       }
     }
     check()
-    return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
+    return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
+  }
+
+  // Observers can detect local account changes without retrying a refused or throttled issuer operation.
+  function revision() {
+    const stamp = version()
+    return stamp === null ? state.phase : state.phase + ":" + createHash("sha256").update(stamp).digest("base64url")
+  }
+
+  function ingestAccountSnapshot() {
+    const owner = state
+    if (owner.phase !== "idle") return
+    let env: Environment
+    let stamp: string | null
+    try {
+      env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+      stamp = version()
+    } catch {
+      return
+    }
+    if (stamp === null || owner.failure?.stamp === stamp) return
+    const isCurrent = () =>
+      state === owner && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env && version() === stamp
+    return { env, stamp, isCurrent }
+  }
+
+  function captureSessionIngestOwner() {
+    const snapshot = ingestAccountSnapshot()
+    if (!snapshot) return
+    return async () => {
+      let retry: AbortSignal | undefined
+      while (true) {
+        try {
+          return await coordinateStoreRead(async () => {
+            if (retry?.aborted || !snapshot.isCurrent()) return
+            return run(async (store) => {
+              if (retry?.aborted || store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
+              const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
+              if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
+                return
+              return ingestOwnerId(snapshot.env, record.grant.sub)
+            })
+          }, retry)
+        } catch (error) {
+          if (retry?.aborted && error === retry.reason) return
+          if (!(error instanceof AccountError) || error.reason !== "account_busy") throw error
+        }
+        retry ??= AbortSignal.timeout(STORE_READ_WAIT_MS)
+        try {
+          await sleep(STORE_BUSY_RETRY_MS, undefined, { signal: retry })
+        } catch (error) {
+          if (retry.aborted) return
+          throw error
+        }
+      }
+    }
+  }
+
+  async function sessionIngestCredential(expectedOwner: string) {
+    const snapshot = ingestAccountSnapshot()
+    if (!snapshot) return
+    const { state: status } = await read()
+    const lease = cached?.lease
+    if (status.state !== "signed_in" || lease?.version !== snapshot.stamp || !snapshot.isCurrent()) return
+    const { grant, oauth } = lease
+    const owner = ingestOwnerId(snapshot.env, grant.sub)
+    if (owner !== expectedOwner) return
+    const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
+    if (!snapshot.isCurrent()) return
+    return { token, owner, isCurrent: snapshot.isCurrent }
+  }
+
+  /** Captures the account generation before any issuer or receiver request. */
+  function presenceSession(): PresenceSession | undefined {
+    if (state.phase !== "idle") return undefined
+    const stamp = version()
+    if (presence?.stamp === stamp) return presence.session
+    retirePresence()
+    const cancel = new AbortController()
+    const check = () => {
+      cancel.signal.throwIfAborted()
+      if (state.phase !== "idle" || version() !== stamp) throw fail("account_busy")
+    }
+    const session: PresenceSession = {
+      signal: cancel.signal,
+      isCurrent: () => {
+        try {
+          check()
+          return true
+        } catch {
+          return false
+        }
+      },
+      async requestTicket(base, attempt) {
+        const signal = AbortSignal.any([cancel.signal, attempt])
+        signal.throwIfAborted()
+        check()
+        if (stamp === null) return undefined
+        const prepared = AbortSignal.any([signal, AbortSignal.timeout(40_000)])
+        const { state: status } = await waitForAccount(read(), prepared)
+        check()
+        if (status.state === "signed_out") return undefined
+        if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
+        const snapshot = cached
+        if (snapshot?.lease.version !== stamp) throw fail("account_busy")
+        const { grant, oauth } = snapshot.lease
+        return oauth.eventTicket(grant, base, signal, check)
+      },
+    }
+    presence = { stamp, cancel, session }
+    return session
   }
 
   async function hostedAccount(): Promise<HostedAccount> {
@@ -538,93 +692,38 @@ export function managedAccount(
     }
   }
 
-  function ingestAccountSnapshot() {
-    const owner = state
-    if (owner.phase !== "idle" || owner.failure) return
-    let env: Environment
-    let stamp: string | null
-    try {
-      env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
-      stamp = version()
-    } catch {
-      return
-    }
-    if (stamp === null) return
-    const isCurrent = () =>
-      state === owner && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env && version() === stamp
-    return { env, stamp, isCurrent }
-  }
-
-  function captureSessionIngestOwner() {
-    const snapshot = ingestAccountSnapshot()
-    if (!snapshot) return
-    return async () => {
-      let retry: AbortSignal | undefined
-      while (true) {
-        try {
-          return await coordinateStoreRead(async () => {
-            if (retry?.aborted || !snapshot.isCurrent()) return
-            return run(async (store) => {
-              if (retry?.aborted || store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
-              const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
-              if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
-                return
-              return ingestOwnerId(snapshot.env, record.grant.sub)
-            })
-          }, retry)
-        } catch (error) {
-          if (retry?.aborted && error === retry.reason) return
-          if (!(error instanceof AccountError) || error.reason !== "account_busy") throw error
-        }
-        retry ??= AbortSignal.timeout(STORE_READ_WAIT_MS)
-        try {
-          await sleep(STORE_BUSY_RETRY_MS, undefined, { signal: retry })
-        } catch (error) {
-          if (retry.aborted) return
-          throw error
-        }
-      }
-    }
-  }
-
-  async function sessionIngestCredential(expectedOwner: string) {
-    const snapshot = ingestAccountSnapshot()
-    if (!snapshot) return
-    const { state: status } = await read()
-    const lease = cached?.lease
-    if (status.state !== "signed_in" || lease?.version !== snapshot.stamp || !snapshot.isCurrent()) return
-    const { grant, oauth } = lease
-    const owner = ingestOwnerId(snapshot.env, grant.sub)
-    if (owner !== expectedOwner) return
-    const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
-    if (!snapshot.isCurrent()) return
-    return { token, owner, isCurrent: snapshot.isCurrent }
-  }
-
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
     const finished = Promise.resolve().then(async () => {
+      let stamp = availableVersion(version)
       try {
         if (previous.phase === "enrolling") await previous.completion
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        const outcome = await run((store, oauth) => {
+        const outcome = await run(async (store, oauth) => {
           oauth.forget()
-          return revokeAccount(store, oauth, signal)
+          try {
+            return await revokeAccount(store, oauth, signal)
+          } catch (error) {
+            // Read the revocation fence while the local store lock still belongs to this logout.
+            stamp = availableVersion(store.version)
+            throw error
+          }
         })
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
         const failure = accountFailure(error)
-        state = { phase: "idle", failure }
+        state = { phase: "idle", ...(stamp === undefined ? {} : { failure: { stamp, result: failure } }) }
         throw fail(failure.reason, failure.retryAfterSeconds)
       }
     })
     cached = undefined
     retireHostedLease()
     state = { phase: "logging_out", finished }
+    retirePresence()
     if (previous.phase === "enrolling") previous.cancel.abort()
     return finished
   }
@@ -643,8 +742,10 @@ export function managedAccount(
     read,
     gateway,
     hostedAccount,
+    revision,
     sessionIngestCredential,
     captureSessionIngestOwner,
+    presenceSession,
     complete,
     confirm,
     cancelEnrollment,
