@@ -164,7 +164,9 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
         return BorderLayoutPanel().apply {
             border = JBUI.Borders.empty(UiStyle.Gap.sm())
             above?.let(::addToTop)
-            addToCenter(prompt)
+            addToCenter(
+                BorderLayoutPanel(0, UiStyle.Gap.SM).andTransparent().addToTop(prompt.banner).addToCenter(prompt),
+            )
             addToBottom(BorderLayoutPanel().apply {
                 border = JBUI.Borders.emptyTop(UiStyle.Gap.PAD)
                 addToCenter(below)

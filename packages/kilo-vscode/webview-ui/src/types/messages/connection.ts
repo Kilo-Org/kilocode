@@ -20,11 +20,18 @@ export interface ServerInfo {
 // Device auth flow state: one variant per phase, so a challenge's fields exist only while it is pending
 // and a failure's only on the error it belongs to.
 export type DeviceAuthState =
-  | { status: "idle" }
-  | { status: "initiating" }
-  | { status: "pending"; code?: string; verificationUrl?: string; expiresIn?: number }
-  | { status: "success" }
-  | { status: "error"; error?: string; retryAfterSeconds?: number }
-  | { status: "cancelled" }
+  | { status: "idle"; kind?: "reconnect" }
+  | { status: "initiating"; kind?: "reconnect"; attemptID?: string }
+  | {
+      status: "pending"
+      kind?: "reconnect"
+      attemptID?: string
+      code?: string
+      verificationUrl?: string
+      expiresIn?: number
+    }
+  | { status: "success"; kind?: "reconnect" }
+  | { status: "error"; kind?: "reconnect"; error?: string; retryAfterSeconds?: number }
+  | { status: "cancelled"; kind?: "reconnect" }
 
 export type DeviceAuthStatus = DeviceAuthState["status"]

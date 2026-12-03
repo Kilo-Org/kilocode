@@ -1,11 +1,11 @@
-import { Auth } from "@/auth"
 import * as Attachments from "@/kilocode/server/hosted-attachments"
 import { provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import * as HttpApiServer from "@/server/routes/instance/httpapi/server"
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { ConfigProvider, Effect, Layer } from "effect"
+import { ConfigProvider, Layer } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { hosted } from "./hosted-fixture"
+import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
@@ -39,28 +39,14 @@ function cloud(name: string) {
     port: 0,
     fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: `${name}-control`, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       calls.push(`${request.method} ${url.pathname}`)
       return Response.json({ provider: name })
     },
   })
-  const info = new Auth.Api({ type: "api", key: TOKEN })
-  const auth = {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    present: () => Effect.succeed(false),
-    all: () => Effect.succeed<Record<string, Auth.Info>>({ kilo: info }),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
   return {
     provider: kiloCloud({
-      auth,
-      env: {
-        CLOUD_AGENT_NEXT_BASE_URL: `http://127.0.0.1:${server.port}`,
-        KILO_WEB_APP_URL: `http://127.0.0.1:${server.port}`,
-      },
+      account: testAccount(TOKEN),
+      env: testHostedEnv(`http://127.0.0.1:${server.port}`),
     }),
     calls,
     stop: () => server.stop(true),

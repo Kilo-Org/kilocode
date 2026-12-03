@@ -1,9 +1,9 @@
-import { Auth } from "@/auth"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import { ProviderID } from "@/kilocode/session-hosting/types"
 import { expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { testEffect } from "../../lib/effect"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
@@ -97,9 +97,6 @@ function harness() {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       const body = request.method === "POST" ? await request.text() : ""
       calls.push({
         method: request.method,
@@ -348,21 +345,7 @@ function harness() {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-function auth(info: Auth.Info | undefined) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    present: () => Effect.succeed(false),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
-
-const client = (url: string) =>
-  kiloCloud({
-    auth: auth(new Auth.Api({ type: "api", key: TOKEN })),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  })
+const client = (url: string) => kiloCloud({ account: testAccount(CONTROL), env: testHostedEnv(url) })
 
 const id = { providerID: PROVIDER, workspaceID: WORKSPACE }
 
@@ -370,7 +353,7 @@ it.effect("reads committed and uncommitted workspace files without provider data
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url)
-    const result = yield* cloud.getWorkspaceChanges({ id, organizationID: ORG })
+    const result = yield* cloud.getWorkspaceChanges({ id })
     expect(result.status).toBe("captured")
     expect(result.revision).toBe(12)
     expect(result.comparisons?.[0]?.files.map((item) => [item.path, item.scope])).toEqual([
@@ -381,15 +364,30 @@ it.effect("reads committed and uncommitted workspace files without provider data
       method: "GET",
       path: "/trpc/getHostedWorkspaceChanges",
       auth: `Bearer ${CONTROL}`,
-      org: ORG,
+      org: null,
     })
-    expect(app.calls[0]?.search).toContain("kilocodeOrganizationId")
+    expect(app.calls[0]?.search).not.toContain("kilocodeOrganizationId")
     expect(app.calls[0]?.search).toContain(WORKSPACE)
     expect(app.calls[0]?.search).not.toContain("kiloSessionId")
     expect(app.calls.filter((call) => call.path === "/trpc/listHostedWorkspaces" || call.path === "/trpc/getHostedWorkspace")).toEqual([])
     const text = JSON.stringify(result)
     for (const secret of [app.url, TOKEN, "cloudAgentSessionId", "workspace_12345678"])
       expect(text).not.toContain(secret)
+  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
+})
+
+it.effect("refuses organization-selected workspace changes before any Cloud request", () => {
+  const app = harness()
+  return Effect.gen(function* () {
+    const cloud = client(app.url)
+    const calls: Effect.Effect<unknown, unknown>[] = [
+      cloud.getWorkspaceChanges({ id, organizationID: ORG }),
+      cloud.refreshWorkspaceChanges({ id, organizationID: ORG }),
+    ]
+    for (const call of calls) {
+      expect(yield* Effect.flip(call)).toMatchObject({ code: "organization_sign_in_required", retryable: false })
+    }
+    expect(app.calls).toEqual([])
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
@@ -447,7 +445,7 @@ it.effect("preserves omission reasons, deleted content, and refresh snapshots", 
 
     app.state.file = "available"
     app.state.refresh = "offline"
-    const refresh = yield* cloud.refreshWorkspaceChanges({ id, organizationID: ORG })
+    const refresh = yield* cloud.refreshWorkspaceChanges({ id })
     expect(refresh.status).toBe("offline")
     expect(refresh.changes.status).toBe("captured")
     expect(refresh.changes.revision).toBe(12)
@@ -455,10 +453,7 @@ it.effect("preserves omission reasons, deleted content, and refresh snapshots", 
       method: "POST",
       path: "/trpc/refreshHostedWorkspaceChanges",
     })
-    expect(JSON.parse(app.calls.at(-1)?.body ?? "{}")).toEqual({
-      workspaceId: WORKSPACE,
-      kilocodeOrganizationId: ORG,
-    })
+    expect(JSON.parse(app.calls.at(-1)?.body ?? "{}")).toEqual({ workspaceId: WORKSPACE })
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
