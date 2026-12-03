@@ -2,6 +2,7 @@ import path from "path"
 
 import { getDefaultModelId } from "./model-registry"
 import { resolveEmbeddingProfile } from "./embedding-profile"
+import { EmbeddingProblem } from "./shared/embedding-problem"
 
 import { OpenAiEmbedder } from "./embedders/openai"
 import { KiloEmbedder } from "./embedders/kilo"
@@ -16,12 +17,18 @@ import { VoyageEmbedder } from "./embedders/voyage"
 import { QdrantVectorStore } from "./vector-store/qdrant-client"
 import { LanceDBVectorStore } from "./vector-store/lancedb-vector-store"
 import { CodeParser, DirectoryScanner, FileWatcher } from "./processors"
-import type { AvailableEmbedders, ICodeParser, IEmbedder, IFileWatcher, IVectorStore } from "./interfaces"
+import type {
+  AvailableEmbedders,
+  EmbeddingTransport,
+  ICodeParser,
+  IEmbedder,
+  IFileWatcher,
+  IVectorStore,
+} from "./interfaces"
 import type { CodeIndexConfigManager } from "./config-manager"
 import type { CacheManager } from "./cache-manager"
 import type { IndexingTelemetryMeta, IndexingTelemetryReporter } from "./interfaces/telemetry"
 import {
-  BATCH_SEGMENT_THRESHOLD,
   DEFAULT_VECTOR_STORE,
   OLLAMA_EMBEDDER_REQUEST_TIMEOUT_MS,
   REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
@@ -68,7 +75,7 @@ export class CodeIndexServiceFactory {
     private readonly cacheManager: CacheManager,
     private readonly cacheDirectory: string,
     private readonly onTelemetry?: IndexingTelemetryReporter,
-    private readonly beforeEmbedding?: () => Promise<void>,
+    private readonly embeddingTransport?: EmbeddingTransport,
   ) {}
 
   private getTelemetryMeta(): IndexingTelemetryMeta {
@@ -82,18 +89,18 @@ export class CodeIndexServiceFactory {
 
   public createEmbedder(): IEmbedder {
     const embedder = this.embedder()
-    const before = this.beforeEmbedding
-    if (!before) return embedder
+    const transport = this.embeddingTransport
+    if (!transport || !("beforeEmbedding" in transport)) return embedder
     return {
       get embedderInfo() {
         return embedder.embedderInfo
       },
       async createEmbeddings(texts, model) {
-        await before()
+        await transport.beforeEmbedding()
         return embedder.createEmbeddings(texts, model)
       },
       async validateConfiguration() {
-        await before()
+        await transport.beforeEmbedding()
         return embedder.validateConfiguration()
       },
     }
@@ -104,12 +111,11 @@ export class CodeIndexServiceFactory {
     const provider = config.embedderProvider
 
     if (provider === "kilo") {
-      if (!config.kiloOptions?.apiKey) throw new Error("Kilo API key is required for embedding.")
-      if (!config.modelId) throw new Error("Kilo embedding model is required.")
+      const transport = this.embeddingTransport
+      const managed = transport && "managed" in transport ? transport.managed : undefined
       return new KiloEmbedder({
-        apiKey: config.kiloOptions.apiKey,
-        baseUrl: config.kiloOptions.baseUrl,
-        organizationId: config.kiloOptions.organizationId,
+        managed,
+        ...(!managed && config.kiloOptions),
         modelId: config.modelId,
         dimensions: config.modelDimension,
       })
@@ -199,6 +205,7 @@ export class CodeIndexServiceFactory {
       }
       return result
     } catch (err) {
+      if (err instanceof EmbeddingProblem) throw err
       log.error("embedder validation failed", { err })
       return {
         valid: false,

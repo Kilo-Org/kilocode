@@ -1,5 +1,6 @@
 import { SessionV1 } from "@opencode-ai/core/v1/session"
-import { Effect, Redacted, Schema } from "effect"
+import type { HostedAccount } from "@/kilocode/account/serve"
+import { Effect, Schema } from "effect"
 import path from "node:path"
 
 /**
@@ -106,6 +107,8 @@ export const FailureCode = Schema.Literals([
   "invalid_response",
   "auth_unavailable",
   "rejected",
+  // An organization was selected, but organization hosted sessions need an organization sign-in.
+  "organization_sign_in_required",
   "unavailable",
   "unknown_provider",
   // Continue-in-Cloud local preconditions and Cloud continuation outcomes.
@@ -475,7 +478,15 @@ export const WorkspacePullRequestResult = Schema.Struct({
   .annotate({ identifier: "SessionHostWorkspacePullRequestResult" })
 export type WorkspacePullRequestResult = Schema.Schema.Type<typeof WorkspacePullRequestResult>
 
-export function pullRequestFailure(id: HostedWorkspaceID, err: HostedFailure): WorkspacePullRequestResult {
+/**
+ * A failed PR observation becomes a result state, except the organization sign-in refusal: it stays an error so
+ * the caller receives its remedy (clear the organization selection) instead of a generic state.
+ */
+export function pullRequestFailure(
+  id: HostedWorkspaceID,
+  err: HostedFailure,
+): Effect.Effect<WorkspacePullRequestResult, HostedFailure> {
+  if (err.code === "organization_sign_in_required") return Effect.fail(err)
   const state = ((): WorkspacePullRequestState => {
     if (err.status === 429) return "rate_limited"
     if (err.status === 404 || err.status === 408 || (err.status != null && err.status >= 500)) return "unavailable"
@@ -493,7 +504,7 @@ export function pullRequestFailure(id: HostedWorkspaceID, err: HostedFailure): W
         return "unavailable"
     }
   })()
-  return { id, state, pullRequest: null }
+  return Effect.succeed({ id, state, pullRequest: null })
 }
 
 export const WorkspaceChangeScope = Schema.Literals(["uncommitted", "against-base-branch"]).annotate({
@@ -1292,13 +1303,14 @@ export interface Provider {
    * Copy local root sessions into one hosted workspace. The input is the exact
    * Cloud body; the provider validates it, resolves auth without an
    * organization, posts it unchanged, and maps the response source order.
-   * `opts.token` pins the dispatch bearer to the credential that already read
-   * the principal, so identity and dispatch never resolve different tokens.
+   * Continuation pins the managed account it used to prepare its local sessions.
    */
   readonly continueWorkspace: (
     input: ProviderContinueWorkspaceInput,
-    opts?: { readonly token?: Redacted.Redacted },
+    account?: HostedAccount,
   ) => Effect.Effect<ProviderContinueWorkspaceResult, HostedFailure>
+  readonly continuationAccount: Effect.Effect<HostedAccount, HostedFailure>
+  readonly continuationDefaultModel: Effect.Effect<string, HostedFailure>
   readonly startWorkspaceSession: (
     input: WorkspaceSessionStartInput,
   ) => Effect.Effect<WorkspaceSessionStartResult, HostedFailure>
