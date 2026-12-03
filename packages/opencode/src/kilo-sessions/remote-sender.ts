@@ -98,6 +98,7 @@ type CreateSessionInput = {
     variant?: string
   }
   metadata?: { orgId: string }
+  ingestOwner?: string
 }
 
 const SessionRenamedData = z.object({
@@ -225,16 +226,10 @@ export namespace RemoteSender {
       readonly setTitle?: (input: { sessionID: SessionID; title: string }) => Promise<void>
       // kilocode_change end
     }
-    // kilocode_change - K1 W1: in-process attach/detach/ownership/cancel
-    // seams. All four are optional and default to a lazy import of
-    // `KiloSessions` (production wires them in `enableRemote`, so the
-    // default branch is never hit there; tests that don't care about
-    // these paths simply omit them and the defaults supply no-op-safe
-    // shims so the production call sites stay the only places that
-    // actually touch the AttachedState).
-    //
-    // Attaching registers the session and waits for its ownership acknowledgement.
+    // Attach is bound to the sender's relay lifecycle, never a later one.
     attachSession?: (sessionID: SessionID, keepForReconnect?: boolean) => Promise<void>
+    // New sessions belong to the sender's relay account, even after a switch.
+    ingestOwner?: string
     detachSession?: (sessionID: SessionID) => Promise<void>
     hasSession?: (sessionID: SessionID) => boolean
     ownedCount?: () => number
@@ -373,12 +368,7 @@ export namespace RemoteSender {
         await AppRuntime.runPromise(Session.Service.use((svc) => svc.remove(id)))
       })
     // kilocode_change end
-    // kilocode_change - K1 W1: session create + in-process attach seams used by
-    // create_session. Production wires `attachSession` to
-    // `KiloSessions.attachRemoteSession` from inside `enableRemote` (see
-    // kilo-sessions.ts). Test fixtures inject stubs via the Options object.
-    // When omitted, the create_session / exit_cli handlers treat the seam
-    // as a wiring bug (a missing seam is never a runtime fallback).
+    // kilocode_change - local creation and title operations used by the sender
     const sessionCreate =
       session.create ??
       (async (input?: CreateSessionInput) => {
@@ -390,12 +380,6 @@ export namespace RemoteSender {
       (async (input: { sessionID: SessionID; title: string }) => {
         const { AppRuntime } = await import("@/effect/app-runtime")
         await AppRuntime.runPromise(Session.Service.use((svc) => svc.setTitle(input)))
-      })
-    const attachSession =
-      options.attachSession ??
-      (async (id: SessionID, keepForReconnect?: boolean) => {
-        const { KiloSessions } = await import("@/kilo-sessions/kilo-sessions")
-        await KiloSessions.attachRemoteSession(id, keepForReconnect)
       })
     const detachSession =
       options.detachSession ??
@@ -1039,6 +1023,7 @@ export namespace RemoteSender {
               }
             : {}),
           ...(parsed.data.orgId ? { metadata: { orgId: parsed.data.orgId } } : {}),
+          ...(options.ingestOwner ? { ingestOwner: options.ingestOwner } : {}),
         }
         // kilocode_change - k1: a present `directory` starts the session in a
         // contained relative path under the launch directory. Resolve it before
@@ -1060,6 +1045,11 @@ export namespace RemoteSender {
             id: msg.id,
             error: "invalid create_session directory",
           })
+          return
+        }
+        const attachSession = options.attachSession
+        if (!attachSession) {
+          options.conn.send({ type: "response", id: msg.id, error: "failed to create session" })
           return
         }
         const run = options.provide ?? provide

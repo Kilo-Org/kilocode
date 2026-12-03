@@ -2068,6 +2068,78 @@ class PromptPanelTest : BasePlatformTestCase() {
         waitForSend { capture.stops == 1 && panel.text() == "dictated text" }
     }
 
+    fun `test recording banner returns after a covering error and stop inserts without sending`() {
+        val capture = SpeechCaptureStub()
+        val gate = CompletableDeferred<String>()
+        val panel = PromptPanel(
+            project = project,
+            onSend = { _, _ -> fail("Stopping voice input must not send the prompt") },
+            onAbort = {},
+            cs = scope,
+            speechCapture = capture,
+            onTranscribe = { gate.await() },
+        )
+        panel.setReady(true)
+        val speech = speechButton(panel)
+        speech.doClick()
+        val banner = panel.banner
+        val recording = banner.components.single() as Container
+        waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+
+        val error = JBLabel("Connection failed")
+        banner.push(error)
+        panel.setReady(false)
+        assertSame(error, banner.components.single())
+        assertNull(recording.parent)
+
+        banner.pull(error)
+        assertSame(recording, banner.components.single())
+        val stop = buttons(recording).single()
+        assertTrue(stop.isVisible)
+        assertSame(AllIcons.Actions.Suspend, stop.icon)
+        assertEquals(KiloBundle.message("prompt.speech.stop"), stop.accessibleContext.accessibleName)
+        stop.doClick()
+
+        assertSame(recording, banner.components.single())
+        val status = recording.components.single { it.isVisible } as JBLabel
+        assertEquals(KiloBundle.message("prompt.speech.transcribing"), status.text)
+        banner.push(error)
+        banner.pull(error)
+        assertSame(recording, banner.components.single())
+        assertTrue(status.isVisible)
+        gate.complete("dictated text")
+        waitForSend { panel.text() == "dictated text" }
+        assertEquals("dictated text", panel.text())
+        assertFalse(banner.isVisible)
+        assertEquals(1, capture.stops)
+    }
+
+    fun `test voice banner does not return after transcription finishes while covered`() {
+        val panel = PromptPanel(
+            project = project,
+            onSend = { _, _ -> },
+            onAbort = {},
+            cs = scope,
+            speechCapture = SpeechCaptureStub(),
+            onTranscribe = { "dictated text" },
+        )
+        panel.setReady(true)
+        val speech = speechButton(panel)
+        speech.doClick()
+        val error = JBLabel("Connection failed")
+        panel.banner.push(error)
+        waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+
+        assertSame(error, panel.banner.components.single())
+        speech.doClick()
+        waitForSend { panel.text() == "dictated text" }
+        assertSame(error, panel.banner.components.single())
+        panel.banner.pull(error)
+
+        assertFalse(panel.banner.isVisible)
+        assertEquals("dictated text", panel.text())
+    }
+
     fun `test speech action is local to prompt editor and survives reattachment`() {
         val manager = ActionManager.getInstance()
         val action = SpeechInputAction()
@@ -2105,7 +2177,11 @@ class PromptPanelTest : BasePlatformTestCase() {
         panel.setReady(true)
         local.actionPerformed(AnActionEvent.createFromAnAction(local, null, ActionPlaces.UNKNOWN,
             com.intellij.openapi.actionSystem.impl.SimpleDataContext.getSimpleContext(PromptDataKeys.SPEECH, panel)))
-        waitForSend { capture.starts == 1 }
+        waitForSend { panel.isSendEnabled }
+        assertTrue(panel.banner.isVisible)
+        root.removeNotify()
+        assertFalse(panel.banner.isVisible)
+        assertEquals(1, capture.cancels)
     }
 
     fun `test speech action local shortcut refreshes after remap`() {
@@ -2128,19 +2204,51 @@ class PromptPanelTest : BasePlatformTestCase() {
             )
             val global = action.shortcutSet
             val editor = realizedEditor(panel)
+            panel.setReady(true)
+            val speech = speechButton(panel)
+            speech.doClick()
+            waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+            val recording = panel.banner.components.single() as Container
+            recording.size = JBUI.size(400, 40)
+            layoutTree(recording)
+            assertTrue(labels(recording).none { it.isVisible })
+            val stop = buttons(recording).single()
+            val row = stop.parent
+            val items = row.components.filter { it.isVisible }
+            assertEquals(2, items.size)
+            val wave = items.first()
+            assertEquals(JBUI.scale(216), wave.width)
+            assertSame(stop, items.last())
+            val left = SwingUtilities.convertPoint(row, 0, 0, recording).x
+            assertEquals((recording.width - row.width) / 2, left)
+
+            recording.size = JBUI.size(100, 40)
+            layoutTree(recording)
+            assertTrue(wave.width in 1 until wave.preferredSize.width)
+            assertEquals(stop.preferredSize.width, stop.width)
+            assertTrue(SwingUtilities.convertPoint(stop, stop.width, 0, recording).x <= recording.width)
+
             fun local() = ActionUtil.getActions(editor.contentComponent)
                 .first { ActionUtil.getDelegateChainRootAction(it) === action }
                 .shortcutSet.shortcuts.toList()
             assertEquals(listOf(before), local())
+            assertTrue(stop.toolTipText.contains(KiloBundle.message("prompt.speech.stop")))
+            assertTrue(stop.toolTipText.contains(KeymapUtil.getShortcutText(before)))
             assertSame(global, action.shortcutSet)
 
             remap(keymap, listOf(after))
             UIUtil.dispatchAllInvocationEvents()
 
             assertEquals(listOf(after), local())
+            assertTrue(stop.toolTipText.contains(KeymapUtil.getShortcutText(after)))
+            assertFalse(stop.toolTipText.contains(KeymapUtil.getShortcutText(before)))
             assertEquals(1, ActionUtil.getActions(editor.contentComponent)
                 .count { ActionUtil.getDelegateChainRootAction(it) === action })
             assertSame(global, action.shortcutSet)
+
+            remap(keymap, emptyList())
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals(KiloBundle.message("prompt.speech.stop"), stop.toolTipText)
         } finally {
             remap(keymap, original)
         }

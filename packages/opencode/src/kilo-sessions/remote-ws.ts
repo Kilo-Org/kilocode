@@ -10,6 +10,8 @@ declare const WebSocket: {
 
 export namespace RemoteWS {
   export type SessionInfo = RemoteProtocol.SessionInfo
+  /** Sessions a gather left out of the frame, with the reason their attach fails. */
+  export type Omitted = Array<{ id: string; reason: string }>
 
   export type Timers = {
     setTimeout: (fn: () => void, ms?: number) => unknown
@@ -29,7 +31,8 @@ export namespace RemoteWS {
     // wire unchanged when the gatherer provides it. Legacy callers
     // (older test mocks) still satisfy the contract by returning a bare
     // `{ sessions }` shape.
-    getSessions: () => Promise<{ sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"] }>
+    // `omitted` names sessions left out of this heartbeat (detached root, capacity); their attach waiters fail.
+    getSessions: () => Promise<{ sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"]; omitted?: Omitted }>
     log: {
       info: (...args: any[]) => void
       error: (...args: any[]) => void
@@ -163,7 +166,7 @@ export namespace RemoteWS {
     // optional instance advertisement), or undefined to signal a degraded
     // cycle (caller sends last known-good).
     async function gatherOnce(): Promise<
-      { sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"] } | undefined
+      { sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"]; omitted?: Omitted } | undefined
     > {
       if (outstanding >= maxOutstandingGathers) {
         degradedCount++
@@ -188,7 +191,7 @@ export namespace RemoteWS {
         .then(
           (r) => {
             release()
-            return { ok: true as const, sessions: r.sessions, instance: r.instance }
+            return { ok: true as const, sessions: r.sessions, instance: r.instance, omitted: r.omitted }
           },
           (err) => {
             release()
@@ -196,7 +199,7 @@ export namespace RemoteWS {
           },
         )
       const outcome = await new Promise<
-        | { kind: "ok"; sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"] }
+        | { kind: "ok"; sessions: SessionInfo[]; instance?: RemoteProtocol.Heartbeat["instance"]; omitted?: Omitted }
         | { kind: "err"; error: unknown }
         | { kind: "timeout" }
       >((resolve) => {
@@ -211,11 +214,13 @@ export namespace RemoteWS {
           done = true
           timers.clearTimeout(t)
           resolve(
-            res.ok ? { kind: "ok", sessions: res.sessions, instance: res.instance } : { kind: "err", error: res.error },
+            res.ok
+              ? { kind: "ok", sessions: res.sessions, instance: res.instance, omitted: res.omitted }
+              : { kind: "err", error: res.error },
           )
         })
       })
-      if (outcome.kind === "ok") return { sessions: outcome.sessions, instance: outcome.instance }
+      if (outcome.kind === "ok") return { sessions: outcome.sessions, instance: outcome.instance, omitted: outcome.omitted }
       degradedCount++
       if (outcome.kind === "err") {
         options.log.warn("remote-ws heartbeat gather rejected, degraded heartbeat", {
@@ -268,7 +273,7 @@ export namespace RemoteWS {
         withContext(async () => {
           while (queued && !closed) {
             queued = false
-            const cycleWaiters = waiters
+            let cycleWaiters = waiters
             waiters = []
             const fresh = await gatherOnce()
             if (closed || !bindingCurrent()) {
@@ -277,6 +282,15 @@ export namespace RemoteWS {
             }
             if (fresh !== undefined) {
               lastGood = fresh.sessions
+              // A session left out of this frame cannot be confirmed; fail its attach with the reason instead of requeueing it.
+              const reasons = new Map(fresh.omitted?.map((item) => [item.id, item.reason] as const))
+              const kept: Waiter[] = []
+              for (const w of cycleWaiters) {
+                const reason = w.requireSessionId === undefined ? undefined : reasons.get(w.requireSessionId)
+                if (reason === undefined) kept.push(w)
+                else w.reject(new Error(reason))
+              }
+              cycleWaiters = kept
               const socket = ws?.readyState === WebSocket.OPEN ? ws : undefined
               // kilocode_change - K1 W1: spread optional `instance` so the
               // instance advertisement propagates to the wire when the

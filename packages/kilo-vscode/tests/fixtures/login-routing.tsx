@@ -114,6 +114,10 @@ const Harness = () => {
           profileData={server.profileData()}
           profileStatus={server.profileStatus()}
           deviceAuth={server.deviceAuth()}
+          reconnectAvailable={server.reconnectAvailable()}
+          reconnectConfirm={server.reconnectConfirm()}
+          onReconnect={server.startReconnect}
+          onConfirmReconnect={server.confirmReconnect}
           onLogin={server.startLogin}
         />
       </section>
@@ -249,6 +253,56 @@ try {
   assert.equal(afterCancel.includes("expired or was revoked"), true)
 
   const managed = { name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 37 } }
+
+  // An eligible legacy account has no managed profile (the CLI answers 401), so Reconnect must render
+  // in the signed-out state too, not only over an existing profile.
+  await push({ type: "reconnectAvailability", available: true })
+  const eligible = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
+  assert.equal(eligible.includes("Reconnect Kilo"), true, "Signed-out eligible users must see Reconnect Kilo")
+
+  await push({
+    type: "reconnectConfirmRequired",
+    attemptID: "exact-confirm",
+    account: { email: "verified@example.test" },
+  })
+  const profile = root.querySelector('[data-testid="profile"]')
+  const buttons = () => [...(profile?.querySelectorAll("button") ?? [])]
+  const confirm = buttons().find((candidate) => candidate.textContent?.trim().startsWith("Reconnect as"))
+  assert(confirm, "the exact chooser must offer confirmation")
+  confirm.click()
+  await settle()
+  assert.deepEqual(ctx.deviceAuth(), { status: "initiating", kind: "reconnect", attemptID: "exact-confirm" })
+  assert.deepEqual(posted.at(-1), { type: "confirmReconnect", attemptID: "exact-confirm" })
+  const cancelConfirm = buttons().find((candidate) => candidate.textContent?.trim() === "Cancel")
+  assert(cancelConfirm, "the in-flight confirmation must still offer Cancel")
+  cancelConfirm.click()
+  assert.deepEqual(posted.at(-1), { type: "cancelLogin", attemptID: "exact-confirm" })
+  await push({ type: "deviceAuthCancelled" })
+
+  // A reconnect preflight card belongs to the flow that opened it: the connection's CLI client was
+  // replaced, so that card settles instead of spinning, and it offers Cancel while it waits.
+  ctx.startReconnect()
+  await settle()
+  assert.deepEqual(ctx.deviceAuth(), { status: "initiating", kind: "reconnect" })
+  const cancelPreflight = buttons().find((candidate) => candidate.textContent?.trim() === "Cancel")
+  assert(cancelPreflight, "the preflight card must always offer Cancel")
+  await push({ type: "connectionState", state: "disconnected" })
+  assert.deepEqual(ctx.deviceAuth(), { status: "idle" })
+
+  // A newer card the CLI already named is not the preflight's to settle.
+  ctx.startReconnect()
+  await settle()
+  await push({
+    type: "deviceAuthStarted",
+    code: "NEW-CODE",
+    verificationUrl: "https://app.kilo.ai/device",
+    expiresIn: 600,
+    kind: "reconnect",
+  })
+  await push({ type: "connectionState", state: "disconnected" })
+  assert.equal(ctx.deviceAuth().status, "pending")
+  await push({ type: "connectionState", state: "connected" })
+  await push({ type: "deviceAuthCancelled" })
   for (const [body, status, retry, text] of [
     [managed, 429, 37, "Too many sign-in attempts. Try again in 37 seconds."],
     [

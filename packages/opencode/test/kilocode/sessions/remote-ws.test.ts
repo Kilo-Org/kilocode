@@ -1984,6 +1984,37 @@ describe("RemoteWS", () => {
     })
   })
 
+  test("a session left out of a heartbeat rejects its attach with the reason instead of waiting", async () => {
+    await withFakeWebSocket(async (clock) => {
+      let frame: { sessions: RemoteWS.SessionInfo[]; omitted?: RemoteWS.Omitted } = { sessions: [] }
+      const c = (conn = RemoteWS.connect({
+        url: "ws://example.test",
+        getToken: async () => "tok",
+        getSessions: async () => frame,
+        log: nolog(),
+        heartbeat: 60_000,
+        timers: clock,
+        now: () => clock.now,
+        timeout: 300_000,
+      }))
+      await flush()
+      FakeWebSocket.instances[0].open()
+      // The root's detach settles on a frame without it.
+      await c.heartbeat({ detachSessionId: "root" })
+      frame = {
+        sessions: [],
+        omitted: [
+          { id: "child", reason: "Its root session was detached" },
+          { id: "extra", reason: "Too many remote sessions to advertise this one" },
+        ],
+      }
+      await expect(c.heartbeat({ requireSessionId: "child" })).rejects.toThrow("Its root session was detached")
+      await expect(c.heartbeat({ requireSessionId: "extra" })).rejects.toThrow(
+        "Too many remote sessions to advertise this one",
+      )
+    })
+  })
+
   // kilocode_change - K1 W1: instance advertisement flows through the
   // gatherer's getSessions() return value to the heartbeat payload. The
   // K1 W1 immediate heartbeat on first open was removed because it

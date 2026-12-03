@@ -3,11 +3,14 @@ import { join } from "node:path"
 import { accountLocation, localAccount, localAccountVersion } from "./local"
 import { keyringFor } from "./keyring"
 import { withAccountStore } from "./store"
+import { ingestOwnerId } from "./serve"
 import { AccountError, client, managedSessionIngestBase, type Display, type Grant } from "./uts"
 
 export type TenantRoster = {
   base: string
   tenant: "personal"
+  /** The session-ingest owner of this account: the same rule the account relay and session sync use. */
+  owner: string
   checkBinding: () => void
   getToken: (signal: AbortSignal) => Promise<string>
   register: (session: { sessionId: string; parentSessionId?: string }) => Promise<void>
@@ -92,6 +95,7 @@ export async function openTenantRoster(
   return {
     base,
     tenant: "personal",
+    owner: ingestOwnerId(env, account.subject),
     checkBinding,
     async getToken(signal) {
       checkBinding()
