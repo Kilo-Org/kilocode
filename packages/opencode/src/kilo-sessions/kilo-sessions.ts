@@ -24,7 +24,7 @@ import { KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { Config } from "@/config/config"
 import { serveAccount } from "@/kilocode/account/serve"
 import { readIngestOwner } from "@/kilocode/session/ingest-owner"
-import { AccountError, environment } from "@/kilocode/account/uts"
+import { AccountError, environment, managedShareUrl, type IngestOperation } from "@/kilocode/account/uts"
 import { TuiEvent } from "@/server/tui-event"
 import { createSessionIngestWriter } from "./session-ingest-writer"
 import { InstanceState } from "@/effect/instance-state"
@@ -50,7 +50,13 @@ import type { SessionPrLink } from "@/kilo-sessions/pr-link"
 import { refreshPrLink, startPrLinkPoll } from "@/kilo-sessions/pr-link-poller"
 import { AttachedState } from "@/kilo-sessions/attached-state"
 import { RemoteSessionLog } from "@/kilo-sessions/remote-session-log"
-import { clear as clearRenameMarks } from "@/kilo-sessions/rename-adoptions"
+import {
+  clear as clearRenameMarks,
+  consumeAutoTitle,
+  consumeRenameAdoption,
+  markAutoTitle,
+  markRenameAdopted,
+} from "@/kilo-sessions/rename-adoptions"
 import { KiloSessionTitle } from "@/kilocode/session/title"
 import { resolveDerivedSessionStatus, type DerivedSessionStatus } from "@/kilocode/session/scheduled"
 import { Wakeup } from "@/kilocode/wakeup"
@@ -112,6 +118,17 @@ export namespace KiloSessions {
   const gitBranchKeyPrefix = "kilo-sessions:git-branch:"
 
   const ttlMs = 10_000
+
+  /**
+   * Classify an `http_<status>` reason as a permanent (non-retryable) failure.
+   * 4xx client errors are permanent except 408 (Request Timeout) and 429
+   * (Too Many Requests), which are transient and should be retried.
+   */
+  function isPermanentHttpStatus(reason: string): boolean {
+    const match = reason.match(/^http_(\d+)$/)
+    if (!match) return false
+    return refusedByRelay(parseInt(match[1], 10))
+  }
 
   /**
    * A status the relay answered with is a definitive refusal: a permanent
@@ -273,15 +290,20 @@ export namespace KiloSessions {
   }
 
   const writer = createSessionIngestWriter({
-    credential: (owner) => serveAccount.sessionIngestCredential(owner),
+    credential: (owner, operation) => serveAccount.sessionIngestCredential(owner, operation),
     notice,
   })
 
-  async function getClient(sessionId: string): Promise<Client | undefined> {
+  async function getClient(sessionId: string, operation: IngestOperation = "write"): Promise<Client | undefined> {
     const { AppRuntime } = await import("@/effect/app-runtime")
     const owner = await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, sessionId)))
     if (!owner) return undefined
-    return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL, owner)
+    return writer.client(
+      environment(process.env.KILO_CLI_UTS_ENVIRONMENT),
+      process.env.KILO_SESSION_INGEST_URL,
+      owner,
+      operation,
+    )
   }
 
   const shareDisabled = process.env["KILO_DISABLE_SHARE"] === "true" || process.env["KILO_DISABLE_SHARE"] === "1"
@@ -747,8 +769,13 @@ export namespace KiloSessions {
       const config = yield* Config.Service
       const sessions = yield* Session.Service
 
-      const reportSessionTitle: Interface["reportSessionTitle"] = () =>
-        Effect.succeed({ ok: false, reason: "not_available_in_this_mode" })
+      const reportSessionTitle = Effect.fn("KiloSessions.reportSessionTitle")(function* (
+        sessionID: string,
+        title: string,
+        opts: { generated: boolean },
+      ) {
+        return yield* Effect.promise(() => reportTitleChange(sessionID, title, opts.generated))
+      })
 
       const state = yield* InstanceState.make(
         Effect.fn("KiloSessions.state")(function* (ctx) {
@@ -767,10 +794,16 @@ export namespace KiloSessions {
             handlers.set(def.type, fn)
           }
 
+          // Last-known title per session so we only POST on actual title changes.
+          // Seed on Created and from existing rows at bootstrap so the first real
+          // rename (rename-before-prompt, or first rename after process restart)
+          // is not treated as a seed-only sighting and dropped.
+          const knownTitles = new Map<string, string>()
           const tracked = new Set<string>()
           yield* sessions.list().pipe(
             Effect.map((list) => {
               for (const s of list) {
+                knownTitles.set(s.id, s.title)
                 if (s.directory === ctx.directory) tracked.add(s.id)
               }
             }),
@@ -782,18 +815,66 @@ export namespace KiloSessions {
             tracked.add(sessionID)
             const derived = sample(sessionID)
             if (derived) statuses.record(sessionID, derived)
+            if (typeof info.title === "string") knownTitles.set(sessionID, info.title)
             return create(sessionID).catch((error) => log.error("share init create failed", { sessionID, error }))
           })
           watch(Session.Event.Updated, async (evt) => {
             const sessionID = evt.properties.sessionID
             const session = await Effect.runPromise(sessions.get(sessionID).pipe(Effect.orElseSucceed(() => null)))
             if (!session) return
-            await ingest.sync(sessionID, [await metadataItem(session), { type: "session", data: transport(session) }])
+            // Consume marks before the network hop so their TTL does not span
+            // token resolution + ingest.sync. Advance knownTitles optimistically
+            // so a concurrent Updated sees sameTitle (no duplicate POST with a
+            // wrong generated flag). On ingest or title-POST failure restore
+            // prev + consumed marks so the next Updated re-derives and retries.
+            const prev = knownTitles.get(sessionID)
+            const sameTitle = prev === session.title
+            const outcome = ((): { kind: "same" } | { kind: "adopted" } | { kind: "report"; generated: boolean } => {
+              if (sameTitle) return { kind: "same" }
+              if (consumeRenameAdoption(sessionID, session.title)) return { kind: "adopted" }
+              return { kind: "report", generated: consumeAutoTitle(sessionID, session.title) }
+            })()
+            const restoreTitleState = () => {
+              // Only restore if this handler still owns the knownTitles slot.
+              if (knownTitles.get(sessionID) === session.title) {
+                if (prev === undefined) knownTitles.delete(sessionID)
+                else knownTitles.set(sessionID, prev)
+              }
+              if (outcome.kind === "adopted") markRenameAdopted(sessionID, session.title)
+              else if (outcome.kind === "report" && outcome.generated) markAutoTitle(sessionID, session.title)
+            }
+            knownTitles.set(sessionID, session.title)
+            try {
+              await ingest.sync(sessionID, [await metadataItem(session), { type: "session", data: transport(session) }])
+            } catch (error) {
+              restoreTitleState()
+              log.error("session updated ingest failed", { sessionID, error })
+              return
+            }
+            if (outcome.kind === "same") consumeRenameAdoption(sessionID, session.title)
+            if (outcome.kind !== "report") return
+            const { AppRuntime } = await import("@/effect/app-runtime")
+            const reported = await AppRuntime.runPromise(
+              reportSessionTitle(sessionID, session.title, { generated: outcome.generated }),
+            )
+            if (reported.ok) return
+            // A permanent refusal keeps the new title so the next same-title
+            // Updated is a no-op; a transient failure restores and retries.
+            if (isPermanentHttpStatus(reported.reason)) {
+              log.warn("session title report permanent failure; title preserved", {
+                sessionID,
+                reason: reported.reason,
+              })
+              return
+            }
+            restoreTitleState()
+            log.warn("session title report failed; will retry on next Updated", { sessionID, reason: reported.reason })
           })
           watch(Session.Event.Deleted, (evt) => {
             const sessionID = evt.properties.sessionID
             statuses.delete(sessionID)
             tracked.delete(sessionID)
+            knownTitles.delete(sessionID)
             if (prEnabled()) {
               lastPrLinkTriple.delete(sessionID)
               legacyPruned.delete(sessionID)
@@ -1524,18 +1605,74 @@ export namespace KiloSessions {
     return result
   }
 
-  export async function share(_sessionId: string): Promise<{ url: string }> {
+  // Share, unshare and cloud deletion each use their own scoped token from the
+  // signed-in account. Without one (signed out, another account, or a grant
+  // that predates the scope) nothing is sent and the caller gets the reason.
+  async function operationClient(sessionId: string, operation: "share" | "delete", action: string) {
+    const client = await getClient(sessionId, operation)
+    if (client) return client
     throw new AccountError(
-      "Public session sharing is not available with this Kilo sign-in.",
+      `Unable to ${action}: this session needs a current Kilo sign-in. Run \`kilo account logout\` and \`kilo account login\`, then try again.`,
       "not_available_in_this_mode",
     )
   }
 
-  export async function unshare(_sessionId: string): Promise<void> {
-    throw new AccountError(
-      "Public session unsharing is not available with this Kilo sign-in.",
-      "not_available_in_this_mode",
-    )
+  export async function share(sessionId: string): Promise<{ url: string }> {
+    if (ingestDisabled) {
+      throw new Error("Session ingest is disabled (KILO_DISABLE_SESSION_INGEST=1)")
+    }
+    if (shareDisabled) {
+      throw new Error("Sharing is disabled (KILO_DISABLE_SHARE=1)")
+    }
+
+    const client = await operationClient(sessionId, "share", "share session")
+    const current = (await get(sessionId).catch(() => undefined)) ?? (await create(sessionId))
+    if (!current.id || !current.ingestPath) {
+      throw new Error(`Unable to share session ${sessionId}: failed to initialize session sync.`)
+    }
+
+    log.info("sharing", { sessionId })
+    const response = await client.fetch(`${client.url}/api/session/${encodeURIComponent(sessionId)}/share`, {
+      method: "POST",
+      body: "{}",
+    })
+    if (!response.ok) {
+      throw new Error(`Unable to share session ${sessionId}: ${response.status} ${response.statusText}`)
+    }
+    const result = ShareResponse.safeParse(await response.json().catch(() => undefined))
+    if (!result.success) {
+      throw new Error(`Unable to share session ${sessionId}: server did not return a share token`)
+    }
+
+    const url = managedShareUrl(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), result.data.share_token)
+    await save(sessionId, { ...current, url })
+    return { url }
+  }
+
+  const ShareResponse = z.object({ share_token: z.string().min(1) })
+
+  export async function unshare(sessionId: string): Promise<void> {
+    if (ingestDisabled) {
+      throw new Error("Session ingest is disabled (KILO_DISABLE_SESSION_INGEST=1)")
+    }
+    if (shareDisabled) {
+      throw new Error("Unshare is disabled (KILO_DISABLE_SHARE=1)")
+    }
+
+    const client = await operationClient(sessionId, "share", "unshare session")
+    log.info("unsharing", { sessionId })
+    const response = await client.fetch(`${client.url}/api/session/${encodeURIComponent(sessionId)}/unshare`, {
+      method: "POST",
+      body: "{}",
+    })
+    if (!response.ok) {
+      throw new Error(`Unable to unshare session ${sessionId}: ${response.status} ${response.statusText}`)
+    }
+
+    const current = await get(sessionId).catch(() => undefined)
+    if (!current) return
+    const { url: _, ...next } = current
+    await save(sessionId, next)
   }
 
   type Share = {
@@ -1631,6 +1768,45 @@ export namespace KiloSessions {
     }
   }
 
+  async function reportTitleChange(
+    sessionID: string,
+    title: string,
+    generated: boolean,
+  ): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (ingestDisabled) return { ok: false, reason: "not_connected" }
+    const readiness = await withTimeout(
+      resolveReadiness(sessionID),
+      agentNotificationTimeoutMs(),
+      "session title readiness timed out",
+    ).catch(() => ({ ok: false, reason: "not_connected" }) as const)
+    if (!readiness.ok) {
+      log.warn("report session title skipped", { sessionID, reason: readiness.reason })
+      return readiness
+    }
+    try {
+      const response = await readiness.client.fetch(
+        `${readiness.client.url}/api/session/${encodeURIComponent(sessionID)}/title`,
+        { method: "POST", body: JSON.stringify({ title, generated }) },
+      )
+      if (response.ok) {
+        log.info("session title reported", { sessionID, generated })
+        return { ok: true }
+      }
+      log.error("session title report failed", { sessionID, status: response.status })
+      return { ok: false, reason: `http_${response.status}` }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      log.error("session title report failed", { sessionID, error: reason })
+      return { ok: false, reason }
+    }
+  }
+
+  /**
+   * Delete the cloud copy of a synced session. A session that never synced has
+   * nothing to delete. Any refusal or transport failure keeps the local record
+   * of the cloud copy, tells the user, and rejects: it is never reported as
+   * deleted.
+   */
   export async function remove(sessionId: string): Promise<void> {
     const { AppRuntime } = await import("@/effect/app-runtime")
     const synced = await AppRuntime.runPromise(
@@ -1640,9 +1816,21 @@ export namespace KiloSessions {
       ),
     )
     if (!synced) return
-    const message = "The cloud copy was not deleted. Manage it in Kilo Web."
-    notice(message)
-    throw new AccountError(message, "not_available_in_this_mode")
+    const failed = (detail: string): never => {
+      const message = "The cloud copy was not deleted. Manage it in Kilo Web."
+      log.error("cloud session delete failed", { sessionId, detail })
+      notice(message)
+      throw new AccountError(message, "not_available_in_this_mode")
+    }
+    const client = await getClient(sessionId, "delete").catch(() => undefined)
+    if (!client) return failed("no_credential")
+    log.info("deleting cloud session", { sessionId })
+    const response = await client
+      .fetch(`${client.url}/api/session/${encodeURIComponent(sessionId)}`, { method: "DELETE" })
+      .catch(() => undefined)
+    if (!response) return failed("network")
+    if (!response.ok) return failed(`http_${response.status}`)
+    await AppRuntime.runPromise(Storage.Service.use((svc) => svc.remove(["session_share", sessionId])))
   }
 
   async function fullSync(sessionId: string) {

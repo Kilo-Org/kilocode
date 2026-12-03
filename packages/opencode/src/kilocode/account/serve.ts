@@ -16,6 +16,7 @@ import {
   type AccountClient,
   type Environment,
   type Grant,
+  type IngestOperation,
   type PersonalProfile,
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
@@ -508,7 +509,7 @@ export function managedAccount(
     }
   }
 
-  async function sessionIngestCredential(expectedOwner: string) {
+  async function sessionIngestCredential(expectedOwner: string, operation: IngestOperation = "write") {
     const snapshot = ingestAccountSnapshot()
     if (!snapshot) return
     const { state: status } = await read()
@@ -517,7 +518,7 @@ export function managedAccount(
     const { grant, oauth } = lease
     const owner = ingestOwnerId(snapshot.env, grant.sub)
     if (owner !== expectedOwner) return
-    const token = await oauth.ingestCredential(grant, AbortSignal.timeout(25_000))
+    const token = await oauth.ingestCredential(grant, operation, AbortSignal.timeout(25_000))
     if (!snapshot.isCurrent()) return
     return { token, owner, isCurrent: snapshot.isCurrent }
   }

@@ -4,13 +4,21 @@ import {
   managedSessionIngestBase,
   utsFetchOptions,
   type Environment,
+  type IngestOperation,
 } from "@/kilocode/account/uts"
 import type { IngestQueue } from "./ingest-queue"
 
 type Credential = { token: string; owner: string; isCurrent: () => boolean }
 
+/** The only requests each operation's token may carry: one method and an exact path shape. */
+const routes: Record<IngestOperation, { method: string; path: RegExp }> = {
+  write: { method: "POST", path: /^\/api\/session(?:\/[^/]+\/(?:ingest|title))?$/ },
+  share: { method: "POST", path: /^\/api\/session\/[^/]+\/(?:share|unshare)$/ },
+  delete: { method: "DELETE", path: /^\/api\/session\/[^/]+$/ },
+}
+
 export function createSessionIngestWriter(options: {
-  credential: (owner: string) => Promise<Credential | undefined>
+  credential: (owner: string, operation: IngestOperation) => Promise<Credential | undefined>
   notice: (message: string) => void
   request?: (url: string, init: BunFetchRequestInit) => Promise<Response>
 }) {
@@ -20,6 +28,7 @@ export function createSessionIngestWriter(options: {
       environment: Environment,
       configured: string | undefined,
       owner: string,
+      operation: IngestOperation = "write",
     ): Promise<IngestQueue.Client | undefined> {
       const url = managedSessionIngestBase(environment)
       const notify = (message: string) => {
@@ -37,7 +46,7 @@ export function createSessionIngestWriter(options: {
       }
       let credential: Credential | undefined
       try {
-        credential = await options.credential(owner)
+        credential = await options.credential(owner, operation)
       } catch (error) {
         if (!(error instanceof SessionIngestReauthorizationRequired)) throw error
         notify(error.message)
@@ -46,6 +55,7 @@ export function createSessionIngestWriter(options: {
       if (!credential || credential.owner !== owner || !credential.isCurrent()) return undefined
       notice = undefined
       const { token, isCurrent } = credential
+      const route = routes[operation]
       const client: IngestQueue.Client = {
         url,
         fetch: async (input, init) => {
@@ -54,8 +64,8 @@ export function createSessionIngestWriter(options: {
             target.origin !== url ||
             target.username ||
             target.password ||
-            init?.method !== "POST" ||
-            (target.pathname !== "/api/session" && !/^\/api\/session\/[^/]+\/ingest$/.test(target.pathname))
+            init?.method !== route.method ||
+            !route.path.test(target.pathname)
           )
             throw new AccountError("Session sync request has an unexpected destination")
           if (!isCurrent()) throw new AccountError("The active Kilo account changed", "inactive")

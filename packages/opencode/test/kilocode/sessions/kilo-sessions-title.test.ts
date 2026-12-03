@@ -48,30 +48,41 @@ function install() {
     return async () => (activeOwner === captured ? captured : undefined)
   })
   restore.push(() => selection.mockRestore())
-  const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async () => {
+  let grantedOperations = new Set(["write", "share", "delete"])
+  const setGranted = (operations: string[]) => {
+    grantedOperations = new Set(operations)
+  }
+  const mint = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async (_owner, operation = "write") => {
     const owner = activeOwner
-    return owner ? { token: "scoped-uts-fixture", owner, isCurrent: () => activeOwner === owner } : undefined
+    if (!owner || !grantedOperations.has(operation)) return undefined
+    return { token: `scoped-${operation}-fixture`, owner, isCurrent: () => activeOwner === owner }
   })
   restore.push(() => mint.mockRestore())
   const Envelope = z.object({ sessionId: z.string().optional(), data: z.array(z.unknown()).optional() })
-  const requests: Array<{ path: string; authorization: string | null; body?: z.infer<typeof Envelope> }> = []
+  const requests: Array<{
+    method: string
+    path: string
+    authorization: string | null
+    body?: z.infer<typeof Envelope>
+  }> = []
   const http = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init)
         const path = new URL(request.url).pathname
         const body = request.method === "POST" ? Envelope.parse(await request.json()) : undefined
-        requests.push({ path, authorization: request.headers.get("authorization"), body })
+        requests.push({ method: request.method, path, authorization: request.headers.get("authorization"), body })
         if (path === "/api/session") {
           return Response.json({ id: body?.sessionId, ingestPath: `/api/session/${body?.sessionId}/ingest` })
         }
+        if (path.endsWith("/share")) return Response.json({ success: true, share_token: "share-fixture" })
         return new Response(null, { status: 200 })
       },
       { preconnect: globalThis.fetch.preconnect },
     ),
   )
   restore.push(() => http.mockRestore())
-  return { requests, mint, setOwner }
+  return { requests, mint, setOwner, setGranted }
 }
 
 it.instance("syncs shared worktree diff bytes with the scoped token and no client provenance", () => {
@@ -102,29 +113,50 @@ it.instance("syncs shared worktree diff bytes with the scoped token and no clien
       "5 seconds",
     )
     expect(request.body?.data).toContainEqual({ type: "session_diff", data: diff })
-    expect(request.authorization).toBe("Bearer scoped-uts-fixture")
+    expect(request.authorization).toBe("Bearer scoped-write-fixture")
   }).pipe(Effect.provide(layer))
 })
 
-it.instance("share, unshare, title reporting and cloud deletion refuse before minting an upload token", () => {
-  const { requests, mint } = install()
+it.instance("share, unshare, title and cloud deletion each send only their own scoped request", () => {
+  const { requests } = install()
   return Effect.gen(function* () {
     const kilo = yield* KiloSessions.Service
     const session = yield* (yield* Session.Service).create({})
     yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
     requests.length = 0
-    mint.mockClear()
+    const base = `/api/session/${session.id}`
+    const shared = yield* Effect.promise(() => KiloSessions.share(session.id))
+    expect(shared.url).toBe("http://localhost:3000/s/share-fixture")
+    yield* Effect.promise(() => KiloSessions.unshare(session.id))
+    expect(yield* kilo.reportSessionTitle(session.id, "Updated", { generated: false })).toEqual({ ok: true })
+    yield* Effect.promise(() => KiloSessions.remove(session.id))
+    expect(requests).toEqual([
+      { method: "POST", path: `${base}/share`, authorization: "Bearer scoped-share-fixture", body: {} },
+      { method: "POST", path: `${base}/unshare`, authorization: "Bearer scoped-share-fixture", body: {} },
+      {
+        method: "POST",
+        path: `${base}/title`,
+        authorization: "Bearer scoped-write-fixture",
+        body: expect.anything(),
+      },
+      { method: "DELETE", path: base, authorization: "Bearer scoped-delete-fixture", body: undefined },
+    ])
+  }).pipe(Effect.provide(layer))
+})
+
+it.instance("a grant without the operation scope sends nothing and never reports success", () => {
+  const { requests, setGranted } = install()
+  return Effect.gen(function* () {
+    const session = yield* (yield* Session.Service).create({})
+    yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
+    requests.length = 0
+    setGranted(["write"])
     yield* Effect.promise(async () => {
       const unavailable = { reason: "not_available_in_this_mode" }
       await expect(KiloSessions.share(session.id)).rejects.toMatchObject(unavailable)
       await expect(KiloSessions.unshare(session.id)).rejects.toMatchObject(unavailable)
       await expect(KiloSessions.remove(session.id)).rejects.toMatchObject(unavailable)
     })
-    expect(yield* kilo.reportSessionTitle(session.id, "Updated", { generated: false })).toEqual({
-      ok: false,
-      reason: "not_available_in_this_mode",
-    })
-    expect(mint).not.toHaveBeenCalled()
     expect(requests).toEqual([])
   }).pipe(Effect.provide(layer))
 })

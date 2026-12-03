@@ -15,12 +15,22 @@ const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
 const INGEST_SCOPE = "session-ingest:sessions.write"
+const SHARE_SCOPE = "session-ingest:sessions.share"
+const DELETE_SCOPE = "session-ingest:sessions.delete-personal"
 const INGEST_AUDIENCE = "session-ingest"
 const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+const INGEST_GRANT_SCOPE = `${INGEST_SCOPE} ${SHARE_SCOPE} ${DELETE_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
-const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
-type Target = typeof profileTarget | typeof gatewayTarget | typeof ingestTarget
+const ingestTargets = {
+  write: { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE },
+  share: { scope: SHARE_SCOPE, audience: INGEST_AUDIENCE },
+  delete: { scope: DELETE_SCOPE, audience: INGEST_AUDIENCE },
+} as const
+/** A Session Ingest operation and the one scope its token carries. */
+export type IngestOperation = keyof typeof ingestTargets
+type Target = typeof profileTarget | typeof gatewayTarget | (typeof ingestTargets)[IngestOperation]
+const SCOPES = [PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE, SHARE_SCOPE, DELETE_SCOPE] as const
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -78,6 +88,11 @@ export function managedSessionIngestBase(env: Environment): string | undefined {
   return location(env).ingest
 }
 
+/** The public page of a shared session in this environment's Kilo web app. */
+export function managedShareUrl(env: Environment, shareToken: string): string {
+  return `${new URL(location(env).profile).origin}/s/${encodeURIComponent(shareToken)}`
+}
+
 export class AccountError extends Error {
   constructor(
     message: string,
@@ -124,7 +139,7 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE]),
+  scope: z.enum(SCOPES),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE]) })]),
@@ -136,7 +151,7 @@ const Claims = Identity.extend({
   env: Environment,
   aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE]),
+  scope: z.enum(SCOPES),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -275,7 +290,7 @@ export type AccountClient = {
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
-  ingestCredential: (grant: Grant, signal: AbortSignal) => Promise<string>
+  ingestCredential: (grant: Grant, operation: IngestOperation, signal: AbortSignal) => Promise<string>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -289,8 +304,8 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = location(env)
-  const grantScope = where.ingest ? `${GRANT_SCOPE} ${INGEST_SCOPE}` : GRANT_SCOPE
-  type Destination = "profile" | "balance" | "gateway" | "ingest"
+  const grantScope = where.ingest ? `${GRANT_SCOPE} ${INGEST_GRANT_SCOPE}` : GRANT_SCOPE
+  type Destination = "profile" | "balance" | "gateway" | IngestOperation
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
@@ -487,14 +502,19 @@ export function client(
   }
 
   async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
-    const target = destination === "ingest" ? ingestTarget : destination === "gateway" ? gatewayTarget : profileTarget
+    const target =
+      destination === "gateway"
+        ? gatewayTarget
+        : destination === "profile" || destination === "balance"
+          ? profileTarget
+          : ingestTargets[destination]
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
         }
-        if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
+        if (target.audience === INGEST_AUDIENCE && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new SessionIngestReauthorizationRequired()
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
@@ -649,9 +669,9 @@ export function client(
     return response
   }
 
-  async function ingestCredential(grant: Grant, signal: AbortSignal) {
+  async function ingestCredential(grant: Grant, operation: IngestOperation, signal: AbortSignal) {
     if (!where.ingest) throw new AccountError("Session sync is unavailable in staging", "not_available_in_this_mode")
-    return (await scopedToken(grant, "ingest", signal)).access
+    return (await scopedToken(grant, operation, signal)).access
   }
 
   return { acquire, status, revoke, profile, balance, gateway, ingestCredential, forget }

@@ -13,6 +13,7 @@ const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
 const ingestScope = "session-ingest:sessions.write"
+const sessionOperationScopes = ["session-ingest:sessions.share", "session-ingest:sessions.delete-personal"]
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -138,7 +139,12 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
-  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, ingestScope])
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([
+    scope,
+    gatewayScope,
+    ingestScope,
+    ...sessionOperationScopes,
+  ])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -186,6 +192,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           scope,
           gatewayScope,
           ingestScope,
+          ...sessionOperationScopes,
         ])
         return device()
       }
@@ -334,7 +341,7 @@ test("old consent prompts once and reconnect sends the retained diff with the wr
     async credential() {
       const lease = active
       return {
-        token: await oauth.ingestCredential(lease, signal),
+        token: await oauth.ingestCredential(lease, "write", signal),
         owner: "fixture-owner",
         isCurrent: () => active === lease,
       }
