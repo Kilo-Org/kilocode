@@ -20,6 +20,7 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { Snapshot } from "../../src/snapshot"
 import { KiloCompactionChunks } from "../../src/kilocode/session/compaction-chunks"
 import { KiloSessionCompaction } from "../../src/kilocode/session/compaction"
+import { KiloSessionPrompt } from "../../src/kilocode/session/prompt"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { SessionCompaction } from "../../src/session/compaction"
@@ -839,6 +840,80 @@ describe("KiloCompactionChunks", () => {
           for (const c of captured) {
             expect(c.opts.maxOutputTokens).toBeUndefined()
           }
+        } finally {
+          await rt.dispose()
+        }
+      },
+    })
+  }, 30_000)
+
+  // A summary stream with no step-finish must still be injected (#15605).
+  test("stores a finish when the summary stream omits step-finish", async () => {
+    const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+    const stub = llm()
+    stub.push(
+      Stream.make(
+        LLMEvent.textStart({ id: "txt-0" }),
+        LLMEvent.textDelta({ id: "txt-0", text: "SUMMARY_BODY migration notes" }),
+        LLMEvent.textEnd({ id: "txt-0" }),
+        LLMEvent.finish({ reason: "stop", usage }),
+      ),
+    )
+
+    await using tmp = await tmpdir()
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await svc.create({})
+        await user(session.id, "PRE_TAIL_FACT alpha")
+        await user(session.id, "MID_FACT beta")
+        await user(session.id, "TAIL_FACT gamma")
+        await Effect.runPromise(
+          KiloSessionCompaction.create({
+            session: store,
+            sessionID: session.id,
+            agent: "build",
+            model: ref,
+            auto: false,
+          }),
+        )
+
+        const rt = liveRuntime(stub.layer, 200_000)
+        try {
+          const msgs = await svc.messages({ sessionID: session.id })
+          const parent = msgs.at(-1)?.info.id
+          expect(parent).toBeTruthy()
+          const result = await rt.runPromise(
+            SessionCompaction.Service.use((svc) =>
+              svc.process({
+                parentID: parent!,
+                messages: msgs,
+                sessionID: session.id,
+                auto: false,
+              }),
+            ),
+          )
+          const all = await svc.messages({ sessionID: session.id })
+          const summary = all.find((msg) => msg.info.role === "assistant" && msg.info.summary)
+          expect(result).toBe("continue")
+          expect(summary?.info.role).toBe("assistant")
+          if (summary?.info.role !== "assistant") return
+          expect(summary.info.finish).toBe("unknown")
+          expect(summary.info.error).toBeUndefined()
+          expect(summary.parts.some((part) => part.type === "step-finish")).toBe(false)
+          expect(summary.parts.some((part) => part.type === "text" && part.text.includes("SUMMARY_BODY"))).toBe(true)
+
+          const filtered = KiloSessionPrompt.trimBeforeLastSummary(MessageV2.filterCompacted([...all].reverse()))
+          const payload = JSON.stringify(
+            await MessageV2.toModelMessages(
+              filtered,
+              ProviderTest.model({ providerID, id: modelID, limit: { context: 200_000, output: 1_000 } }),
+            ),
+          )
+          expect(payload).toContain("SUMMARY_BODY")
+          expect(payload).toContain("MID_FACT")
+          expect(payload).toContain("TAIL_FACT")
+          expect(payload).not.toContain("PRE_TAIL_FACT")
         } finally {
           await rt.dispose()
         }
