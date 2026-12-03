@@ -34,6 +34,16 @@ kilo auth list
 {% /tab %}
 {% /tabs %}
 
+### Reconnect a legacy Kilo account (VS Code)
+
+If this device has a Kilo account from an older version of the extension, the VS Code **Profile** view shows a **Reconnect Kilo** card. Reconnecting moves that account onto the new sign-in without changing it, so your credits, subscription, and organization stay the same.
+
+1. Open **Profile** in the extension.
+2. Select **Reconnect Kilo**.
+3. Complete the browser-based flow.
+
+When Kilo cannot verify the account saved on this device, it shows the account you signed in with and asks you to confirm it before saving the new sign-in. If the account you sign in with does not match the account saved on this device, Kilo refuses the reconnect; sign out first to switch accounts.
+
 ### Sign in with ChatGPT
 
 You can use ChatGPT to sign in to Kilo, connect your subscription for model requests, or both. These are separate options and neither requires an OpenAI API key. See [using ChatGPT with Kilo](/docs/ai-providers/openai-chatgpt-plus-pro) for setup and billing details.

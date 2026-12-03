@@ -70,6 +70,19 @@ Once configured, the Review Agent runs automatically on PR/MR events. For platfo
 - [GitHub Code Reviews](./github)
 - [GitLab Code Reviews](./gitlab)
 
+## Skip branches
+
+Some teams want automatic reviews on most pull requests, but not on ones that target release or maintenance branches. **Skip branches** makes Code Reviewer skip automatic reviews for pull requests whose destination branch is in the list. Pull requests into other branches are still reviewed automatically.
+
+You can set Skip branches at two levels:
+
+- **All repositories** — the list applies to every repository in your personal account or organization.
+- **Individual repository** — the list applies only to that repository.
+
+Either list can skip an automatic review. Add a branch with **Enter** or the **Add** button, and remove it with its chip. List exact, case-sensitive destination branch names, not patterns.
+
+A skipped review creates no new Kilo check. If your repository requires the Kilo check before merging, a skipped review can block the merge until you run a review manually. Manual reviews and user-started retries are unaffected, and retargeting a pull request to a skipped branch does not by itself force a review.
+
 ## Repository Guidance with REVIEW.md
 
 Use `REVIEW.md` when review policy should live with the repository instead of only in the Kilo dashboard. This is the best place to document domain-specific rules, severity calibration, files to skip, verification expectations, summary style, and how Kilo should use sub-agents.

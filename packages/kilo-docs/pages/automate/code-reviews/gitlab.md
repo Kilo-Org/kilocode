@@ -35,6 +35,7 @@ Once connected, return here to configure the Review Agent.
    - **AI Model** — Select from available models (default: Claude Sonnet 4.5)
    - **Review Style** — Strict, Balanced, or Lenient
    - **Repository Selection** — All repositories or select specific ones
+   - **Skip branches** — Destination branches to skip automatic reviews for, using exact, case-sensitive branch names
    - **Focus Areas** — Security, performance, bugs, style, testing, documentation
    - **Use REVIEW.md** — Load repository-specific review guidance, including sub-agent usage, from the base branch
 4. Click **Save Configuration**

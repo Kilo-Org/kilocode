@@ -68,7 +68,7 @@ Build rules with the policy editor on the Groups page:
 - The **Rules** editor is the default. Search by tool, pattern, or action; filter by operating system; edit patterns inline and set the operating system each applies to; and reorder rules with a live drag preview.
 - Switch to the compact **Tools** table to set one action per tool, or choose **Unrestricted** to grant everything.
 - Open the full-height **Raw JSON** editor for direct edits with strict validation.
-- **Import** permissions from Kilo JSON or JSONC into the selected scope. **Add** keeps existing rules and stops on conflicts, while **Replace** replaces that scope only. Imports and nested **Apply** stay in the draft until you save the policy.
+- **Import** permissions from Kilo JSON or JSONC into the selected scope. Choose **Paste from clipboard** to edit the configuration in a dialog, or **Upload file** to pick a file; both use the same parser, size limit, and destination scope. **Add** keeps existing rules and stops on conflicts, while **Replace** replaces that scope only. Imports and nested **Apply** stay in the draft until you save the policy.
 
 Owners and admins of an allowlisted Enterprise organization can create, edit, delete, and attach named policies. Billing managers have a read-only view, and non-allowlisted organizations cannot author named policies.
 
