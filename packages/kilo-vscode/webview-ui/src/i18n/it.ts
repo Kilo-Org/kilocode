@@ -241,6 +241,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Rimuovi dalla lista consentiti",
   "ui.permission.rule.addToDenied": "Aggiungi alla lista negati",
   "ui.permission.rule.removeFromDenied": "Rimuovi dalla lista negati",
+  "ui.permission.rule.fromConfig": "Gestita da un file di configurazione",
   "ui.permission.toolLabel.read": "Lettura",
   "ui.permission.toolLabel.edit": "Modifica",
   "ui.permission.toolLabel.write": "Scrittura",
@@ -516,6 +517,7 @@ export const dict = {
   "deviceAuth.status.waiting": "In attesa di autorizzazione...",
   "deviceAuth.status.success": "Accesso riuscito!",
   "deviceAuth.status.failed": "Accesso non riuscito",
+  "deviceAuth.error.rateLimited": "Troppi tentativi di accesso. Riprova tra {{delay}}.",
   "deviceAuth.status.cancelled": "Accesso annullato",
   "deviceAuth.action.copyError": "Copia errore",
   "deviceAuth.action.showDetails": "Visualizza dettagli",
@@ -527,7 +529,20 @@ export const dict = {
   "common.reloadDescription": "Ricarica configurazione, competenze, agenti e comandi dal disco",
   "profile.title": "Profilo",
   "profile.notLoggedIn": "Accesso non effettuato",
+  "profile.expired": "Il tuo accesso a Kilo è scaduto o è stato revocato. Accedi di nuovo per continuare.",
+  "profile.unavailable": "Impossibile caricare il tuo profilo Kilo. Kilo potrebbe non essere raggiungibile al momento.",
+  "profile.stale": "Impossibile aggiornare il tuo profilo. Vengono mostrati gli ultimi dati caricati.",
   "profile.action.login": "Accedi con Kilo Code",
+  "profile.reconnect.title": "Modalità account Kilo",
+  "profile.reconnect.description":
+    "Riconnetti Kilo per spostare questo account sul nuovo accesso sicuro. L'account rimane lo stesso.",
+  "profile.reconnect.action": "Riconnetti Kilo",
+  "profile.reconnect.confirm.title": "È il tuo account Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo non è riuscito a verificare l'account salvato su questo dispositivo, quindi ha controllato l'account con cui hai effettuato l'accesso. L'approvazione mantiene lo stesso account.",
+  "profile.reconnect.confirm.account": "Riconnetti come {account}",
+  "profile.reconnect.cancel": "Annulla",
+  "deviceAuth.title.reconnect": "Riconnessione del tuo account Kilo",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Aggiorna saldo",
   "profile.usage.title": "Piani e utilizzo",
@@ -586,7 +601,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Rendi disponibile la ricerca web ai modelli di tutti i provider.",
   "settings.checkpoints.title": "Checkpoint",
   "settings.display.title": "Visualizzazione",
-  "settings.autocomplete.title": "Autocompletamento",
   "settings.notifications.title": "Notifiche",
   "settings.context.title": "Contesto",
   "settings.indexing.title": "Indicizzazione",
@@ -678,6 +692,9 @@ export const dict = {
   "ui.sessionTurn.status.consideringNextSteps": "Valutazione prossimi passi...",
   "dialog.model.noProviders": "Nessun provider",
   "dialog.model.unavailable": "Modelli Kilo non disponibili",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) non è disponibile. Riconnetti il provider o scegli un altro modello.",
+  "dialog.model.loadFailed": "Impossibile caricare i provider di questo progetto.",
   "prompt.placeholder.connecting": "Connessione al server...",
   "prompt.placeholder.default":
     "Scrivi un messaggio, @ per menzionare i file... (Invio per inviare, Maiusc+Invio per nuova riga)",
@@ -723,8 +740,9 @@ export const dict = {
     "Impostazioni importate. Controlla le modifiche sopra, poi fai clic su Salva.",
   "settings.aboutKiloCode.telemetry.title": "Telemetria",
   "settings.aboutKiloCode.telemetry.description":
-    'La telemetria è controllata dall\'impostazione integrata di VS Code. Per disabilitarla, vai in Impostazioni > Telemetria > Livello telemetria e impostala su "off". Riavvia VS Code per applicare la modifica.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Apri impostazioni telemetria",
+    "Usa questo interruttore per modificare la tua preferenza sulla telemetria di Kilo. La telemetria rimane disattivata se VS Code o l'ambiente la disattivano.",
+  "settings.aboutKiloCode.telemetry.toggle": "Attiva la telemetria",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Impossibile aggiornare l'impostazione della telemetria",
   "settings.agentBehaviour.subtab.agents": "Agenti",
   "settings.agentBehaviour.subtab.mcpServers": "Server MCP",
   "settings.agentBehaviour.subtab.rules": "Regole",
@@ -744,16 +762,6 @@ export const dict = {
   "settings.language.auto": "Auto (lingua VS Code)",
   "settings.language.current": "Corrente:",
   "common.add": "Aggiungi",
-  "settings.autocomplete.model.title": "Modello autocompletamento",
-  "settings.autocomplete.model.description": "Seleziona il modello usato per i completamenti inline del codice",
-  "settings.autocomplete.autoTrigger.title": "Abilita completamenti inline automatici",
-  "settings.autocomplete.autoTrigger.description":
-    "Mostra automaticamente suggerimenti di completamento inline mentre scrivi",
-  "settings.autocomplete.smartKeybinding.title": "Abilita scorciatoia smart per task inline",
-  "settings.autocomplete.smartKeybinding.description": "Usa una scorciatoia smart per attivare task inline",
-  "settings.autocomplete.chatAutocomplete.title": "Abilita autocompletamento textarea chat",
-  "settings.autocomplete.chatAutocomplete.description":
-    "Mostra suggerimenti di autocompletamento nella textarea della chat",
   "settings.notifications.sounds": "Suoni",
   "settings.notifications.enable.title": "Abilita le notifiche sonore",
   "settings.notifications.enable.description":
@@ -1193,6 +1201,8 @@ export const dict = {
   "dialog.model.notSet": "Non impostato",
   "profile.personalAccount": "Account personale",
   "profile.switchingAccount": "Cambio account...",
+  "profile.unavailableAccount": "Account non disponibile",
+  "profile.switchFailed": "Impossibile confermare il cambio di account.",
   "question.summary": "{{n}} di {{total}} domande",
   "common.review": "Revisione",
   "settings.aboutKiloCode.rooImport.description":
@@ -1269,6 +1279,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "Salva comunque",
   "settings.saveBar.cancel": "Annulla",
   "settings.saveBar.saveFailed": "Impossibile salvare le impostazioni",
+  "settings.saveBar.dismissError": "Ignora",
+  "settings.saveBar.unconfirmedWrite": "L'host dell'estensione non ha confermato “{{name}}”.",
+  "settings.saveBar.unconfirmedSave": "L'host dell'estensione non ha confermato il salvataggio. Riprova.",
   "notifications.action.next": "Avanti",
   "notifications.action.close": "Chiudi",
   "notifications.action.tryModel": "Prova {{model}}",
@@ -1373,10 +1386,6 @@ export const dict = {
   "settings.models.hidePromptTraining.title": "Nascondi i modelli che usano i prompt per l'addestramento",
   "settings.models.hidePromptTraining.description":
     "Nascondi i modelli Kilo Gateway i cui provider potrebbero usare i tuoi prompt per l'addestramento.",
-
-  // Autocomplete hint
-  "settings.autocomplete.modelsHint":
-    "Per scegliere quale modello usare per l'autocompletamento, vedi le impostazioni Modelli.",
 
   // Indexing
   "settings.indexing.globalEnable.title": "Abilita globalmente",

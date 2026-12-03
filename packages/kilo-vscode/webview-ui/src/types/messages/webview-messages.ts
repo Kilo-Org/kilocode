@@ -100,6 +100,8 @@ export interface PermissionResponseRequest {
   response: "once" | "always" | "reject"
   approvedAlways: string[]
   deniedAlways: string[]
+  /** Patterns whose saved rule the user cleared; the host deletes them. */
+  removedAlways?: string[]
   feedback?: string
 }
 
@@ -217,11 +219,33 @@ export interface ValidateFilesRequest {
 
 export interface CancelLoginRequest {
   type: "cancelLogin"
+  /** The exact reconnect attempt to cancel, when the card or chooser being cancelled names one. */
+  attemptID?: string
+}
+
+export interface ReconnectKiloRequest {
+  type: "reconnectKilo"
+}
+
+/** Approve the account the CLI verified for exactly the held reconnect attempt the chooser displayed. */
+export interface ConfirmReconnectRequest {
+  type: "confirmReconnect"
+  attemptID: string
+}
+
+/** Ask whether this CLI/account may offer Reconnect Kilo. */
+export interface RequestReconnectAvailability {
+  type: "requestReconnectAvailability"
 }
 
 export interface SetOrganizationRequest {
   type: "setOrganization"
   organizationId: string | null
+  /**
+   * Correlates the `organizationSwitchResult` reply with this request. The host
+   * supplies one when a caller omits it, so every dispatched request is answered.
+   */
+  requestID?: string
 }
 
 export interface WebviewReadyRequest {
@@ -287,11 +311,8 @@ export interface ConfigureAgentManagerSetupScriptMessage {
 
 export interface OpenProfilePanelRequest {
   type: "openProfilePanel"
-}
-
-export interface OpenVSCodeSettingsRequest {
-  type: "openVSCodeSettings"
-  query: string
+  /** Start the device login once the Profile panel is open. */
+  login?: boolean
 }
 
 export interface OpenConfigFileRequest {
@@ -471,16 +492,6 @@ export interface ExportSessionTranscriptRequest {
   sessionID: string
 }
 
-export interface RequestAutocompleteSettingsMessage {
-  type: "requestAutocompleteSettings"
-}
-
-export interface RequestChatCompletionMessage {
-  type: "requestChatCompletion"
-  text: string
-  requestId: string
-}
-
 export interface SpeechToTextPrewarmMessage {
   type: "speechToTextPrewarm"
 }
@@ -534,14 +545,12 @@ export interface RequestGitChangesContextMessage {
   agentManagerContext?: string
 }
 
-export interface ChatCompletionAcceptedMessage {
-  type: "chatCompletionAccepted"
-  suggestionLength?: number
-}
 export interface UpdateSettingRequest {
   type: "updateSetting"
   key: string
   value: unknown
+  /** Echoed unchanged on the outcome message so the sender can match it to this write. */
+  writeId?: string
 }
 
 export interface RequestTimelineSettingMessage {
@@ -655,6 +664,12 @@ export interface UpdateConfigMessage {
   projectUnset?: string[][]
   globalBindingId?: string
   projectBindingId?: string
+  /**
+   * Identifies this write so the host can echo it on the one message that answers it.
+   * A `configUpdated` or `configUpdateFailed` carrying this id is the answer to this write;
+   * one without it came from somewhere else.
+   */
+  requestId?: string
 }
 
 export interface RequestNotificationSettingsMessage {
@@ -709,6 +724,11 @@ export interface TelemetryRequest {
   type: "telemetry"
   event: string
   properties?: Record<string, unknown>
+}
+
+export interface SetTelemetryLevelRequest {
+  type: "setTelemetryLevel"
+  enabled: boolean
 }
 
 // Create a new worktree (with auto-created first session)
@@ -1792,7 +1812,6 @@ export type WebviewMessage =
   | SetAgentManagerDefaultBaseBranchMessage
   | ConfigureAgentManagerSetupScriptMessage
   | OpenProfilePanelRequest
-  | OpenVSCodeSettingsRequest
   | OpenConfigFileRequest
   | OpenMarketplacePanelRequest
   | OpenAgentManagerRequest
@@ -1800,6 +1819,9 @@ export type WebviewMessage =
   | OpenFileRequest
   | ValidateFilesRequest
   | CancelLoginRequest
+  | ReconnectKiloRequest
+  | ConfirmReconnectRequest
+  | RequestReconnectAvailability
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
@@ -1831,8 +1853,6 @@ export type WebviewMessage =
   | DeleteSessionRequest
   | RenameSessionRequest
   | ExportSessionTranscriptRequest
-  | RequestAutocompleteSettingsMessage
-  | RequestChatCompletionMessage
   | SpeechToTextPrewarmMessage
   | SpeechToTextStartMessage
   | SpeechToTextStopMessage
@@ -1842,7 +1862,6 @@ export type WebviewMessage =
   | RequestFilePickerMessage
   | RequestTerminalContextMessage
   | RequestGitChangesContextMessage
-  | ChatCompletionAcceptedMessage
   | UpdateSettingRequest
   | RequestTimelineSettingMessage
   | RequestAutoCleanupStateMessage
@@ -1892,6 +1911,7 @@ export type WebviewMessage =
   | ForgetSessionRequest
   | RenameWorktreeRequest
   | TelemetryRequest
+  | SetTelemetryLevelRequest
   | RequestRepoInfoMessage
   | RequestStateMessage
   | RequestProjectsMessage

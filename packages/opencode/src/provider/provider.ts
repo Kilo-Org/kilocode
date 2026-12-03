@@ -4,7 +4,7 @@ import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
 import fuzzysort from "fuzzysort"
 import { Config } from "@/config/config"
 import { mapValues, mergeDeep, omit, pickBy, sortBy } from "remeda"
-import { NoSuchModelError, type Provider as SDK } from "ai"
+import { NoSuchModelError } from "ai" // kilocode_change
 import { Npm } from "@opencode-ai/core/npm"
 import { Hash } from "@opencode-ai/core/util/hash"
 import { Plugin } from "../plugin"
@@ -40,6 +40,7 @@ import {
   patchConfigModel as patchKiloConfigModel,
   customProviderVariants,
   patchCustomLoaderResult,
+  resolveEndpointOptions,
   patchKiloProviderPrivacy,
   patchKiloProviderAuth,
   publicKiloProvider,
@@ -48,9 +49,18 @@ import {
   buildTimeoutSignal,
   requestTimeout,
   wrapFirstByte,
+  vertexAuthFetch,
 } from "@/kilocode/provider/provider"
 import * as ModelsRefresh from "@/kilocode/provider/models-refresh"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import * as UtsGateway from "@/kilocode/provider/uts-gateway" // kilocode_change
 import { bedrockAuth, providerKey, vertexAuth, vertexCredentials, vertexOptions } from "@/kilocode/provider/cloud-auth"
+import {
+  EndpointConfigError,
+  normalizeVertexLocation,
+  resolveVertexLocation,
+} from "@opencode-ai/core/kilocode/provider-endpoint" // kilocode_change
 // kilocode_change end
 import { ProviderError } from "./error"
 
@@ -549,14 +559,10 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         env["GCP_PROJECT"] ??
         env["GCLOUD_PROJECT"]
 
-      const location = String(
-        provider.options?.location ??
-          stored?.location ?? // kilocode_change
-          env["GOOGLE_VERTEX_LOCATION"] ??
-          env["GOOGLE_CLOUD_LOCATION"] ??
-          env["VERTEX_LOCATION"] ??
-          "us-central1",
-      )
+      // kilocode_change start - one region resolution, shared with the model-time validator
+      const raw = resolveVertexLocation(provider.options?.location ?? stored?.location, env, "google-vertex")
+      const location = normalizeVertexLocation(raw) ?? raw
+      // kilocode_change end
 
       const autoload = Boolean(project)
       if (!autoload) return { autoload: false }
@@ -573,22 +579,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
           project,
           location,
           ...(stored ? vertexCredentials(stored.credentials) : {}), // kilocode_change
-          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-            const { GoogleAuth } = await import("google-auth-library")
-            // kilocode_change start - authenticate OpenAI-compatible Vertex endpoints with stored credentials
-            const auth = new GoogleAuth({
-              scopes: ["https://www.googleapis.com/auth/cloud-platform"],
-              ...(stored ? { credentials: stored.credentials } : {}),
-            })
-            // kilocode_change end
-            const client = await auth.getClient()
-            const token = await client.getAccessToken()
-
-            const headers = new Headers(init?.headers)
-            headers.set("Authorization", `Bearer ${token.token}`)
-
-            return fetch(input, { ...init, headers })
-          },
+          fetch: vertexAuthFetch(stored?.credentials), // kilocode_change - token only for a Vertex API host
         },
         async getModel(sdk: any, modelID: string) {
           const id = String(modelID).trim()
@@ -596,19 +587,23 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         },
       }
     }),
-    "google-vertex-anthropic": Effect.fnUntraced(function* () {
+    // kilocode_change start - the configured project and region win over the environment
+    "google-vertex-anthropic": Effect.fnUntraced(function* (provider: Info) {
       const env = yield* dep.env()
-      const project = env["GOOGLE_CLOUD_PROJECT"] ?? env["GCP_PROJECT"] ?? env["GCLOUD_PROJECT"]
-      const location = env["GOOGLE_CLOUD_LOCATION"] ?? env["VERTEX_LOCATION"] ?? "global"
+      const project =
+        provider.options?.project ?? env["GOOGLE_CLOUD_PROJECT"] ?? env["GCP_PROJECT"] ?? env["GCLOUD_PROJECT"]
+      // one region resolution, shared with the model-time validator
+      const raw = resolveVertexLocation(provider.options?.location, env, "google-vertex-anthropic")
+      const location = normalizeVertexLocation(raw) ?? raw
+      // kilocode_change end
       const autoload = Boolean(project)
       if (!autoload) return { autoload: false }
-      const baseURL = googleVertexAnthropicBaseURL(project, location)
       return {
         autoload: true,
         options: {
           project,
           location,
-          ...(baseURL && { baseURL }),
+          // kilocode_change - the endpoint is built at model use from the validated location
         },
         async getModel(sdk: any, modelID) {
           const id = String(modelID).trim()
@@ -1271,10 +1266,11 @@ export interface Interface {
 }
 
 interface State {
-  models: Map<string, LanguageModelV3>
+  member: ModelsDev.Member // kilocode_change - provenance of the mounted Kilo catalog
+  models: Map<string, { language: LanguageModelV3; credential: ManagedInference.Credential }> // kilocode_change
   providers: Record<ProviderV2.ID, Info>
   catalog: Record<ProviderV2.ID, Info>
-  sdk: Map<string, BundledSDK>
+  sdk: Map<string, { sdk: BundledSDK; credential: ReturnType<typeof ManagedInference.sdk> }> // kilocode_change
   modelLoaders: Record<string, CustomModelLoader>
   varsLoaders: Record<string, CustomVarsLoader>
 }
@@ -1462,24 +1458,26 @@ const layer = Layer.effect(
     const plugin = yield* Plugin.Service
     const modelsDevSvc = yield* ModelsDev.Service
     const runtimeFlags = yield* RuntimeFlags.Service
+    const checkInference = ManagedInference.check(auth, config) // kilocode_change
 
     const state = yield* InstanceState.make<State>(() =>
       Effect.gen(function* () {
         const bridge = yield* EffectBridge.make()
         const cfg = yield* config.get()
-        const modelsDev = yield* modelsDevSvc.get()
+        const member = yield* modelsDevSvc.member() // kilocode_change
+        const modelsDev = yield* modelsDevSvc.get(member) // kilocode_change
         const catalog = mapValues(modelsDev, fromModelsDevProvider)
         const database = mapValues(catalog, toPublicInfo)
 
         const providers: Record<ProviderV2.ID, Info> = {} as Record<ProviderV2.ID, Info>
-        const languages = new Map<string, LanguageModelV3>()
+        const languages: State["models"] = new Map() // kilocode_change
         const modelLoaders: {
           [providerID: string]: CustomModelLoader
         } = {}
         const varsLoaders: {
           [providerID: string]: CustomVarsLoader
         } = {}
-        const sdk = new Map<string, BundledSDK>()
+        const sdk: State["sdk"] = new Map() // kilocode_change
         const discoveryLoaders: {
           [providerID: string]: CustomDiscoverModels
         } = {}
@@ -1509,6 +1507,7 @@ const layer = Layer.effect(
         // now read config providers - includes any modifications from plugin config() hook
         const configProviders = Object.entries(cfg.provider ?? {})
         const disabled = new Set(cfg.disabled_providers ?? [])
+        if (member.status === "unavailable") disabled.add("kilo") // kilocode_change
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : null
 
         function isProviderAllowed(providerID: ProviderV2.ID): boolean {
@@ -1523,6 +1522,7 @@ const layer = Layer.effect(
           if (!p || !models) continue
 
           const providerID = ProviderV2.ID.make(p.id)
+          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
           if (disabled.has(providerID)) continue
 
           const provider = database[providerID]
@@ -1546,6 +1546,7 @@ const layer = Layer.effect(
 
         // extend database from config
         for (const [providerID, provider] of configProviders) {
+          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
           if (!provider) continue // kilocode_change - null entries are transient delete sentinels
           const existing = database[providerID]
           const parsed: Info = {
@@ -1639,11 +1640,7 @@ const layer = Layer.effect(
               existingModel?.api.npm === m.api.npm
                 ? (existingModel.variants ?? ProviderTransform.variants(m))
                 : ProviderTransform.variants(m)
-            const generated = customProviderVariants(
-              parsedModel,
-              model.provider?.npm ?? provider.npm,
-              baseGenerate,
-            )
+            const generated = customProviderVariants(parsedModel, model.provider?.npm ?? provider.npm, baseGenerate)
             const merged = mergeDeep(generated, model.variants ?? {})
             // kilocode_change end
             parsedModel.variants = mapValues(
@@ -1695,6 +1692,7 @@ const layer = Layer.effect(
         for (const plugin of plugins) {
           if (!plugin.auth) continue
           const providerID = ProviderV2.ID.make(plugin.auth.provider)
+          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
           if (!isProviderAllowed(providerID)) continue // kilocode_change - honor enabled_providers
 
           // kilocode_change start - the catalog entry is absent when the provider is filtered out
@@ -1723,6 +1721,7 @@ const layer = Layer.effect(
         for (const [id, fn] of Object.entries({ ...custom(dep), ...kiloCustomLoaders(dep) })) {
           // kilocode_change
           const providerID = ProviderV2.ID.make(id)
+          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
           if (disabled.has(providerID)) continue
           const data = database[providerID]
           if (!data) {
@@ -1744,6 +1743,7 @@ const layer = Layer.effect(
         for (const [id, provider] of configProviders) {
           if (!provider) continue // kilocode_change - null entries are transient delete sentinels
           const providerID = ProviderV2.ID.make(id)
+          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
           // kilocode_change start - keep OAuth plugin source when config and Codex auth coexist
           const oauth =
             auths[providerID]?.type === "oauth" && plugins.some((x) => x.auth?.provider === providerID && x.auth.loader)
@@ -1754,8 +1754,14 @@ const layer = Layer.effect(
           if (provider.options) partial.options = provider.options
           mergeProvider(providerID, partial)
         }
-        patchKiloProviderPrivacy(providers[ProviderV2.ID.make("kilo")], cfg) // kilocode_change
-        patchKiloProviderAuth(providers[ProviderV2.ID.make("kilo")], cfg, auths["kilo"]) // kilocode_change
+        // kilocode_change start
+        if (usesManagedKiloAccount()) {
+          if (member.status === "managed") mergeProvider(ProviderV2.ID.make("kilo"), { source: "custom" })
+        } else {
+          patchKiloProviderPrivacy(providers[ProviderV2.ID.make("kilo")], cfg)
+          patchKiloProviderAuth(providers[ProviderV2.ID.make("kilo")], cfg, auths["kilo"])
+        }
+        // kilocode_change end
 
         const gitlab = ProviderV2.ID.make("gitlab")
         if (discoveryLoaders[gitlab] && providers[gitlab] && isProviderAllowed(gitlab)) {
@@ -1782,6 +1788,21 @@ const layer = Layer.effect(
 
           for (const [modelID, model] of Object.entries(provider.models)) {
             model.api.id = model.api.id ?? model.id ?? modelID
+            // kilocode_change start - do not let a config model or cached personal fallback widen a member catalog
+            if (providerID === "kilo" && member.status === "managed" && model.mayTrainOnYourPrompts === true &&
+                (cfg.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny")) {
+              delete provider.models[modelID]
+              continue
+            }
+            if (providerID === "kilo" && member.status === "managed") UtsGateway.recordModel(model, member.stamp)
+            if (providerID === "kilo" && member.status !== "personal" && member.status !== "managed") {
+              if (member.status !== "member" || !Object.hasOwn(member.models, model.api.id)) {
+                delete provider.models[modelID]
+                continue
+              }
+              ManagedInference.selected.set(model, member.scope)
+            }
+            // kilocode_change end
 
             if (
               // These chat aliases are invalid for the special handling in the
@@ -1822,6 +1843,7 @@ const layer = Layer.effect(
         }
 
         return {
+          member, // kilocode_change
           models: languages,
           providers,
           catalog,
@@ -1833,7 +1855,24 @@ const layer = Layer.effect(
     )
     yield* ModelsRefresh.watch(state) // kilocode_change
 
-    const list = Effect.fn("Provider.list")(() => InstanceState.use(state, (s) => s.providers))
+    // kilocode_change start - reload the backend picker when the member catalog or its scope changes
+    const current = Effect.fnUntraced(function* () {
+      const cached = yield* InstanceState.get(state)
+      const member = yield* modelsDevSvc.member()
+      if (
+        member.status !== cached.member.status ||
+        (member.status === "unavailable" && cached.member.status === "unavailable" && member.message !== cached.member.message) ||
+        ((member.status === "member" || member.status === "managed") &&
+          (cached.member.status === "member" || cached.member.status === "managed") &&
+          (member.stamp !== cached.member.stamp || member.models !== cached.member.models))
+      ) {
+        yield* InstanceState.invalidate(state)
+        return yield* InstanceState.get(state)
+      }
+      return cached
+    })
+    const list = Effect.fn("Provider.list")(() => current().pipe(Effect.map((s) => s.providers)))
+    // kilocode_change end
 
     async function resolveSDK(model: Model, s: State, envs: Record<string, string | undefined>) {
       try {
@@ -1841,8 +1880,13 @@ const layer = Layer.effect(
         const options = { ...provider.options }
         vertexOptions(model.providerID, model.api.npm, options) // kilocode_change - hydrate stored credentials
 
+        // kilocode_change start - validate the endpoint inputs of the provider model
+        resolveEndpointOptions(model.providerID, model.api.url, options, envs)
+        // kilocode_change end
+
+        // kilocode_change start - build the continental multi-region endpoint after the location is validated
         if (
-          model.providerID === "google-vertex" &&
+          (model.providerID === "google-vertex" || model.providerID === "google-vertex-anthropic") &&
           model.api.npm === "@ai-sdk/google-vertex/anthropic" &&
           !options.baseURL
         ) {
@@ -1852,6 +1896,7 @@ const layer = Layer.effect(
           )
           if (baseURL) options.baseURL = baseURL
         }
+        // kilocode_change end
 
         if (model.providerID === "google-vertex" && !model.api.npm.includes("@ai-sdk/openai-compatible")) {
           delete options.fetch
@@ -1890,6 +1935,17 @@ const layer = Layer.effect(
             ...model.headers,
           }
 
+        // kilocode_change start - capture what this SDK will actually use, before replacing its fetch
+        const credential = ManagedInference.sdk({
+          id: model.providerID,
+          npm: model.api.npm,
+          options,
+          advertised: provider.env,
+          env: envs,
+          bundled: Object.hasOwn(BUNDLED_PROVIDERS, model.api.npm),
+        })
+        const cache = !ManagedInference.routed.has(model)
+        // kilocode_change end
         const key = Hash.fast(
           JSON.stringify({
             providerID: model.providerID,
@@ -1897,7 +1953,7 @@ const layer = Layer.effect(
             options,
           }),
         )
-        const existing = s.sdk.get(key)
+        const existing = cache ? s.sdk.get(key) : undefined // kilocode_change
         if (existing) return existing
 
         const customFetch = options["fetch"]
@@ -1958,8 +2014,9 @@ const layer = Layer.effect(
             name: model.providerID,
             ...options,
           })
-          s.sdk.set(key, loaded)
-          return loaded as SDK
+          const resolved = { sdk: loaded, credential } // kilocode_change
+          if (cache) s.sdk.set(key, resolved) // kilocode_change
+          return resolved // kilocode_change
         }
 
         const installedPath = await (async () => {
@@ -1981,19 +2038,23 @@ const layer = Layer.effect(
           name: model.providerID,
           ...options,
         })
-        s.sdk.set(key, loaded)
-        return loaded as SDK
+        const resolved = { sdk: loaded as BundledSDK, credential } // kilocode_change
+        if (cache) s.sdk.set(key, resolved) // kilocode_change
+        return resolved // kilocode_change
       } catch (e) {
+        if (e instanceof EndpointConfigError) throw e // kilocode_change - show the endpoint error itself
         throw new InitError({ providerID: model.providerID, cause: e })
       }
     }
 
+    // kilocode_change start
     const getProvider = Effect.fn("Provider.getProvider")((providerID: ProviderV2.ID) =>
-      InstanceState.use(state, (s) => s.providers[providerID]),
+      (providerID === "kilo" ? current() : InstanceState.get(state)).pipe(Effect.map((s) => s.providers[providerID])),
     )
+    // kilocode_change end
 
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* providerID === "kilo" ? current() : InstanceState.get(state) // kilocode_change
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
@@ -2005,7 +2066,13 @@ const layer = Layer.effect(
         const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0 // kilocode_change
         // kilocode_change start
         const catalogError =
-          empty && providerID === "kilo" ? failure(yield* modelsDevSvc.getFailure(providerID)) : undefined
+          providerID !== "kilo" ? undefined : s.member.status === "unavailable" && s.member.message !== undefined
+            ? s.member.message
+            : empty
+              ? s.member.status === "unavailable"
+                ? "The organization model catalog is unavailable."
+                : failure(yield* modelsDevSvc.getFailure(providerID))
+              : undefined
         return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty, catalogError })
         // kilocode_change end
       }
@@ -2023,38 +2090,74 @@ const layer = Layer.effect(
     })
 
     const getLanguage = Effect.fn("Provider.getLanguage")(function* (model: Model) {
+      // kilocode_change start
+      if (model.providerID === "kilo" && usesManagedKiloAccount()) {
+        const cfg = yield* config.get()
+        // kilocode_change start - managed inference keeps the configured request deadline
+        return UtsGateway.languageModel(model, cfg.hide_prompt_training_models === true, {
+          ...(cfg.provider?.kilo?.options ?? {}),
+          ...model.options,
+        })
+        // kilocode_change end
+      }
+      // kilocode_change end
       const s = yield* InstanceState.get(state)
       const envs = yield* env.all()
       const key = `${model.providerID}/${model.id}`
-      if (s.models.has(key)) return s.models.get(key)!
+      const route = ManagedInference.routed.get(model) // kilocode_change
 
       const provider = s.providers[model.providerID]
-      return yield* EffectPromise.refineRejection(
-        async () => {
-          const sdk = await resolveSDK(model, s, envs)
-          const language = s.modelLoaders[model.providerID]
-            ? await s.modelLoaders[model.providerID](
-                sdk,
-                model.api.id,
-                {
-                  ...provider.options,
-                  ...model.options,
-                },
-                model,
-              )
-            : sdk.languageModel(model.api.id)
-          s.models.set(key, language)
-          return language
-        },
-        (cause) =>
-          cause instanceof NoSuchModelError
-            ? new ModelNotFoundError({ modelID: model.id, providerID: model.providerID, cause })
-            : undefined,
+      // kilocode_change start - cache only the raw model; capture the session context per caller
+      const cached = !route ? s.models.get(key) : undefined
+      const { language, credential } =
+        cached ??
+        (yield* EffectPromise.refineRejection(
+          // kilocode_change end
+          async () => {
+            const { sdk, credential } = await resolveSDK(model, s, envs) // kilocode_change
+            const language = s.modelLoaders[model.providerID]
+              ? await s.modelLoaders[model.providerID](
+                  sdk,
+                  model.api.id,
+                  {
+                    ...provider.options,
+                    ...model.options,
+                  },
+                  model,
+                )
+              : sdk.languageModel(model.api.id)
+            // kilocode_change start
+            const resolved = { language, credential }
+            if (!route) s.models.set(key, resolved)
+            return resolved
+            // kilocode_change end
+          },
+          (cause) =>
+            cause instanceof NoSuchModelError
+              ? new ModelNotFoundError({ modelID: model.id, providerID: model.providerID, cause })
+              : undefined,
+        )) // kilocode_change
+      // kilocode_change start - check freshly on every request with this caller's pin, not the warming caller's
+      const bridge = yield* EffectBridge.make()
+      return ManagedInference.wrap(language, (args) =>
+        bridge.promise(
+          checkInference({
+            credential,
+            headers: args.headers,
+            options: args.providerOptions,
+            scope: route?.scope ?? ManagedInference.selected.get(model),
+            verify:
+              route || model.providerID === "kilo"
+                ? ManagedInference.verify(modelsDevSvc, route?.choice ?? model.api.id)
+                : undefined,
+          }),
+        ),
       )
+      // kilocode_change end
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderV2.ID, query: string[]) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* providerID === "kilo" ? current() : InstanceState.get(state) // kilocode_change
       const provider = s.providers[providerID]
       if (!provider) return undefined
       for (const item of query) {
@@ -2075,7 +2178,7 @@ const layer = Layer.effect(
         )
       }
 
-      const s = yield* InstanceState.get(state)
+      const s = yield* current() // kilocode_change - auxiliary fallbacks also consume the current member catalog
       const provider = s.providers[providerID]
       if (!provider) return undefined
 
@@ -2163,7 +2266,7 @@ const layer = Layer.effect(
       const cfg = yield* config.get()
       if (cfg.model) return parseModel(cfg.model)
 
-      const s = yield* InstanceState.get(state)
+      const s = yield* current() // kilocode_change - do not pick a stale remembered Kilo model
       const recent = yield* fs.readJson(path.join(Global.Path.state, "model.json")).pipe(
         Effect.map((x): { providerID: ProviderV2.ID; modelID: ModelV2.ID }[] => {
           if (!isRecord(x) || !Array.isArray(x.recent)) return []

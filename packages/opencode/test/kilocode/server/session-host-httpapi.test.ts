@@ -9,7 +9,7 @@ import {
   WorkspacePullRequestResult,
   type WorkspacePullRequestInput,
 } from "@/kilocode/session-hosting/types"
-import { Auth } from "@/auth"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
@@ -17,17 +17,21 @@ import { schemaErrorLayer } from "@/server/routes/instance/httpapi/middleware/sc
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
-import { AppRuntime } from "@/effect/app-runtime"
+import { memoMap } from "@opencode-ai/core/effect/memo-map"
 import { ContinuationIntentTable } from "@opencode-ai/core/kilocode/continuation/sql"
 import { createKiloClient } from "@kilocode/sdk/v2"
 import { NodeHttpServer } from "@effect/platform-node"
 import { afterAll, afterEach, describe, expect } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
+import { Effect, Layer, ManagedRuntime, Schema } from "effect"
+import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
 import { HttpApi, HttpApiBuilder } from "effect/unstable/httpapi"
 import { testEffect, pollWithTimeout } from "../../lib/effect"
 import { parse } from "../../server/httpapi-exercise/assertions"
 import { hosted, provider as fixture } from "./hosted-fixture"
+import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
+
+// The database the continuation route reads its stored intents from, built on the process-wide memo map.
+const services = ManagedRuntime.make(AppNodeBuilder.build(Database.node), { memoMap })
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
@@ -42,11 +46,35 @@ const NEW_ONE = "ses_0000000000000000000000000a"
 const MESSAGE = "msg_00000000000000000000000009"
 const TOKEN = "kilo-test-bearer-value"
 const ORG = "22222222-2222-4222-8222-222222222222"
+const INTEGRATION = "44444444-4444-4444-8444-444444444444"
+const PRIMARY = "Kilo-Org/kilocode"
+const DISCOVERY = "/api/trpc/organizations.cloudAgentNext.listGitHubRepositories"
+const PERSONAL = "/api/trpc/cloudAgentNext.listGitHubRepositories"
+const REPOSITORIES = "/trpc/listHostedWorkspaceRepositories"
+const CREATE = "/trpc/createHostedWorkspace"
+const LIST = "/trpc/listHostedWorkspaces"
+const PRIVATE = "/private/provider/repository"
 const HEAD = "1111111111111111111111111111111111111111"
 const OTHER_HEAD = "2222222222222222222222222222222222222222"
 const BASE = "3333333333333333333333333333333333333333"
 
 const TestHttpApi = HttpApi.make("opencode-instance").addHttpApi(SessionHostApi)
+
+const repos = [
+  { id: 12, fullName: "Kilo-Org/private-tools", private: true },
+  { id: 34, fullName: "Kilo-Org/public-tools", private: false },
+]
+const create = {
+  repository: { type: "github", repo: PRIMARY, branch: "main" } as const,
+  agent: { mode: "build", model: "test/fake" },
+  operationKey: "11111111-1111-4111-8111-111111111111",
+}
+const selected = {
+  ...create,
+  organizationID: ORG,
+  integrationID: INTEGRATION,
+  additionalRepositoryIDs: [34, 12],
+}
 
 function sessionInfo(id: string) {
   return Schema.decodeUnknownSync(SessionV1.SessionInfo)({
@@ -153,9 +181,23 @@ function changeFile(path: string, scope?: string) {
   }
 }
 
+type Rejection = { status: number; code: string; reason: string }
+type Catalog = { data: unknown } | Rejection
+
+function rejected(error: Rejection) {
+  return Response.json(
+    {
+      error: {
+        message: error.reason,
+        data: { code: error.code, httpStatus: error.status, detail: PRIVATE },
+      },
+    },
+    { status: error.status },
+  )
+}
+
 type State = {
-  token: "ok" | "invalid"
-  catalog: "single" | "two"
+  catalog: "single" | "two" | "personal"
   workspace: "ok" | "missing"
   status: "ok" | "missing"
   changes: "captured" | "empty" | "missing" | "notfound" | "failure"
@@ -164,6 +206,11 @@ type State = {
   pullFile: "available" | "omitted" | "stale"
   remove: "ok" | "invalid" | "unauthorized" | "conflict" | "unavailable"
   continuation: "ok" | "balance" | "mismatch"
+  discovery?: "superjson" | "ambiguous"
+  personal?: Catalog
+  organization?: Catalog
+  repositories?: "legacy" | Rejection
+  create?: "replay" | Rejection
   pr?: { summary?: unknown; refresh?: unknown; status?: number; raw?: string; workspaceID?: string }
 }
 
@@ -214,7 +261,6 @@ function harness(initial: Partial<State> = {}) {
     body: string
   }> = []
   const state: State = {
-    token: "ok",
     catalog: "single",
     workspace: "ok",
     status: "ok",
@@ -240,9 +286,6 @@ function harness(initial: Partial<State> = {}) {
         org: request.headers.get("x-kilocode-organizationid"),
         body,
       })
-      if (url.pathname === "/api/profile") {
-        return Response.json({ user: { id: ACCOUNT } })
-      }
       if (url.pathname === "/trpc/continueHostedWorkspace") {
         if (state.continuation === "balance") {
           return Response.json({ error: { message: "insufficient_balance" } }, { status: 402 })
@@ -267,9 +310,37 @@ function harness(initial: Partial<State> = {}) {
           },
         })
       }
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        if (state.token === "invalid") return new Response("invalid", { status: 418 })
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
+      const catalog =
+        url.pathname === PERSONAL ? state.personal : url.pathname === DISCOVERY ? state.organization : undefined
+      if (catalog) {
+        if ("status" in catalog) return rejected(catalog)
+        return Response.json({ result: catalog })
+      }
+      if (url.pathname === DISCOVERY) {
+        const data = {
+          integrationInstalled: true,
+          repositories: [
+            { fullName: "Kilo-Org/unrelated", platformIntegrationId: PROFILE },
+            { fullName: PRIMARY.toLowerCase(), platformIntegrationId: INTEGRATION, privateOrigin: PRIVATE },
+            ...(state.discovery === "ambiguous" ? [{ fullName: PRIMARY, platformIntegrationId: PROFILE }] : []),
+          ],
+        }
+        return Response.json({ result: { data: state.discovery === "superjson" ? { json: data } : data } })
+      }
+      if (url.pathname === REPOSITORIES) {
+        if (typeof state.repositories === "object") return rejected(state.repositories)
+        const input = Object(parse(url.searchParams.get("input") ?? "{}"))
+        const next = input.page === 2
+        return Response.json({
+          result: {
+            data: {
+              ...(state.repositories === "legacy" ? {} : { hostedAdditionalRepositoriesVersion: 1 }),
+              repositories: [{ ...repos.at(next ? 1 : 0), checkoutPath: PRIVATE, controlToken: CONTROL }],
+              ...(next ? {} : { nextPage: 2 }),
+              sourceToken: TOKEN,
+            },
+          },
+        })
       }
       if (url.pathname === "/kilo/session" && request.method === "GET") {
         return Response.json([sessionInfo(SESSION)])
@@ -344,7 +415,26 @@ function harness(initial: Partial<State> = {}) {
       if (url.pathname === "/trpc/clearHostedWorkspacePersonalDefaultProfile") {
         return Response.json({ result: { data: { success: true } } })
       }
-      if (url.pathname === "/trpc/listHostedWorkspaces") {
+      if (url.pathname === LIST) {
+        if (state.catalog === "personal") {
+          const cursor = Object(parse(url.searchParams.get("input") ?? "{}")).cursor
+          const org = workspaceSummary({
+            workspaceId: "worktree_00000000-0000-4000-8000-000000000000",
+            organizationId: ORG,
+            sessions: [],
+          })
+          const next = workspaceSummary({
+            workspaceId: OTHER_WORKSPACE,
+            sessions: [workspaceSession(SESSION2, OTHER_WORKSPACE)],
+          })
+          const data =
+            cursor === "cursor-3"
+              ? { items: [next], nextCursor: null }
+              : cursor === "cursor-2"
+                ? { items: [org], nextCursor: "cursor-3" }
+                : { items: [org, workspaceSummary()], nextCursor: "cursor-2" }
+          return Response.json({ result: { data } })
+        }
         if (state.catalog === "two") {
           return Response.json({
             result: {
@@ -622,7 +712,8 @@ function harness(initial: Partial<State> = {}) {
           result: { data: { success: true, deletedSessionIds: [SESSION, OTHER, SESSION2] } },
         })
       }
-      if (url.pathname === "/trpc/createHostedWorkspace") {
+      if (url.pathname === CREATE) {
+        if (typeof state.create === "object") return rejected(state.create)
         const input = Object(parse(body))
         return Response.json({
           result: {
@@ -631,7 +722,7 @@ function harness(initial: Partial<State> = {}) {
               cloudAgentSessionId: CLOUD,
               kiloSessionId: SESSION,
               messageId: input.message?.id,
-              replayed: false,
+              replayed: state.create === "replay",
             },
           },
         })
@@ -656,20 +747,15 @@ function harness(initial: Partial<State> = {}) {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-function auth(info: Auth.Info | null = new Auth.Api({ type: "api", key: TOKEN })) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? (info ?? undefined) : undefined),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
+const minted: string[] = []
+const account = testAccount((scope) => {
+  minted.push(scope)
+  return scope === HostedScopes.repositories ? TOKEN : CONTROL
+}, ACCOUNT)
 
 function layer(
   url: string,
-  host = SessionHost.layer({
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  }).pipe(Layer.provide(Layer.succeed(Auth.Service, auth()))),
+  host = SessionHost.layer({ env: testHostedEnv(url), account }),
 ) {
   return HttpRouter.serve(
     HttpApiBuilder.layer(TestHttpApi).pipe(
@@ -691,50 +777,31 @@ function layer(
 
 const app = harness()
 const it = testEffect(layer(app.url))
-const issuer = harness({ token: "invalid" })
-const itIssuer = testEffect(layer(issuer.url))
-const itSignedOut = testEffect(
-  layer(
-    app.url,
-    SessionHost.layer({
-      env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url, KILO_API_URL: app.url },
-    }).pipe(Layer.provide(Layer.succeed(Auth.Service, auth(null)))),
-  ),
-)
-const itScoped = testEffect(
-  layer(
-    app.url,
-    SessionHost.layer({
-      env: {
-        CLOUD_AGENT_NEXT_BASE_URL: app.url,
-        KILO_WEB_APP_URL: app.url,
-        KILO_API_URL: app.url,
-        KILO_ORG_ID: ORG,
-      },
-    }).pipe(
-      Layer.provide(
-        Layer.succeed(
-          Auth.Service,
-          auth(
-            new Auth.Oauth({
-              type: "oauth",
-              access: TOKEN,
-              refresh: "private-refresh",
-              expires: 0,
-              accountId: PROFILE,
-            }),
-          ),
-        ),
-      ),
-    ),
-  ),
-)
+const web = harness()
+const repoEnv = testHostedEnv(app.url, web.url, PROFILE)
+const itRepositories = testEffect(layer(app.url, SessionHost.layer({ env: repoEnv, account })))
+const itIssuer = testEffect(layer(app.url, SessionHost.layer({
+  env: testHostedEnv(app.url),
+  account: async () => { throw new AccountError("Fixture issuer is unavailable") },
+})))
+const itSignedOut = testEffect(layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url), account: testAccount(undefined) })))
+const itScoped = testEffect(layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url, app.url, ORG), account })))
 const offline = harness()
 void offline.stop()
 const itOffline = testEffect(layer(offline.url))
 const legacy = fixture("legacy")
 const registry = createRegistry([legacy.value])
-const itLegacy = testEffect(layer(app.url, Layer.succeed(SessionHost.Service, { registry, default: registry.default })))
+const itLegacy = testEffect(layer(app.url, Layer.succeed(SessionHost.Service, { registry })))
+const unsupported = createRegistry([
+  {
+    ...legacy.value,
+    default: true,
+    createWorkspace: () => Effect.die(new Error("selected create dispatched without repository support")),
+  },
+])
+const itUnsupported = testEffect(
+  layer(app.url, Layer.succeed(SessionHost.Service, { registry: unsupported })),
+)
 const projectionBase = Schema.decodeUnknownSync(WorkspacePullRequestResult)({
   id: { providerID: "projector", workspaceID: WORKSPACE },
   state: "available",
@@ -751,7 +818,7 @@ const project = (input: WorkspacePullRequestInput) => {
 const projector = fixture("projector", { getWorkspacePullRequest: project, refreshWorkspacePullRequest: project })
 const projections = createRegistry([projector.value])
 const itProjection = testEffect(
-  layer(app.url, Layer.succeed(SessionHost.Service, { registry: projections, default: projections.default })),
+  layer(app.url, Layer.succeed(SessionHost.Service, { registry: projections })),
 )
 
 afterEach(() => {
@@ -765,6 +832,13 @@ afterEach(() => {
   app.state.pullFile = "available"
   app.state.remove = "ok"
   app.state.continuation = "ok"
+  app.state.repositories = undefined
+  app.state.create = undefined
+  app.state.personal = undefined
+  repoEnv.KILO_ORG_ID = PROFILE
+  web.state.discovery = undefined
+  web.state.personal = undefined
+  web.state.organization = undefined
   app.state.pr = undefined
   projection.failure = undefined
   projection.value = projectionBase
@@ -772,7 +846,7 @@ afterEach(() => {
 })
 afterAll(() => {
   void app.stop()
-  void issuer.stop()
+  void web.stop()
 })
 
 const workspacePath = (workspaceID = WORKSPACE) =>
@@ -799,6 +873,25 @@ const pullFilePath = (workspaceID = WORKSPACE) =>
     .replace(":workspaceID", workspaceID)
 const attachPath = (sessionID = SESSION) =>
   SessionHostPaths.attach.replace(":providerID", "kilo-cloud").replace(":sessionID", sessionID)
+
+const scope = { organizationID: ORG, primaryRepo: PRIMARY }
+const repositoriesPath = (query: Record<string, string | undefined> = {}) => {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries({ ...scope, ...query })) {
+    if (value !== undefined) params.set(name, value)
+  }
+  return `${SessionHostPaths.workspaceRepositories}?${params}`
+}
+
+const createWorkspace = (body: unknown) =>
+  HttpClientRequest.post(SessionHostPaths.workspace).pipe(
+    HttpClientRequest.bodyJson(body),
+    Effect.flatMap(HttpClient.execute),
+  )
+
+const sdk = HttpServer.HttpServer.use((server) =>
+  Effect.succeed(createKiloClient({ baseUrl: HttpServer.formatAddress(server.address) })),
+)
 
 const attach = (sessionID = SESSION) =>
   Effect.gen(function* () {
@@ -842,9 +935,16 @@ describe("session host HttpApi", () => {
 
   it.live("lists, reads, and pages hosted sessions through the local API", () =>
     Effect.gen(function* () {
+      const before = app.calls.length
+      minted.length = 0
       const list = yield* HttpClient.get(`${SessionHostPaths.session}?limit=5`)
       expect(list.status).toBe(200)
       expect(yield* list.json).toMatchObject({ items: [{ id: { sessionID: SESSION } }] })
+      // One list mints one read credential and sends one Worker request.
+      expect(minted).toEqual([HostedScopes.read])
+      expect(app.calls.slice(before).map((call) => [call.path, call.auth])).toEqual([
+        [expect.any(String), `Bearer ${CONTROL}`],
+      ])
 
       const detail = yield* HttpClient.get(
         SessionHostPaths.sessionDetail.replace(":providerID", "kilo-cloud").replace(":sessionID", SESSION),
@@ -1010,12 +1110,64 @@ describe("session host HttpApi", () => {
     }),
   )
 
+  itScoped.live("lists only Personal workspaces while preserving cursors on empty pages", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      app.state.catalog = "personal"
+      const path = SessionHostPaths.workspace
+      for (const query of [`personal=true&organizationID=${ORG}`, "personal=false"]) {
+        const response = yield* HttpClient.get(`${path}?${query}`)
+        expect(response.status, query).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before)
+
+      const first = yield* Effect.promise(() =>
+        client.sessionHost.listWorkspaces({ personal: "true", limit: "5", sessionLimit: "2" }),
+      )
+      expect(first.response?.status).toBe(200)
+      expect(first.data).toMatchObject({
+        items: [{ id: { workspaceID: WORKSPACE }, organizationID: null }],
+        cursor: "cursor-2",
+      })
+      expect(first.data?.items).toHaveLength(1)
+
+      const empty = yield* Effect.promise(() =>
+        client.sessionHost.listWorkspaces({ personal: "true", cursor: first.data?.cursor }),
+      )
+      expect(empty.response?.status).toBe(200)
+      expect(empty.data).toEqual({ items: [], cursor: "cursor-3" })
+
+      const last = yield* Effect.promise(() =>
+        client.sessionHost.listWorkspaces({ personal: "true", cursor: empty.data?.cursor }),
+      )
+      expect(last.response?.status).toBe(200)
+      expect(last.data?.items).toHaveLength(1)
+      expect(last.data?.items.at(0)).toMatchObject({ id: { workspaceID: OTHER_WORKSPACE }, organizationID: null })
+      expect(last.data).not.toHaveProperty("cursor")
+
+      // The configured organization needs an organization sign-in, so the unscoped list is refused locally.
+      const legacy = yield* Effect.promise(() => client.sessionHost.listWorkspaces())
+      expect(legacy.response?.status).toBe(400)
+
+      const calls = app.calls.slice(before)
+      const worker = calls.filter((call) => call.path === LIST)
+      expect(worker.map((call) => call.org)).toEqual([null, null, null])
+      expect(worker.every((call) => call.method === "GET" && call.auth === `Bearer ${CONTROL}`)).toBe(true)
+      expect(worker.map((call) => parse(new URLSearchParams(call.search).get("input") ?? "{}"))).toEqual([
+        { limit: 5, sessionLimit: 2 },
+        { cursor: "cursor-2" },
+        { cursor: "cursor-3" },
+      ])
+    }),
+  )
+
   it.live("lists workspace sessions as a projection of the workspace detail read", () =>
     Effect.gen(function* () {
       const path = SessionHostPaths.workspaceSession
         .replace(":providerID", "kilo-cloud")
         .replace(":workspaceID", WORKSPACE)
-      const response = yield* HttpClient.get(`${path}?limit=2&cursor=session-cursor-0&organizationID=${PROFILE}`)
+      const response = yield* HttpClient.get(`${path}?limit=2&cursor=session-cursor-0`)
       expect(response.status).toBe(200)
       const body: unknown = yield* response.json
       expect(body).toEqual({
@@ -1058,7 +1210,7 @@ describe("session host HttpApi", () => {
       const path = SessionHostPaths.workspaceStatus
         .replace(":providerID", "kilo-cloud")
         .replace(":workspaceID", WORKSPACE)
-      const response = yield* HttpClient.get(`${path}?organizationID=${PROFILE}`)
+      const response = yield* HttpClient.get(path)
       expect(response.status).toBe(200)
       const body: unknown = yield* response.json
       expect(body).toMatchObject({
@@ -1087,7 +1239,6 @@ describe("session host HttpApi", () => {
       expect(call?.path).toBe("/trpc/getHostedWorkspaceStatus")
       expect(Object(parse(new URL(call?.search ?? "", app.url).searchParams.get("input") ?? "{}"))).toEqual({
         workspaceId: WORKSPACE,
-        kilocodeOrganizationId: PROFILE,
       })
 
       const missing = yield* HttpClient.get(
@@ -1145,7 +1296,7 @@ describe("session host HttpApi", () => {
       Effect.gen(function* () {
         app.state.pr = { summary: value }
         const before = app.calls.length
-        const response = yield* HttpClient.get(`${prPath()}?organizationID=${PROFILE}`)
+        const response = yield* HttpClient.get(prPath())
         expect(response.status).toBe(200)
         const text = yield* response.text
         const expected = {
@@ -1159,7 +1310,7 @@ describe("session host HttpApi", () => {
         const call = calls.find((item) => item.path === "/trpc/getHostedWorkspace")
         expect(call?.method).toBe("GET")
         expect(call?.auth).toBe(`Bearer ${CONTROL}`)
-        expect(call?.org).toBe(PROFILE)
+        expect(call?.org).toBe(null)
         expect(parse(new URL(call?.search ?? "", app.url).searchParams.get("input") ?? "{}")).toEqual({
           workspaceId: WORKSPACE,
           sessionLimit: 1,
@@ -1172,7 +1323,6 @@ describe("session host HttpApi", () => {
           sdk.client.sessionHost.getWorkspacePullRequest({
             providerID: "kilo-cloud",
             workspaceID: WORKSPACE,
-            organizationID: PROFILE,
           }),
         )
         expect(typed.error).toBeUndefined()
@@ -1180,7 +1330,7 @@ describe("session host HttpApi", () => {
         expect(typed.data?.pullRequest?.checks).toEqual(value.checks)
         const request = sdk.calls.at(0)
         expect(request?.method).toBe("GET")
-        expect(request?.url).toBe(`http://handler.invalid${prPath()}?organizationID=${PROFILE}`)
+        expect(request?.url).toBe(`http://handler.invalid${prPath()}`)
         expect(request?.body).toBeNull()
       }),
     )
@@ -1202,7 +1352,7 @@ describe("session host HttpApi", () => {
         Effect.gen(function* () {
           app.state.pr = { summary: value, refresh: { status, retryAt } }
           const before = app.calls.length
-          const response = yield* HttpClient.post(`${refreshPath()}?organizationID=${PROFILE}`)
+          const response = yield* HttpClient.post(refreshPath())
           expect(response.status).toBe(200)
           const text = yield* response.text
           const expected = {
@@ -1216,7 +1366,7 @@ describe("session host HttpApi", () => {
           const call = calls.find((item) => item.path === "/trpc/refreshHostedWorkspacePullRequest")
           expect(call?.method).toBe("POST")
           expect(call?.auth).toBe(`Bearer ${CONTROL}`)
-          expect(call?.org).toBe(PROFILE)
+          expect(call?.org).toBe(null)
           expect(call?.search).toBe("")
           expect(parse(call?.body ?? "{}")).toEqual({ workspaceId: WORKSPACE })
           expect(calls.filter((item) => item.path.startsWith("/trpc/"))).toHaveLength(1)
@@ -1227,7 +1377,6 @@ describe("session host HttpApi", () => {
             sdk.client.sessionHost.refreshWorkspacePullRequest({
               providerID: "kilo-cloud",
               workspaceID: WORKSPACE,
-              organizationID: PROFILE,
             }),
           )
           expect(typed.error).toBeUndefined()
@@ -1235,7 +1384,7 @@ describe("session host HttpApi", () => {
           expect(typed.data?.refresh?.retryAt).toBe(retryAt)
           const request = sdk.calls.at(0)
           expect(request?.method).toBe("POST")
-          expect(request?.url).toBe(`http://handler.invalid${refreshPath()}?organizationID=${PROFILE}`)
+          expect(request?.url).toBe(`http://handler.invalid${refreshPath()}`)
           expect(request?.body).toBeNull()
         }),
     )
@@ -1387,45 +1536,25 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  itScoped.live(
-    "keeps organization selection in query/auth with explicit query precedence over environment and saved account",
-    () =>
-      Effect.gen(function* () {
-        app.state.pr = { summary: summary() }
-        for (const [organization, query] of [
-          [ORG, ""],
-          [PROFILE, `?organizationID=${PROFILE}`],
-        ] as const) {
-          for (const request of [
-            HttpClientRequest.get(`${prPath()}${query}`),
-            HttpClientRequest.post(`${refreshPath()}${query}`),
-          ]) {
-            const before = app.calls.length
-            const response = yield* HttpClient.execute(request)
-            expect(response.status).toBe(200)
-            expect(Object(yield* response.json).state).toBe("available")
-            const calls = app.calls.slice(before)
-            const issued = calls.find((item) => item.path === "/api/cloud-agent-next/token")
-            if (issued) {
-              expect(issued.auth).toBe(`Bearer ${TOKEN}`)
-              expect(parse(issued.body)).toEqual({ organizationId: organization })
-            }
-            const worker = calls.find((item) => item.path.startsWith("/trpc/"))
-            expect(worker?.auth).toBe(`Bearer ${CONTROL}`)
-            expect(worker?.org).toBe(organization)
-            if (request.method === "GET") {
-              expect(parse(new URLSearchParams(worker?.search ?? "").get("input") ?? "{}")).toEqual({
-                workspaceId: WORKSPACE,
-                sessionLimit: 1,
-              })
-              expect(worker?.body).toBe("")
-            } else {
-              expect(worker?.search).toBe("")
-              expect(parse(worker?.body ?? "{}")).toEqual({ workspaceId: WORKSPACE })
-            }
-          }
+  itScoped.live("refuses an organization-selected PR read or refresh with its remedy without calling Cloud", () =>
+    Effect.gen(function* () {
+      app.state.pr = { summary: summary() }
+      const before = app.calls.length
+      for (const query of ["", `?organizationID=${PROFILE}`]) {
+        for (const request of [
+          HttpClientRequest.get(`${prPath()}${query}`),
+          HttpClientRequest.post(`${refreshPath()}${query}`),
+        ]) {
+          const response = yield* HttpClient.execute(request)
+          expect(response.status).toBe(400)
+          expect(yield* response.json).toMatchObject({
+            kind: "organization_sign_in_required",
+            message: expect.stringContaining("Clear the selected organization"),
+          })
         }
-      }),
+      }
+      expect(app.calls).toHaveLength(before)
+    }),
   )
 
   itSignedOut.live("reports signed_out only for absent local credentials without calling the issuer or Worker", () =>
@@ -1604,7 +1733,7 @@ describe("session host HttpApi", () => {
 
   it.live("lists authorized workspace profiles with their default flags and no secret inputs", () =>
     Effect.gen(function* () {
-      const response = yield* HttpClient.get(`${SessionHostPaths.workspaceProfiles}?organizationID=${PROFILE}`)
+      const response = yield* HttpClient.get(SessionHostPaths.workspaceProfiles)
       expect(response.status).toBe(200)
       const body: unknown = yield* response.json
       expect(body).toEqual({
@@ -1628,9 +1757,7 @@ describe("session host HttpApi", () => {
       const call = app.calls.at(-1)
       expect(call?.path).toBe("/trpc/listHostedWorkspaceProfiles")
       expect(call?.auth).toBe(`Bearer ${CONTROL}`)
-      expect(Object(parse(new URL(call?.search ?? "", app.url).searchParams.get("input") ?? "{}"))).toEqual({
-        kilocodeOrganizationId: PROFILE,
-      })
+      expect(Object(parse(new URL(call?.search ?? "", app.url).searchParams.get("input") ?? "{}"))).toEqual({})
     }),
   )
 
@@ -1638,34 +1765,328 @@ describe("session host HttpApi", () => {
     Effect.gen(function* () {
       const before = app.calls.length
       const set = yield* HttpClientRequest.post(SessionHostPaths.workspaceProfilePersonalDefault).pipe(
-        HttpClientRequest.bodyJson({ id: PROFILE, organizationID: PROFILE }),
+        HttpClientRequest.bodyJson({ id: PROFILE }),
         Effect.flatMap(HttpClient.execute),
       )
       expect(set.status).toBe(200)
       expect(yield* set.json).toEqual({ success: true })
 
       const cleared = yield* HttpClient.execute(
-        HttpClientRequest.delete(
-          `${SessionHostPaths.workspaceProfilePersonalDefaultDetail.replace(":profileID", PROFILE)}?organizationID=${PROFILE}`,
-        ),
+        HttpClientRequest.delete(SessionHostPaths.workspaceProfilePersonalDefaultDetail.replace(":profileID", PROFILE)),
       )
       expect(cleared.status).toBe(200)
       expect(yield* cleared.json).toEqual({ success: true })
 
       const calls = app.calls.slice(before)
-      const issued = calls.find((call) => call.path === "/api/cloud-agent-next/token")
-      expect(parse(issued?.body ?? "{}")).toEqual({ organizationId: PROFILE })
       const assigned = calls.find((call) => call.path === "/trpc/setHostedWorkspacePersonalDefaultProfile")
-      expect(assigned?.org).toBe(PROFILE)
+      expect(assigned?.org).toBe(null)
       expect(assigned?.body).toBe(JSON.stringify({ profileId: PROFILE }))
       const removed = calls.find((call) => call.path === "/trpc/clearHostedWorkspacePersonalDefaultProfile")
-      expect(removed?.org).toBe(PROFILE)
+      expect(removed?.org).toBe(null)
       expect(removed?.body).toBe(JSON.stringify({ profileId: PROFILE }))
+    }),
+  )
+
+  // Organization repository discovery, catalogs and selected creates need an organization sign-in.
+  itRepositories.live("refuses organization repository reads and selected creates before calling Cloud", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const prior = web.calls.length
+      const listed = yield* Effect.promise(() => client.sessionHost.listWorkspaceRepositories(scope))
+      expect(listed.response?.status).toBe(400)
+      for (const path of [
+        repositoriesPath({ integrationID: INTEGRATION }),
+        SessionHostPaths.workspaceRepositoryCatalog,
+        `${SessionHostPaths.workspaceRepositoryCatalog}?organizationID=${ORG}`,
+      ]) {
+        expect((yield* HttpClient.get(path)).status, path).toBe(400)
+      }
+      expect((yield* createWorkspace(selected)).status).toBe(400)
+      expect(app.calls).toHaveLength(before)
+      expect(web.calls).toHaveLength(prior)
+    }),
+  )
+
+  it.live("defaults to Personal repositories without a configured organization", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const repositories = [{ id: 12, fullName: "personal/project", private: true }]
+      app.state.personal = { data: { repositories, integrationInstalled: true } }
+      const listed = yield* Effect.promise(() => client.sessionHost.listWorkspaceRepositoryCatalog())
+      expect(listed.response?.status).toBe(200)
+      expect(listed.data).toEqual({ repositories, hasIntegration: true, partial: false })
+      expect(app.calls.slice(before)).toEqual([
+        {
+          method: "GET",
+          path: PERSONAL,
+          search: `?input=${encodeURIComponent(JSON.stringify({ forceRefresh: false }))}`,
+          auth: `Bearer ${TOKEN}`,
+          org: null,
+          body: "",
+        },
+      ])
+    }),
+  )
+
+  itRepositories.live("lists explicitly Personal repositories in Cloud order even with a configured organization", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const prior = web.calls.length
+      const ordered = repos.toReversed()
+      web.state.personal = {
+        data: {
+          repositories: ordered.map((repo) => ({
+            ...repo,
+            name: repo.fullName.split("/").at(-1),
+            defaultBranch: "main",
+            platformIntegrationId: INTEGRATION,
+            platformAccountLogin: "private-login",
+            githubAppType: "standard",
+            token: PRIVATE,
+          })),
+          integrationInstalled: true,
+          syncedAt: "2026-11-30T00:00:00.000Z",
+          partial: true,
+        },
+      }
+      const listed = yield* Effect.promise(() =>
+        client.sessionHost.listWorkspaceRepositoryCatalog({ personal: "true" }),
+      )
+      expect(listed.response?.status).toBe(200)
+      expect(listed.data).toEqual({ repositories: ordered, hasIntegration: true, partial: true })
+
+      web.state.personal = {
+        data: {
+          repositories: [],
+          integrationInstalled: false,
+          unavailableReason: "disconnected",
+          errorMessage: PRIVATE,
+        },
+      }
+      const absent = yield* HttpClient.get(`${SessionHostPaths.workspaceRepositoryCatalog}?personal=true`)
+      expect(absent.status).toBe(200)
+      expect(yield* absent.json).toEqual({ repositories: [], hasIntegration: false, partial: false })
+
+      expect(app.calls).toHaveLength(before)
+      const calls = web.calls.slice(prior)
+      expect(calls).toHaveLength(2)
+      for (const call of calls) {
+        expect(call).toMatchObject({ method: "GET", path: PERSONAL, auth: `Bearer ${TOKEN}`, org: null, body: "" })
+        expect(parse(new URLSearchParams(call.search).get("input") ?? "{}")).toEqual({ forceRefresh: false })
+      }
+    }),
+  )
+
+  itRepositories.live("rejects invalid catalog scope before contacting Cloud", () =>
+    Effect.gen(function* () {
+      const before = app.calls.length
+      const prior = web.calls.length
+      for (const query of [`personal=true&organizationID=${ORG}`, "personal=false", "organizationID=not-a-uuid"]) {
+        const rejected = yield* HttpClient.get(`${SessionHostPaths.workspaceRepositoryCatalog}?${query}`)
+        expect(rejected.status).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before)
+      expect(web.calls).toHaveLength(prior)
+    }),
+  )
+
+  itRepositories.live("uses explicit Personal scope even when the default organization is invalid", () =>
+    Effect.gen(function* () {
+      repoEnv.KILO_ORG_ID = "invalid"
+      web.state.personal = { data: { repositories: [], integrationInstalled: true } }
+      const prior = web.calls.length
+      const path = SessionHostPaths.workspaceRepositoryCatalog
+      const implicit = yield* HttpClient.get(path)
+      expect(implicit.status).toBe(400)
+      const personal = yield* HttpClient.get(`${path}?personal=true`)
+      expect(personal.status).toBe(200)
+      expect(web.calls.slice(prior).map((call) => call.path)).toEqual([PERSONAL])
+    }),
+  )
+
+  itRepositories.live("does not report unauthorized or malformed Personal inventory as empty success", () =>
+    Effect.gen(function* () {
+      const path = `${SessionHostPaths.workspaceRepositoryCatalog}?personal=true`
+      web.state.personal = { status: 401, code: "UNAUTHORIZED", reason: PRIVATE }
+      const denied = yield* HttpClient.get(path)
+      expect(denied.status).toBe(401)
+      expect(yield* denied.text).not.toContain(PRIVATE)
+
+      web.state.personal = { data: { repositories: [], integrationInstalled: true, partial: "true" } }
+      const invalid = yield* HttpClient.get(path)
+      expect(invalid.status).toBe(502)
+    }),
+  )
+
+  itScoped.live("creates explicitly Personal with no organization or pin and leaves omitted scope unchanged", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const input = { ...create, personal: true as const, additionalRepositoryIDs: [] }
+      for (const body of [
+        { ...input, organizationID: ORG },
+        { ...input, additionalRepositoryIDs: [12] },
+        { ...selected, personal: true },
+        { ...input, personal: false },
+      ]) {
+        const rejected = yield* createWorkspace(body)
+        expect(rejected.status, JSON.stringify(body)).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before)
+
+      const created = yield* Effect.promise(() =>
+        client.sessionHost.createWorkspace({ sessionHostCreateWorkspaceInput: input }),
+      )
+      expect(created.response?.status).toBe(200)
+      expect(created.data?.workspace.workspaceID).toBe(WORKSPACE)
+      // The configured organization needs an organization sign-in, so an unscoped create is refused locally.
+      const legacy = yield* createWorkspace(create)
+      expect(legacy.status).toBe(400)
+
+      const calls = app.calls.slice(before)
+      expect(calls.map((call) => call.path)).toEqual([CREATE])
+      expect(calls.map((call) => call.auth)).toEqual([`Bearer ${CONTROL}`])
+      expect(calls.map((call) => call.org)).toEqual([null])
+      expect(calls.map((call) => parse(call.body))).toEqual([{ ...create, clientProvenance: "agent-manager" }])
+    }),
+  )
+
+  itScoped.live("starts a session after promptless Personal workspace creation despite a default organization", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const workspace = { providerID: "kilo-cloud", workspaceID: WORKSPACE }
+      const created = yield* Effect.promise(() =>
+        client.sessionHost.createWorkspace({ sessionHostCreateWorkspaceInput: { ...create, personal: true } }),
+      )
+      expect(created.response?.status).toBe(200)
+      expect(created.data?.workspace).toEqual(workspace)
+      expect(created.data?.messageID).toBeUndefined()
+      const path = sessionsPath()
+      const input = {
+        prompt: "First turn",
+        agent: create.agent,
+        operationKey: ORG,
+        messageID: MESSAGE,
+      }
+      for (const scope of [{ personal: true, organizationID: ORG }, { personal: false }]) {
+        const rejected = yield* HttpClientRequest.post(path).pipe(
+          HttpClientRequest.bodyJson({ ...input, ...scope }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        expect(rejected.status).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before + 1)
+
+      const started = yield* Effect.promise(() =>
+        client.sessionHost.startWorkspaceSession({
+          ...workspace,
+          sessionHostWorkspaceSessionStartBody: { ...input, personal: true },
+        }),
+      )
+      expect(started.response?.status).toBe(200)
+      expect(started.data).toEqual({
+        workspace,
+        session: { providerID: "kilo-cloud", sessionID: OTHER },
+        messageID: MESSAGE,
+        replayed: false,
+      })
+      const calls = app.calls.slice(before)
+      expect(calls).toMatchObject([
+        { path: CREATE, auth: `Bearer ${CONTROL}`, org: null },
+        { path: "/trpc/createHostedWorkspaceSession", auth: `Bearer ${CONTROL}`, org: null },
+      ])
+      expect(parse(calls.at(-1)?.body ?? "{}")).toEqual({
+        workspaceId: WORKSPACE,
+        operationKey: input.operationKey,
+        clientProvenance: "agent-manager",
+        message: { prompt: input.prompt, id: MESSAGE },
+        agent: input.agent,
+      })
+    }),
+  )
+
+  itRepositories.live("rejects invalid repository queries and selections before calling Cloud", () =>
+    Effect.gen(function* () {
+      const before = app.calls.length
+      const prior = web.calls.length
+      for (const query of [
+        { organizationID: undefined },
+        { organizationID: "not-a-uuid" },
+        { primaryRepo: undefined },
+        { primaryRepo: `https://github.com/${PRIMARY}` },
+        { integrationID: "not-a-uuid" },
+        { page: "0" },
+        { page: "101" },
+        { page: "1.5" },
+      ]) {
+        const response = yield* HttpClient.get(repositoriesPath(query))
+        expect(response.status, JSON.stringify(query)).toBe(400)
+      }
+      for (const change of [
+        { organizationID: undefined },
+        { organizationID: "not-a-uuid" },
+        { integrationID: undefined },
+        { integrationID: "not-a-uuid" },
+        { repository: { type: "git", url: "https://example.test/owner/repo" } },
+        { repository: { type: "github", repo: `${PRIMARY}/extra` } },
+        { additionalRepositoryIDs: [12, 12] },
+        { additionalRepositoryIDs: [0] },
+        { additionalRepositoryIDs: [1.5] },
+        { additionalRepositoryIDs: [Number.MAX_SAFE_INTEGER + 1] },
+        { additionalRepositoryIDs: [1, 2, 3, 4, 5, 6] },
+      ]) {
+        const response = yield* createWorkspace({ ...selected, ...change })
+        expect(response.status, JSON.stringify(change)).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before)
+      expect(web.calls).toHaveLength(prior)
+    }),
+  )
+
+  itUnsupported.live("returns 503 without dispatching selected creates to a provider without repository support", () =>
+    Effect.gen(function* () {
+      const listed = yield* HttpClient.get(repositoriesPath())
+      expect(listed.status).toBe(503)
+      const catalog = yield* HttpClient.get(SessionHostPaths.workspaceRepositoryCatalog)
+      expect(catalog.status).toBe(503)
+      const created = yield* createWorkspace(selected)
+      expect(created.status).toBe(503)
+    }),
+  )
+
+  it.live("keeps empty and omitted selections identical for promptless root creation on old Cloud", () =>
+    Effect.gen(function* () {
+      app.state.repositories = "legacy"
+      const before = app.calls.length
+      for (const body of [create, { ...create, additionalRepositoryIDs: [], integrationID: INTEGRATION }]) {
+        const response = yield* createWorkspace(body)
+        expect(response.status).toBe(200)
+        expect(yield* response.json).toEqual({
+          workspace: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
+          session: { providerID: "kilo-cloud", sessionID: SESSION },
+          replayed: false,
+        })
+      }
+      const calls = app.calls.slice(before).filter((call) => call.path !== "/api/cloud-agent-next/token")
+      expect(calls.map((call) => call.path)).toEqual([CREATE, CREATE])
+      for (const call of calls) {
+        expect(parse(call.body)).toEqual({
+          operationKey: create.operationKey,
+          clientProvenance: "agent-manager",
+          repository: create.repository,
+          agent: create.agent,
+        })
+      }
     }),
   )
 
   it.live("creates a workspace and starts another session in it with caller-supplied idempotency", () =>
     Effect.gen(function* () {
+      const before = app.calls.length
       const created = yield* HttpClientRequest.post(SessionHostPaths.workspace).pipe(
         HttpClientRequest.bodyJson({
           repository: { type: "github", repo: "Kilo-Org/kilocode", branch: "main" },
@@ -1687,13 +2108,10 @@ describe("session host HttpApi", () => {
       })
       expect(JSON.stringify(result)).not.toContain(CLOUD)
 
-      const call = app.calls.find((item) => item.path === "/trpc/createHostedWorkspace")
+      const call = app.calls.slice(before).find((item) => item.path === CREATE)
       expect(call?.body).toContain('"clientProvenance":"agent-manager"')
       expect(call?.body).toContain(`"id":"${MESSAGE}"`)
-      // The issuer sees the source credential; the Worker sees only the control token.
-      const issued = app.calls.find((item) => item.path === "/api/cloud-agent-next/token")
-      expect(issued?.auth).toBe(`Bearer ${TOKEN}`)
-      expect(issued?.body).toBe("{}")
+      expect(parse(call?.body ?? "{}")).toHaveProperty("profile.id", PROFILE)
       expect(call?.auth).toBe(`Bearer ${CONTROL}`)
 
       const started = yield* HttpClientRequest.post(
@@ -1714,8 +2132,11 @@ describe("session host HttpApi", () => {
         messageID: "msg_0000000000000000000000000a",
       })
 
-      const sessionCall = app.calls.find((item) => item.path === "/trpc/createHostedWorkspaceSession")
+      const calls = app.calls.slice(before)
+      const sessionCall = calls.find((item) => item.path === "/trpc/createHostedWorkspaceSession")
       expect(sessionCall?.body).toContain(`"workspaceId":"${WORKSPACE}"`)
+      expect(parse(sessionCall?.body ?? "{}")).not.toHaveProperty("additionalRepositoryIds")
+      expect(calls.some((call) => call.path === DISCOVERY || call.path === REPOSITORIES)).toBe(false)
     }),
   )
 
@@ -1793,7 +2214,7 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  itIssuer.live("preserves workspace attachments when the issuer response is invalid", () =>
+  itIssuer.live("preserves workspace attachments when authentication is unavailable", () =>
     Effect.gen(function* () {
       const fake = fixture("kilo-cloud")
       const entry = Attachments.store.mint({
@@ -1807,7 +2228,7 @@ describe("session host HttpApi", () => {
       })
 
       const response = yield* HttpClient.execute(HttpClientRequest.delete(workspacePath()))
-      expect(response.status).toBe(502)
+      expect(response.status).toBe(503)
       expect(Attachments.store.lookup(entry.id).kind).toBe("found")
     }),
   )
@@ -1815,13 +2236,11 @@ describe("session host HttpApi", () => {
     Effect.gen(function* () {
       const directory = "/tmp/kilo-continuation-wire"
       const saved = {
-        KILO_API_KEY: process.env["KILO_API_KEY"],
-        KILO_API_URL: process.env["KILO_API_URL"],
+        KILO_CLI_UTS_ENVIRONMENT: process.env["KILO_CLI_UTS_ENVIRONMENT"],
         CLOUD_AGENT_NEXT_BASE_URL: process.env["CLOUD_AGENT_NEXT_BASE_URL"],
         KILO_WEB_APP_URL: process.env["KILO_WEB_APP_URL"],
       }
-      process.env["KILO_API_KEY"] = TOKEN
-      process.env["KILO_API_URL"] = app.url
+      process.env["KILO_CLI_UTS_ENVIRONMENT"] = "development"
       process.env["CLOUD_AGENT_NEXT_BASE_URL"] = app.url
       process.env["KILO_WEB_APP_URL"] = app.url
 
@@ -1836,7 +2255,7 @@ describe("session host HttpApi", () => {
           // A matching intent makes the route take the replay path straight to
           // the provider, so the real handler and Cloud mapping are exercised.
           yield* Effect.promise(() =>
-            AppRuntime.runPromise(
+            services.runPromise(
               Database.Service.use((db) =>
                 db.db
                   .insert(ContinuationIntentTable)
@@ -1905,7 +2324,7 @@ describe("session host HttpApi", () => {
 
   it.live("serves committed and uncommitted workspace changes as passive reads", () =>
     Effect.gen(function* () {
-      const response = yield* HttpClient.get(`${changesPath()}?organizationID=${ORG}`)
+      const response = yield* HttpClient.get(changesPath())
       expect(response.status).toBe(200)
       const body = Object(yield* response.json)
       expect(body.status).toBe("captured")
@@ -1917,14 +2336,14 @@ describe("session host HttpApi", () => {
         ["src/working.ts", "uncommitted"],
       ])
       const call = app.calls.findLast((entry) => entry.path === "/trpc/getHostedWorkspaceChanges")
-      expect(call).toMatchObject({ method: "GET", org: ORG })
+      expect(call).toMatchObject({ method: "GET", org: null })
       expect(Attachments.store.count(hosted("kilo-cloud", SESSION))).toBe(0)
     }),
   )
 
   it.live("keeps an offline refresh on the previous snapshot and distinguishes an unavailable read", () =>
     Effect.gen(function* () {
-      const refresh = yield* HttpClient.post(`${changesRefreshPath()}?organizationID=${ORG}`)
+      const refresh = yield* HttpClient.post(changesRefreshPath())
       expect(refresh.status).toBe(200)
       expect(yield* refresh.json).toMatchObject({
         status: "offline",

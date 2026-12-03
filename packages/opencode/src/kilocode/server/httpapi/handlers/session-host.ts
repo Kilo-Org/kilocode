@@ -7,8 +7,11 @@ import {
   HostedFailure,
   StartInput,
   WorkspacePullRequestResult,
+  WorkspaceRepositoryFailures,
   deletionDispatched,
   pullRequestFailure,
+  workspaceRepositoryFailure,
+  workspaceRepositorySelection,
   type ContinueWorkspaceInput,
   type CreateWorkspaceInput,
   type HostedWorkspaceID,
@@ -18,7 +21,10 @@ import {
   type RemoteSessionID,
   type WorkspaceID,
   type WorkspaceChangeScope,
+  type WorkspaceListInput,
   type WorkspaceProfileDefaultInput,
+  type WorkspaceRepositoryCatalogInput,
+  type WorkspaceRepositoryListInput,
   WorkspaceChangeFileResult,
   WorkspaceChanges,
   WorkspaceChangesRefresh,
@@ -29,6 +35,7 @@ import {
 import { SessionHostEvent } from "@opencode-ai/schema/kilocode/session-host-event"
 import {
   ConflictError,
+  ForbiddenError,
   InvalidRequestError,
   ServiceUnavailableError,
   UnauthorizedError,
@@ -41,6 +48,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import {
   SessionHostContinuationError,
+  SessionHostCreateConflictError,
   SessionHostGoneError,
   SessionHostInsufficientBalanceError,
   SessionHostPaymentRequiredError,
@@ -57,14 +65,19 @@ const hostedDown = {
 function mapFailure(error: HostedFailure) {
   switch (error.code) {
     case "signed_out":
-    case "unauthorized":
       return new UnauthorizedError({ message: error.message })
+    case "unauthorized":
+      return error.status === 403
+        ? new ForbiddenError({ message: error.message })
+        : new UnauthorizedError({ message: error.message })
     case "payment_required":
       return new SessionHostPaymentRequiredError({ code: error.code, message: error.message })
     case "not_found":
       return notFound(error.message)
     case "invalid_request":
       return new InvalidRequestError({ message: error.message })
+    case "organization_sign_in_required":
+      return new InvalidRequestError({ message: error.message, kind: error.code })
     case "rejected":
       return new ConflictError({ message: error.message })
     case "invalid_response":
@@ -73,6 +86,37 @@ function mapFailure(error: HostedFailure) {
       return new ServiceUnavailableError({ message: error.message, service: SERVICE })
     default:
       return new ServiceUnavailableError({ message: error.message, service: SERVICE })
+  }
+}
+
+function repositoryFailure(error: HostedFailure) {
+  const reason = error.reason
+  if (reason) {
+    switch (WorkspaceRepositoryFailures[reason]) {
+      case 400:
+        return new InvalidRequestError({ message: reason, kind: reason })
+      case 403:
+        return new ForbiddenError({ message: reason })
+      case 404:
+        return notFound(reason)
+      case 409:
+        return new ConflictError({ message: reason })
+      case 503:
+        return new ServiceUnavailableError({ message: reason, service: SERVICE })
+    }
+  }
+  return mapFailure(error)
+}
+
+function selectedCreateFailure(error: HostedFailure) {
+  const code = error.reason ?? error.code
+  switch (code) {
+    case "creation_in_progress":
+    case "operation_key_reuse_mismatch":
+    case "session_create_intent_conflict":
+      return new SessionHostCreateConflictError({ code, message: code, retryable: error.retryable })
+    default:
+      return repositoryFailure(error)
   }
 }
 
@@ -95,7 +139,7 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
 
     const require = (id: ProviderID) => host.registry.require(id).pipe(Effect.mapError(mapFailure))
 
-    const resolveDefault: Effect.Effect<Provider, HostedFailure> = Effect.gen(function* () {
+    const defaultProvider: Effect.Effect<Provider, HostedFailure> = Effect.gen(function* () {
       const provider = host.registry.providers.find((item) => item.default === true)
       if (!provider) {
         return yield* Effect.fail(
@@ -106,16 +150,9 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
           }),
         )
       }
-      const availability = yield* provider.availability
-      if (availability.state === "available") return provider
-      return yield* Effect.fail(
-        new HostedFailure({
-          code: availability.reason === "signed_out" ? "signed_out" : "unavailable",
-          message: availability.message,
-          retryable: false,
-        }),
-      )
+      return provider
     })
+
 
     const identity = (params: { providerID: ProviderID; sessionID: RemoteSessionID }) => ({
       providerID: params.providerID,
@@ -160,17 +197,21 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     })
 
     const list = Effect.fn("SessionHostHttpApi.list")(function* (ctx: { query: { limit?: number } }) {
-      // An unavailable host is reported, not thrown: this route must stay a local
-      // discovery surface even when Cloud cannot be reached.
-      const provider = yield* resolveDefault.pipe(Effect.catch(() => Effect.succeed(undefined)))
+      // A signed-out host lists nothing rather than failing: this route stays a local discovery surface. The
+      // list request itself decides the auth outcome, so a list mints one credential.
+      const provider = host.registry.providers.find((item) => item.default === true)
       if (!provider) return { items: [] }
       return yield* provider
         .list(ctx.query.limit === undefined ? {} : { limit: ctx.query.limit })
-        .pipe(Effect.mapError(mapFailure))
+        .pipe(
+          Effect.catch((error) =>
+            error.code === "signed_out" ? Effect.succeed({ items: [] }) : Effect.fail(mapFailure(error)),
+          ),
+        )
     })
 
     const start = Effect.fn("SessionHostHttpApi.start")(function* (ctx: { payload: typeof StartInput.Type }) {
-      const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
       return yield* provider.start(ctx.payload).pipe(Effect.mapError(mapFailure))
     })
 
@@ -241,30 +282,16 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     })
 
     const listWorkspaces = Effect.fn("SessionHostHttpApi.listWorkspaces")(function* (ctx: {
-      query: {
-        limit?: number
-        sessionLimit?: number
-        cursor?: string
-        repositoryUrl?: string
-        organizationID?: OrganizationID
-      }
+      query: WorkspaceListInput
     }) {
-      const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
-      return yield* provider
-        .listWorkspaces({
-          ...(ctx.query.limit === undefined ? {} : { limit: ctx.query.limit }),
-          ...(ctx.query.sessionLimit === undefined ? {} : { sessionLimit: ctx.query.sessionLimit }),
-          ...(ctx.query.cursor === undefined ? {} : { cursor: ctx.query.cursor }),
-          ...(ctx.query.repositoryUrl === undefined ? {} : { repositoryUrl: ctx.query.repositoryUrl }),
-          ...(ctx.query.organizationID === undefined ? {} : { organizationID: ctx.query.organizationID }),
-        })
-        .pipe(Effect.mapError(mapFailure))
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
+      return yield* provider.listWorkspaces(ctx.query).pipe(Effect.mapError(mapFailure))
     })
 
     const listWorkspaceProfiles = Effect.fn("SessionHostHttpApi.listWorkspaceProfiles")(function* (ctx: {
       query: { organizationID?: OrganizationID }
     }) {
-      const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
       return yield* provider
         .listWorkspaceProfiles(
           ctx.query.organizationID === undefined ? {} : { organizationID: ctx.query.organizationID },
@@ -272,16 +299,41 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
         .pipe(Effect.mapError(mapFailure))
     })
 
+    const listWorkspaceRepositories = Effect.fn("SessionHostHttpApi.listWorkspaceRepositories")(function* (ctx: {
+      query: WorkspaceRepositoryListInput
+    }) {
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
+      if (!provider.listWorkspaceRepositories) {
+        return yield* Effect.fail(
+          repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+        )
+      }
+      return yield* provider.listWorkspaceRepositories(ctx.query).pipe(Effect.mapError(repositoryFailure))
+    })
+
+    const listWorkspaceRepositoryCatalog = Effect.fn("SessionHostHttpApi.listWorkspaceRepositoryCatalog")(
+      function* (ctx: { query: WorkspaceRepositoryCatalogInput }) {
+        // The catalog resolves credentials for the requested scope, not the default organization.
+        const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
+        if (!provider.listWorkspaceRepositoryCatalog) {
+          return yield* Effect.fail(
+            repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+          )
+        }
+        return yield* provider.listWorkspaceRepositoryCatalog(ctx.query).pipe(Effect.mapError(repositoryFailure))
+      },
+    )
+
     const setWorkspacePersonalDefaultProfile = Effect.fn("SessionHostHttpApi.setWorkspacePersonalDefaultProfile")(
       function* (ctx: { payload: WorkspaceProfileDefaultInput }) {
-        const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
+        const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
         return yield* provider.setWorkspacePersonalDefaultProfile(ctx.payload).pipe(Effect.mapError(mapFailure))
       },
     )
 
     const clearWorkspacePersonalDefaultProfile = Effect.fn("SessionHostHttpApi.clearWorkspacePersonalDefaultProfile")(
       function* (ctx: { params: { profileID: string }; query: { organizationID?: OrganizationID } }) {
-        const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
+        const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
         return yield* provider
           .clearWorkspacePersonalDefaultProfile({
             id: ctx.params.profileID,
@@ -294,8 +346,16 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     const createWorkspace = Effect.fn("SessionHostHttpApi.createWorkspace")(function* (ctx: {
       payload: CreateWorkspaceInput
     }) {
-      const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
-      return yield* provider.createWorkspace(ctx.payload).pipe(Effect.mapError(mapFailure))
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
+      const selection = yield* workspaceRepositorySelection(ctx.payload).pipe(Effect.mapError(repositoryFailure))
+      if (selection && !provider.listWorkspaceRepositories) {
+        return yield* Effect.fail(
+          repositoryFailure(workspaceRepositoryFailure("hosted_workspace_repository_unsupported")),
+        )
+      }
+      return yield* provider
+        .createWorkspace(ctx.payload)
+        .pipe(Effect.mapError(selection ? selectedCreateFailure : mapFailure))
     })
 
     /**
@@ -312,7 +372,9 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
         })
       }
       if (error.code === "signed_out" || error.code === "unauthorized") {
-        return new UnauthorizedError({ message: error.message })
+        return error.status === 403
+          ? new ForbiddenError({ message: error.message })
+          : new UnauthorizedError({ message: error.message })
       }
       if (error.code === "auth_unavailable" || error.code === "unavailable") {
         return new ServiceUnavailableError({ message: error.message, service: SERVICE })
@@ -330,7 +392,7 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     const continueWorkspace = Effect.fn("SessionHostHttpApi.continueWorkspace")(function* (ctx: {
       payload: ContinueWorkspaceInput
     }) {
-      const provider = yield* resolveDefault.pipe(Effect.mapError(mapFailure))
+      const provider = yield* defaultProvider.pipe(Effect.mapError(mapFailure))
       // Continuation reads and writes Session, Database, Git, Question, and
       // Permission. Run it on AppRuntime (which re-provides the request's
       // InstanceRef) so this route does not widen the group's own requirements.
@@ -414,7 +476,8 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
               }),
           }),
         ),
-        Effect.catch((err) => Effect.succeed(pullRequestFailure(id, err))),
+        Effect.catch((err) => pullRequestFailure(id, err)),
+        Effect.mapError(mapFailure),
       )
     })
 
@@ -634,6 +697,8 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
       .handle("detach", detach)
       .handle("listWorkspaces", listWorkspaces)
       .handle("listWorkspaceProfiles", listWorkspaceProfiles)
+      .handle("listWorkspaceRepositories", listWorkspaceRepositories)
+      .handle("listWorkspaceRepositoryCatalog", listWorkspaceRepositoryCatalog)
       .handle("setWorkspacePersonalDefaultProfile", setWorkspacePersonalDefaultProfile)
       .handle("clearWorkspacePersonalDefaultProfile", clearWorkspacePersonalDefaultProfile)
       .handle("createWorkspace", createWorkspace)

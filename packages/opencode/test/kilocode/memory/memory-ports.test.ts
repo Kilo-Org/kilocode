@@ -14,12 +14,18 @@ import type { Snapshot } from "../../../src/snapshot"
 import { MemoryModel, MemorySession } from "../../../src/kilocode/memory/ports"
 import { MemoryTurn } from "../../../src/kilocode/memory/turn"
 import { installMemoryRuntime } from "../../../src/kilocode/memory/runtime"
+import { AccountContextError } from "../../../src/kilocode/permission/account-context-wire"
+import { Current, type WorkPin } from "../../../src/kilocode/permission/managed-context"
 import { InstanceRef } from "../../../src/effect/instance-ref"
 import { KiloMemory } from "@kilocode/kilo-memory/effect"
+import { MemoryPaths } from "@kilocode/kilo-memory/effect/paths"
 import { MemoryService } from "@kilocode/kilo-memory/effect/service"
+import { MemoryTimers } from "@kilocode/kilo-memory/effect/timers"
 import { Global } from "@opencode-ai/core/global"
+import { ProjectV2 } from "@opencode-ai/core/project"
+import type { InstanceContext } from "../../../src/project/instance-context"
 import path from "path"
-import { provideTestInstance, tmpdir } from "../../fixture/fixture"
+import { tmpdir } from "../../fixture/fixture"
 
 const pid = ProviderV2.ID.make("test")
 const mid = ModelV2.ID.make("fake-memory-model")
@@ -195,6 +201,7 @@ function assistant(input: {
 function sessions(messages: MessageV2.WithParts[]): Session.Interface {
   return {
     get: () => Effect.succeed({ parentID: undefined }),
+    admit: () => Effect.succeed(null),
     messages: (input?: { limit?: number }) => Effect.succeed(input?.limit ? messages.slice(-input.limit) : messages),
   } as unknown as Session.Interface
 }
@@ -299,9 +306,7 @@ describe("memory ports", () => {
     const seen: string[] = []
     const port = MemoryModel.port({ provider: provider({ seen }) })
 
-    const configured = await Effect.runPromise(
-      port.resolve({ configured: "test/memory-config-model", session: ref }),
-    )
+    const configured = await Effect.runPromise(port.resolve({ configured: "test/memory-config-model", session: ref }))
     const fallback = await Effect.runPromise(port.resolve({ configured: "test/missing-memory-model", session: ref }))
 
     expect(configured.fallback).toBeUndefined()
@@ -374,7 +379,13 @@ describe("memory ports", () => {
     const port = MemoryModel.port({ provider: provider({ npm: "@ai-sdk/openai-compatible", calls }) })
     const resolved = await Effect.runPromise(port.resolve({ session: ref }))
 
-    await port.run({ handle: resolved.handle, sessionID: "ses_test", system: "system", prompt: "prompt", timeoutMs: 30_000 })
+    await port.run({
+      handle: resolved.handle,
+      sessionID: "ses_test",
+      system: "system",
+      prompt: "prompt",
+      timeoutMs: 30_000,
+    })
 
     const opts = calls[0] as { providerOptions?: Record<string, { stream?: boolean }> }
     expect(opts.providerOptions?.test?.stream).toBe(false)
@@ -391,7 +402,13 @@ describe("memory ports", () => {
     })
     const resolved = await Effect.runPromise(port.resolve({ session: ref }))
 
-    await port.run({ handle: resolved.handle, sessionID: "ses_test", system: "system", prompt: "prompt", timeoutMs: 30_000 })
+    await port.run({
+      handle: resolved.handle,
+      sessionID: "ses_test",
+      system: "system",
+      prompt: "prompt",
+      timeoutMs: 30_000,
+    })
 
     const opts = calls[0] as { providerOptions?: Record<string, { stream?: boolean }> }
     expect(opts.providerOptions?.openai?.stream).toBe(false)
@@ -471,7 +488,13 @@ describe("memory ports", () => {
     const port = MemoryModel.port({ provider: provider({ outputs: [err, "{}"], calls }) })
     const resolved = await Effect.runPromise(port.resolve({ session: ref }))
 
-    await port.run({ handle: resolved.handle, sessionID: "ses_test", system: "system", prompt: "prompt", timeoutMs: 30_000 })
+    await port.run({
+      handle: resolved.handle,
+      sessionID: "ses_test",
+      system: "system",
+      prompt: "prompt",
+      timeoutMs: 30_000,
+    })
 
     expect(calls).toHaveLength(2)
     const opts = calls[0] as { providerOptions?: Record<string, { stream?: boolean }> }
@@ -533,8 +556,25 @@ describe("memory turn", () => {
     return { get: () => Effect.succeed({ memory_model: model }) }
   }
 
-  async function close(model?: string | null, broken?: Effect.Effect<never, ModelNotFoundError>) {
-    await using tmp = await tmpdir({ git: true })
+  const binding = { origin: "https://example.invalid", account: "first", organization: "first-org", locked: false }
+
+  async function close(
+    model?: string | null,
+    broken?: Effect.Effect<never, ModelNotFoundError>,
+    opts?: { idle?: boolean; admits: (attempt: number) => boolean },
+  ) {
+    await using tmp = await tmpdir()
+    const ctx: InstanceContext = {
+      directory: tmp.path,
+      worktree: tmp.path,
+      project: {
+        id: ProjectV2.ID.make("memory-turn"),
+        worktree: tmp.path,
+        vcs: "git",
+        time: { created: 0, updated: 0 },
+        sandboxes: [],
+      },
+    }
     const sessionID = SessionID.make("ses_memory_turn")
     const uid = MessageID.make("msg_turn_user")
     const final = MessageID.make("msg_turn_final")
@@ -549,63 +589,155 @@ describe("memory turn", () => {
       }),
     ]
     const seen: string[] = []
+    const bindings: (WorkPin | null | undefined)[] = []
+    let attempts = 0
+    let reads = 0
     const prior = Global.Path.data
     ;(Global.Path as { data: string }).data = path.join(tmp.path, "data")
     installMemoryRuntime()
     try {
-      await provideTestInstance({
-        directory: tmp.path,
-        fn: async (ctx) => {
-          await KiloMemory.enable({ ctx })
-          await Effect.runPromise(
-            MemoryTurn.close({
-              sessionID,
-              reason: "completed",
-              sessions: sessions(messages),
-              summary: summary({ seen: [], diffs: [] }),
-              provider: provider({
-                seen,
-                broken,
-                outputs: [
-                  '{"topic":"memory","summary":"Found the CLI memory test command.","operations":[],"skipped":[]}',
-                ],
-              }),
-              config: config(model),
-            }).pipe(
-              Effect.provideService(InstanceRef, ctx),
-              Effect.provideService(MemoryService.Service, MemoryService.make()),
-            ),
-          )
+      await KiloMemory.enable({ ctx })
+      const root = MemoryPaths.root({ ctx })
+      const memory = MemoryService.make()
+      const idle = Promise.withResolvers<void>()
+      let drops = 0
+      const pending = {
+        ...memory,
+        dropLock: (id: string) => {
+          memory.dropLock(id)
+          drops += 1
+          if (drops === 2) idle.resolve()
         },
+      }
+      const store = sessions(messages)
+      const models = provider({
+        seen,
+        broken,
+        outputs: ['{"topic":"memory","summary":"Found the CLI memory test command.","operations":[],"skipped":[]}'],
       })
+      if (opts?.idle) {
+        memory.setIdleSettle(1)
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const now = Date.now()
+            yield* memory.recordSession({
+              root,
+              sessionID,
+              topic: "Prior turn",
+              summary: "Prior digest",
+              time: now,
+            })
+            yield* memory.commit({
+              root,
+              now,
+              messageID: "last-turn",
+              typed: true,
+              digest: true,
+              tokens: 0,
+              count: 0,
+            })
+          }),
+        )
+      }
+      await Effect.runPromise(
+        MemoryTurn.close({
+          sessionID,
+          reason: "completed",
+          sessions: {
+            ...store,
+            admit: (id) =>
+              Effect.gen(function* () {
+                expect(id).toBe(sessionID)
+                expect(yield* InstanceRef).toBe(ctx)
+                attempts += 1
+                if (opts && !opts.admits(attempts)) {
+                  return yield* new AccountContextError({
+                    reason: "session_scope_changed",
+                    message: "Account switched",
+                  })
+                }
+                return binding
+              }),
+            messages: (input) => {
+              reads += 1
+              return store.messages(input)
+            },
+          },
+          summary: summary({ seen: [], diffs: [] }),
+          provider: {
+            ...models,
+            getLanguage: (model) =>
+              Current.pipe(
+                Effect.tap((value) => Effect.sync(() => bindings.push(value))),
+                Effect.andThen(models.getLanguage(model)),
+              ),
+          },
+          config: config(model),
+        }).pipe(Effect.provideService(InstanceRef, ctx), Effect.provideService(MemoryService.Service, pending)),
+      )
+      if (opts?.idle) {
+        expect(seen).toEqual([])
+        await idle.promise
+      }
     } finally {
+      MemoryTimers.cancel(sessionID)
       ;(Global.Path as { data: string }).data = prior
     }
-    return seen
+    return { seen, bindings, reads, attempts }
   }
 
   test("close runs automatic saves on the configured memory_model", async () => {
-    expect(await close("test/memory-config-model")).toEqual(["memory-config-model"])
+    expect(await close("test/memory-config-model")).toMatchObject({
+      seen: ["memory-config-model"],
+      bindings: [binding],
+    })
   })
 
   test("close uses the session model when memory_model is unset", async () => {
-    expect(await close()).toEqual(["fake-memory-model"])
+    expect((await close()).seen).toEqual(["fake-memory-model"])
   })
 
   test("close uses the session model when memory_model is null", async () => {
-    expect(await close(null)).toEqual(["fake-memory-model"])
+    expect((await close(null)).seen).toEqual(["fake-memory-model"])
   })
 
   test("close falls back to the session model when memory_model is malformed", async () => {
-    expect(await close("memory-config-model")).toEqual(["fake-memory-model"])
+    expect((await close("memory-config-model")).seen).toEqual(["fake-memory-model"])
   })
 
   test("close falls back to the session model when memory_model is unavailable", async () => {
-    expect(await close("test/missing-memory-model")).toEqual(["fake-memory-model"])
+    expect((await close("test/missing-memory-model")).seen).toEqual(["fake-memory-model"])
   })
 
   test("close falls back to the session model when the configured memory_model cannot load", async () => {
     const broken = Effect.die(new Error("sdk failed to load"))
-    expect(await close("test/memory-config-model", broken)).toEqual(["memory-config-model", "fake-memory-model"])
+    expect((await close("test/memory-config-model", broken)).seen).toEqual(["memory-config-model", "fake-memory-model"])
+  })
+
+  test("denial skips the transcript and model on turn close", async () => {
+    expect(await close(undefined, undefined, { admits: () => false })).toEqual({
+      seen: [],
+      bindings: [],
+      reads: 0,
+      attempts: 1,
+    })
+  })
+
+  test("idle flush re-admits the same session and supplies the current binding", async () => {
+    expect(await close(undefined, undefined, { idle: true, admits: () => true })).toEqual({
+      seen: ["fake-memory-model"],
+      bindings: [binding],
+      reads: 2,
+      attempts: 2,
+    })
+  })
+
+  test("idle flush skips the transcript and model if admission fails after an account switch", async () => {
+    expect(await close(undefined, undefined, { idle: true, admits: (attempt) => attempt === 1 })).toEqual({
+      seen: [],
+      bindings: [],
+      reads: 1,
+      attempts: 2,
+    })
   })
 })

@@ -1,6 +1,6 @@
 /**
  * PromptInput component
- * Text input with send/abort buttons, ghost-text autocomplete, and @ file mention support
+ * Text input with send/abort buttons and @ file mention support
  */
 
 import {
@@ -64,7 +64,6 @@ import { hasGitChangesMention } from "../../hooks/git-changes-context-utils"
 import { useSlashCommand, skill as isSkill } from "../../hooks/useSlashCommand"
 import { useGoalComposer } from "./goal/useGoalComposer"
 import { GoalHeader } from "./goal/GoalHeader"
-import { useGhostText } from "../../hooks/useGhostText"
 import { useSpeechToText } from "../speech-to-text/useSpeechToText"
 import { useSpeechToTextModels } from "../../context/speech-to-text-models"
 import { createSpeechShortcut } from "../speech-to-text/shortcut"
@@ -79,7 +78,6 @@ import { cycleVariant } from "../../context/session-variant-store"
 import {
   fileName,
   dirName,
-  atEnd,
   insertSpacedText,
   isPromptBusy,
   isPathMention,
@@ -285,7 +283,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
   const hasGit = () => server.gitInstalled()
   const modelKeys = createMemo(() => new Set(provider.models().map((model) => `${model.providerID}/${model.id}`)))
-  const mention = useFileMention(vscode, sid, hasGit, props.worktrees, modelKeys)
+  const mention = useFileMention(vscode, () => server.workspaceDirectory(), sid, hasGit, props.worktrees, modelKeys)
   // Picking the `@` model entry reuses the shared model selector: it is
   // mounted hidden and opened through its programmatic-open event. The mention
   // latch resets immediately because the selector owns its own open state, so
@@ -307,7 +305,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const result = insertPathMentions(ref.value, ref.selectionStart ?? ref.value.length, resolved)
     ref.value = result.text
     setText(result.text)
-    mention.addPaths(resolved, cwd)
+    mention.addPaths(resolved)
     ref.setSelectionRange(result.pos, result.pos)
     ref.focus()
     adjustHeight()
@@ -511,7 +509,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         hints: [],
         select: () => {
           goal.activate()
-          ghost.dismiss()
           textareaRef?.focus()
         },
       },
@@ -573,7 +570,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     requestSandbox()
   })
 
-  const ghost = useGhostText(vscode, text, () => server.isConnected())
   const speech = useSpeechToText(vscode, server, language)
   const speechModels = useSpeechToTextModels()
 
@@ -869,8 +865,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Stop only ends the main agent's turn. Say so while background agents run.
   const agents = useRunningAgents()
   const stopLabel = () => language.t(agents().length > 0 ? "prompt.action.stop.background" : "prompt.action.stop")
-  const isAtEnd = () =>
-    textareaRef ? atEnd(textareaRef.selectionStart, textareaRef.selectionEnd, textareaRef.value.length) : false
   const highlightMentions = () => {
     const paths = new Set(mention.mentionedPaths())
     for (const token of mention.mentionedSessions().keys()) paths.add(token)
@@ -940,7 +934,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const key = draftKey()
       mention.closeMention()
       slash.close()
-      ghost.dismiss()
       if (!(await session.deleteQueuedMessage(request.sessionID, request.messageID))) return
       if (!session.sessions().some((item) => item.id === request.sessionID)) return
       const active = draftKey() === key && textareaRef?.isConnected
@@ -1318,23 +1311,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     unsubscribe()
   })
 
-  const acceptSuggestion = () => {
-    if (readonly()) return
-    const result = ghost.accept()
-    if (!result) return
-
-    const val = text() + result.text
-    setText(val)
-
-    if (textareaRef) {
-      textareaRef.value = val
-      adjustHeight()
-      syncHighlightScroll()
-    }
-  }
-
-  const syncGhost = () => ghost.sync(textareaRef)
-
   const scrollToActiveItem = () => {
     if (!dropdownRef) return
     const items = dropdownRef.querySelectorAll(".file-mention-item")
@@ -1411,18 +1387,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
     if (!goal.active()) slash.onInput(val, target.selectionStart ?? val.length)
     mention.onInput(val, target.selectionStart ?? val.length)
-    ghost.setMentionOpen(slash.show() || mention.showMention())
-    ghost.scheduleRequest(val, textareaRef)
   }
 
   const escape = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return false
     if (hasPopup()) return true
-    if (!ghost.text() && !goal.active() && !isBusy()) return false
+    if (!goal.active() && !isBusy()) return false
     e.preventDefault()
     e.stopPropagation()
-    if (ghost.text()) ghost.dismiss()
-    else if (goal.active()) goal.cancel()
+    if (goal.active()) goal.cancel()
     else session.abort()
     return true
   }
@@ -1483,13 +1456,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (mention.handleArrowKey(e, textareaRef)) return
 
     if (slash.onKeyDown(e, textareaRef, setText, adjustHeight)) {
-      ghost.setMentionOpen(slash.show())
       queueMicrotask(scrollToActiveSlashItem)
       return
     }
 
     if (mention.onKeyDown(e, textareaRef, setText, adjustHeight)) {
-      ghost.setMentionOpen(mention.showMention())
       queueMicrotask(scrollToActiveItem)
       return
     }
@@ -1529,18 +1500,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       return
     }
 
-    if (e.key === "Tab" && !e.shiftKey && ghost.text()) {
-      if (!isAtEnd()) return
-      e.preventDefault()
-      acceptSuggestion()
-      return
-    }
-    if (e.key === "ArrowRight" && ghost.text()) {
-      if (!isAtEnd()) return
-      e.preventDefault()
-      acceptSuggestion()
-      return
-    }
     if (escape(e)) return
     if (isEnterKeyCommitNotIme(e) && !e.shiftKey) {
       e.preventDefault()
@@ -1599,7 +1558,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     ref.focus()
     adjustHeight()
     syncHighlightScroll()
-    ghost.scheduleRequest(result.text, ref)
   }
 
   const startSpeech = () => {
@@ -1736,7 +1694,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       !goal.prepare(draft, () => {
         setText("")
         slash.close()
-        ghost.dismiss()
         adjustHeight()
       })
     )
@@ -1857,7 +1814,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (objective) {
       mention.closeMention()
       slash.close()
-      ghost.dismiss()
       goal.send(
         key,
         stamp,
@@ -2250,7 +2206,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         </div>
       </Show>
       <div class="prompt-input-wrapper">
-        <div class="prompt-input-ghost-wrapper">
+        <div class="prompt-input-overlay-wrapper">
           <Show when={keycaps()} keyed>
             {(caps) => <PromptHint before={caps.before} binding={caps.binding} after={caps.after} />}
           </Show>
@@ -2272,9 +2228,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           // A large expansion writes the textarea value directly
                           // and skips the input handler. Reset the enhance and
                           // history state a manual edit would reset, but leave
-                          // mention, slash, and ghost alone: restored paste
-                          // content is not new input, so it should not rerun
-                          // autocomplete or request a suggestion.
+                          // mention and slash alone: restored paste content is
+                          // not new input, so it should not reopen their popups.
                           preEnhanceText = null
                           preEnhancePastes = null
                           history.reset()
@@ -2308,9 +2263,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Show>
               )}
             </Index>
-            <Show when={ghost.text()}>
-              <span class="prompt-input-ghost-text">{ghost.text()}</span>
-            </Show>
             {/* A <div> with white-space: pre-wrap collapses a trailing newline,
                 but a <textarea> renders it as a real empty line. This <br> is
                 added in that case so the overlay and textarea heights match. */}
@@ -2335,35 +2287,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               if (undo(e)) return
               handleKeyDown(e)
             }}
-            onKeyUp={(e) => {
-              if (speechUp(e)) return
-              syncGhost()
-            }}
+            onKeyUp={speechUp}
             onPaste={handlePaste}
-            onCopy={(e) => {
-              if (paste.clipboard(e, textareaRef, setText)) syncGhost()
-            }}
+            onCopy={(e) => paste.clipboard(e, textareaRef, setText)}
             onCut={(e) => {
               if (!paste.clipboard(e, textareaRef, setText, true)) return
               adjustHeight()
               syncHighlightScroll()
-              syncGhost()
             }}
-            onClick={syncGhost}
             onFocus={() => {
               hold.claim()
-              syncGhost()
               setFocused(true)
               props.onFocusChange?.(true)
             }}
             onBlur={() => {
               hold.release()
-              syncGhost()
               setFocused(false)
               props.onFocusChange?.(false)
             }}
             onSelect={() => {
-              syncGhost()
               if (textareaRef) mention.snapSelection(textareaRef)
             }}
             onScroll={syncHighlightScroll}

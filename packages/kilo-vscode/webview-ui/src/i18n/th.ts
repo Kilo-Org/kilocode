@@ -311,6 +311,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "นำออกจากรายการที่อนุญาต",
   "ui.permission.rule.addToDenied": "เพิ่มไปยังรายการที่ถูกปฏิเสธ",
   "ui.permission.rule.removeFromDenied": "นำออกจากรายการที่ถูกปฏิเสธ",
+  "ui.permission.rule.fromConfig": "จัดการโดยไฟล์การตั้งค่า",
   "ui.permission.toolLabel.read": "อ่าน",
   "ui.permission.toolLabel.edit": "แก้ไข",
   "ui.permission.toolLabel.write": "เขียน",
@@ -675,6 +676,7 @@ export const dict = {
   "deviceAuth.status.waiting": "กำลังรอการอนุญาต...",
   "deviceAuth.status.success": "เข้าสู่ระบบสำเร็จ!",
   "deviceAuth.status.failed": "เข้าสู่ระบบล้มเหลว",
+  "deviceAuth.error.rateLimited": "พยายามเข้าสู่ระบบหลายครั้งเกินไป ลองอีกครั้งใน {{delay}}",
   "deviceAuth.error.detailsTitle": "รายละเอียดข้อผิดพลาดการเข้าสู่ระบบ",
   "deviceAuth.status.cancelled": "ยกเลิกการเข้าสู่ระบบ",
   "deviceAuth.action.tryAgain": "ลองอีกครั้ง",
@@ -688,7 +690,20 @@ export const dict = {
 
   "profile.title": "โปรไฟล์",
   "profile.notLoggedIn": "ยังไม่ได้เข้าสู่ระบบ",
+  "profile.expired": "การเข้าสู่ระบบ Kilo ของคุณหมดอายุหรือถูกเพิกถอน โปรดเข้าสู่ระบบอีกครั้งเพื่อดำเนินการต่อ",
+  "profile.unavailable": "ไม่สามารถโหลดโปรไฟล์ Kilo ของคุณได้ ขณะนี้อาจไม่สามารถเชื่อมต่อ Kilo ได้",
+  "profile.stale": "ไม่สามารถรีเฟรชโปรไฟล์ของคุณได้ กำลังแสดงข้อมูลที่โหลดล่าสุด",
   "profile.action.login": "เข้าสู่ระบบด้วย Kilo Code",
+  "profile.reconnect.title": "โหมดบัญชี Kilo",
+  "profile.reconnect.description":
+    "เชื่อมต่อ Kilo ใหม่เพื่อย้ายบัญชีนี้ไปยังการลงชื่อเข้าใช้ที่ปลอดภัยใหม่ บัญชีของคุณยังคงเดิม",
+  "profile.reconnect.action": "เชื่อมต่อ Kilo ใหม่",
+  "profile.reconnect.confirm.title": "นี่คือบัญชี Kilo ของคุณหรือไม่",
+  "profile.reconnect.confirm.description":
+    "Kilo ไม่สามารถยืนยันบัญชีที่บันทึกไว้ในอุปกรณ์นี้ได้ จึงตรวจสอบบัญชีที่คุณลงชื่อเข้าใช้ การอนุมัติจะคงบัญชีเดิมไว้",
+  "profile.reconnect.confirm.account": "เชื่อมต่อใหม่ในชื่อ {account}",
+  "profile.reconnect.cancel": "ยกเลิก",
+  "deviceAuth.title.reconnect": "กำลังเชื่อมต่อบัญชี Kilo ของคุณใหม่",
   "profile.balance.title": "ยอดคงเหลือ",
   "profile.balance.refresh": "รีเฟรชยอดคงเหลือ",
   "profile.usage.title": "แผนและการใช้งาน",
@@ -748,9 +763,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "ทำให้โมเดลจากผู้ให้บริการทั้งหมดใช้การค้นหาเว็บได้",
   "settings.checkpoints.title": "จุดตรวจสอบ",
   "settings.display.title": "การแสดงผล",
-  "settings.autocomplete.title": "เติมข้อความอัตโนมัติ",
-  "settings.autocomplete.model.title": "โมเดล Autocomplete",
-  "settings.autocomplete.model.description": "เลือกโมเดลที่ใช้สำหรับการเติมโค้ดแบบอินไลน์ (inline completions)",
   "settings.notifications.title": "การแจ้งเตือน",
   "settings.context.title": "บริบท",
 
@@ -806,6 +818,9 @@ export const dict = {
 
   "dialog.model.noProviders": "ไม่มีผู้ให้บริการ",
   "dialog.model.unavailable": "ไม่สามารถใช้โมเดล Kilo ได้",
+  "dialog.model.selectedUnavailable":
+    "ไม่สามารถใช้ {{model}} ({{provider}}) ได้ โปรดเชื่อมต่อผู้ให้บริการอีกครั้งหรือเลือกโมเดลอื่น",
+  "dialog.model.loadFailed": "ไม่สามารถโหลดผู้ให้บริการสำหรับโปรเจกต์นี้ได้",
 
   "prompt.placeholder.connecting": "กำลังเชื่อมต่อกับเซิร์ฟเวอร์...",
   "prompt.placeholder.error": "การเชื่อมต่อล้มเหลว ตรวจสอบแผงเอาต์พุตหรือรีสตาร์ทส่วนขยาย",
@@ -854,8 +869,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetry",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetry ถูกควบคุมโดยการตั้งค่า Telemetry ในตัวของ VS Code หากต้องการปิดใช้งาน ให้ไปที่ Settings > Telemetry > Telemetry Level แล้วตั้งค่าเป็น "off" รีสตาร์ท VS Code เพื่อให้การเปลี่ยนแปลงมีผล',
-  "settings.aboutKiloCode.telemetry.openSettings": "เปิดการตั้งค่า Telemetry",
+    "ใช้สวิตช์นี้เพื่อเปลี่ยนการตั้งค่าการส่งข้อมูลเทเลเมทรีของ Kilo หาก VS Code หรือสภาพแวดล้อมปิดการส่งข้อมูลเทเลเมทรี การส่งข้อมูลจะยังคงปิดอยู่",
+  "settings.aboutKiloCode.telemetry.toggle": "เปิดการส่งข้อมูลเทเลเมทรี",
+  "settings.aboutKiloCode.telemetry.saveFailed": "ไม่สามารถอัปเดตการตั้งค่าการส่งข้อมูลเทเลเมทรีได้",
 
   "settings.agentBehaviour.subtab.agents": "ตัวแทน",
   "settings.agentBehaviour.subtab.mcpServers": "เซิร์ฟเวอร์ MCP",
@@ -879,13 +895,6 @@ export const dict = {
 
   "common.add": "เพิ่ม",
 
-  "settings.autocomplete.autoTrigger.title": "เปิดใช้งานการเติมอัตโนมัติแบบอินไลน์",
-  "settings.autocomplete.autoTrigger.description": "แสดงข้อเสนอแนะการเติมอัตโนมัติระหว่างพิมพ์",
-  "settings.autocomplete.smartKeybinding.title": "เปิดใช้งานปุ่มลัดงานอินไลน์อัจฉริยะ",
-  "settings.autocomplete.smartKeybinding.description": "ใช้ปุ่มลัดอัจฉริยะสำหรับงานอินไลน์",
-  "settings.autocomplete.chatAutocomplete.title": "เปิดใช้งานเติมอัตโนมัติแชท",
-  "settings.autocomplete.chatAutocomplete.description": "แสดงข้อเสนอแนะเติมอัตโนมัติในช่องแชท",
-  "settings.autocomplete.modelsHint": "เลือกโมเดลที่ใช้สำหรับการเติมอัตโนมัติได้ที่การตั้งค่าโมเดล",
   "settings.notifications.sounds": "เสียง",
   "settings.notifications.enable.title": "เปิดใช้การแจ้งเตือนด้วยเสียง",
   "settings.notifications.enable.description":
@@ -1307,6 +1316,8 @@ export const dict = {
   "dialog.model.notSet": "ไม่ได้ตั้งค่า",
   "profile.personalAccount": "บัญชีส่วนตัว",
   "profile.switchingAccount": "กำลังสลับบัญชี…",
+  "profile.unavailableAccount": "บัญชีที่ใช้ไม่ได้",
+  "profile.switchFailed": "ยืนยันการสลับบัญชีไม่สำเร็จ",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/th.ts
 
   "question.summary": "{{n}} จาก {{total}} คำถาม",
@@ -1391,6 +1402,9 @@ export const dict = {
   "settings.saveBar.cancel": "ยกเลิก",
   "settings.saveBar.saving": "กำลังบันทึก…",
   "settings.saveBar.saveFailed": "ไม่สามารถบันทึกการตั้งค่าได้",
+  "settings.saveBar.dismissError": "ปิด",
+  "settings.saveBar.unconfirmedWrite": "โฮสต์ของส่วนขยายไม่ได้ยืนยัน “{{name}}”",
+  "settings.saveBar.unconfirmedSave": "โฮสต์ของส่วนขยายไม่ได้ยืนยันการบันทึก ลองอีกครั้ง",
   "notifications.action.next": "ถัดไป",
   "notifications.action.close": "ปิด",
   "notifications.action.tryModel": "ลองใช้ {{model}}",

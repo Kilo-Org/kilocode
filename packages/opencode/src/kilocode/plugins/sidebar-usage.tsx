@@ -21,6 +21,7 @@ import {
   type UsageResult,
 } from "@/kilocode/plugins/model-usage"
 import { ModelRow, UsageRow } from "@/kilocode/plugins/sidebar-usage-row"
+import { useSessionDollars } from "@tui/kilocode/session-visibility"
 
 const id = "internal:kilo-sidebar-usage"
 
@@ -40,6 +41,8 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
   const [samples, setSamples] = createSignal<MetricSample[]>([])
   const theme = () => props.api.theme.current
   const local = useLocal()
+  const dollars = useSessionDollars()
+  const visible = () => dollars(props.session_id)
   const [result, { refetch }] = createResource(
     () => props.session_id,
     (sessionID): Promise<UsageResult> =>
@@ -111,9 +114,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
         {
           ...(metrics ? { metrics } : {}),
           generated,
-          ...(typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed > 0
-            ? { elapsedMs: elapsed }
-            : {}),
+          ...(typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed > 0 ? { elapsedMs: elapsed } : {}),
           ...(typeof output === "number" ? { output } : {}),
           ...(typeof reasoning === "number" ? { reasoning } : {}),
         },
@@ -168,7 +169,9 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
                 <Show when={hasMetrics(throughput())}>
                   <Row label={throughputLabel.generation} value={formatRateValue(throughput().generation)} />
                 </Show>
-                <Row label="Cost" value={formatCost(data().totals.cost)} />
+                <Show when={visible()}>
+                  <Row label="Cost" value={formatCost(data().totals.cost)} />
+                </Show>
               </>
             )}
           </Show>
@@ -201,9 +204,11 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
                             <box width={5} flexDirection="row" flexShrink={0} justifyContent="flex-end">
                               <text fg={theme().textMuted}>Steps</text>
                             </box>
-                            <box width={9} flexDirection="row" flexShrink={0} justifyContent="flex-end">
-                              <text fg={theme().textMuted}>Cost</text>
-                            </box>
+                            <Show when={visible()}>
+                              <box width={9} flexDirection="row" flexShrink={0} justifyContent="flex-end">
+                                <text fg={theme().textMuted}>Cost</text>
+                              </box>
+                            </Show>
                           </box>
                           <For each={group.models}>
                             {(model) => {
@@ -216,7 +221,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
                                       19,
                                     )}
                                     steps={formatCount(model.steps)}
-                                    cost={formatCost(model.cost)}
+                                    cost={visible() ? formatCost(model.cost) : undefined}
                                     expanded={expanded().has(key)}
                                     text={theme().text}
                                     muted={theme().textMuted}

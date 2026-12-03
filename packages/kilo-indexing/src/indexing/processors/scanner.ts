@@ -26,6 +26,7 @@ import {
 import { FileIgnore } from "../../file/ignore"
 import { Log } from "../../util/log"
 import { rejectionStatus, sanitizeErrorMessage } from "../shared/validation-helpers"
+import { EmbeddingProblem } from "../shared/embedding-problem"
 import type { IndexingTelemetryMeta, IndexingTelemetryMode, IndexingTelemetryReporter } from "../interfaces/telemetry"
 import type { IgnoreMatcher } from "../shared/load-ignore"
 import { isBinary } from "../shared/is-binary"
@@ -696,7 +697,7 @@ export class DirectoryScanner implements IDirectoryScanner {
           batchSize: batchBlocks.length,
         })
 
-        if (rejected) break
+        if (rejected || error instanceof EmbeddingProblem) break
 
         if (attempts < this.maxBatchRetries) {
           this.emitRetry(mode, attempts, batchBlocks.length, error)
@@ -740,14 +741,18 @@ export class DirectoryScanner implements IDirectoryScanner {
     }
 
     if (!success && lastError) {
-      log.error(`Failed to process batch after ${this.maxBatchRetries} attempts`)
-      this.emitError(mode, "scanner:processBatch", lastError, this.maxBatchRetries)
+      log.error(`Failed to process batch after ${attempts} attempts`)
+      this.emitError(mode, "scanner:processBatch", lastError, attempts)
       run.failed = true
       if (run.onError) {
         // Preserve the original error message from embedders which now have detailed messages
         const errorMessage = lastError.message || "Unknown error"
 
-        run.onError(new Error(`Failed to process batch after ${this.maxBatchRetries} retries: ${errorMessage}`))
+        run.onError(
+          lastError instanceof EmbeddingProblem
+            ? lastError
+            : new Error(`Failed to process batch after ${attempts} retries: ${errorMessage}`),
+        )
       }
     }
   }

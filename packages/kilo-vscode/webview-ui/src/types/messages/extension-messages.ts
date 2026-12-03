@@ -223,6 +223,8 @@ export interface PermissionErrorMessage {
   type: "permissionError"
   permissionID: string
   stale?: boolean
+  /** User-facing reason, shown in place of the generic toast title. */
+  message?: string
 }
 
 export interface TodoUpdatedMessage {
@@ -446,20 +448,62 @@ export interface ProfileDataMessage {
   data: ProfileData | null
 }
 
+/**
+ * What the latest profile read means when it returned no profile: Kilo rejected
+ * the stored login, or the read could not complete. A later `profileData` clears it.
+ */
+export interface ProfileStatusMessage {
+  type: "profileStatus"
+  status: "expired" | "unavailable"
+}
+
+/**
+ * Outcome of one `setOrganization` request, correlated by `requestID`.
+ * `data` is the profile read after the attempt, when that read succeeded.
+ */
+export interface OrganizationSwitchResultMessage {
+  type: "organizationSwitchResult"
+  requestID: string
+  organizationId: string | null
+  ok: boolean
+  data: ProfileData | null
+  error?: string
+}
+
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"
+  attemptID?: string
   code?: string
   verificationUrl: string
   expiresIn: number
+  /** Set when this card belongs to Reconnect Kilo, so its copy stays about the existing account. */
+  kind?: "reconnect"
 }
 
 export interface DeviceAuthCompleteMessage {
   type: "deviceAuthComplete"
 }
 
-export interface DeviceAuthFailedMessage {
-  type: "deviceAuthFailed"
-  error: string
+export type DeviceAuthFailedMessage =
+  | { type: "deviceAuthFailed"; error: string; reason?: string }
+  | { type: "deviceAuthFailed"; retryAfterSeconds: number; reason?: string }
+
+/**
+ * The CLI verified no prior account and holds the fresh grant. The user must
+ * approve the account it shows before anything is published.
+ */
+/** Whether this CLI/account may offer Reconnect Kilo at all. */
+export interface ReconnectAvailabilityMessage {
+  type: "reconnectAvailability"
+  available: boolean
+}
+
+export interface ReconnectConfirmRequiredMessage {
+  type: "reconnectConfirmRequired"
+  attemptID: string
+  account?: { email: string; name?: string }
+  displayName?: string
+  error?: string
 }
 
 export interface DeviceAuthCancelledMessage {
@@ -564,6 +608,8 @@ export interface ProvidersLoadedMessage {
   kiloUnavailable?: boolean
   /** Typed reasons providers failed to load, so the UI can explain why instead of hiding them. */
   failures?: ProviderFailure[]
+  /** The provider read for this project failed, so the payload carries no provider data. */
+  loadFailed?: boolean
 }
 
 export interface AgentsLoadedMessage {
@@ -581,25 +627,6 @@ export interface SkillsLoadedMessage {
 export interface CommandsLoadedMessage {
   type: "commandsLoaded"
   commands: SlashCommandInfo[]
-}
-
-export interface AutocompleteSettingsLoadedMessage {
-  type: "autocompleteSettingsLoaded"
-  settings: {
-    enableAutoTrigger: boolean
-    enableSmartInlineTaskKeybinding: boolean
-    enableChatAutocomplete: boolean
-    /** `null` means "no explicit setting — use the resolved default." */
-    provider: string | null
-    /** `null` means "no explicit setting — use the resolved default." */
-    model: string | null
-  }
-}
-
-export interface ChatCompletionResultMessage {
-  type: "chatCompletionResult"
-  text: string
-  requestId: string
 }
 
 export interface SpeechToTextResultMessage {
@@ -774,8 +801,15 @@ export interface SettingsConfigBinding {
 export interface ConfigLoadedMessage {
   type: "configLoaded"
   config: Config
+  /** Raw primary global config file — the file a settings write targets. */
   globalConfig?: Config
+  /** Merged global scope: every global config file combined. */
+  mergedGlobalConfig?: Config
+  /** Home directory of the machine that runs the rules; a config entry may start with ~ or $HOME. */
+  homeDir?: string
   projectConfig?: Config
+  /** Merged workspace scope from the overlay, every project file combined. */
+  workspaceConfig?: Config
   bindings?: { global?: SettingsConfigBinding; project?: SettingsConfigBinding }
   collections?: ConfigCollections
   settings?: ExtensionSettings
@@ -785,12 +819,21 @@ export interface ConfigLoadedMessage {
 export interface ConfigUpdatedMessage {
   type: "configUpdated"
   config: Config
+  /** Raw primary global config file — the file a settings write targets. */
   globalConfig?: Config
+  /** Merged global scope: every global config file combined. */
+  mergedGlobalConfig?: Config
+  /** Home directory of the machine that runs the rules; a config entry may start with ~ or $HOME. */
+  homeDir?: string
   projectConfig?: Config
+  /** Merged workspace scope from the overlay, every project file combined. */
+  workspaceConfig?: Config
   bindings?: { global?: SettingsConfigBinding; project?: SettingsConfigBinding }
   collections?: ConfigCollections
   settings?: ExtensionSettings
   features: FeatureFlags
+  /** The `requestId` of the request this answers, when the request carried one. */
+  requestId?: string
 }
 
 export interface ConfigUpdateFailedMessage {
@@ -799,9 +842,16 @@ export interface ConfigUpdateFailedMessage {
   details?: string
   completedScopes?: Array<"global" | "project">
   config?: Config
+  /** Raw primary global config file — the file a settings write targets. */
   globalConfig?: Config
+  /** Merged global scope: every global config file combined. */
+  mergedGlobalConfig?: Config
+  /** Home directory of the machine that runs the rules; a config entry may start with ~ or $HOME. */
+  homeDir?: string
   projectConfig?: Config
   bindings?: { global?: SettingsConfigBinding; project?: SettingsConfigBinding }
+  /** The `requestId` of the request this answers, when the request carried one. */
+  requestId?: string
 }
 
 export interface ConfigBindingExpiredMessage {
@@ -905,6 +955,25 @@ export interface WorkStyleApplyFailedMessage {
   type: "workStyleApplyFailed"
   message: string
   rollbackFailed: boolean
+}
+
+/** The host stored a setting written with `updateSetting`. `key` is the write key as sent. */
+export interface SettingUpdatedMessage {
+  type: "settingUpdated"
+  key: string
+  value: unknown
+  /** The `writeId` of the request this answers, when the request carried one. */
+  writeId?: string
+}
+
+/** The host rejected a setting written with `updateSetting`. `key` is the write key as sent. */
+export interface SettingUpdateFailedMessage {
+  type: "settingUpdateFailed"
+  key: string
+  message: string
+  details?: string
+  /** The `writeId` of the request this answers, when the request carried one. */
+  writeId?: string
 }
 
 export interface NotificationsLoadedMessage {
@@ -1518,6 +1587,12 @@ export interface TelemetryStateMessage {
   enabled: boolean
 }
 
+export interface TelemetryLevelResultMessage {
+  type: "telemetryLevelResult"
+  ok: boolean
+  enabled?: boolean
+}
+
 // ============================================
 // Marketplace Messages
 // ============================================
@@ -1848,11 +1923,15 @@ export type ExtensionMessage =
   | GitRemoteUrlLoadedMessage
   | ActionMessage
   | ProfileDataMessage
+  | ProfileStatusMessage
+  | OrganizationSwitchResultMessage
   | ProviderUsageLoadedMessage
   | DeviceAuthStartedMessage
   | DeviceAuthCompleteMessage
   | DeviceAuthFailedMessage
   | DeviceAuthCancelledMessage
+  | ReconnectConfirmRequiredMessage
+  | ReconnectAvailabilityMessage
   | NavigateMessage
   | AgentManagerSettingsLoadedMessage
   | AgentManagerSettingsBranchesLoadedMessage
@@ -1864,11 +1943,10 @@ export type ExtensionMessage =
   | SpeechToTextModelsLoadedMessage
   | ProvidersLoadedMessage
   | { type: "providersLoading" }
+  | { type: "providersReset" }
   | AgentsLoadedMessage
   | SkillsLoadedMessage
   | CommandsLoadedMessage
-  | AutocompleteSettingsLoadedMessage
-  | ChatCompletionResultMessage
   | SpeechToTextStartedMessage
   | SpeechToTextCancelledMessage
   | SpeechToTextResultMessage
@@ -1907,6 +1985,8 @@ export type ExtensionMessage =
   | WorkStyleLoadedMessage
   | WorkStyleAppliedMessage
   | WorkStyleApplyFailedMessage
+  | SettingUpdatedMessage
+  | SettingUpdateFailedMessage
   | NotificationsLoadedMessage
   | AgentManagerRepoInfoMessage
   | AgentManagerWorktreeSetupMessage
@@ -2020,6 +2100,7 @@ export type ExtensionMessage =
   | ClearPendingPromptsMessage
   | ExtensionDataReadyMessage
   | TelemetryStateMessage
+  | TelemetryLevelResultMessage
   | RemoteStatusMessage
   | ValidateFilesResultMessage
   | ClipboardWriteResultMessage
