@@ -34,6 +34,11 @@ const Custody = z.object({ handle: Handle, backend: Backend.nullable() })
 const Retired = z.array(Custody)
 const Revocations = z.array(Custody.extend({ stored: z.literal([0, 1]) }))
 type PolicyRecovery = "complete" | "incomplete" | "missing"
+export type PolicyRevocations = {
+  grants: { sid: string; refresh: string }[]
+  recovery: PolicyRecovery
+  failed: boolean
+}
 export type AccountStore = {
   version: () => string | null
   /** The custody backend recorded with this account, so a restart resolves the same store after a keyring outage. */
@@ -49,11 +54,10 @@ export type AccountStore = {
   write: (record: Record, signal?: AbortSignal) => Promise<void>
   rememberPolicy: (policy: PolicyGrant) => Promise<void>
   acknowledgePolicy: (sid: string) => Promise<void>
-  revokePolicies: (
-    revoke: (refresh: string, sid: string) => Promise<void>,
+  policyRevocations: (
     signal: AbortSignal,
-    fallback?: PolicyGrant,
-  ) => Promise<PolicyRecovery>
+    options?: { fallback?: PolicyGrant; except?: string },
+  ) => Promise<PolicyRevocations>
   fenceRevocation: () => void
   clear: (signal?: AbortSignal) => Promise<void>
 }
@@ -316,40 +320,32 @@ function credentialStore(
     async acknowledgePolicy(sid) {
       if (acknowledge(sid)) await cleanup(sid, false).catch(() => undefined)
     },
-    async revokePolicies(revoke, signal, fallback) {
+    async policyRevocations(signal, { fallback, except } = {}) {
       const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())
+      const grants: PolicyRevocations["grants"] = []
       let recovery: PolicyRecovery = "complete"
       let failed = false
       let active = fallback
-      const attempt = async (refresh: string, sid: string) => {
-        try {
-          await revoke(refresh, sid)
-          if (acknowledge(sid)) await cleanup(sid, false, signal).catch(() => undefined)
-        } catch {
-          failed = true
-        }
-      }
       for (const { handle, backend, stored } of pending) {
-        if (active?.sid === handle) {
-          await attempt(active.refresh, handle)
+        if (handle === except) continue
+        if (handle === active?.sid) {
+          grants.push(active)
           active = undefined
           continue
         }
-        let refresh: string | undefined
         try {
           const raw = await (await resolve(backend))(env, handle).read(signal)
-          refresh = RefreshToken.safeParse(raw).data
-          if (refresh && !stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
+          const refresh = RefreshToken.safeParse(raw).data
+          if (refresh) {
+            if (!stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
+            grants.push({ refresh, sid: handle })
+          } else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
         } catch {
           failed = true
-          continue
         }
-        if (refresh) await attempt(refresh, handle)
-        else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
       }
-      if (active) await attempt(active.refresh, active.sid)
-      if (failed) throw new AccountError("Kilo organization revocation is pending", "revocation_pending")
-      return recovery
+      if (active) grants.push(active)
+      return { grants, recovery, failed }
     },
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()

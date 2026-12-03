@@ -52,7 +52,7 @@ function fixture(timeout?: number) {
     },
     async rememberPolicy() { throw new Error("unexpected policy grant") },
     async acknowledgePolicy() { throw new Error("unexpected policy acknowledgement") },
-    async revokePolicies() { return "complete" },
+    async policyRevocations() { return { grants: [], recovery: "complete", failed: false } },
     fenceRevocation() {
       if (faults.fence) throw new AccountError("private metadata diagnostic", "store_unavailable")
       events.push("revoking")
@@ -473,7 +473,7 @@ async function policyAccount() {
   const pending = makePolicy("pending")
   let next = current
   issuer.acquirePolicy = async (_org, _grant, _display, _open, _signal, remember) => {
-    await remember(next)
+    await remember(next, true)
     return next
   }
   const faults = { publish: false, remember: "" }
@@ -507,7 +507,7 @@ async function policyAccount() {
     store.verify(grant.sub)
     await store.write({ phase: "active", grant })
   })
-  return { root, dir, env, custody, run, select, logout, makePolicy, current, pending, attempts, refused, faults }
+  return { root, dir, env, custody, issuer, org, run, select, logout, makePolicy, current, pending, attempts, refused, faults }
 }
 
 test("logout recovers current and pending organization revocations independently of the active item", async () => {
@@ -561,10 +561,11 @@ test("logout revokes recoverable grants even when a journal credential is absent
     const interrupted = makePolicy("interrupted")
     faults.remember = interrupted.sid
     await rejects(run((store) => store.rememberPolicy(interrupted)), { reason: "store_unavailable" })
-    await select()
+    await rejects(select(), { reason: "revocation_pending" })
     await custody(env, current.sid).clear()
     await run((store) => store.rememberPolicy(pending))
 
+    attempts.length = 0
     expect(await logout()).toBe("local_reset")
     expect(attempts).toEqual(["personal", "current", "pending"])
     expect(accountStoreVersion(dir, env)).toBeNull()
@@ -573,6 +574,93 @@ test("logout revokes recoverable grants even when a journal credential is absent
     attempts.length = 0
     expect(await logout()).toBe("signed_out")
     expect(attempts).toEqual(["interrupted"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("journals an issued policy grant after a competing store operation releases its lock", async () => {
+  const { root, issuer, org, run, current, attempts, logout } = await policyAccount()
+  const locked = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const contended = Promise.withResolvers<void>()
+  let holder: Promise<void> | undefined
+  issuer.acquirePolicy = async (_org, _grant, _display, _open, _signal, receive) => {
+    holder = run(async () => {
+      locked.resolve()
+      await release.promise
+    })
+    await locked.promise
+    await receive(current, true)
+    return current
+  }
+  const concurrent: LocalAccount = async (use) => {
+    try {
+      return await run(use)
+    } catch (error) {
+      if (error instanceof AccountError && error.reason === "account_busy") contended.resolve()
+      throw error
+    }
+  }
+  const selection = selectPolicyOrganization(concurrent, org, () => {}, async () => {}, AbortSignal.timeout(5_000))
+  try {
+    expect(await Promise.race([contended.promise.then(() => true), selection.then(() => false, () => false)])).toBe(true)
+    release.resolve()
+    await selection
+    expect(attempts).toEqual([])
+    expect(await logout()).toBe("signed_out")
+    expect(attempts).toEqual(["personal", "current"])
+  } finally {
+    release.resolve()
+    await Promise.allSettled([selection, holder])
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("retries revocation in process when an issued grant cannot be journaled", async () => {
+  const { root, issuer, org, run, current } = await policyAccount()
+  let issuing = false
+  let attempts = 0
+  issuer.acquirePolicy = async (_org, _grant, _display, _open, _signal, receive) => {
+    issuing = true
+    try {
+      await receive(current, true)
+      return current
+    } finally {
+      issuing = false
+    }
+  }
+  issuer.revoke = async () => {
+    attempts++
+    throw new Error("Issuer did not acknowledge revocation")
+  }
+  const unavailable: LocalAccount = async (use) => {
+    if (issuing) throw new AccountError("Fixture denied journal access", "store_unavailable")
+    return run(use)
+  }
+  try {
+    await rejects(selectPolicyOrganization(unavailable, org, () => {}, async () => {}, AbortSignal.timeout(5_000)), {
+      reason: "store_unavailable",
+      message: "Kilo could not save the organization grant or confirm its revocation",
+    })
+    expect(attempts).toBe(3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reselection revokes all earlier grants without revoking the new selection", async () => {
+  const { root, select, pending, makePolicy, attempts, refused } = await policyAccount()
+  try {
+    await select()
+    refused.add("current")
+    await rejects(select(pending), { reason: "revocation_pending" })
+    expect(attempts).toEqual(["current"])
+
+    refused.clear()
+    attempts.length = 0
+    await select(makePolicy("latest"))
+    expect(attempts.sort()).toEqual(["current", "pending"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

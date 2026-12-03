@@ -265,7 +265,7 @@ export type AccountClient = {
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
-    remember: (policy: PolicyGrant) => Promise<void>,
+    receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
   ) => Promise<PolicyGrant>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
@@ -411,7 +411,7 @@ export function client(
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
-    remember: (policy: PolicyGrant) => Promise<void>,
+    receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
   ) {
     const device = signer(grant.key)
     const code = await loopback(where.issuer, device.jkt, display, open, signal, org)
@@ -419,8 +419,9 @@ export function client(
     const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget)
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
-    await remember(policy.data)
-    if (sub !== grant.sub || issuedOrg !== org || !answer.refresh_token_expires_in) {
+    const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
+    await receive(policy.data, authorized)
+    if (!authorized) {
       throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
     }
     return policy.data
