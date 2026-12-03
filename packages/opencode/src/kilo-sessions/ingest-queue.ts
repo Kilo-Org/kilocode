@@ -256,11 +256,15 @@ export namespace IngestQueue {
       const data = existing?.data ?? new Map<string, Data>()
       const owners = existing?.owners ?? new Map<string, AbortSignal>()
       for (const [k, item] of entries) {
-        // overwrite: normal event updates (newer data should win)
-        // fill: retry requeue (never clobber newer updates that arrived while a flush was in-flight)
-        if (mode === "fill" && data.has(k)) continue
         // An item stays owned by acknowledged work only while no background update wants it too.
         const lease = owner(k)
+        // fill: retry requeue (never clobber newer updates that arrived while a flush was in-flight). The newer
+        // value still serves a background retry of the same key, so it no longer belongs only to that work.
+        if (mode === "fill" && data.has(k)) {
+          if (!lease) owners.delete(k)
+          continue
+        }
+        // overwrite: normal event updates (newer data should win)
         if (!lease) owners.delete(k)
         else if (!data.has(k) || owners.has(k)) owners.set(k, lease)
         data.set(k, item)
