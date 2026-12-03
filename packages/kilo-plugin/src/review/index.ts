@@ -8,7 +8,7 @@ import { Effect, type Scope } from "effect"
 import { help, parseArgs } from "./args"
 import { initEnv } from "./env"
 import { initScope } from "./scope"
-import { hasPolicyFile } from "./policyText"
+import { resolvePolicySource } from "./policyText"
 import { generatePrompt } from "./prompt"
 
 export const name = "review"
@@ -38,12 +38,13 @@ export const Plugin = define<Bus.Service | Scope.Scope>({
             const args = parseArgs(input.prompt.text, refs)
             if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
             const scope = yield* initScope(args, env)
-            const customPolicy = yield* hasPolicyFile({
+            const policy = yield* resolvePolicySource({
               directory: env.directory,
               scope,
               githubRepos: env.githubRepos,
+              localPolicy: args.localPolicy,
             })
-            const text = generatePrompt({ args, scope, customPolicy })
+            const text = generatePrompt({ args, scope, policy })
 
             yield* ctx.session
               .prompt({

@@ -519,26 +519,29 @@ printf '%s\\n' '${JSON.stringify(response)}'
         },
       })
       yield* KiloReview.Plugin.effect(context)
-      const run = () =>
+      const run = (text = "staged") =>
         command.execute({
           name: "review",
-          invocation: { sessionID: Session.ID.make("ses_review_policy"), prompt: { text: "staged" }, delivery: "steer" },
+          invocation: { sessionID: Session.ID.make("ses_review_policy"), prompt: { text }, delivery: "steer" },
         })
 
       yield* run()
       expect(prompts.at(-1)).toContain("the only permitted review topics")
       expect(prompts.at(-1)).not.toContain("Read `REVIEW.md` with the `read` tool")
 
-      // Checked at execute time, not at activation: a file written after the plugin loaded is detected,
-      // and its contents are not injected into the user-role prompt.
+      // Without --local-policy, an uncommitted REVIEW.md in a non-git directory is ignored (falls back to built-in).
       writeFileSync(path.join(root, "REVIEW.md"), "Flag AGENTS.md style violations.\n")
       yield* run()
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+
+      // With --local-policy, REVIEW.md is detected at execute time and read via the read tool (never injected).
+      yield* run("staged --local-policy")
       expect(prompts.at(-1)).toContain("Read `REVIEW.md` with the `read` tool before reviewing the changes.")
       expect(prompts.at(-1)).not.toContain("Flag AGENTS.md style violations.")
       expect(prompts.at(-1)).not.toContain("the only permitted review topics")
 
       rmSync(path.join(root, "REVIEW.md"))
-      yield* run()
+      yield* run("staged --local-policy")
       expect(prompts.at(-1)).toBe(prompts[0])
     }),
   )
