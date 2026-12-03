@@ -126,13 +126,25 @@ async function readManagedProfile(
     (current) => current.uts,
     () => undefined,
   )
+  return fenceSnapshot(latest, status.version, profile, balance)
+}
+
+/**
+ * Approve one version-fenced snapshot against the latest managed reading: a sign-out wins, an unavailable or a
+ * replaced status discards the snapshot (`undefined`), and an unchanged one publishes with its cleanup warning.
+ */
+function fenceSnapshot(
+  latest: KiloGatewayRpc.ManagedAuthStatus | undefined,
+  version: string,
+  profile: KiloGatewayRpc.Profile | undefined,
+  balance: KiloGatewayRpc.Balance | null,
+): ProfileRead | undefined {
   if (latest?.state === "signed_out" && latest.version === null) return { kind: "signedOut" }
   if (latest?.state !== "signed_in" || typeof latest.version !== "string") return { kind: "unavailable" }
-  if (latest.version !== status.version) return undefined
+  if (latest.version !== version) return undefined
   if (typeof profile?.accountVersion !== "string" || (balance && typeof balance.accountVersion !== "string"))
     return { kind: "unavailable" }
-  if (profile.accountVersion !== status.version || (balance && balance.accountVersion !== status.version))
-    return undefined
+  if (profile.accountVersion !== version || (balance && balance.accountVersion !== version)) return undefined
   return {
     kind: "ok",
     data: {
