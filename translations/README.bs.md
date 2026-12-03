@@ -124,7 +124,6 @@ Saznajte više o [agents i prilagođenim agents](https://kilo.ai/docs/code-with-
 ### Šta radi
 
 - **Generisanje koda** iz prirodnog jezika, kroz više datoteka.
-- **Inline autocomplete** sa ghost-text prijedlozima i Tab za prihvatanje.
 - **Samoprovjera** kako bi agent pregledao i ispravio vlastiti rad.
 - **Kontrola terminala i browsera** za pokretanje komandi i automatizaciju weba.
 - **MCP marketplace** za pronalaženje i povezivanje MCP servera koji proširuju mogućnosti agenta.

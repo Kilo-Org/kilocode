@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
 import { constants, lstatSync } from "node:fs"
 import { lstat, mkdir, open } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
@@ -40,6 +40,7 @@ export type PolicyRevocations = {
   failed: boolean
 }
 export type AccountStore = {
+  readonly location: { dir: string; env: Environment }
   version: () => string | null
   /** The custody backend recorded with this account, so a restart resolves the same store after a keyring outage. */
   backend: () => "native" | "file" | null
@@ -268,6 +269,7 @@ function credentialStore(
   })
 
   return {
+    location: { dir: dirname(metadataPath), env },
     version: () => accountVersion(pointer.get()),
     backend: () => Metadata.parse(pointer.get()).backend,
     verifiedSubject: () => Metadata.parse(pointer.get()).verified_sub,
@@ -392,6 +394,7 @@ function credentialStore(
         await native(env, handle).clear(signal)
         // With no active record there is no custody to remember: the next enrollment probes for its backend again.
         metadata.run("UPDATE account SET handle = NULL, revoking = 0, backend = NULL WHERE id = 1")
+        pendingBackend = backendName ?? undefined
       }
       await cleanupUncertain(signal)
     },

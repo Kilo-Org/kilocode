@@ -17,10 +17,8 @@ import {
   fetchKiloPassState,
   fetchOrganizationModes,
 } from "@kilocode/kilo-gateway"
-import { DIRECT_FIM_ENV, requestMistralFim, resolveFimTarget } from "@kilocode/kilo-gateway/fim"
 import { buildKiloHeaders } from "@kilocode/kilo-gateway"
-import { Effect, Schema } from "effect"
-import * as Stream from "effect/Stream"
+import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import * as Log from "@opencode-ai/core/util/log"
@@ -30,7 +28,6 @@ import { KilocodeConfig } from "@/kilocode/config/config"
 import { ClaudeMigration } from "@/kilocode/config/claude-migration"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
-import { EffectBridge } from "@/effect/bridge"
 import { token as catalogToken } from "@/kilocode/provider/catalog"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { context } from "@/kilocode/permission/managed-context"
@@ -41,13 +38,12 @@ import { Instance } from "@/kilocode/instance"
 import { InstanceStore } from "@/project/instance-store"
 import { ModelCache } from "@/provider/model-cache"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
-import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
+import { AudioTranscriptionsBody, CloudSessionImportError } from "../groups/kilo-gateway"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { legacyKiloPresent } from "@/kilocode/account/legacy"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 
-const FIM_TIMEOUT_MS = 30_000
 const log = Log.create({ service: "kilo-gateway" })
 
 function jsonError(error: string, status: number) {
@@ -185,95 +181,6 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       if (result.denial) return yield* new AccountContextError(result.denial)
       if (!result.bearer) return yield* new HttpApiError.Unauthorized({})
       return { token: result.bearer, organizationId: result.organization }
-    })
-
-    const fim = Effect.fn("KiloGatewayHttpApi.fim")(function* (ctx: { payload: typeof FimBody.Type }) {
-      const target = resolveFimTarget(ctx.payload.provider, ctx.payload.model)
-      const info = target.provider === "kilo" ? yield* inference() : undefined
-      const token = yield* Effect.gen(function* () {
-        if (target.provider === "kilo") return info?.token
-        const item = yield* auth.get(target.provider).pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-        if (item?.type === "api") return item.key
-        return DIRECT_FIM_ENV[target.provider].map((key) => process.env[key]).find(Boolean)
-      })
-
-      if (!token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const request = yield* HttpServerRequest.HttpServerRequest
-      const signal =
-        request.source instanceof Request
-          ? AbortSignal.any([request.source.signal, AbortSignal.timeout(FIM_TIMEOUT_MS)])
-          : AbortSignal.timeout(FIM_TIMEOUT_MS)
-      const bridge = yield* EffectBridge.make()
-      const response = yield* Effect.promise(async () => {
-        try {
-          const run = async (url: string): Promise<Response> => {
-            await bridge.promise(
-              checkInference({
-                credential:
-                  target.provider === "kilo"
-                    ? ManagedInference.kilo(token, info?.organizationId, URL.parse(url))
-                    : { local: true },
-              }),
-            )
-            console.info(`[FIM] request provider=${target.provider} model=${target.model} url=${url}`)
-            return fetch(url, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-                ...(target.provider === "kilo"
-                  ? buildKiloHeaders(undefined, { kilocodeOrganizationId: info?.organizationId })
-                  : {}),
-                ...(target.provider === "kilo" ? { [HEADER_FEATURE]: "autocomplete" } : {}),
-              },
-              signal,
-              body: JSON.stringify({
-                model: target.model,
-                prompt: ctx.payload.prefix,
-                suffix: ctx.payload.suffix,
-                max_tokens: ctx.payload.maxTokens ?? 256,
-                temperature: ctx.payload.temperature ?? 0.2,
-                stream: true,
-              }),
-            })
-          }
-          if (target.provider === "mistral") return await requestMistralFim(run)
-          return await run(target.url)
-        } catch (err) {
-          if (err instanceof ManagedInference.ManagedInferenceError) return err
-          if (err instanceof DOMException && err.name === "TimeoutError")
-            return Response.json({ error: "FIM request timed out" }, { status: 504 })
-          if (signal.aborted) return Response.json({ error: "FIM request canceled" }, { status: 499 })
-          throw err
-        }
-      })
-      if (response instanceof ManagedInference.ManagedInferenceError) {
-        if (response.denial) return yield* new AccountContextError(response.denial)
-        return jsonError(response.message, 403)
-      }
-      if (!response.ok) {
-        const text = yield* Effect.promise(() => response.text())
-        return HttpServerResponse.jsonUnsafe(
-          { error: `FIM request failed: ${response.status} ${text}` },
-          { status: response.status },
-        )
-      }
-      if (!response.body) return HttpServerResponse.raw(null, { status: response.status })
-
-      return HttpServerResponse.stream(
-        Stream.fromReadableStream({
-          evaluate: () => response.body!,
-          onError: (err) => err,
-        }),
-        {
-          contentType: "text/event-stream",
-          headers: {
-            "Cache-Control": "no-cache",
-            Connection: "keep-alive",
-          },
-        },
-      )
     })
 
     const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (ctx: {
@@ -518,7 +425,6 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       .handle("profile", profile)
       .handle("authStatus", authStatus)
       .handle("modes", modes)
-      .handle("fim", fim)
       .handle("audioTranscriptions", audioTranscriptions)
       .handle("imageModels", imageModels)
       .handle("transcriptionModels", transcriptionModels)

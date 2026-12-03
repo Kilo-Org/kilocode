@@ -1,7 +1,8 @@
 import { expect, spyOn, test } from "bun:test"
+import type { ServerWebSocket } from "bun"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
-import { randomBytes, randomUUID } from "node:crypto"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -21,15 +22,22 @@ import { Storage } from "../../src/storage/storage"
 import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
-import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import { AccountError, client, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
+import type { Provider } from "../../src/kilocode/session-hosting/types"
+import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
+import { RemoteWS } from "../../src/kilo-sessions/remote-ws"
+import { Server } from "../../src/server/server"
+import { tmpdir as workspaceFixture } from "../fixture/fixture"
 
 const sid = randomUUID()
+const sub = "fixture-subject"
 const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
-const grant = { sub: "fixture-subject", sid, refresh, key: "fixture-key" }
+const grant = { sub, sid, refresh, key: "fixture-key" }
 const profile = { email: "fixture@example.invalid", name: "Fixture" }
 const signedIn = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
 
-function fixture(timeout?: number) {
+function fixture(timeout?: number, oauth?: AccountClient) {
   const issued = Promise.withResolvers<typeof grant>()
   const events: string[] = []
   const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false, fence: false }
@@ -43,6 +51,7 @@ function fixture(timeout?: number) {
     pending: null as string | null,
   }
   const store: AccountStore = {
+    location: { dir: join(tmpdir(), `kilo-account-fixture-${randomUUID()}`), env: "development" },
     version: () => storeState.version,
     backend: () => null,
     verifiedSubject: () => storeState.subject,
@@ -96,19 +105,207 @@ function fixture(timeout?: number) {
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async hostedCredential() { throw new Error("unexpected hosted credential mint") },
+    async liveConnectCredential() { throw new Error("unexpected relay mint") },
+    async registerRelaySession() { throw new Error("unexpected relay registration") },
     async ingestCredential() {
       throw new Error("unexpected Session Ingest call")
     },
     async eventTicket() { counts.events++; return Response.json({ ticket: "fixture-ticket" }) },
+    async acquireRoster() { throw new Error("unexpected roster grant") },
+    async liveRosterCredential() { throw new Error("unexpected roster mint") },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
     if (faults.locked || storeState.held) throw new AccountError("private lock location", "account_busy")
     storeState.held = true
-    try { return await run(store, issuer) } finally { storeState.held = false }
+    try { return await run(store, oauth ?? issuer) } finally { storeState.held = false }
   }, store.version, () => clock.now, timeout)
   return { account: create(), create, issued, events, faults, store, storeState, issuer, counts, clock }
 }
+
+const liveScope = "session-ingest:live.connect"
+const profileScope = "kilo-api:profile.read"
+
+function relayIssuer() {
+  const liveExchanges: string[] = []
+  const upgrades: string[] = []
+  const frames: string[] = []
+  const gates = { beforeLive: undefined as (() => Promise<void>) | undefined }
+  const faults = { introspect: undefined as Response | undefined, live: undefined as Response | undefined }
+  let current: ServerWebSocket<undefined> | undefined
+  const server = Bun.serve<undefined>({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request, server) {
+      const url = new URL(request.url)
+      const identity = { sub, sid, iss: url.origin, client_id: "kilo-cli", exp: Math.floor(Date.now() / 1000) + 60 }
+      if (url.pathname === "/api/profile") return Response.json({ user: { id: sub, ...profile } })
+      if (url.pathname === "/introspect") {
+        return faults.introspect ?? Response.json({ ...identity, active: true, token_type: "refresh_token", scope: profileScope })
+      }
+      if (url.pathname === "/api/user/cli") {
+        const bearer = request.headers.get("Authorization")?.slice(7)
+        if (url.searchParams.has("token") || bearer === undefined || !liveExchanges.includes(bearer)) {
+          return new Response(null, { status: 403 })
+        }
+        upgrades.push(bearer)
+        if (server.upgrade(request, { data: undefined })) return
+        return new Response(null, { status: 400 })
+      }
+      if (url.pathname !== "/token") return new Response(null, { status: 404 })
+      const scope = (await request.formData()).get("scope")
+      if (scope !== liveScope && scope !== profileScope) return new Response(null, { status: 400 })
+      if (scope === liveScope) {
+        if (gates.beforeLive) await gates.beforeLive()
+        if (faults.live) return faults.live
+      }
+      const audience = scope === liveScope ? "session-ingest" : "kilo-api"
+      const claims = { ...identity, scope, aud: audience, env: "development", jti: randomUUID() }
+      const access = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+      const standard = { access_token: access, expires_in: 60, token_type: "Bearer", scope }
+      if (scope === liveScope) liveExchanges.push(access)
+      return Response.json({ ...standard, issued_tokens: [{ ...standard, audience }] })
+    },
+    websocket: {
+      open(ws) { current = ws },
+      message(_ws, message) { frames.push(String(message)) },
+    },
+  })
+  const env = { ...process.env }
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  process.env.KILO_CLI_UTS_DEV_ISSUER = server.url.origin
+  process.env.KILO_CLI_UTS_DEV_PROFILE = server.url.origin + "/api/profile"
+  const { account, storeState } = fixture(undefined, client("development"))
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey
+    .export({ type: "pkcs8", format: "der" }).toString("base64url")
+  storeState.record = { phase: "active", grant: { ...grant, key } }
+  storeState.version = randomUUID()
+  return {
+    account, storeState, liveExchanges, upgrades, frames, faults, gates, url: server.url.origin.replace("http:", "ws:"),
+    disconnect() { current?.close(4001, "fixture renewal") },
+    [Symbol.dispose]() {
+      server.stop(true)
+      for (const name of ["KILO_CLI_UTS_ENVIRONMENT", "KILO_CLI_UTS_DEV_ISSUER", "KILO_CLI_UTS_DEV_PROFILE"]) {
+        if (env[name] === undefined) delete process.env[name]
+        else process.env[name] = env[name]
+      }
+    },
+  }
+}
+
+test("each real relay attempt exchanges a fresh bearer and an account switch fences a pending mint", async () => {
+  using issuer = relayIssuer()
+  const time = Date.now()
+  using clock = spyOn(Date, "now").mockReturnValue(time)
+  const initial = await issuer.account.liveConnectCredential()
+  if (!initial) throw new Error("fixture account unavailable")
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  const mintEntered = Promise.withResolvers<void>()
+  const releaseMint = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<string | undefined>()
+  let attempts = 0
+  const connection = RemoteWS.connect({
+    url: issuer.url,
+    getToken: async () => {
+      if (attempts++ === 0) return initial.token
+      return (await issuer.account.liveConnectCredential(initial.binding))?.token
+    },
+    checkBinding: () => issuer.account.checkLiveConnectBinding(initial.binding),
+    getSessions: async () => ({ sessions: [] }),
+    log: { info() {}, warn() {}, error() {} },
+    onOpen: () => (attempts === 1 ? first : second).resolve(),
+    onClose: (_code, _reason, failure) => stopped.resolve(failure?.outcome),
+  })
+  try {
+    await first.promise
+    clock.mockReturnValue(time + 1_100)
+    issuer.disconnect()
+    await second.promise
+    expect(issuer.liveExchanges.length).toBe(2)
+    expect(issuer.upgrades.length === 2 && issuer.upgrades[0] !== issuer.upgrades[1]).toBe(true)
+
+    issuer.gates.beforeLive = async () => {
+      mintEntered.resolve()
+      await releaseMint.promise
+    }
+    issuer.disconnect()
+    await mintEntered.promise
+    connection.send({ type: "event", event: "queued", sessionId: "fixture-session", data: null })
+    issuer.storeState.version = randomUUID()
+    releaseMint.resolve()
+    await expect(stopped.promise).resolves.toBe("reconnect_required")
+    expect(issuer.upgrades.length).toBe(2)
+    expect(connection.connected).toBe(false)
+  } finally {
+    releaseMint.resolve()
+    connection.close()
+  }
+})
+
+test("a live relay drops an outbound frame after the account version changes", async () => {
+  using issuer = relayIssuer()
+  const initial = await issuer.account.liveConnectCredential()
+  if (!initial) throw new Error("fixture account unavailable")
+  const opened = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<string | undefined>()
+  const conn = RemoteWS.connect({
+    url: issuer.url,
+    getToken: async () => initial.token,
+    getSessions: async () => ({ sessions: [] }),
+    checkBinding: () => issuer.account.checkLiveConnectBinding(initial.binding),
+    log: { info() {}, warn() {}, error() {} },
+    onOpen: () => opened.resolve(),
+    onClose: (_code, _reason, failure) => stopped.resolve(failure?.outcome),
+  })
+  try {
+    await opened.promise
+    issuer.storeState.version = randomUUID()
+    conn.send({ type: "response", id: "stale-command", result: "must stay local" })
+    await expect(stopped.promise).resolves.toBe("reconnect_required")
+    expect(issuer.frames).toEqual([])
+  } finally {
+    conn.close()
+  }
+})
+
+test("remote HTTP preserves real issuer refusals, inactive grants, and retry guidance", async () => {
+  using issuer = relayIssuer()
+  using mint = spyOn(serveAccount, "liveConnectCredential").mockImplementation(issuer.account.liveConnectCredential)
+  await using workspace = await workspaceFixture({ git: true })
+  const request = () => Server.Default().app.request("/remote/enable", {
+    method: "POST", headers: { "x-kilo-directory": workspace.path },
+  })
+  issuer.faults.introspect = Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "8" } })
+  const outage = await request()
+  expect(outage.status).toBe(503)
+  expect(outage.headers.get("Retry-After")).toBe("8")
+  expect(await outage.json()).toMatchObject({ error: "unavailable", retryAfterSeconds: 8 })
+
+  issuer.faults.introspect = Response.json({ active: false })
+  const inactive = await request()
+  expect(inactive.status).toBe(403)
+  expect(await inactive.json()).toMatchObject({ error: "reconnect_required" })
+
+  issuer.faults.introspect = undefined
+  issuer.faults.live = Response.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "17" } })
+  const throttled = await request()
+  expect(throttled.status).toBe(429)
+  expect(throttled.headers.get("Retry-After")).toBe("17")
+  expect(await throttled.json()).toMatchObject({ error: "rate_limited", retryAfterSeconds: 17 })
+
+  issuer.faults.live = Response.json({ error: "invalid_grant" }, { status: 400 })
+  const refused = await request()
+  expect(refused.status).toBe(403)
+  expect(await refused.json()).toMatchObject({ error: "reconnect_required" })
+
+  issuer.storeState.record = undefined
+  issuer.storeState.version = null
+  const signedOut = await request()
+  expect(signedOut.status).toBe(401)
+  expect(await signedOut.json()).toMatchObject({ error: "signed_out" })
+})
 
 test("missing and unreadable accounts cannot upload; switching accounts retires an in-flight mint", async () => {
   const { account, issuer, storeState, faults } = fixture()
@@ -365,6 +562,215 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
 })
 
+test.each(["logout", "replace"] as const)("retires a held hosted response and open stream on %s", async (action) => {
+  const { account, issued, issuer, storeState } = fixture()
+  issuer.hostedCredential = async () => "fixture-hosted-bearer"
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname === "/kilo/event") {
+        return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode("data: connected\n\n")) },
+        }), { headers: { "content-type": "text/event-stream" } })
+      }
+      held.resolve()
+      await release.promise
+      return Response.json([{ id: "old-account" }])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  const response = await Effect.runPromise(cloud.route!({
+    session: { providerID: PROVIDER, sessionID: "ses_00000000000000000000000001" },
+    method: "GET",
+    path: "/event",
+    query: new URLSearchParams(),
+    headers: new Headers(),
+  }))
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error("Expected event stream")
+  try {
+    expect(await reader.read()).toMatchObject({ done: false })
+    const old = Effect.runPromise(Effect.flip(cloud.list()))
+    await held.promise
+    const tail = reader.read().then((event) => event.done, () => true)
+    if (action === "logout") await account.logout()
+    else storeState.version = randomUUID()
+    expect(await old).toMatchObject({ code: "signed_out" })
+    expect(await tail).toBe(true)
+  } finally {
+    release.resolve()
+    await reader.cancel().catch(() => undefined)
+  }
+})
+
+test("a stored organization selection refuses hosted work before any issuer or Worker call, but not personal work", async () => {
+  const { account, issued, issuer, storeState, counts } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const mints: string[] = []
+  issuer.hostedCredential = async (_grant, scope) => {
+    mints.push(scope)
+    return "fixture-hosted-bearer"
+  }
+  const paths: string[] = []
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname)
+      return Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
+    },
+  })
+  // `kilo account select-organization` in another process stores the selection with the account.
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.version = randomUUID()
+  const before = { ...counts }
+  const env = testHostedEnv(peer.url.origin)
+  expect(env.KILO_ORG_ID).toBeUndefined()
+  const cloud = provider({ env, account: account.hostedAccount })
+
+  expect(await Effect.runPromise(Effect.flip(cloud.list()))).toMatchObject({
+    code: "organization_sign_in_required",
+    message: expect.stringContaining("Clear the selected organization"),
+  })
+  expect({ status: counts.status, profile: counts.profile, mints, paths }).toEqual({
+    status: before.status,
+    profile: before.profile,
+    mints: [],
+    paths: [],
+  })
+
+  expect(await Effect.runPromise(cloud.listWorkspaceRepositoryCatalog!({ personal: true }))).toMatchObject({
+    repositories: [],
+  })
+  expect(mints).toEqual(["kilo-api:cloud-agent.repositories.read"])
+  expect(paths).toHaveLength(1)
+})
+
+test("an organization selection published while the account is validated refuses hosted work", async () => {
+  const { account, issued, issuer, storeState, clock } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const mints: string[] = []
+  issuer.hostedCredential = async (_grant, scope) => {
+    mints.push(scope)
+    return "fixture-hosted-bearer"
+  }
+  const introspecting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  issuer.status = async () => {
+    introspecting.resolve()
+    await release.promise
+    return true
+  }
+  const paths: string[] = []
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname)
+      return Response.json([])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  // The validated profile has expired, so the hosted request re-validates the account with the issuer.
+  clock.now = 1_000
+  const listed = Effect.runPromise(Effect.flip(cloud.list()))
+  await introspecting.promise
+  // `kilo account select-organization` in another process publishes a selection during introspection.
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.version = randomUUID()
+  release.resolve()
+  expect(await listed).toMatchObject({ code: "organization_sign_in_required" })
+  expect({ mints, paths }).toEqual({ mints: [], paths: [] })
+})
+
+test("polls the account store only while hosted work is in flight", async () => {
+  const { create, issued, issuer, store } = fixture()
+  const polls = spyOn(store, "version")
+  const account = create()
+  issuer.hostedCredential = async () => "fixture-hosted-bearer"
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      held.resolve()
+      await release.promise
+      return Response.json([])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  const listed = Effect.runPromise(cloud.list())
+  await held.promise
+  // The poll is a real 500 ms interval and the provider runs on Effect's scheduler, so fake timers cannot drive this.
+  const inFlight = polls.mock.calls.length
+  while (polls.mock.calls.length - inFlight < 2) await Bun.sleep(25)
+  release.resolve()
+  expect(await listed).toEqual({ items: [] })
+  const settled = polls.mock.calls.length
+  // Proving the absence of a poll needs one full interval of silence.
+  await Bun.sleep(700)
+  expect(polls.mock.calls.length).toBe(settled)
+})
+
+// Provider discovery and request dispatch share the credential mint, so both retire with the account.
+for (const [operation, outcome] of [
+  ["dispatch", (cloud: Provider) => Effect.runPromise(Effect.flip(cloud.list())).then((e) => e.code)],
+  [
+    "discovery",
+    (cloud: Provider) =>
+      Effect.runPromise(cloud.availability).then((a) => (a.state === "unavailable" ? a.reason : a.state)),
+  ],
+] as const) {
+  test(`replacing the account retires a ${operation} mint held at the issuer`, async () => {
+    const { account, issued, issuer, storeState } = fixture()
+    const minting = Promise.withResolvers<void>()
+    issuer.hostedCredential = (_grant, _scope, signal) => {
+      minting.resolve()
+      const { promise, reject } = Promise.withResolvers<string>()
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      return promise
+    }
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await account.complete(challenge.attemptID)
+    let workerRequests = 0
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        workerRequests++
+        return Response.json([])
+      },
+    })
+    const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+    const settled = outcome(cloud)
+    await minting.promise
+    const replaced = performance.now()
+    storeState.version = randomUUID()
+    expect(await settled).toBe("signed_out")
+    // The held mint is watched by the twice-a-second lease poll, not left to the issuer deadline.
+    expect(performance.now() - replaced).toBeLessThan(2_000)
+    expect(workerRequests).toBe(0)
+  })
+}
 test("a managed account generation cannot request tickets after logout", async () => {
   const { account, issued, counts } = fixture()
   const base = "http://127.0.0.1:8809"

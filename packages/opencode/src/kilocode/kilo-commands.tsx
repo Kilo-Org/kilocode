@@ -71,8 +71,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             } else {
               const result = await sdk.client.remote.enable()
               if (result.error) {
-                const err = result.error as { error?: string }
-                const msg = err?.error ?? "Failed to enable remote."
+                const msg = typeof result.error.message === "string" ? result.error.message : "Failed to enable remote."
                 dialog.replace(() => <DialogAlert title="Error" message={msg} />)
                 return
               }
@@ -83,6 +82,49 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
           } catch (error) {
             dialog.replace(() => <DialogAlert title="Error" message={`Failed to toggle remote: ${error}`} />)
           }
+        },
+      },
+      // /remote-personal: host this process's personal sessions on the selected personal roster.
+      // Only the personal tenant exists; an organization roster cannot be selected. It needs the
+      // Kilo sign-in, not the model catalog: a signed-out run shows the server's sign-in error.
+      {
+        name: "remote.personal",
+        title: "Remote: personal roster",
+        desc: "Share this process's personal sessions on your personal roster",
+        category: "Kilo",
+        slashName: "remote-personal",
+        run: async () => {
+          try {
+            toast.show({ message: "Authorize the personal roster in your browser", variant: "info" })
+            const result = await sdk.client.remote.enable({ tenant: "personal" })
+            if (!result.data?.connected) {
+              const message = result.error?.message ?? "Could not connect to the personal roster. Try again."
+              dialog.replace(() => <DialogAlert title="Error" message={message} />)
+              return
+            }
+            toast.show({ message: "Personal roster enabled", variant: "success" })
+            dialog.clear()
+          } catch (error) {
+            dialog.replace(() => (
+              <DialogAlert title="Error" message={`Failed to enable the personal roster: ${error}`} />
+            ))
+          }
+        },
+      },
+      {
+        name: "remote.disable",
+        title: "Stop remote sharing",
+        desc: "Stop sharing sessions and cancel any pending remote enable",
+        category: "Kilo",
+        slashName: "remote-off",
+        run: async () => {
+          const result = await sdk.client.remote.disable().catch(() => undefined)
+          if (result?.data?.enabled !== false) {
+            dialog.replace(() => <DialogAlert title="Error" message="Could not stop remote sharing. Try again." />)
+            return
+          }
+          toast.show({ message: "Remote disabled", variant: "success" })
+          dialog.clear()
         },
       },
 
