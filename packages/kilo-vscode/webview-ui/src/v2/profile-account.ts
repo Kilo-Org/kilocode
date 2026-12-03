@@ -37,6 +37,24 @@ function nonterminal(auth: KiloGatewayRpc.AuthStatus) {
   return auth.uts?.state === "pending" || auth.uts?.state === "failed"
 }
 
+type AccountRead =
+  | { ok: true; value: KiloGatewayRpc.AuthStatus }
+  | { ok: false; outcome: Extract<ProfileRead, { kind: "unavailable" | "reconnect" | "signedOut" }> }
+
+async function readAccount(rpc: ProfileRpc): Promise<AccountRead> {
+  try {
+    const value = await rpc.authStatus()
+    // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
+    // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
+    if (nonterminal(value)) return { ok: false, outcome: { kind: "unavailable" } }
+    // A stored legacy row with no managed account is not a sign-out: it is the guided Reconnect every client offers.
+    if (!value.authenticated) return { ok: false, outcome: { kind: value.legacyAccount ? "reconnect" : "signedOut" } }
+    return { ok: true, value }
+  } catch (error) {
+    return { ok: false, outcome: { kind: isUnauthorized(error) ? "signedOut" : "unavailable" } }
+  }
+}
+
 /** The account framing of a managed status; the wire type is a narrower union of these same fields. */
 type ManagedStatus = { state: string; version?: string | null; cleanupPending?: boolean; reason?: string }
 
@@ -58,17 +76,8 @@ function accountKey(auth: KiloGatewayRpc.AuthStatus) {
  */
 export async function readProfile(rpc: ProfileRpc): Promise<ProfileRead> {
   for (let read = 0; read < 2; ++read) {
-    const auth = await rpc.authStatus().then(
-      (value) => ({ ok: true as const, value }),
-      (error: unknown) => ({ ok: false as const, error }),
-    )
-    if (!auth.ok) return isUnauthorized(auth.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-    // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
-    // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
-    if (nonterminal(auth.value)) return { kind: "unavailable" }
-    // A stored legacy row with no managed account is not a sign-out: it is the guided Reconnect every client
-    // offers, so the profile is never read for it.
-    if (!auth.value.authenticated) return { kind: auth.value.legacyAccount ? "reconnect" : "signedOut" }
+    const auth = await readAccount(rpc)
+    if (!auth.ok) return auth.outcome
     if (auth.value.uts !== undefined) {
       const managed = await readManagedProfile(rpc, auth.value.uts)
       if (managed === undefined) continue
@@ -109,21 +118,9 @@ async function readManagedProfile(
 ): Promise<ProfileRead | undefined> {
   if (status.state === "signed_out") return status.version === null ? { kind: "signedOut" } : { kind: "unavailable" }
   if (status.state !== "signed_in") return { kind: "unavailable" }
-  const pending = status.cleanupPending === true
-  if (typeof status.version !== "string") {
-    // A cleanup-pending grant has not published the version that fences its snapshot yet. The
-    // identity-confirmed read is the fallback, and it still shows the account with its owed-removal warning.
-    if (!pending) return { kind: "unavailable" }
-    const profile = await rpc.profile().then(
-      (value) => ({ ok: true as const, value }),
-      (error: unknown) => ({ ok: false as const, error }),
-    )
-    if (!profile.ok) return isUnauthorized(profile.error) ? { kind: "signedOut" } : { kind: "unavailable" }
-    const confirmed = await confirmSnapshot(rpc, profile.value)
-    if (confirmed === undefined) return undefined
-    if (confirmed.kind !== "ok") return confirmed
-    return { kind: "ok", data: { ...confirmed.data, cleanupPending: true } }
-  }
+  // A cleanup-pending grant has not published the version that fences its snapshot yet.
+  if (typeof status.version !== "string")
+    return status.cleanupPending === true ? readPendingCleanup(rpc) : { kind: "unavailable" }
   const [profile, balance] = await Promise.all([rpc.profile().catch(() => undefined), rpc.balance().catch(() => null)])
   const latest = await rpc.authStatus().then(
     (current) => current.uts,
@@ -145,6 +142,19 @@ async function readManagedProfile(
       ...(latest.cleanupPending === true ? { cleanupPending: true } : {}),
     },
   }
+}
+
+/** The identity-confirmed fallback for a cleanup-pending grant whose snapshot version is not known yet. */
+async function readPendingCleanup(rpc: ProfileRpc): Promise<ProfileRead | undefined> {
+  const profile = await rpc.profile().then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
+  if (!profile.ok) return isUnauthorized(profile.error) ? { kind: "signedOut" } : { kind: "unavailable" }
+  const confirmed = await confirmSnapshot(rpc, profile.value)
+  if (confirmed === undefined) return undefined
+  if (confirmed.kind !== "ok") return confirmed
+  return { kind: "ok", data: { ...confirmed.data, cleanupPending: true } }
 }
 
 /** The account a profile belongs to: its email and the organization its balance and Kilo Pass are scoped by. */

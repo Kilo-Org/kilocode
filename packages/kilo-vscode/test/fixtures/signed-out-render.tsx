@@ -368,6 +368,7 @@ const REJECTED_BODY = JSON.stringify({
   const [auth, setAuth] = createSignal<
     ReconnectSettlement | { status: "error"; mode: "login"; flow: number; rateLimitedSeconds: number }
   >({ status: "error", mode: "login", flow: 1, rateLimitedSeconds: 42 })
+  const fakeProfile = {
     data: () => null,
     status: () => undefined,
     auth,
