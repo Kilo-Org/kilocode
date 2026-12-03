@@ -1,3 +1,4 @@
+import { CloudAuth } from "@/kilocode/cloud/auth"
 import type { FailureCode, NativeRequest } from "@/kilocode/session-hosting/types"
 import { isNativePath } from "@/kilocode/session-hosting/native-routes"
 import { errorCode } from "@/kilocode/session-hosting/response"
@@ -268,6 +269,7 @@ const STATUS: Record<Failure | FailureCode, number> = {
   not_found: 404,
   invalid_response: 502,
   rejected: 409,
+  organization_sign_in_required: 400,
   unknown_provider: 503,
   worktree_dirty: 409,
   branch_detached: 409,
@@ -300,6 +302,7 @@ const MESSAGE: Record<Failure | FailureCode, string> = {
   not_found: "Hosted session was not found",
   invalid_response: "Hosted session returned an invalid response",
   rejected: "Hosted session rejected this request",
+  organization_sign_in_required: CloudAuth.ORGANIZATION_SIGN_IN_REQUIRED,
   unknown_provider: "Session host provider is not registered",
   worktree_dirty: "The worktree has uncommitted changes",
   branch_detached: "HEAD is detached",

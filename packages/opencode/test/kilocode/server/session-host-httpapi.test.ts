@@ -1533,7 +1533,7 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  itScoped.live("reports an organization-selected PR read or refresh as rejected without calling Cloud", () =>
+  itScoped.live("refuses an organization-selected PR read or refresh with its remedy without calling Cloud", () =>
     Effect.gen(function* () {
       app.state.pr = { summary: summary() }
       const before = app.calls.length
@@ -1543,8 +1543,11 @@ describe("session host HttpApi", () => {
           HttpClientRequest.post(`${refreshPath()}${query}`),
         ]) {
           const response = yield* HttpClient.execute(request)
-          expect(response.status).toBe(200)
-          expect(Object(yield* response.json).state).toBe("rejected")
+          expect(response.status).toBe(400)
+          expect(yield* response.json).toMatchObject({
+            kind: "organization_sign_in_required",
+            message: expect.stringContaining("Clear the selected organization"),
+          })
         }
       }
       expect(app.calls).toHaveLength(before)

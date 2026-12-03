@@ -51,6 +51,10 @@ export namespace CloudAuth {
     })
   }
 
+  /** The one refusal for an organization-selected hosted action; it names the remedy. */
+  export const ORGANIZATION_SIGN_IN_REQUIRED =
+    "Organization hosted sessions need an organization sign-in, which this version does not support yet. Clear the selected organization to use your personal hosted sessions."
+
   /**
    * The managed account for a hosted action. The CLI's grant is personal, so an action with an
    * organization selected is refused here, before any account read, mint or Cloud request.
@@ -61,22 +65,27 @@ export namespace CloudAuth {
   ) {
     const org = input.personal ? undefined : (input.orgID ?? input.env?.KILO_ORG_ID?.trim()) || undefined
     if (org !== undefined) {
-      return yield* new ResolutionError({
-        kind: "organization",
-        message:
-          "Organization hosted sessions need an organization sign-in, which this version does not support yet. Clear the selected organization to use your personal hosted sessions.",
-      })
+      return yield* new ResolutionError({ kind: "organization", message: ORGANIZATION_SIGN_IN_REQUIRED })
     }
     const account = yield* Effect.tryPromise({ try: load, catch: hostedFailure })
     const hosted: Hosted = { account }
     return hosted
   })
 
+  /**
+   * Mints a hosted credential. The account stays watched while the mint is in flight, so an account change in
+   * another process retires a stalled mint promptly for every caller, discovery and dispatch alike.
+   */
   export const hostedBearer = (auth: Hosted, scope: HostedScope) =>
-    Effect.tryPromise({
-      try: (signal) => auth.account.credential(scope, signal),
-      catch: hostedFailure,
-    })
+    Effect.acquireUseRelease(
+      Effect.sync(() => auth.account.hold()),
+      () =>
+        Effect.tryPromise({
+          try: (signal) => auth.account.credential(scope, signal),
+          catch: hostedFailure,
+        }),
+      (release) => Effect.sync(release),
+    )
 
   export function hostedOrigin(target: "worker" | "web", env: Environment) {
     const realm = environment(env.KILO_CLI_UTS_ENVIRONMENT)

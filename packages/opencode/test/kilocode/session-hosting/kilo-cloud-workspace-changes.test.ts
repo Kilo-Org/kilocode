@@ -385,7 +385,7 @@ it.effect("refuses organization-selected workspace changes before any Cloud requ
       cloud.refreshWorkspaceChanges({ id, organizationID: ORG }),
     ]
     for (const call of calls) {
-      expect(yield* Effect.flip(call)).toMatchObject({ code: "invalid_request", retryable: false })
+      expect(yield* Effect.flip(call)).toMatchObject({ code: "organization_sign_in_required", retryable: false })
     }
     expect(app.calls).toEqual([])
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))

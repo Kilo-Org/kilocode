@@ -76,6 +76,8 @@ function mapFailure(error: HostedFailure) {
       return notFound(error.message)
     case "invalid_request":
       return new InvalidRequestError({ message: error.message })
+    case "organization_sign_in_required":
+      return new InvalidRequestError({ message: error.message, kind: error.code })
     case "rejected":
       return new ConflictError({ message: error.message })
     case "invalid_response":
@@ -474,7 +476,8 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
               }),
           }),
         ),
-        Effect.catch((err) => Effect.succeed(pullRequestFailure(id, err))),
+        Effect.catch((err) => pullRequestFailure(id, err)),
+        Effect.mapError(mapFailure),
       )
     })
 

@@ -41,6 +41,8 @@ import { NodeHttpServer } from "@effect/platform-node"
 import fs from "fs/promises"
 import path from "path"
 import { testEffect } from "../../lib/effect"
+import { KiloSessions } from "@/kilo-sessions/kilo-sessions"
+import { MessageV2 } from "@/session/message-v2"
 import { tmpdir } from "../../fixture/fixture"
 
 const ACCOUNT = "oauth/route-account"
@@ -73,6 +75,8 @@ interface Relay {
   defaults?: () => Promise<void>
   /** While set, an ingest request is recorded and then held until it resolves. */
   ingestHold?: Promise<void>
+  /** While set, a share bootstrap is recorded and then held until it resolves. */
+  sessionHold?: Promise<void>
 }
 
 const relay: Relay = { ingest: new Map(), order: [], body: undefined, sessionStatus: 200, ingestStatus: 200 }
@@ -145,6 +149,10 @@ const server = Bun.serve({
       if (relay.sessionStatus !== 200) return new Response(null, { status: relay.sessionStatus })
       const body = JSON.parse(text || "{}") as { sessionId?: string }
       const id = body.sessionId ?? "unknown"
+      if (relay.sessionHold) {
+        relay.order.push(`session:${id}`)
+        await relay.sessionHold
+      }
       return Response.json({ id: `share-${id}`, ingestPath: `/api/session/${id}/ingest` })
     }
     const id = /^\/api\/session\/([^/]+)\/ingest$/.exec(url.pathname)?.[1]
@@ -262,6 +270,23 @@ const remote = CloudRepository.remote
 const parser = spyOn(CloudRepository, "remote").mockImplementation((input) =>
   remote({ ...input, repo: input.repo === "acme/widget" ? "https://github.com/acme/widget.git" : input.repo }),
 )
+
+// Holds the next initial-transcript preparation (its message read) until the returned promise resolves.
+let preparation: (() => Promise<void>) | undefined
+const messages = MessageV2.stream
+const prepared = spyOn(MessageV2, "stream").mockImplementation((id) => {
+  const wait = preparation
+  preparation = undefined
+  return Effect.promise(() => wait?.() ?? Promise.resolve()).pipe(Effect.andThen(messages(id)))
+})
+
+/** Whether the session has a recorded share. */
+function shared(session: string) {
+  return AppRuntime.runPromise(Storage.Service.use((storage) => storage.read(["session_share", session]))).then(
+    () => true,
+    () => false,
+  )
+}
 
 /** A clean pushed worktree backed by a local bare repository. */
 async function worktree() {
@@ -540,8 +565,94 @@ it.live(
   30000,
 )
 
+it.live(
+  "records no share for a continuation bootstrap the relay answers after the account is replaced",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Effect.promise(() => worktree())
+      const hold = Promise.withResolvers<void>()
+      try {
+        const ctx = yield* Effect.promise(() => context(repo.path))
+        const seeded = yield* Effect.promise(() => seed(ctx))
+        yield* Effect.promise(() => settleWatchers([seeded.session]))
+        // The continuation creates this session's share itself.
+        yield* Effect.promise(() =>
+          AppRuntime.runPromise(Storage.Service.use((storage) => storage.remove(["session_share", seeded.session]))),
+        )
+
+        relay.sessionHold = hold.promise
+        const pending = yield* continueRoute(repo.path, [seeded.session], seeded.session).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Effect.promise(async () => {
+          while (!relay.order.includes(`session:${seeded.session}`)) await Bun.sleep(10)
+        })
+        yield* Effect.promise(() => activate(other))
+        const response = yield* Fiber.join(pending)
+        expect(response.status).toBe(401)
+        // The relay answers only after the continuation failed.
+        hold.resolve()
+        yield* Effect.promise(async () => {
+          while (KiloSessions._getBootstrapInflight(seeded.session)) await Bun.sleep(10)
+        })
+        expect(yield* Effect.promise(() => shared(seeded.session))).toBe(false)
+        expect(relay.order).toEqual([`session:${seeded.session}`])
+        expect(relay.body).toBeUndefined()
+      } finally {
+        hold.resolve()
+        relay.sessionHold = undefined
+        yield* Effect.promise(() => activate(primary))
+        yield* Effect.promise(() => repo[Symbol.asyncDispose]())
+      }
+    }),
+  30000,
+)
+
+it.live(
+  "never enqueues a transcript prepared for a continuation whose account is replaced",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Effect.promise(() => worktree())
+      const hold = Promise.withResolvers<void>()
+      const entered = Promise.withResolvers<void>()
+      try {
+        const ctx = yield* Effect.promise(() => context(repo.path))
+        const seeded = yield* Effect.promise(() => seed(ctx))
+        yield* Effect.promise(() => settleWatchers([seeded.session]))
+
+        preparation = () => {
+          entered.resolve()
+          return hold.promise
+        }
+        const pending = yield* continueRoute(repo.path, [seeded.session], seeded.session).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Effect.promise(() => entered.promise)
+        yield* Effect.promise(() => activate(other))
+        const response = yield* Fiber.join(pending)
+        expect(response.status).toBe(401)
+        // With the session's owner signed in again, a queued stale transcript could still upload.
+        yield* Effect.promise(() => activate(primary))
+        hold.resolve()
+        // The queue exposes no enqueue signal: a stale transcript would finish its preparation (Git metadata,
+        // status) and then flush after its real 1 s debounce, about 2 s after release here.
+        yield* Effect.promise(() => Bun.sleep(4_000))
+        expect(relay.order).toEqual([])
+        expect(relay.ingest.has(seeded.session)).toBe(false)
+        expect(relay.body).toBeUndefined()
+      } finally {
+        preparation = undefined
+        hold.resolve()
+        yield* Effect.promise(() => activate(primary))
+        yield* Effect.promise(() => repo[Symbol.asyncDispose]())
+      }
+    }),
+  30000,
+)
+
 afterAll(async () => {
   parser.mockRestore()
+  prepared.mockRestore()
   owner.mockRestore()
   credential.mockRestore()
   globalThis.fetch = realFetch

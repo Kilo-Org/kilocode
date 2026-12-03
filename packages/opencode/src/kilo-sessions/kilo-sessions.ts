@@ -148,12 +148,13 @@ export namespace KiloSessions {
   // continuation can join the full transcript before it settles an otherwise
   // empty queue. The promise resolves to an outcome: a failed full sync must
   // stay a failure so the continuation never dispatches a partial transcript.
+  // `lease` is the account lease of the continuation that started the sync.
   type FullSyncOutcome = { ok: true } | { ok: false; reason: "failed" }
   const fullSyncInflight = new Map<string, Promise<FullSyncOutcome>>()
-  function trackFullSync(sessionId: string): Promise<FullSyncOutcome> {
+  function trackFullSync(sessionId: string, lease?: AbortSignal): Promise<FullSyncOutcome> {
     const existing = fullSyncInflight.get(sessionId)
     if (existing) return existing
-    const tracked: Promise<FullSyncOutcome> = fullSync(sessionId)
+    const tracked: Promise<FullSyncOutcome> = fullSync(sessionId, lease)
       .then((): FullSyncOutcome => ({ ok: true }))
       .catch((error): FullSyncOutcome => {
         log.error("share full sync failed", { sessionId, error })
@@ -337,10 +338,13 @@ export namespace KiloSessions {
    * initial transcript — or the whole preparation fails. Only sessions owned by
    * `owner`, the account that requested the continuation, are synced, and
    * `signal` (that account's lease) stops the wait once the account changes.
-   * One deadline bounds auth/client resolution, the share bootstrap, the
-   * transcript, and the settle; a rejected or timed-out part fails the whole
-   * wait so Cloud is never called with a partial transcript. It never calls
-   * `drain()`, which permanently shuts the queue down after a best-effort attempt.
+   * A share bootstrap or initial transcript this sync starts is bound to the
+   * lease too: once it retires, the bootstrap records no share and the
+   * transcript is never enqueued. One deadline bounds auth/client resolution,
+   * the share bootstrap, the transcript, and the settle; a rejected or
+   * timed-out part fails the whole wait so Cloud is never called with a
+   * partial transcript. It never calls `drain()`, which permanently shuts the
+   * queue down after a best-effort attempt.
    */
   export async function syncForContinuation(
     sessionIDs: string[],
@@ -388,7 +392,7 @@ export namespace KiloSessions {
 
       // A share that never reaches the relay (skipped bootstrap) or is refused
       // leaves no ingest path: the session cannot be acknowledged, so fail.
-      const shared = await bound(ensureSharedSession(id))
+      const shared = await bound(ensureSharedSession(id, signal))
       if (!shared.ok) {
         log.warn("continuation sync unavailable", { sessionId: id, timedOut: shared.timedOut })
         return { ok: false, reason: shared.timedOut ? "failed" : "no_share" }
@@ -401,7 +405,7 @@ export namespace KiloSessions {
     // The initial transcript must be enqueued and acknowledged. A rejected or
     // timed-out full sync is a failed acknowledged sync, never a success.
     for (const id of unique) {
-      const synced = await bound(trackFullSync(id))
+      const synced = await bound(trackFullSync(id, signal))
       if (!synced.ok || !synced.value.ok) {
         log.warn("continuation full sync did not complete", { sessionId: id })
         return { ok: false, reason: "failed" }
@@ -1356,8 +1360,9 @@ export namespace KiloSessions {
   // the relay never accepted. A bootstrap that never reached the relay (no
   // credentials, ingest disabled) resolves like a success, and so does a
   // transient failure (5xx/408/429/network): only an explicit refusal blocks
-  // hosting.
-  export async function ensureSharedSession(sessionId: string): Promise<void> {
+  // hosting. `lease` binds a bootstrap this call starts to an acknowledged
+  // continuation's account lease (see `bootstrap`).
+  export async function ensureSharedSession(sessionId: string, lease?: AbortSignal): Promise<void> {
     const inflight = bootstrapInflight.get(sessionId)
     if (inflight) {
       assertShared(await inflight)
@@ -1368,7 +1373,7 @@ export namespace KiloSessions {
     // bootstrap failure — the import path depends on that — but its rejection
     // cannot tell a refusal from a transient error, so read the tracked
     // outcome instead.
-    const created = create(sessionId)
+    const created = create(sessionId, lease)
     const tracked = bootstrapInflight.get(sessionId)
     void created.catch(() => undefined)
     if (tracked) assertShared(await tracked)
@@ -1431,7 +1436,7 @@ export namespace KiloSessions {
     return attachedState.union().size
   }
 
-  export async function create(sessionId: string) {
+  export async function create(sessionId: string, lease?: AbortSignal) {
     const inflight = bootstrapInflight.get(sessionId)
     if (inflight) {
       const result = await inflight
@@ -1443,13 +1448,13 @@ export namespace KiloSessions {
     // so concurrent callers (e.g. sendAgentNotification racing the
     // Session.Event.Created handler) deterministically coalesce onto the same
     // POST /api/session.
-    const task = trackBootstrap(sessionId, () => bootstrap(sessionId))
+    const task = trackBootstrap(sessionId, () => bootstrap(sessionId, lease))
     const result = await task
     if (!result) return { id: "", ingestPath: "" }
 
     // Track (do not fire and forget) the initial transcript sync so an
     // acknowledged continuation can join it before settling.
-    void trackFullSync(sessionId)
+    void trackFullSync(sessionId, lease)
 
     return result
   }
@@ -1494,7 +1499,12 @@ export namespace KiloSessions {
     return bootstrapInflight.get(sessionId)
   }
 
-  export async function bootstrap(sessionId: string) {
+  /**
+   * Creates the session's share on the relay. With `lease`, the bootstrap
+   * belongs to an acknowledged continuation: the account change that retires
+   * the lease aborts the POST, and a share answered after it is never saved.
+   */
+  export async function bootstrap(sessionId: string, lease?: AbortSignal) {
     if (ingestDisabled) {
       log.info("session bootstrap skipped: ingest disabled", { sessionId })
       return
@@ -1511,6 +1521,7 @@ export namespace KiloSessions {
     const response = await client.fetch(`${client.url}/api/session`, {
       method: "POST",
       body: JSON.stringify({ sessionId }),
+      ...(lease ? { signal: lease } : {}),
     })
 
     if (!response.ok) {
@@ -1523,6 +1534,7 @@ export namespace KiloSessions {
 
     const result = (await response.json()) as { id: string; ingestPath: string }
 
+    lease?.throwIfAborted()
     await save(sessionId, result)
 
     log.info("session bootstrap completed", { sessionId })
@@ -1651,7 +1663,7 @@ export namespace KiloSessions {
     throw new AccountError(message, "not_available_in_this_mode")
   }
 
-  async function fullSync(sessionId: string) {
+  async function fullSync(sessionId: string, lease?: AbortSignal) {
     log.info("full sync", { sessionId })
 
     const { AppRuntime } = await import("@/effect/app-runtime")
@@ -1673,27 +1685,33 @@ export namespace KiloSessions {
       messages.filter((m) => m.info.role === "user").map((m) => (m.info as SDK.UserMessage).model),
     )
 
-    await ingest.sync(sessionId, [
-      await metadataItem(session),
-      {
-        type: "session",
-        data: transport(session),
-      },
-      ...messages.map((x) => ({
-        type: "message" as const,
-        data: x.info,
-      })),
-      ...messages.flatMap((x) => x.parts.map((part) => ({ type: "part" as const, data: part }))),
-      diff,
-      {
-        type: "model",
-        data: mdls,
-      },
-      {
-        type: "session_status",
-        data: await statuses.snapshot(sessionId, () => AppRuntime.runPromise(deriveStatus(sessionId))),
-      },
-    ])
+    await ingest.sync(
+      sessionId,
+      [
+        await metadataItem(session),
+        {
+          type: "session",
+          data: transport(session),
+        },
+        ...messages.map((x) => ({
+          type: "message" as const,
+          data: x.info,
+        })),
+        ...messages.flatMap((x) => x.parts.map((part) => ({ type: "part" as const, data: part }))),
+        diff,
+        {
+          type: "model",
+          data: mdls,
+        },
+        {
+          type: "session_status",
+          data: await statuses.snapshot(sessionId, () => AppRuntime.runPromise(deriveStatus(sessionId))),
+        },
+      ],
+      lease,
+    )
+    // A transcript prepared for a continuation whose account retired is not enqueued.
+    lease?.throwIfAborted()
     await syncPrLinkForSession(sessionId)
   }
 

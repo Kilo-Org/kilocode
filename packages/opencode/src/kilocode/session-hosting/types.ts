@@ -107,6 +107,8 @@ export const FailureCode = Schema.Literals([
   "invalid_response",
   "auth_unavailable",
   "rejected",
+  // An organization was selected, but organization hosted sessions need an organization sign-in.
+  "organization_sign_in_required",
   "unavailable",
   "unknown_provider",
   // Continue-in-Cloud local preconditions and Cloud continuation outcomes.
@@ -476,7 +478,15 @@ export const WorkspacePullRequestResult = Schema.Struct({
   .annotate({ identifier: "SessionHostWorkspacePullRequestResult" })
 export type WorkspacePullRequestResult = Schema.Schema.Type<typeof WorkspacePullRequestResult>
 
-export function pullRequestFailure(id: HostedWorkspaceID, err: HostedFailure): WorkspacePullRequestResult {
+/**
+ * A failed PR observation becomes a result state, except the organization sign-in refusal: it stays an error so
+ * the caller receives its remedy (clear the organization selection) instead of a generic state.
+ */
+export function pullRequestFailure(
+  id: HostedWorkspaceID,
+  err: HostedFailure,
+): Effect.Effect<WorkspacePullRequestResult, HostedFailure> {
+  if (err.code === "organization_sign_in_required") return Effect.fail(err)
   const state = ((): WorkspacePullRequestState => {
     if (err.status === 429) return "rate_limited"
     if (err.status === 404 || err.status === 408 || (err.status != null && err.status >= 500)) return "unavailable"
@@ -494,7 +504,7 @@ export function pullRequestFailure(id: HostedWorkspaceID, err: HostedFailure): W
         return "unavailable"
     }
   })()
-  return { id, state, pullRequest: null }
+  return Effect.succeed({ id, state, pullRequest: null })
 }
 
 export const WorkspaceChangeScope = Schema.Literals(["uncommitted", "against-base-branch"]).annotate({

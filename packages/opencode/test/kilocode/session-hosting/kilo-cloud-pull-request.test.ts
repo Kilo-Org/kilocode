@@ -152,15 +152,21 @@ it.live("reads the cached PR passively with exact personal auth and never refres
   }),
 )
 
-it.live("reports an organization-selected PR read or refresh as rejected without a Cloud request", () =>
+it.live("refuses an organization-selected PR read or refresh with its remedy and without a Cloud request", () =>
   Effect.gen(function* () {
     const app = yield* fixture
     const input = { ...INPUT, organizationID: ORG }
-    const rejected = { id: ID, state: "rejected" as const, pullRequest: null }
+    const refused = {
+      code: "organization_sign_in_required",
+      retryable: false,
+      message: expect.stringContaining("Clear the selected organization"),
+    }
 
-    expect(yield* client(app).getWorkspacePullRequest!(input)).toEqual(rejected)
-    expect(yield* client(app).refreshWorkspacePullRequest!(input)).toMatchObject(rejected)
-    expect(yield* client(app, true, { KILO_ORG_ID: ORG }).getWorkspacePullRequest!(INPUT)).toEqual(rejected)
+    expect(yield* Effect.flip(client(app).getWorkspacePullRequest!(input))).toMatchObject(refused)
+    expect(yield* Effect.flip(client(app).refreshWorkspacePullRequest!(input))).toMatchObject(refused)
+    expect(yield* Effect.flip(client(app, true, { KILO_ORG_ID: ORG }).getWorkspacePullRequest!(INPUT))).toMatchObject(
+      refused,
+    )
     expect(app.worker.calls).toEqual([])
   }),
 )

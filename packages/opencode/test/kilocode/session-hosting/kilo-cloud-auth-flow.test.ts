@@ -61,7 +61,7 @@ it.effect("refuses an organization-selected hosted action before any account rea
     ] as const) {
       const refused = yield* cloud.list(input).pipe(Effect.flip)
       expect(refused).toMatchObject({
-        code: "invalid_request",
+        code: "organization_sign_in_required",
         retryable: false,
         message: expect.stringContaining("Organization hosted sessions need an organization sign-in"),
       })

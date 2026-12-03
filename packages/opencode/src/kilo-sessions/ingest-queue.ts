@@ -459,7 +459,7 @@ export namespace IngestQueue {
       }
     }
 
-    async function sync(sessionId: string, data: Data[]) {
+    async function sync(sessionId: string, data: Data[], lease?: AbortSignal) {
       // sync() is called by event handlers and is intentionally cheap:
       // - If sharing isn't configured (no token / disabled), we skip queueing.
       // - Otherwise, merge into the pending queue entry.
@@ -468,11 +468,14 @@ export namespace IngestQueue {
       // - A batch containing session_close is terminal: flush ASAP (respecting backoff only).
       // Returns true when the item was queued, false when skipped (no client) so
       // callers can defer dedupe bookkeeping until the item is actually accepted.
+      // `lease` is the account lease of acknowledged work: a retired lease skips
+      // the batch, and a queued batch stays bound to it like a settled one.
       const client = await options.getClient(sessionId)
       if (!client) {
         outcome.set(sessionId, "failed")
         return false
       }
+      if (lease?.aborted) return false
 
       if (options.log.info) {
         const types = data.map((d) => d.type).join(",")
@@ -484,7 +487,7 @@ export namespace IngestQueue {
       // Terminal batches do not inherit the open debounce window — only backoff.
       const base = terminal ? now() : (queue.get(sessionId)?.due ?? now() + 1000)
       const due = Math.max(base, until)
-      enqueue(sessionId, data, client, "overwrite", due, terminal)
+      enqueue(sessionId, data, client, "overwrite", due, terminal, lease ? new Set([lease]) : undefined)
       return true
     }
 

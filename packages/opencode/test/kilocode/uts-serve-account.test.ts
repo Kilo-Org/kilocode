@@ -21,6 +21,7 @@ import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
 import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
+import type { Provider } from "../../src/kilocode/session-hosting/types"
 import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
 
 const sid = randomUUID()
@@ -440,37 +441,47 @@ test("polls the account store only while hosted work is in flight", async () => 
   expect(polls.mock.calls.length).toBe(settled)
 })
 
-test("replacing the account retires a hosted mint held at the issuer", async () => {
-  const { account, issued, issuer, storeState } = fixture()
-  const minting = Promise.withResolvers<void>()
-  issuer.hostedCredential = (_grant, _scope, signal) => {
-    minting.resolve()
-    const { promise, reject } = Promise.withResolvers<string>()
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-    return promise
-  }
-  const challenge = await account.start("device")
-  issued.resolve(grant)
-  await account.complete(challenge.attemptID)
-  let workerRequests = 0
-  using peer = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch() {
-      workerRequests++
-      return Response.json([])
-    },
+// Provider discovery and request dispatch share the credential mint, so both retire with the account.
+for (const [operation, outcome] of [
+  ["dispatch", (cloud: Provider) => Effect.runPromise(Effect.flip(cloud.list())).then((e) => e.code)],
+  [
+    "discovery",
+    (cloud: Provider) =>
+      Effect.runPromise(cloud.availability).then((a) => (a.state === "unavailable" ? a.reason : a.state)),
+  ],
+] as const) {
+  test(`replacing the account retires a ${operation} mint held at the issuer`, async () => {
+    const { account, issued, issuer, storeState } = fixture()
+    const minting = Promise.withResolvers<void>()
+    issuer.hostedCredential = (_grant, _scope, signal) => {
+      minting.resolve()
+      const { promise, reject } = Promise.withResolvers<string>()
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      return promise
+    }
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await account.complete(challenge.attemptID)
+    let workerRequests = 0
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        workerRequests++
+        return Response.json([])
+      },
+    })
+    const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+    const settled = outcome(cloud)
+    await minting.promise
+    const replaced = performance.now()
+    storeState.version = randomUUID()
+    expect(await settled).toBe("signed_out")
+    // The held mint is watched by the twice-a-second lease poll, not left to the issuer deadline.
+    expect(performance.now() - replaced).toBeLessThan(2_000)
+    expect(workerRequests).toBe(0)
   })
-  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
-  const listed = Effect.runPromise(Effect.flip(cloud.list()))
-  await minting.promise
-  const replaced = performance.now()
-  storeState.version = randomUUID()
-  expect(await listed).toMatchObject({ code: "signed_out" })
-  // The held mint is watched by the twice-a-second lease poll, not left to the issuer deadline.
-  expect(performance.now() - replaced).toBeLessThan(2_000)
-  expect(workerRequests).toBe(0)
-})
+}
 
 test("enrollment waits for its own pending status store read", async () => {
   const { account, issued, events, store, storeState } = fixture()

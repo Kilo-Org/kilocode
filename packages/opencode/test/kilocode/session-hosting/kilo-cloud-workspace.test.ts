@@ -652,7 +652,7 @@ it.effect("starts another session in a workspace and rejects a mismatched worksp
           organizationID: ORG,
         })
         .pipe(Effect.flip),
-    ).toMatchObject({ code: "invalid_request", retryable: false })
+    ).toMatchObject({ code: "organization_sign_in_required", retryable: false })
     expect(app.calls).toHaveLength(0)
 
     app.state.session = "mismatch"
@@ -737,7 +737,7 @@ it.effect("lists personal profiles with their default flags and no secret inputs
     }
 
     expect(yield* cloud.listWorkspaceProfiles({ organizationID: ORG }).pipe(Effect.flip)).toMatchObject({
-      code: "invalid_request",
+      code: "organization_sign_in_required",
       retryable: false,
     })
     expect(app.calls).toHaveLength(1)
@@ -928,7 +928,7 @@ it.effect("deletes a personal workspace, hides deleted session ids, and refuses 
       yield* cloud
         .deleteWorkspace({ id: { providerID: PROVIDER, workspaceID: OTHER_WORKSPACE }, organizationID: ORG })
         .pipe(Effect.flip),
-    ).toMatchObject({ code: "invalid_request", retryable: false })
+    ).toMatchObject({ code: "organization_sign_in_required", retryable: false })
     expect(app.calls).toHaveLength(1)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
@@ -993,7 +993,7 @@ describe("Kilo Cloud v5 hosted workspace repositories", () => {
   it.live("refuses organization repository discovery and a selected create before any Cloud request", () =>
     Effect.gen(function* () {
       const app = yield* upstream
-      const refused = { code: "invalid_request", retryable: false }
+      const refused = { code: "organization_sign_in_required", retryable: false }
       expect(yield* app.cloud.listWorkspaceRepositories!(scope).pipe(Effect.flip)).toMatchObject(refused)
       expect(yield* app.cloud.listWorkspaceRepositories!({ ...scope, integrationID: pin }).pipe(Effect.flip)).toMatchObject(
         refused,

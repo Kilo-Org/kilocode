@@ -206,7 +206,7 @@ it.effect("refuses an organization for every read operation before any Cloud req
       cloud.membership({ id: hosted, organizationID: ORG }),
     ]
     for (const read of reads) {
-      expect(yield* Effect.flip(read)).toMatchObject({ code: "invalid_request", retryable: false })
+      expect(yield* Effect.flip(read)).toMatchObject({ code: "organization_sign_in_required", retryable: false })
     }
     expect(app.calls).toHaveLength(0)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))

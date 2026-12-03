@@ -462,7 +462,7 @@ export function provider(options: Options): Provider {
       return new HostedFailure({ code: "auth_unavailable", message: error.message, retryable: true })
     }
     return error.kind === "organization"
-      ? new HostedFailure({ code: "invalid_request", message: error.message, retryable: false })
+      ? new HostedFailure({ code: "organization_sign_in_required", message: error.message, retryable: false })
       : new HostedFailure({ code: "unauthorized", message: error.message, retryable: false, status: 403 })
   }
 
@@ -512,44 +512,50 @@ export function provider(options: Options): Provider {
   })
 
   const dispatch = (auth: CloudAuth.Hosted, scope: HostedScope, origin: string, req: BearerRequest) =>
-    Effect.suspend(() => {
-      // The account stays watched from the mint until the response body is read, fails, or is cancelled.
-      const release = auth.account.hold()
-      return Effect.gen(function* () {
-        const token = yield* CloudAuth.hostedBearer(auth, scope).pipe(Effect.mapError(authFailure))
-        const response = yield* Effect.tryPromise({
-          try: async (signal) => {
-            auth.account.check()
-            const fetcher = options.fetch ?? globalThis.fetch
-            const response = await createBearerHttpClient({
-              origin,
-              apiKey: token,
-              fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
-                ...init,
-                signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
-                ...utsFetchOptions,
-              }), { preconnect: fetcher.preconnect }),
-            }).request(req)
-            try {
+    CloudAuth.hostedBearer(auth, scope).pipe(
+      Effect.mapError(authFailure),
+      Effect.flatMap((token) =>
+        Effect.suspend(() => {
+          // The account stays watched until the response body is read, fails, or is cancelled.
+          const release = auth.account.hold()
+          return Effect.tryPromise({
+            try: async (signal) => {
               auth.account.check()
-            } catch (error) {
-              void response.body?.cancel().catch(() => undefined)
-              throw error
-            }
-            return response
-          },
-          catch: (error) =>
-            auth.account.signal.aborted
-              ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
-              : error instanceof AccountError
-                ? authFailure(CloudAuth.hostedFailure(error))
-                : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
-        })
-        const held = heldUntilConsumed(response, release)
-        responseAccounts.set(held, auth.account)
-        return held
-      }).pipe(Effect.onError(() => Effect.sync(release)))
-    })
+              const fetcher = options.fetch ?? globalThis.fetch
+              const response = await createBearerHttpClient({
+                origin,
+                apiKey: token,
+                fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
+                  ...init,
+                  signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
+                  ...utsFetchOptions,
+                }), { preconnect: fetcher.preconnect }),
+              }).request(req)
+              try {
+                auth.account.check()
+              } catch (error) {
+                void response.body?.cancel().catch(() => undefined)
+                throw error
+              }
+              return response
+            },
+            catch: (error) =>
+              auth.account.signal.aborted
+                ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
+                : error instanceof AccountError
+                  ? authFailure(CloudAuth.hostedFailure(error))
+                  : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
+          }).pipe(
+            Effect.map((response) => {
+              const held = heldUntilConsumed(response, release)
+              responseAccounts.set(held, auth.account)
+              return held
+            }),
+            Effect.onError(() => Effect.sync(release)),
+          )
+        }),
+      ),
+    )
 
   const request = (auth: CloudAuth.Hosted, req: BearerRequest, retryable = true) =>
     Effect.gen(function* () {
@@ -1334,7 +1340,7 @@ export function provider(options: Options): Provider {
           { id: input.id, state, pullRequest: summary, refresh: metadata },
           "Kilo Cloud returned an inconsistent PR refresh result",
         )
-      }).pipe(Effect.catch((err) => Effect.succeed(pullRequestFailure(input.id, err))))
+      }).pipe(Effect.catch((err) => pullRequestFailure(input.id, err)))
     })
 
   const workspaceScope = (input: { id: HostedWorkspaceID; organizationID?: string }) => ({
