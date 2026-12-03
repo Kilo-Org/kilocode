@@ -407,6 +407,39 @@ test.each(["logout", "replace"] as const)("retires a held hosted response and op
   }
 })
 
+test("polls the account store only while hosted work is in flight", async () => {
+  const { create, issued, issuer, store } = fixture()
+  const polls = spyOn(store, "version")
+  const account = create()
+  issuer.hostedCredential = async () => "fixture-hosted-bearer"
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      held.resolve()
+      await release.promise
+      return Response.json([])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  const listed = Effect.runPromise(cloud.list())
+  await held.promise
+  // The poll is a real 500 ms interval and the provider runs on Effect's scheduler, so fake timers cannot drive this.
+  const inFlight = polls.mock.calls.length
+  while (polls.mock.calls.length - inFlight < 2) await Bun.sleep(25)
+  release.resolve()
+  expect(await listed).toEqual({ items: [] })
+  const settled = polls.mock.calls.length
+  // Proving the absence of a poll needs one full interval of silence.
+  await Bun.sleep(700)
+  expect(polls.mock.calls.length).toBe(settled)
+})
+
 test("enrollment waits for its own pending status store read", async () => {
   const { account, issued, events, store, storeState } = fixture()
   const entered = Promise.withResolvers<void>()

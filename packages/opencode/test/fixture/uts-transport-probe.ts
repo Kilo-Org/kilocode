@@ -81,8 +81,10 @@ const cloud = provider({
   env: { KILO_CLI_UTS_ENVIRONMENT: "development" },
   account: async () => ({
     userID: grant.sub,
+    ingestOwner: "fixture-owner",
     signal: lifetime.signal,
     check: () => lifetime.signal.throwIfAborted(),
+    hold: () => () => {},
     credential: (scope, signal) => managed.hostedCredential(grant, scope, signal),
   }),
   fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => {

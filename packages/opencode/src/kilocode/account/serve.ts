@@ -24,8 +24,15 @@ import { waitForAccount } from "./wait"
 
 export interface HostedAccount {
   userID: string
+  /** The Session Ingest owner of this account; acknowledged ingest for its hosted work uploads only as this owner. */
+  ingestOwner: string
   signal: AbortSignal
   check(): void
+  /**
+   * Marks hosted work as in flight until the returned release runs. While any work is held, the account store is
+   * polled so a change by another process aborts `signal`; with none held, nothing polls.
+   */
+  hold(): () => void
   credential(scope: HostedScope, signal: AbortSignal): Promise<string>
 }
 
@@ -126,7 +133,9 @@ export function managedAccount(
 ) {
   let state: FlowState = { phase: "idle" }
   let cached: Snapshot | undefined
-  let hostedLease: { stamp: string | null; cancel: AbortController; timer: NodeJS.Timeout } | undefined
+  let hostedLease:
+    | { stamp: string | null; cancel: AbortController; held: number; timer: NodeJS.Timeout | undefined }
+    | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
   let storeReadReleased: Promise<void> | undefined
 
@@ -491,23 +500,35 @@ export function managedAccount(
       if (state !== owner || version() !== stamp) throw fail("inactive")
     }
     check()
+    const ingestOwner = ingestOwnerId(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), grant.sub)
     if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
-    if (!hostedLease) {
-      const cancel = new AbortController()
-      const timer = setInterval(() => {
-        try {
-          check()
-        } catch {
-          retireHostedLease()
-        }
-      }, 500).unref()
-      hostedLease = { stamp, cancel, timer }
-    }
-    const leaseSignal = hostedLease.cancel.signal
+    hostedLease ??= { stamp, cancel: new AbortController(), held: 0, timer: undefined }
+    const lease = hostedLease
+    const leaseSignal = lease.cancel.signal
     return {
       userID: grant.sub,
+      ingestOwner,
       signal: leaseSignal,
       check,
+      hold() {
+        if (lease.held++ === 0 && hostedLease === lease) {
+          lease.timer = setInterval(() => {
+            try {
+              check()
+            } catch {
+              retireHostedLease()
+            }
+          }, 500).unref()
+        }
+        let held = true
+        return () => {
+          if (!held) return
+          held = false
+          if (--lease.held > 0) return
+          clearInterval(lease.timer)
+          lease.timer = undefined
+        }
+      },
       async credential(scope: HostedScope, signal: AbortSignal) {
         check()
         const token = await oauth.hostedCredential(grant, scope, AbortSignal.any([signal, leaseSignal]))

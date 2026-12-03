@@ -516,25 +516,30 @@ export function provider(options: Options): Provider {
       const token = yield* CloudAuth.hostedBearer(auth, scope).pipe(Effect.mapError(authFailure))
       return yield* Effect.tryPromise({
         try: async (signal) => {
-          auth.account.check()
-          const fetcher = options.fetch ?? globalThis.fetch
-          const response = await createBearerHttpClient({
-            origin,
-            apiKey: token,
-            fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
-              ...init,
-              signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
-              ...utsFetchOptions,
-            }), { preconnect: fetcher.preconnect }),
-          }).request(req)
+          const release = auth.account.hold()
+          let response: Response | undefined
           try {
             auth.account.check()
+            const fetcher = options.fetch ?? globalThis.fetch
+            response = await createBearerHttpClient({
+              origin,
+              apiKey: token,
+              fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
+                ...init,
+                signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
+                ...utsFetchOptions,
+              }), { preconnect: fetcher.preconnect }),
+            }).request(req)
+            auth.account.check()
           } catch (error) {
-            void response.body?.cancel().catch(() => undefined)
+            release()
+            void response?.body?.cancel().catch(() => undefined)
             throw error
           }
-          responseAccounts.set(response, auth.account)
-          return response
+          // The account stays watched until the body is read, fails, or is cancelled.
+          const held = heldUntilConsumed(response, release)
+          responseAccounts.set(held, auth.account)
+          return held
         },
         catch: (error) =>
           auth.account.signal.aborted
@@ -1840,4 +1845,37 @@ function omittedCount(value: string | null) {
   if (value === null || !/^\d+$/.test(value)) return undefined
   const count = Number(value)
   return Number.isSafeInteger(count) ? count : undefined
+}
+
+/** The same response, whose `release` runs once its body is read to the end, fails, or is cancelled. */
+function heldUntilConsumed(response: Response, release: () => void): Response {
+  const body = response.body
+  if (!body) {
+    release()
+    return response
+  }
+  const reader = body.getReader()
+  return new Response(
+    new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            const next = await reader.read()
+            if (!next.done) return controller.enqueue(next.value)
+            release()
+            controller.close()
+          } catch (error) {
+            release()
+            controller.error(error)
+          }
+        },
+        cancel(reason) {
+          release()
+          return reader.cancel(reason)
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+    response,
+  )
 }

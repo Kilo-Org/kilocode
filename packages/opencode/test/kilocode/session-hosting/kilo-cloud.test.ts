@@ -1,5 +1,4 @@
 import { ATTACHMENT_TTL_MS, PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
-import { create } from "@/kilocode/session-hosting/registry"
 import { key } from "@/kilocode/session-hosting/types"
 import type { HostedSessionID } from "@/kilocode/session-hosting/types"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -234,17 +233,6 @@ it.effect("reports signed-out state as actionable and performs no Cloud request"
     expect(error).toMatchObject({ code: "signed_out", retryable: false })
     expect(requests).toBe(0)
   })
-})
-
-it.effect("selects kilo-cloud as the default only while authenticated", () => {
-  const app = harness()
-  return Effect.gen(function* () {
-    const live = create([client(app.url, signedIn())])
-    expect((yield* live.default)?.id).toBe(PROVIDER)
-
-    const out = create([client(app.url, undefined)])
-    expect(yield* out.default).toBeUndefined()
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
 it.effect("starts the proven flow with a retry-safe key and never returns a Cloud control identity", () => {

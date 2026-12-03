@@ -44,17 +44,24 @@ import { testEffect } from "../../lib/effect"
 import { tmpdir } from "../../fixture/fixture"
 
 const ACCOUNT = "oauth/route-account"
-const sid = randomUUID()
+const OTHER_ACCOUNT = "oauth/other-route-account"
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
   .privateKey.export({ type: "pkcs8", format: "der" })
   .toString("base64url")
-const refresh =
-  "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+function grantFor(sub: string) {
+  const sid = randomUUID()
+  const refresh =
+    "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+  return { sub, sid, key, refresh }
+}
+const primary = grantFor(ACCOUNT)
+const other = grantFor(OTHER_ACCOUNT)
+const grants = [primary, other]
 const PROFILE_SCOPE = "kilo-api:profile.read"
 const INGEST_SCOPE = "session-ingest:sessions.write"
-const HOSTED_SCOPE = "cloud-agent-next:sessions.write"
 let ingestToken: string | undefined
 let hostedToken: string | undefined
+const exchanges: string[] = []
 
 interface Relay {
   ingest: Map<string, { data: { type: string }[] }>
@@ -62,6 +69,8 @@ interface Relay {
   body: unknown
   sessionStatus: number
   ingestStatus: number
+  /** Runs before the defaults answer, so a test can hold preparation before the sync. */
+  defaults?: () => Promise<void>
 }
 
 const relay: Relay = { ingest: new Map(), order: [], body: undefined, sessionStatus: 200, ingestStatus: 200 }
@@ -73,13 +82,12 @@ const server = Bun.serve({
     const url = new URL(request.url)
     const text = request.method === "POST" ? await request.text() : ""
     if (url.pathname === "/introspect") {
-      if (!request.headers.has("dpop") || new URLSearchParams(text).get("token") !== refresh) {
-        return Response.json({ active: false })
-      }
+      const grant = grants.find((item) => item.refresh === new URLSearchParams(text).get("token"))
+      if (!request.headers.has("dpop") || !grant) return Response.json({ active: false })
       return Response.json({
         active: true,
-        sub: ACCOUNT,
-        sid,
+        sub: grant.sub,
+        sid: grant.sid,
         iss: server.url.origin,
         client_id: "kilo-cli",
         token_type: "refresh_token",
@@ -90,33 +98,45 @@ const server = Bun.serve({
     if (url.pathname === "/token") {
       const form = new URLSearchParams(text)
       const scope = form.get("scope")
+      const grant = grants.find((item) => item.refresh === form.get("refresh_token"))
       const audience =
         scope === PROFILE_SCOPE ? "kilo-api" : scope === INGEST_SCOPE ? "session-ingest"
-        : scope === HOSTED_SCOPE ? "cloud-agent-next"
+        : scope?.startsWith("cloud-agent-next:sessions.") ? "cloud-agent-next"
         : undefined
-      if (!audience || !request.headers.has("dpop") || form.get("refresh_token") !== refresh) {
+      if (!audience || !scope || !request.headers.has("dpop") || !grant) {
         return Response.json({ error: "invalid_grant" }, { status: 400 })
       }
+      exchanges.push(scope)
       const claims = {
         iss: server.url.origin,
         env: "development",
         aud: audience,
         scope,
-        sub: ACCOUNT,
-        sid,
+        sub: grant.sub,
+        sid: grant.sid,
         client_id: "kilo-cli",
         exp: Math.floor(Date.now() / 1000) + 600,
       }
       const access_token = `eyJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.fixture`
-      if (scope === INGEST_SCOPE) ingestToken = access_token
-      if (scope === HOSTED_SCOPE) hostedToken = access_token
+      if (audience === "session-ingest") ingestToken = access_token
+      if (audience === "cloud-agent-next") hostedToken = access_token
       const access = { access_token, expires_in: 600, token_type: "Bearer", scope }
       return Response.json({ ...access, issued_tokens: [{ ...access, audience }] })
     }
     if (url.pathname === "/api/profile") {
-      return Response.json({ user: { id: ACCOUNT, email: "fixture@example.invalid", name: "Continuation fixture" } })
+      const claims = (request.headers.get("authorization") ?? "").split(".")[1] ?? ""
+      const { sub } = JSON.parse(Buffer.from(claims, "base64url").toString()) as { sub: string }
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: "Continuation fixture" } })
     }
-    if (url.pathname === "/api/defaults") return Response.json({ defaultModel: "test/fake" })
+    if (url.pathname === "/api/defaults") {
+      await relay.defaults?.()
+      return Response.json({ defaultModel: "test/fake" })
+    }
+    if (url.pathname === "/kilo/session" && request.method === "GET") {
+      expect(request.headers.get("authorization")).toBe(`Bearer ${hostedToken}`)
+      relay.order.push("list")
+      return Response.json([])
+    }
     if (url.pathname === "/api/session") {
       expect(ingestToken).toBeDefined()
       expect(request.headers.get("authorization")).toBe(`Bearer ${ingestToken}`)
@@ -184,10 +204,14 @@ const local: LocalAccount = (fn) =>
     factory: file,
   }))
 const account = managedAccount(local, () => accountStoreVersion(dir, "development"))
-await local(async (store) => {
-  store.verify(ACCOUNT)
-  await store.write({ phase: "active", grant: { sub: ACCOUNT, sid, key, refresh } })
-})
+/** Publishes `grant` as the active account, as a sign-in in another process would. */
+function activate(grant: typeof primary) {
+  return local(async (store) => {
+    store.verify(grant.sub)
+    await store.write({ phase: "active", grant })
+  })
+}
+await activate(primary)
 const owner = spyOn(serveAccount, "captureSessionIngestOwner").mockImplementation(account.captureSessionIngestOwner)
 const credential = spyOn(serveAccount, "sessionIngestCredential").mockImplementation(account.sessionIngestCredential)
 
@@ -429,6 +453,49 @@ it.live(
       }
     }),
   40000,
+)
+
+it.live("lists hosted sessions with one credential exchange and one Worker request", () =>
+  Effect.gen(function* () {
+    exchanges.length = 0
+    relay.order.length = 0
+    const response = yield* HttpClient.get(SessionHostPaths.session)
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toEqual({ items: [] })
+    expect(exchanges.filter((scope) => scope.startsWith("cloud-agent-next:"))).toEqual([
+      "cloud-agent-next:sessions.read",
+    ])
+    expect(relay.order).toEqual(["list"])
+  }),
+)
+
+it.live(
+  "never uploads a transcript under another account that signs in during preparation",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Effect.promise(() => worktree())
+      try {
+        const ctx = yield* Effect.promise(() => context(repo.path))
+        // A personal session that the other account created and synced.
+        yield* Effect.promise(() => activate(other))
+        const seeded = yield* Effect.promise(() => seed(ctx))
+        yield* Effect.promise(() => settleWatchers([seeded.session]))
+        yield* Effect.promise(() => activate(primary))
+
+        // Hold preparation before the sync while the session's owner signs in.
+        relay.defaults = () => activate(other)
+        const response = yield* continueRoute(repo.path, [seeded.session], seeded.session)
+        expect(response.status).toBe(401)
+        expect(relay.order).toEqual([])
+        expect(relay.ingest.has(seeded.session)).toBe(false)
+        expect(relay.body).toBeUndefined()
+      } finally {
+        relay.defaults = undefined
+        yield* Effect.promise(() => activate(primary))
+        yield* Effect.promise(() => repo[Symbol.asyncDispose]())
+      }
+    }),
+  30000,
 )
 
 afterAll(async () => {

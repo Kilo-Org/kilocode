@@ -14,7 +14,7 @@ function client(mint: (scope: HostedScope) => Promise<string>) {
   const calls: Array<{ url: string; auth: string | null; organization: string | null }> = []
   const cloud = provider({
     env: testHostedEnv(worker, web, org),
-    account: async () => ({ userID: "fixture", signal: new AbortController().signal, check() {}, credential: mint }),
+    account: async () => ({ userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: mint }),
     fetch: Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
       const h = new Headers(init?.headers)
       calls.push({ url: String(url), auth: h.get("authorization"), organization: h.get("x-kilocode-organizationid") })

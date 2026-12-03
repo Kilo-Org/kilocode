@@ -222,7 +222,7 @@ interface Capture {
 
 function provider(capture: Capture) {
   return {
-    continuationAccount: Effect.succeed({ userID: "oauth/account-1", signal: new AbortController().signal, check() {}, credential: async () => token }),
+    continuationAccount: Effect.succeed({ userID: "oauth/account-1", ingestOwner: INGEST_OWNER, signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: async () => token }),
     continuationDefaultModel: Effect.sync(() => {
       relay.defaults += 1
       return relay.defaultModel

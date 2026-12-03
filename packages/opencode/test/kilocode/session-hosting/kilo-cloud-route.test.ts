@@ -54,7 +54,7 @@ it.effect("maps only the proven native allowlist onto the Cloud facade", () => {
   const app = harness()
   const cloud = kiloCloud({
     env: testHostedEnv(app.url),
-    account: async () => ({ userID: "fixture", signal: new AbortController().signal, check() {}, credential: async (scope) => scope }),
+    account: async () => ({ userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: async (scope) => scope }),
   })
   return Effect.gen(function* () {
     const route = cloud.route

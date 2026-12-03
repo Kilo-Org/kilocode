@@ -277,10 +277,10 @@ export namespace KiloSessions {
     notice,
   })
 
-  async function getClient(sessionId: string): Promise<Client | undefined> {
+  async function getClient(sessionId: string, expectedOwner?: string): Promise<Client | undefined> {
     const { AppRuntime } = await import("@/effect/app-runtime")
     const owner = await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, sessionId)))
-    if (!owner) return undefined
+    if (!owner || (expectedOwner !== undefined && owner !== expectedOwner)) return undefined
     return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL, owner)
   }
 
@@ -334,46 +334,52 @@ export namespace KiloSessions {
   /**
    * Acknowledged ingest sync for Continue-in-Cloud. Every requested session must
    * be shared and flushed with a successful acknowledgement — including the
-   * initial transcript — or the whole preparation fails. One deadline bounds
-   * auth/client resolution, the share bootstrap, the transcript, and the
-   * settle; a rejected or timed-out part fails the whole wait so Cloud is never
-   * called with a partial transcript. It never calls `drain()`, which
-   * permanently shuts the queue down after a best-effort attempt.
+   * initial transcript — or the whole preparation fails. Only sessions owned by
+   * `owner`, the account that requested the continuation, are synced, and
+   * `signal` (that account's lease) stops the wait once the account changes.
+   * One deadline bounds auth/client resolution, the share bootstrap, the
+   * transcript, and the settle; a rejected or timed-out part fails the whole
+   * wait so Cloud is never called with a partial transcript. It never calls
+   * `drain()`, which permanently shuts the queue down after a best-effort attempt.
    */
   export async function syncForContinuation(
     sessionIDs: string[],
-    opts?: { timeoutMs?: number },
+    opts: { owner: string; signal: AbortSignal; timeoutMs?: number },
   ): Promise<ContinuationSyncResult> {
     if (ingestDisabled || shareDisabled) return { ok: false, reason: "disabled" }
 
-    const timeoutMs = opts?.timeoutMs ?? 15_000
+    const timeoutMs = opts.timeoutMs ?? 15_000
     const deadline = Date.now() + timeoutMs
+    const { signal } = opts
 
-    // Bound a promise by the shared deadline. A rejection and a missed deadline
-    // are distinct failures (`timedOut`), and the timer is always cleared so a
-    // settled wait leaves no pending timer.
+    // Bound a promise by the shared deadline and the account lease. A rejection
+    // and a missed deadline are distinct failures (`timedOut`); an account
+    // change fails the wait too. The timer and listener are always cleared so
+    // a settled wait leaves nothing pending.
     const bound = async <T>(task: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; timedOut: boolean }> => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const timeout = new Promise<{ ok: false; timedOut: boolean }>((resolve) => {
-        timer = setTimeout(() => resolve({ ok: false, timedOut: true }), Math.max(0, deadline - Date.now()))
-        timer.unref?.()
-      })
+      const stop = Promise.withResolvers<{ ok: false; timedOut: boolean }>()
+      const timer = setTimeout(() => stop.resolve({ ok: false, timedOut: true }), Math.max(0, deadline - Date.now()))
+      timer.unref?.()
+      const abort = () => stop.resolve({ ok: false, timedOut: false })
+      if (signal.aborted) abort()
+      signal.addEventListener("abort", abort, { once: true })
       try {
         return await Promise.race([
           task.then(
             (value): { ok: true; value: T } => ({ ok: true, value }),
             (): { ok: false; timedOut: boolean } => ({ ok: false, timedOut: false }),
           ),
-          timeout,
+          stop.promise,
         ])
       } finally {
-        if (timer) clearTimeout(timer)
+        clearTimeout(timer)
+        signal.removeEventListener("abort", abort)
       }
     }
 
     const unique = [...new Set(sessionIDs)]
     for (const id of unique) {
-      const client = await bound(getClient(id))
+      const client = await bound(getClient(id, opts.owner))
       if (!client.ok) return { ok: false, reason: "failed" }
       if (!client.value) return { ok: false, reason: "signed_out" }
       const existing = await bound(get(id).catch(() => undefined))

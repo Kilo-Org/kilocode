@@ -397,8 +397,19 @@ export namespace Continuation {
         catch: () => failure("rejected", "Kilo web app URL is invalid", false),
       })
 
-      const account = yield* input.provider.continuationAccount
+      // Keep the account watched for the whole preparation, so a switch aborts it before upload or dispatch.
+      const [account] = yield* Effect.acquireRelease(
+        input.provider.continuationAccount.pipe(Effect.map((account) => [account, account.hold()] as const)),
+        ([, release]) => Effect.sync(release),
+      )
       const accountID = account.userID
+      const current = Effect.try({
+        try: () => {
+          account.signal.throwIfAborted()
+          account.check()
+        },
+        catch: () => failure("signed_out", "The Kilo account changed during preparation; sign in and retry", false),
+      })
       const storage = yield* Storage.Service
       for (const id of input.sessionIDs) {
         if (yield* SessionVisibility.organization(storage, SessionID.make(id))) {
@@ -430,6 +441,7 @@ export namespace Continuation {
             failure("invalid_request", "This operation key was used for a different request", false),
           )
         }
+        yield* current
         const touched = yield* intents.touch({
           accountID,
           operationKey: input.operationKey,
@@ -498,9 +510,16 @@ export namespace Continuation {
       const ctx = yield* instances.load({ directory: input.directory })
       const sync = yield* Effect.tryPromise({
         try: () =>
-          instanceContext.provide(ctx, () => KiloSessions.syncForContinuation([...input.sessionIDs], { timeoutMs })),
+          instanceContext.provide(ctx, () =>
+            KiloSessions.syncForContinuation([...input.sessionIDs], {
+              owner: account.ingestOwner,
+              signal: account.signal,
+              timeoutMs,
+            }),
+          ),
         catch: () => failure("sync_failed", "Session sync failed", true),
       })
+      yield* current
       if (!sync.ok) {
         return yield* Effect.fail(
           sync.reason === "failed"
@@ -517,6 +536,7 @@ export namespace Continuation {
         }
       }
 
+      yield* current
       const committed = yield* intents.insert({
         accountID,
         operationKey: input.operationKey,
@@ -543,5 +563,5 @@ export namespace Continuation {
         account,
       )
       return finish(result, webOrigin)
-    })
+    }).pipe(Effect.scoped)
 }

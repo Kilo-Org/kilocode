@@ -195,13 +195,17 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
     })
 
     const list = Effect.fn("SessionHostHttpApi.list")(function* (ctx: { query: { limit?: number } }) {
-      // An unavailable host is reported, not thrown: this route must stay a local
-      // discovery surface even when Cloud cannot be reached.
-      const provider = yield* host.default
+      // A signed-out host lists nothing rather than failing: this route stays a local discovery surface. The
+      // list request itself decides the auth outcome, so a list mints one credential.
+      const provider = host.registry.providers.find((item) => item.default === true)
       if (!provider) return { items: [] }
       return yield* provider
         .list(ctx.query.limit === undefined ? {} : { limit: ctx.query.limit })
-        .pipe(Effect.mapError(mapFailure))
+        .pipe(
+          Effect.catch((error) =>
+            error.code === "signed_out" ? Effect.succeed({ items: [] }) : Effect.fail(mapFailure(error)),
+          ),
+        )
     })
 
     const start = Effect.fn("SessionHostHttpApi.start")(function* (ctx: { payload: typeof StartInput.Type }) {

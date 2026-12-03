@@ -744,7 +744,11 @@ function harness(initial: Partial<State> = {}) {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-const account = testAccount((scope) => scope === HostedScopes.repositories ? TOKEN : CONTROL, ACCOUNT)
+const minted: string[] = []
+const account = testAccount((scope) => {
+  minted.push(scope)
+  return scope === HostedScopes.repositories ? TOKEN : CONTROL
+}, ACCOUNT)
 
 function layer(
   url: string,
@@ -784,7 +788,7 @@ void offline.stop()
 const itOffline = testEffect(layer(offline.url))
 const legacy = fixture("legacy")
 const registry = createRegistry([legacy.value])
-const itLegacy = testEffect(layer(app.url, Layer.succeed(SessionHost.Service, { registry, default: registry.default })))
+const itLegacy = testEffect(layer(app.url, Layer.succeed(SessionHost.Service, { registry })))
 const unsupported = createRegistry([
   {
     ...legacy.value,
@@ -793,7 +797,7 @@ const unsupported = createRegistry([
   },
 ])
 const itUnsupported = testEffect(
-  layer(app.url, Layer.succeed(SessionHost.Service, { registry: unsupported, default: unsupported.default })),
+  layer(app.url, Layer.succeed(SessionHost.Service, { registry: unsupported })),
 )
 const projectionBase = Schema.decodeUnknownSync(WorkspacePullRequestResult)({
   id: { providerID: "projector", workspaceID: WORKSPACE },
@@ -811,7 +815,7 @@ const project = (input: WorkspacePullRequestInput) => {
 const projector = fixture("projector", { getWorkspacePullRequest: project, refreshWorkspacePullRequest: project })
 const projections = createRegistry([projector.value])
 const itProjection = testEffect(
-  layer(app.url, Layer.succeed(SessionHost.Service, { registry: projections, default: projections.default })),
+  layer(app.url, Layer.succeed(SessionHost.Service, { registry: projections })),
 )
 
 afterEach(() => {
@@ -928,9 +932,16 @@ describe("session host HttpApi", () => {
 
   it.live("lists, reads, and pages hosted sessions through the local API", () =>
     Effect.gen(function* () {
+      const before = app.calls.length
+      minted.length = 0
       const list = yield* HttpClient.get(`${SessionHostPaths.session}?limit=5`)
       expect(list.status).toBe(200)
       expect(yield* list.json).toMatchObject({ items: [{ id: { sessionID: SESSION } }] })
+      // One list mints one read credential and sends one Worker request.
+      expect(minted).toEqual([HostedScopes.read])
+      expect(app.calls.slice(before).map((call) => [call.path, call.auth])).toEqual([
+        [expect.any(String), `Bearer ${CONTROL}`],
+      ])
 
       const detail = yield* HttpClient.get(
         SessionHostPaths.sessionDetail.replace(":providerID", "kilo-cloud").replace(":sessionID", SESSION),
