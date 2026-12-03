@@ -20,14 +20,16 @@ async function run(args: string[], env: NodeJS.ProcessEnv) {
   return { output, diagnostic }
 }
 
-test.each(["trace", "trace-indexing"])("%s does not emit a managed issuer form or bearer in Bun curl traces", async (mode) => {
+test.each(["trace", "trace-indexing"])("%s does not emit managed issuer credentials or receiver bearers", async (mode) => {
   const { output, diagnostic } = await run([mode, tmpdir()], { BUN_CONFIG_VERBOSE_FETCH: "curl" })
   expect(output).toContain(mode === "trace" ? "scoped bearer delivered" : "managed embedding delivered")
-  expect(/refresh_token=|authorization: Bearer|DPoP:/i.test(diagnostic)).toBe(false)
+  expect(output).toContain("scoped upload delivered")
+  expect(diagnostic).toContain("/trace-control")
+  expect(/refresh_token=|authorization: Bearer|DPoP:|synthetic-session-upload/i.test(diagnostic)).toBe(false)
 })
 
 test.skipIf(!Bun.which("openssl"))(
-  "rejects untrusted managed HTTPS despite the legacy TLS opt-out and keeps extra CAs",
+  "verifies managed HTTPS and session uploads despite the legacy TLS opt-out and keeps extra CAs",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "kilo-uts-tls-"))
     try {
@@ -58,9 +60,11 @@ test.skipIf(!Bun.which("openssl"))(
         const rejected = await run([mode, root], env)
         expect(rejected.output).toContain("legacy 200")
         expect(rejected.output).toContain("managed certificate refused after mint")
+        expect(rejected.output).toContain("upload certificate refused")
         expect(rejected.output).not.toContain(delivered)
         const trusted = await run([mode, root], { ...env, NODE_EXTRA_CA_CERTS: cert })
         expect(trusted.output).toContain("managed " + delivered)
+        expect(trusted.output).toContain("scoped upload delivered")
       }
     } finally {
       await rm(root, { recursive: true, force: true })

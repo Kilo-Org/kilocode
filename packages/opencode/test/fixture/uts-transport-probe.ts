@@ -1,6 +1,7 @@
 // kilocode_change - new file
 import { client } from "../../src/kilocode/account/uts"
 import { CacheManager, CodeIndexConfigManager, CodeIndexServiceFactory } from "@kilocode/kilo-indexing/engine"
+import { createSessionIngestWriter } from "../../src/kilo-sessions/session-ingest-writer"
 import { randomBytes, randomUUID, generateKeyPairSync } from "node:crypto"
 import { join } from "node:path"
 
@@ -27,16 +28,28 @@ const access =
     }),
   ).toString("base64url") +
   ".fixture"
+const uploadBearer = "synthetic-session-upload"
+const uploadPath = "/api/session/fixture/ingest"
 
 using peer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   ...(mode.startsWith("tls") ? { tls: { key: Bun.file(join(root, "key")), cert: Bun.file(join(root, "cert")) } } : {}),
-  fetch(request) {
-    if (request.headers.get("Authorization") !== "Bearer " + access && new URL(request.url).pathname !== "/legacy") {
+  async fetch(request) {
+    const path = new URL(request.url).pathname
+    if (path === uploadPath) {
+      if (
+        request.method !== "POST" ||
+        request.headers.get("authorization") !== `Bearer ${uploadBearer}` ||
+        (await request.text()) !== '{"data":[]}'
+      )
+        return new Response("wrong upload", { status: 400 })
+      return new Response("scoped upload delivered")
+    }
+    if (path !== "/legacy" && path !== "/trace-control" && request.headers.get("Authorization") !== "Bearer " + access) {
       return new Response(null, { status: 401 })
     }
-    return new URL(request.url).pathname === "/api/v1/embeddings"
+    return path === "/api/v1/embeddings"
       ? Response.json({ data: [{ embedding: [0.25] }] })
       : new Response("scoped bearer delivered")
   },
@@ -55,14 +68,17 @@ using issuer = Bun.serve({
 })
 
 // Only the local network crosses the test boundary. Preserve the caller's fetch options when redirecting the fixture.
-const managed = client("development", (url, init) => {
+const loopbackRequest = (url: string, init: BunFetchRequestInit) => {
   const { pathname } = new URL(url)
   return fetch(new URL(pathname, pathname === "/token" ? issuer.url : peer.url), init)
-})
+}
+const managed = client("development", loopbackRequest)
 const grant = { sub: "fixture", sid, key, refresh }
 if (mode.startsWith("tls")) {
   // The ordinary fetch is the control for the process-wide TLS option.
   console.log("legacy", await fetch(new URL("/legacy", peer.url)).then((reply) => reply.status))
+} else {
+  await fetch(new URL("/trace-control", peer.url)).then((reply) => reply.text())
 }
 const send = (path: string, init: RequestInit, signal: AbortSignal) =>
   managed.gateway(grant, "http://localhost:3010/api/v1/" + path, init, signal, () => {})
@@ -82,4 +98,19 @@ try {
 } catch (error) {
   if (!mode.startsWith("tls") || process.env.NODE_EXTRA_CA_CERTS || minted !== 1) throw error
   console.log("managed certificate refused after mint")
+}
+
+const writer = createSessionIngestWriter({
+  credential: async (owner) => ({ token: uploadBearer, owner, isCurrent: () => true }),
+  notice: () => {},
+  request: loopbackRequest,
+})
+const upload = await writer.client("development", undefined, "fixture-owner")
+if (!upload) throw new Error("upload credential unavailable")
+try {
+  const reply = await upload.fetch(upload.url + uploadPath, { method: "POST", body: '{"data":[]}' })
+  console.log(await reply.text())
+} catch (error) {
+  if (!mode.startsWith("tls") || process.env.NODE_EXTRA_CA_CERTS) throw error
+  console.log("upload certificate refused")
 }

@@ -4,8 +4,8 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { ProfileIdentity } from "@/kilocode/cloud/profile-identity"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
 import { capture } from "@/kilocode/instance"
-import { token } from "@/kilocode/provider/catalog"
-import { DEFAULT_KILO_AI_GATEWAY_URL, HEADER_ORGANIZATIONID, getKiloUrlFromToken } from "@kilocode/kilo-gateway"
+import { resolveScope, type ScopeProvider } from "@/kilocode/provider/catalog"
+import { DEFAULT_KILO_AI_GATEWAY_URL } from "@kilocode/kilo-gateway"
 import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
@@ -122,57 +122,32 @@ function scoped(url?: URL | null) {
   return match ? (match.at(1) ?? "") : undefined
 }
 
-function header(headers: unknown) {
-  if (!headers || typeof headers !== "object") return []
-  return Object.entries(headers)
-    .filter(([key]) => key.toLowerCase() === HEADER_ORGANIZATIONID.toLowerCase())
-    .map(([, value]): unknown => value)
-}
-
 const select = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
-  override?: string,
+  override?: unknown,
 ): Effect.fn.Return<Selection> {
-  // UTS currently supports personal accounts only and must not use legacy credentials.
-  if (usesManagedKiloAccount()) return override ? unavailable(override, "unauthorized") : { status: "personal" }
-  const provider = (yield* config.get()).provider?.kilo
-  const saved = yield* auth.get("kilo").pipe(Effect.result)
+  if (override !== undefined && (typeof override !== "string" || !normalize(override))) {
+    return unavailable("unknown", "invalid")
+  }
+  const provider = (yield* config.get()).provider?.kilo as ScopeProvider | undefined
   const env = process.env.KILO_ORG_ID || undefined
+  // The managed client only has a personal grant. Refused organization selections are not personal evidence.
+  if (usesManagedKiloAccount()) {
+    const requested = resolveScope({ provider, env, override })
+    return requested.kind === "personal"
+      ? { status: "personal" }
+      : unavailable(requested.organization ?? requested.current ?? "unknown", "unauthorized")
+  }
+  const saved = yield* auth.get("kilo").pipe(Effect.result)
   if (saved._tag === "Failure") return unavailable(override ?? normalize(env) ?? "unknown", "unavailable")
   const info = saved.success
-  const opts = provider?.options
-  const value: unknown = token(opts, info)
-  const bearer = typeof value === "string" ? value : undefined
-  const stored = info?.type === "oauth" ? info.access : info?.type === "api" ? info.key : undefined
-  const embedded = URL.parse(getKiloUrlFromToken("", bearer ?? ""))
-  const previous = URL.parse(getKiloUrlFromToken("", stored ?? ""))
-  const base = opts?.baseURL || provider?.api
-  const url = base
-    ? URL.parse(base.replace(/\$\{([^}]+)\}/g, (value, name: string) => process.env[name] ?? value))
-    : undefined
-  const bindings = [opts?.kilocodeOrganizationId || undefined, scoped(embedded), scoped(previous), scoped(url)].filter(
-    (value) => value !== undefined,
-  )
-  const hints = [env, info?.type === "oauth" ? info.accountId || undefined : undefined, ...bindings].filter(
-    (value) => value !== undefined,
-  )
-  const headers = [
-    ...header(opts?.headers),
-    ...Object.values(provider?.models ?? {}).flatMap((model) => header(model?.headers)),
-  ]
-  const current = hints.map(normalize).find((value) => value !== undefined)
-  if (hints.length || headers.length) {
-    if (!current || [...hints, ...headers].some((value) => normalize(value) !== current)) {
-      return unavailable(override ?? current ?? "unknown", "invalid")
-    }
-  }
-  const org = override ?? current
+  const resolved = resolveScope({ provider, info, env, override })
+  if (resolved.kind === "unavailable") return unavailable(override ?? resolved.current ?? "unknown", "invalid")
+  const org = resolved.kind === "selected" ? resolved.organization : undefined
   if (!org) return { status: "personal" }
-  // A session org may differ from the global selection, not from transport bindings.
-  if (override && [...bindings, ...headers].some((value) => normalize(value) !== override)) {
-    return unavailable(override, "invalid")
-  }
+  const { bearer, stored, embedded, previous, url } = resolved
+  const base = provider?.options?.baseURL || provider?.api
 
   const origin = yield* Effect.try({ try: () => resolveKiloApiOrigin(), catch: () => undefined }).pipe(Effect.result)
   if (origin._tag === "Failure") return unavailable(org, "invalid")
@@ -206,8 +181,12 @@ const select = Effect.fnUntraced(function* (
   }
 })
 
-export const sessionOrganization = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface) {
-  const selection = yield* select(auth, config)
+export const sessionOrganization = Effect.fnUntraced(function* (
+  auth: Auth.Interface,
+  config: Config.Interface,
+  override?: unknown,
+) {
+  const selection = yield* select(auth, config, override)
   if (selection.status === "personal") return null
   return selection.status === "selected" ? selection.organization : undefined
 })
