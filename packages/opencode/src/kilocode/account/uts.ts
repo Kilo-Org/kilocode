@@ -16,12 +16,15 @@ const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
 const LIVE_SCOPE = "session-ingest:live.connect"
 const REGISTRATION_SCOPE = "session-ingest:sessions.write"
+const ROSTER_SCOPE = "session-ingest:live.register"
 const LIVE_AUDIENCE = "session-ingest"
 const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${LIVE_SCOPE} ${REGISTRATION_SCOPE}`
+const ROSTER_GRANT_SCOPE = `${ROSTER_SCOPE} ${REGISTRATION_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const liveTarget = { scope: LIVE_SCOPE, audience: LIVE_AUDIENCE }
 const registrationTarget = { scope: REGISTRATION_SCOPE, audience: LIVE_AUDIENCE }
+const rosterTarget = { scope: ROSTER_SCOPE, audience: LIVE_AUDIENCE }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -119,7 +122,7 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE, REGISTRATION_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE, REGISTRATION_SCOPE, ROSTER_SCOPE]),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
@@ -133,7 +136,7 @@ const Claims = Identity.extend({
   env: Environment,
   aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, LIVE_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE, REGISTRATION_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, LIVE_SCOPE, REGISTRATION_SCOPE, ROSTER_SCOPE]),
   exp: z.number().int().positive(),
   org: z.never().optional(),
   act: z.never().optional(),
@@ -287,6 +290,14 @@ export type AccountClient = {
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (grant: Grant, session: { sessionId: string; parentSessionId?: string }, signal: AbortSignal, check: () => void) => Promise<void>
+  acquireRoster: (
+    key: string,
+    accountId: string,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+  ) => Promise<Grant>
+  liveRosterCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -496,8 +507,21 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: CachedDestination | "live", signal: AbortSignal): Promise<ScopedToken> {
-    const target = destination === "gateway" ? gatewayTarget : destination === "live" ? liveTarget : destination === "registration" ? registrationTarget : profileTarget
+  async function mintScopedToken(
+    grant: Grant,
+    destination: CachedDestination | "live" | "roster",
+    signal: AbortSignal,
+  ): Promise<ScopedToken> {
+    const target =
+      destination === "gateway"
+        ? gatewayTarget
+        : destination === "live"
+          ? liveTarget
+          : destination === "roster"
+            ? rosterTarget
+            : destination === "registration"
+              ? registrationTarget
+              : profileTarget
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
@@ -506,7 +530,13 @@ export function client(
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-        if ((destination === "live" || destination === "registration") && error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429)
+        if (
+          (destination === "live" || destination === "roster" || destination === "registration") &&
+          error instanceof OAuthError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 429
+        )
           throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
         throw scopedRequestFailure(error)
       },
@@ -681,7 +711,62 @@ export function client(
     if (!response.ok) throw new AccountError("Could not register the session with the relay (HTTP " + response.status + ")")
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, liveConnectCredential, registerRelaySession, forget }
+  /**
+   * A separate personal grant for the selected-tenant roster socket: it holds only the roster
+   * registration and session registration scopes, never `live.connect`.
+   */
+  async function acquireRoster(
+    key: string,
+    accountId: string,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+  ) {
+    if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
+    const device = signer(key)
+    const code = await loopback(where.issuer, device.jkt, display, open, signal, ROSTER_GRANT_SCOPE)
+    if (!code) throw new AccountError("Kilo callback listener unavailable")
+    const params = tokenParams(
+      { grant_type: "authorization_code", code: code.code, code_verifier: code.verifier, redirect_uri: code.redirect },
+      rosterTarget,
+    )
+    const deadline = code.receivedAt + 45_000
+    const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+    return retryUnavailable(
+      async () => {
+        const { answer, sub, sid } = await tokens(params, device, exchangeSignal, rosterTarget)
+        if (sub !== accountId || !answer.refresh_token_expires_in)
+          throw new AccountError("Unexpected Kilo roster account")
+        const grant = Grant.safeParse({ sub, sid, refresh: answer.refresh_token, key })
+        if (!grant.success) throw new AccountError("Unexpected Kilo roster grant binding")
+        return grant.data
+      },
+      deadline,
+      exchangeSignal,
+      wait,
+    )
+  }
+
+  /** Mint for exactly one roster socket attempt; never cached. */
+  async function liveRosterCredential(grant: Grant, signal: AbortSignal) {
+    if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
+    const token = await mintScopedToken(grant, "roster", signal)
+    return { token: token.access, expiresAt: token.expiresAt }
+  }
+
+  return {
+    acquire,
+    status,
+    revoke,
+    profile,
+    balance,
+    gateway,
+    liveConnectCredential,
+    registerRelaySession,
+    acquireRoster,
+    liveRosterCredential,
+    forget,
+  }
 }
 
 export type Display = (
@@ -696,6 +781,7 @@ async function loopback(
   display: Display,
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
+  scope = GRANT_SCOPE,
 ) {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
@@ -742,7 +828,7 @@ async function loopback(
     host = LOOPBACK + ":" + address.port
     const redirect = "http://" + host + CALLBACK
     const params = new URLSearchParams({
-      scope: GRANT_SCOPE,
+      scope,
       client_id: CLIENT,
       response_type: "code",
       redirect_uri: redirect,

@@ -2,17 +2,9 @@
 import { cmd } from "./cmd"
 import { buildInstanceAdvertisement } from "@/kilo-sessions/instance-advertisement"
 import { Bus } from "@/bus"
-import type { Argv } from "yargs"
 
 // Re-export so existing unit tests that import from this module keep working.
 export { buildInstanceAdvertisement }
-
-function remoteOptions(yargs: Argv) {
-  return yargs.option("tenant", {
-    type: "string",
-    describe: "Share only sessions belonging to this organization ID or personal",
-  })
-}
 
 // Keep the top-level import graph light: this module is registered eagerly at CLI
 // startup, so implementation dependencies are imported inside the handler (same
@@ -20,23 +12,13 @@ function remoteOptions(yargs: Argv) {
 export const RemoteCommand = cmd({
   command: "remote",
   describe: "enable remote connection for real-time session relay",
-  builder: remoteOptions,
-  handler: async ({ tenant }) => {
+  builder: (yargs) => yargs,
+  handler: async () => {
     const { bootstrap } = await import("../bootstrap")
     const { KiloSessions } = await import("@/kilo-sessions/kilo-sessions")
     const { context } = await import("@/project/instance-context")
     const { InstanceRuntime } = await import("@/project/instance-runtime")
     const { Instance } = await import("@/kilocode/instance")
-    if (tenant !== undefined) {
-      const { openTenantRoster } = await import("@/kilocode/account/tenant-roster")
-      const { openUrl } = await import("@opencode-ai/core/open")
-      const selection = await openTenantRoster(
-        tenant,
-        ({ url }) => console.error("Open to authorize Kilo roster: " + url),
-        openUrl,
-      )
-      KiloSessions.selectRemoteRoster(selection)
-    }
     await bootstrap(process.cwd(), async () => {
       // kilocode_change - K1 W1: advertise this instance on the relay
       // heartbeat so the cloud side can show it as a spawn-capable instance.

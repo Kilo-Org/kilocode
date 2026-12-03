@@ -1,28 +1,31 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { join } from "node:path"
-import { z } from "zod"
 import { accountLocation, localAccount, localAccountVersion } from "./local"
 import { keyringFor } from "./keyring"
 import { withAccountStore } from "./store"
-import { AccountError, client, managedSessionIngestBase, type Display } from "./uts"
-
-const selection = z.union([z.literal("personal"), z.string().uuid()])
+import { AccountError, client, managedSessionIngestBase, type Display, type Grant } from "./uts"
 
 export type TenantRoster = {
   base: string
-  tenant: string
+  tenant: "personal"
   checkBinding: () => void
   getToken: (signal: AbortSignal) => Promise<string>
+  register: (session: { sessionId: string; parentSessionId?: string }) => Promise<void>
 }
 
+/**
+ * Authorize the selected-tenant roster. Only the personal tenant is available: a managed session
+ * carries no verified organization and inference bills the personal account, so an organization
+ * selection is refused rather than inferred from the roster choice.
+ */
 export async function openTenantRoster(
   tenant: string,
   display: Display,
   open: (url: string) => Promise<unknown>,
 ): Promise<TenantRoster> {
-  const parsed = selection.safeParse(tenant)
-  if (!parsed.success) throw new AccountError("Select personal or one explicit Kilo organization ID")
-  const organizationId = parsed.data === "personal" ? null : parsed.data.toLowerCase()
+  if (tenant !== "personal") {
+    throw new AccountError("Only the personal roster is available", "not_available_in_this_mode")
+  }
   const { dir, env } = accountLocation()
   const base = managedSessionIngestBase(env)
   if (!base) throw new AccountError("Remote access is unavailable in this environment", "not_available_in_this_mode")
@@ -44,11 +47,11 @@ export async function openTenantRoster(
     }
   }
   const partition = createHash("sha256")
-    .update(JSON.stringify([env, account.subject, organizationId]))
+    .update(JSON.stringify([env, account.subject, null]))
     .digest("hex")
   const rosterDir = join(dir, "roster-" + partition)
   const oauth = client(env)
-  async function credential(enroll: boolean, signal: AbortSignal) {
+  async function grant(enroll: boolean, signal: AbortSignal): Promise<Grant> {
     checkBinding()
     return withAccountStore(
       rosterDir,
@@ -57,46 +60,49 @@ export async function openTenantRoster(
         const record = await store.read(signal)
         if (record?.phase === "active") {
           if (record.grant.sub !== account.subject) throw new AccountError("Unexpected Kilo roster account")
-          const token = await oauth.liveRosterCredential(record.grant, organizationId, signal)
-          checkBinding()
-          return token
+          return record.grant
         }
-        if (!enroll || record) {
-          throw new AccountError("Your Kilo roster grant is inactive", "inactive")
-        }
+        if (!enroll || record) throw new AccountError("Your Kilo roster grant is inactive", "inactive")
         const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
-        const grant = await oauth.acquireRoster(organizationId, account.subject, key, display, open, signal)
+        const acquired = await oauth.acquireRoster(key, account.subject, display, open, signal)
         try {
           checkBinding()
           store.verify(account.subject)
-          await store.write({ phase: "active", grant }, signal)
+          await store.write({ phase: "active", grant: acquired }, signal)
         } catch (error) {
-          await oauth.revoke(grant.refresh, AbortSignal.timeout(10_000))
+          await oauth.revoke(acquired.refresh, AbortSignal.timeout(10_000))
           throw error
         }
-        const token = await oauth.liveRosterCredential(grant, organizationId, signal)
-        checkBinding()
-        return token
+        return acquired
       },
       undefined,
       (saved) => keyringFor(rosterDir, saved),
     )
   }
-  let first = await credential(true, AbortSignal.timeout(600_000))
+  async function token(signal: AbortSignal) {
+    const current = await grant(false, signal)
+    const minted = await oauth.liveRosterCredential(current, signal)
+    checkBinding()
+    return minted
+  }
+  await grant(true, AbortSignal.timeout(600_000))
+  let first: { token: string; expiresAt: number } | undefined = await token(AbortSignal.timeout(30_000))
   return {
     base,
-    tenant: organizationId ?? "personal",
+    tenant: "personal",
     checkBinding,
-    async getToken(signal: AbortSignal) {
+    async getToken(signal) {
       checkBinding()
-      if (first.expiresAt > Date.now() + 1_000) {
-        const token = first.token
-        first = { token: "", expiresAt: 0 }
-        return token
-      }
-      return (await credential(false, signal)).token
+      const pending = first
+      first = undefined
+      if (pending && pending.expiresAt > Date.now() + 1_000) return pending.token
+      return (await token(signal)).token
+    },
+    async register(session) {
+      const signal = AbortSignal.timeout(20_000)
+      await oauth.registerRelaySession(await grant(false, signal), session, signal, checkBinding)
     },
   }
 }

@@ -20,6 +20,8 @@ export namespace RemoteWS {
 
   export type Options = {
     url: string
+    /** The selected-tenant roster socket: heartbeats carry only session ids and events are not relayed. */
+    tenant?: "personal"
     getToken: (signal: AbortSignal) => Promise<string | undefined>
     checkBinding?: () => void
     // kilocode_change - K1 W1: widened return type so the optional `instance`
@@ -477,7 +479,10 @@ export namespace RemoteWS {
           stop(4401, "signed out", new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`."))
           return
         }
-        const endpoint = `${options.url}/api/user/cli?connectionId=${connectionId}`
+        const endpoint =
+          options.tenant === undefined
+            ? `${options.url}/api/user/cli?connectionId=${connectionId}`
+            : `${options.url}/api/user/cli/roster`
         options.log.info("remote-ws connecting", {
           connectionId,
           gen: g.id,
@@ -485,7 +490,12 @@ export namespace RemoteWS {
         })
         let socket: WebSocket
         try {
-          socket = new WebSocket(endpoint, { headers: { Authorization: `Bearer ${token}` } })
+          socket = new WebSocket(endpoint, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...(options.tenant === undefined ? {} : { "X-Kilo-Roster-Tenant": options.tenant }),
+            },
+          })
         } catch (err) {
           if (closed) return
           options.log.warn("remote-ws constructor threw, will retry", { gen: g.id, error: String(err) })
@@ -581,7 +591,17 @@ export namespace RemoteWS {
 
     function send(msg: RemoteProtocol.Outbound) {
       if (closed || !bindingCurrent()) return false
-      const raw = JSON.stringify(msg)
+      if (options.tenant !== undefined && msg.type === "event") return false
+      const raw = JSON.stringify(
+        options.tenant !== undefined && msg.type === "heartbeat"
+          ? {
+              type: "heartbeat",
+              instanceId: connectionId,
+              sessionIds: msg.sessions.map((session) => session.id),
+              ...(msg.confirmationId === undefined ? {} : { confirmationId: msg.confirmationId }),
+            }
+          : msg,
+      )
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(raw)
         return true

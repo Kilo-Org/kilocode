@@ -84,6 +84,8 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async gateway() { throw new Error("unexpected Gateway call") },
     async liveConnectCredential() { throw new Error("unexpected relay mint") },
     async registerRelaySession() { throw new Error("unexpected relay registration") },
+    async acquireRoster() { throw new Error("unexpected roster grant") },
+    async liveRosterCredential() { throw new Error("unexpected roster mint") },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
