@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client, managedEventServiceBase, type PolicyGrant } from "../../src/kilocode/account/uts"
+import { HostedScopes, client, managedEventServiceBase, type PolicyGrant } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -163,6 +163,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     eventScope,
     liveScope,
     ingestScope,
+    ...Object.values(HostedScopes),
   ])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
@@ -266,6 +267,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           eventScope,
           liveScope,
           ingestScope,
+          ...Object.values(HostedScopes),
         ])
         return device()
       }

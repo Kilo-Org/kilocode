@@ -1,5 +1,7 @@
 // kilocode_change - new file
-import { client, managedFetch } from "../../src/kilocode/account/uts"
+import { client, HostedScopes, managedFetch } from "../../src/kilocode/account/uts"
+import { provider } from "../../src/kilocode/session-hosting/kilo-cloud"
+import { Effect } from "effect"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import { CacheManager, CodeIndexConfigManager, CodeIndexServiceFactory } from "@kilocode/kilo-indexing/engine"
 import { createSessionIngestWriter } from "../../src/kilo-sessions/session-ingest-writer"
@@ -34,12 +36,22 @@ const access =
 const uploadBearer = "synthetic-session-upload"
 const uploadPath = "/api/session/fixture/ingest"
 
+const hostedBearers = new Set<string>()
 using peer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   ...(mode.startsWith("tls") ? { tls: { key: Bun.file(join(root, "key")), cert: Bun.file(join(root, "cert")) } } : {}),
   async fetch(request) {
     const path = new URL(request.url).pathname
+    if (path === "/kilo/session" || path.startsWith("/api/trpc/")) {
+      const bearer = request.headers.get("authorization")
+      if (!bearer) return new Response(null, { status: 401 })
+      hostedBearers.add(bearer)
+      if (path === "/kilo/session") {
+        return hostedBearers.size === 1 ? new Response(null, { status: 403 }) : Response.json([])
+      }
+      return Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
+    }
     if (path === `/api/organizations/${org}/policy/permission`) {
       if (request.headers.get("authorization") !== `Bearer ${policyBearer}`) return new Response(null, { status: 401 })
       return Response.json(
@@ -66,14 +78,27 @@ using peer = Bun.serve({
 })
 
 let minted = 0
+let hostedMinted = 0
 using issuer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  fetch(request) {
+  async fetch(request) {
     if (new URL(request.url).pathname !== "/token") return new Response(null, { status: 404 })
-    minted++
-    const token = { access_token: access, expires_in: 600, token_type: "Bearer", scope: "kilo-gateway:inference" }
-    return Response.json({ ...token, issued_tokens: [{ ...token, audience: "kilo-gateway" }] })
+    const scope = String((await request.formData()).get("scope"))
+    if (scope === "kilo-gateway:inference") {
+      minted++
+      const token = { access_token: access, expires_in: 600, token_type: "Bearer", scope }
+      return Response.json({ ...token, issued_tokens: [{ ...token, audience: "kilo-gateway" }] })
+    }
+    const audience = scope === HostedScopes.repositories ? "kilo-api" : "cloud-agent-next"
+    const claims = {
+      iss: "http://localhost:8800", env: "development", aud: audience,
+      client_id: "kilo-cli", sub: "fixture", sid, scope,
+      exp: Math.floor(Date.now() / 1000) + 600,
+    }
+    const access_token = `eyJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.fixture${++hostedMinted}`
+    const token = { access_token, expires_in: 600, token_type: "Bearer", scope }
+    return Response.json({ ...token, issued_tokens: [{ ...token, audience }] })
   },
 })
 
@@ -133,3 +158,29 @@ try {
   if (!mode.startsWith("tls") || process.env.NODE_EXTRA_CA_CERTS) throw error
   console.log("upload certificate refused")
 }
+
+const lifetime = new AbortController()
+const cloud = provider({
+  env: { KILO_CLI_UTS_ENVIRONMENT: "development" },
+  account: async () => ({
+    userID: grant.sub,
+    ingestOwner: "fixture-owner",
+    signal: lifetime.signal,
+    check: () => lifetime.signal.throwIfAborted(),
+    hold: () => () => {},
+    credential: (scope, signal) => managed.hostedCredential(grant, scope, signal),
+  }),
+  fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname, search } = new URL(String(input))
+    return fetch(new URL(pathname + search, peer.url), init)
+  }, { preconnect: fetch.preconnect }),
+})
+for (const [label, operation] of [
+  ["worker", Effect.asVoid(cloud.list())],
+  ["worker again", Effect.asVoid(cloud.list())],
+  ["web", Effect.asVoid(cloud.listWorkspaceRepositoryCatalog!({ personal: true }))],
+] as const) {
+  const result = await Effect.runPromise(Effect.result(operation))
+  console.log(label, result._tag === "Success" ? "delivered" : "refused")
+}
+console.log("hosted exchanges", hostedMinted, "hosted deliveries", hostedBearers.size)

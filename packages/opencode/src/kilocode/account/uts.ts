@@ -15,6 +15,15 @@ const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
+export const HostedScopes = {
+  read: "cloud-agent-next:sessions.read",
+  write: "cloud-agent-next:sessions.write",
+  delete: "cloud-agent-next:sessions.delete",
+  repositories: "kilo-api:cloud-agent.repositories.read",
+} as const
+export type HostedScope = (typeof HostedScopes)[keyof typeof HostedScopes]
+const CLOUD_AGENT_AUDIENCE = "cloud-agent-next"
+const hostedScopes = Object.values(HostedScopes)
 const LIVE_SCOPE = "session-ingest:live.connect"
 const INGEST_SCOPE = "session-ingest:sessions.write"
 const INGEST_AUDIENCE = "session-ingest"
@@ -160,11 +169,13 @@ const Access = z.object({
   access_token: JWT,
   expires_in: z.number().int().min(1).max(600),
   token_type: z.literal("Bearer"),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, INGEST_SCOPE, EVENT_SCOPE, LIVE_SCOPE]),
+  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, INGEST_SCOPE, EVENT_SCOPE, LIVE_SCOPE, ...hostedScopes]),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
-    Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE]) }),
+    Access.extend({
+      audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
+    }),
   ]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
@@ -173,9 +184,9 @@ type Issued = { answer: z.infer<typeof TokenResponse>; sub: string; sid: string;
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
-  scope: z.enum([PROFILE_SCOPE, GATEWAY_SCOPE, POLICY_SCOPE, INGEST_SCOPE, EVENT_SCOPE, LIVE_SCOPE]),
+  scope: Access.shape.scope,
   exp: z.number().int().positive(),
   org: z.uuid().optional(),
   act: z.never().optional(),
@@ -345,6 +356,7 @@ export type AccountClient = {
     check: () => void,
     dispatchSignal?: () => AbortSignal,
   ) => Promise<Response>
+  hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (
     grant: Grant,
@@ -365,13 +377,14 @@ export function managedFetch(url: URL, init: RequestInit) {
 }
 
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
+
 export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = location(env)
-  const grantScope = where.ingest ? `${GRANT_SCOPE} ${RELAY_SCOPE}` : GRANT_SCOPE
+  const grantScope = where.ingest ? `${GRANT_SCOPE} ${RELAY_SCOPE} ${hostedScopes.join(" ")}` : GRANT_SCOPE
   type Destination = "profile" | "balance" | "gateway" | "ingest" | "policy" | "live" | "registration"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
@@ -604,7 +617,11 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination | "events", signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(
+    grant: Grant,
+    destination: Destination | "events" | HostedScope,
+    signal: AbortSignal,
+  ): Promise<ScopedToken> {
     const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
     const target =
       destination === "policy"
@@ -617,12 +634,25 @@ export function client(
               ? gatewayTarget
               : destination === "events"
                 ? eventTarget
-                : profileTarget
+                : destination === "profile" || destination === "balance"
+                  ? profileTarget
+                  : {
+                      scope: destination,
+                      audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
+                    }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new GatewayReauthorizationRequired()
+        }
+        if (error instanceof OAuthError && hostedScopes.some((scope) => scope === destination)) {
+          if (error.code === "invalid_scope") {
+            throw new AccountError("Sign out of Kilo and sign in again to authorize hosted sessions", "reconnect_required")
+          }
+          if (error.status === 403 || error.code === "invalid_target") {
+            throw new AccountError("Kilo refused hosted session access", "denied")
+          }
         }
         if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new SessionIngestReauthorizationRequired()
@@ -866,6 +896,7 @@ export function client(
     gateway,
     eventTicket,
     ingestCredential,
+    hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,
     liveConnectCredential,
     registerRelaySession,
     forget,
