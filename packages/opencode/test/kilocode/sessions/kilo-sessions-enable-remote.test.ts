@@ -11,18 +11,23 @@ import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { RemoteSender } from "../../../src/kilo-sessions/remote-sender"
 import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
 import { tmpdir } from "../../fixture/fixture"
+import { AppRuntime } from "../../../src/effect/app-runtime"
+import { Session } from "../../../src/session/session"
 
 const account = {
   mints: 0,
   token: "uts-live-token",
   signedOut: false,
   error: undefined as unknown,
+  registrationError: undefined as Error | undefined,
 }
 
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
     checkLiveConnectBinding: () => {},
-    registerRelaySession: async () => {},
+    registerRelaySession: async () => {
+      if (account.registrationError) throw account.registrationError
+    },
     liveConnectCredential: async () => {
       account.mints += 1
       if (account.signedOut) return undefined
@@ -39,6 +44,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
     account.mints = 0
     account.signedOut = false
     account.error = undefined
+    account.registrationError = undefined
     options = undefined
     KiloSessions.resetInstanceAdvertisementForTests()
 
@@ -133,5 +139,23 @@ describe("KiloSessions.enableRemote managed credential", () => {
     expect(String(failure)).toContain("kilo account logout")
     expect(String(failure)).toContain("kilo account login")
     expect(options).toBeUndefined()
+  })
+
+  test("a session cannot attach until registration succeeds", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        await KiloSessions.enableRemote()
+        const { id } = await AppRuntime.runPromise(Session.Service.use((svc) => svc.create({})))
+        account.registrationError = new Error("Relay registration refused")
+        await expect(KiloSessions.attachRemoteSession(id)).rejects.toThrow("Relay registration refused")
+        expect(KiloSessions.hasRemoteSession(id)).toBe(false)
+
+        account.registrationError = undefined
+        await KiloSessions.attachRemoteSession(id)
+        expect(KiloSessions.hasRemoteSession(id)).toBe(true)
+      },
+    })
   })
 })
