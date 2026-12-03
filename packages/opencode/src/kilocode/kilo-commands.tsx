@@ -295,12 +295,11 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                     const result = await sdk.client.kilo.organization.set({
                       organizationId: orgId,
                     })
-                    if (result.error) {
+                    if (result.data !== true) {
                       toast.show({
-                        message: "Failed to switch team",
+                        message: result.error?.message || "Failed to switch team",
                         variant: "error",
                       })
-                      dialog.clear()
                       return
                     }
 
@@ -329,7 +328,6 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                       message: "Failed to switch team",
                       variant: "error",
                     })
-                    dialog.clear()
                   }
                 }}
               />

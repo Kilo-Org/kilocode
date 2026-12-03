@@ -163,7 +163,6 @@ const live: Layer.Layer<
       if (input.model.providerID === "kilo") {
         const route = ManagedInference.routed.get(input.model)
         yield* checkInference({
-          credential: { local: false },
           scope: route?.scope ?? ManagedInference.selected.get(input.model),
           verify: ManagedInference.verify(models, route?.choice ?? input.model.api.id),
         })

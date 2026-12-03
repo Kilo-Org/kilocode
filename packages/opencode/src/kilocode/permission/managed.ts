@@ -84,7 +84,11 @@ export function refusal(reason: typeof Reason.Type, permission?: string) {
 }
 
 export function publicState(state: PolicyState): PermissionV1.ManagedState {
-  if (state.status === "personal" || state.status === "unavailable") return state
+  if (state.status === "personal") return { status: "personal" }
+  if (state.status === "unavailable")
+    return { status: state.status, organization: state.organization, reason: state.reason }
+  if (state.status === "disabled")
+    return { status: state.status, organization: state.organization, revision: 0, unrestricted: true }
   const flags = state.policy.policy.client_configuration
   return {
     status: state.status,
@@ -153,10 +157,9 @@ export function revision(state: PolicyState, manual: boolean) {
 
 export function stamp(state: PolicyState) {
   if (state.status === "active" || state.status === "disabled") return state.stamp
-  return state.status
+  return scope(state)
 }
 
 export function scope(state: PolicyState) {
-  if (state.status === "active" || state.status === "disabled") return state.scope
-  return state.status
+  return state.status === "unavailable" ? state.status : (state.scope ?? "personal")
 }

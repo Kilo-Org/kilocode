@@ -9,17 +9,16 @@ import {
 } from "@kilocode/kilo-gateway"
 import {
   HEADER_FEATURE,
+  KILO_API_BASE,
   resolveKiloGatewayUrl,
   clearModesCache,
   fetchBalance,
   fetchKilocodeNotifications,
   fetchKiloPassState,
   fetchOrganizationModes,
-  fetchProfile,
-  InvalidTokenError,
 } from "@kilocode/kilo-gateway"
 import { buildKiloHeaders } from "@kilocode/kilo-gateway"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import * as Log from "@opencode-ai/core/util/log"
@@ -29,8 +28,10 @@ import { KilocodeConfig } from "@/kilocode/config/config"
 import { ClaudeMigration } from "@/kilocode/config/claude-migration"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
-import { organization as catalogOrganization } from "@/kilocode/provider/catalog"
+import { token as catalogToken } from "@/kilocode/provider/catalog"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { context } from "@/kilocode/permission/managed-context"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Storage } from "@/storage/storage"
 import { Instance } from "@/kilocode/instance"
@@ -64,7 +65,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     const storage = yield* Storage.Service
     const checkInference = ManagedInference.check(auth, config)
 
-    const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* () {
+    const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* (ctx: { query: { refresh?: boolean } }) {
       if (usesManagedKiloAccount()) {
         const result = yield* managedAccountOperation((account) => account.read(true)).pipe(
           Effect.mapError((error) =>
@@ -97,24 +98,32 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           accountVersion: result.state.version,
         }
       }
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
-      if (!info || info.type !== "oauth") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
+      const result = yield* context(auth, config, { refresh: ctx.query.refresh })
+      if (!result.profile && !result.denial) return yield* new HttpApiError.Unauthorized({})
 
-      const currentOrgId = info.accountId ?? null
-      const [profile, balance, kiloPass] = yield* Effect.tryPromise({
-        try: () =>
-          Promise.all([
-            fetchProfile(info.access),
-            fetchBalance(info.access, currentOrgId ?? undefined, log),
-            fetchKiloPassState(info.access),
-          ]),
-        catch: (err) =>
-          err instanceof InvalidTokenError ? new HttpApiError.Unauthorized({}) : new HttpApiError.BadRequest({}),
-      })
-      return { profile, balance, kiloPass, currentOrgId }
+      const bearer = result.bearer
+      // The ancillary APIs still use the gateway's startup origin. Don't send
+      // the effective credential there unless it matches the context origin.
+      const [balance, kiloPass] =
+        !result.denial && bearer && result.origin === KILO_API_BASE
+          ? yield* Effect.promise(() =>
+              Promise.all([
+                fetchBalance(bearer, result.organization, log),
+                result.organization ? null : fetchKiloPassState(bearer),
+              ]),
+            )
+          : [null, null]
+      return {
+        profile: result.profile ?? { email: "" },
+        balance,
+        kiloPass,
+        currentOrgId: result.organization ?? null,
+        ...(result.state && { clientContext: result.state }),
+        ...(result.denial && { workDenied: result.denial }),
+      }
     })
 
-    const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* () {
+    const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* (ctx: { query: { refresh?: boolean } }) {
       if (usesManagedKiloAccount()) {
         const { state: uts } = yield* managedAccountOperation((account) => account.read()).pipe(
           Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
@@ -125,14 +134,22 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
         return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
       }
+      const result = yield* context(auth, config, { refresh: ctx.query.refresh })
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       const cfg = yield* config.get()
-      const organizationId = catalogOrganization(cfg.provider?.kilo?.options, info)
-      const type = getToken(info) && (info?.type === "api" || info?.type === "oauth") ? info.type : undefined
+      const bearer: unknown = catalogToken(cfg.provider?.kilo?.options, info)
+      const type =
+        typeof bearer === "string" && bearer.trim() && bearer !== "anonymous"
+          ? info?.type === "oauth" && info.access === bearer && !process.env.KILO_API_KEY
+            ? ("oauth" as const)
+            : ("api" as const)
+          : undefined
       return {
         authenticated: !!type,
-        ...(type ? { type } : {}),
-        ...(organizationId == null ? {} : { organizationId }),
+        ...(type && { type }),
+        ...(result.organization && { organizationId: result.organization }),
+        ...(result.state && { clientContext: result.state }),
+        ...(result.denial && { workDenied: result.denial }),
       }
     })
 
@@ -158,19 +175,28 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       )
     })
 
+    const inference = Effect.fn("KiloGatewayHttpApi.inference")(function* () {
+      yield* denyUnsupportedKiloOperation
+      const result = yield* context(auth, config)
+      if (result.denial) return yield* new AccountContextError(result.denial)
+      if (!result.bearer) return yield* new HttpApiError.Unauthorized({})
+      return { token: result.bearer, organizationId: result.organization }
+    })
+
     const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (ctx: {
       payload: typeof AudioTranscriptionsBody.Type
     }) {
-      const info = yield* proxyAuth()
-      if (!info.auth) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-      if (!info.token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
+      const info = yield* inference()
 
       const request = yield* HttpServerRequest.HttpServerRequest
       const url = resolveKiloGatewayUrl("audio/transcriptions")
       const grant = yield* checkInference({
         credential: ManagedInference.kilo(info.token, info.organizationId, URL.parse(url)),
       }).pipe(Effect.result)
-      if (grant._tag === "Failure") return jsonError(grant.failure.message, 403)
+      if (grant._tag === "Failure") {
+        if (grant.failure.denial) return yield* new AccountContextError(grant.failure.denial)
+        return jsonError(grant.failure.message, 403)
+      }
       const response = yield* Effect.tryPromise({
         try: () =>
           fetch(url, {
@@ -222,13 +248,35 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
       if (!info || info.type !== "oauth") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
 
+      const result = yield* context(auth, config, { refresh: true, organization: ctx.payload.organizationId })
+      if (result.denial) return yield* new AccountContextError(result.denial)
+
+      const current = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
+      if (
+        current?.type !== "oauth" ||
+        current.access !== info.access ||
+        current.refresh !== info.refresh ||
+        current.expires !== info.expires ||
+        current.accountId !== info.accountId ||
+        result.bearer !== current.access
+      ) {
+        return yield* new AccountContextError({
+          reason: "context_changed",
+          message: "The Kilo account changed. Refresh your account and try again.",
+        })
+      }
+      if (current.accountId === result.organization) return true
+      if (process.env.KILO_AUTH_CONTENT) {
+        return yield* new AccountContextError({
+          reason: "credential_scope_mismatch",
+          message: "This Kilo organization selection is supplied by the environment and cannot be changed here.",
+        })
+      }
+
       yield* auth
         .set("kilo", {
-          type: "oauth",
-          refresh: info.refresh,
-          access: info.access,
-          expires: info.expires,
-          ...(ctx.payload.organizationId && { accountId: ctx.payload.organizationId }),
+          ...current,
+          accountId: result.organization,
         })
         .pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
 
