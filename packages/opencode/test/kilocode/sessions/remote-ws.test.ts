@@ -1856,11 +1856,12 @@ describe("RemoteWS", () => {
       expect(noIdResolved).toBe(true)
 
       const refused = conn.heartbeat({ requireSessionId: "target" })
-      const refusedResult = expect(refused).rejects.toThrow("Relay did not accept session ownership")
+      const refusal = refused.catch((error: unknown) => error)
       await flushLong()
       const refusedPayload = JSON.parse(socket.sent[2])
+      expect(refusedPayload.confirmationId).toEqual(expect.any(String))
       socket.onmessage?.({ data: JSON.stringify({ type: "heartbeat_ack", confirmationId: refusedPayload.confirmationId, confirmedSessionIds: ["other"] }) })
-      await refusedResult
+      expect(await refusal).toMatchObject({ message: "Relay did not accept session ownership" })
     })
   })
 
