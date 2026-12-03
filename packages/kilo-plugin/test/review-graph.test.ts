@@ -5,12 +5,12 @@ import { RelativePath } from "@opencode/schema/schema"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { describe, expect, test } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
-import { formatGraphForReview, packReviewBatches } from "../src/review/graph-format"
+import { computeBatchTargetChars, formatGraphForReview, packReviewBatches, ReviewBatch } from "../src/review/graph-format"
 import { createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import { generatePrompt } from "../src/review/prompt"
 import type { Scope } from "../src/review/scope"
@@ -30,6 +30,8 @@ const makePatch = (file: string, body: string, opts?: { oldFile?: string; status
     status: opts?.status ?? "modified",
   }
 }
+
+const pad = (label: string, len = 260, fill = "x") => `const ${label} = "${fill.repeat(len)}"`
 
 describe("review ChangeGraph (Layer 1 deterministic core)", () => {
   test("symbol-preserving echo filter collapses repetitive ripples without colliding distinct symbols", () => {
@@ -929,5 +931,311 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(deep).toContain("2. Deep review: for each review batch in the Semantic Change Graph, spawn one sub-agent per track")
     expect(deep).toContain("in parallel waves of at most 5 at a time")
     expect(deep).toContain("evaluate its batch for its assigned track only")
+  })
+
+  test("packReviewBatches splits an oversized connected component via topological foundation/sink/echo peeling under targetChars with 100% hunk coverage", () => {
+    const patches: FileDiff.Info[] = [
+      // Two hunks in src/auth.ts (~768 chars total <= 1000 targetChars -> must stay together in one foundation batch)
+      makePatch(
+        "src/auth.ts",
+        [
+          "@@ -1,2 +1,3 @@",
+          "-export function verifyToken(raw: string) {",
+          "+export function verifyToken(raw: string, strict: boolean) {",
+          `+  ${pad("authHead")}`,
+          "   return raw.length > 0",
+          "@@ -20,1 +21,2 @@",
+          "-  return raw.trim().length > 0",
+          `+  ${pad("authTail")}`,
+          "+  return strict ? raw.trim().length > 8 : raw.trim().length > 0",
+        ].join("\n"),
+      ),
+      // Second foundation file calling verifyToken and called by py/check_auth.py (~718 chars -> foundation total ~1486 > 1000 -> splits by file locality)
+      makePatch(
+        "src/session.ts",
+        [
+          "@@ -1,1 +1,4 @@",
+          "-export function createSession(tok: string) {",
+          "+export function createSession(tok: string, strict: boolean) {",
+          `+  ${pad("sessionLineA")}`,
+          `+  ${pad("sessionLineB")}`,
+          "+  return verifyToken(tok, strict)",
+        ].join("\n"),
+      ),
+      // Leaf / sink consumers across Go, Python (no test_ prefix), and a non-test TS UI page: zero outgoing def-use/rename/external-caller edges
+      makePatch(
+        "pkg/auth/verify_test.go",
+        [
+          "@@ -5,1 +5,2 @@",
+          '-if !verifyToken("abc") { t.Fail() }',
+          '+if !verifyToken("abc", true) { t.Fail() }',
+          `+${pad("goPadA", 140)}`,
+        ].join("\n"),
+      ),
+      makePatch(
+        "py/check_auth.py",
+        ["@@ -5,1 +5,2 @@", "-assert createSession('abc')", "+assert createSession('abc', True)", `+${pad("pyPadB", 140)}`].join("\n"),
+      ),
+      makePatch(
+        "src/pages/login-card.tsx",
+        ["@@ -10,1 +10,2 @@", "-return verifyToken('flow')", "+return verifyToken('flow', true)", `+${pad("leafPadC", 140)}`].join("\n"),
+      ),
+      // Three identical-shape echo call sites inside the SAME connected component (linked via verifyToken)
+      makePatch("src/echo1.ts", "@@ -3,1 +3,1 @@\n-const result = verifyToken(request.token)\n+const result = verifyToken(request.token, true)"),
+      makePatch("src/echo2.ts", "@@ -4,1 +4,1 @@\n-const output = verifyToken(context.token)\n+const output = verifyToken(context.token, true)"),
+      makePatch("src/echo3.ts", "@@ -5,1 +5,1 @@\n-const answer = verifyToken(payload.token)\n+const answer = verifyToken(payload.token, true)"),
+    ]
+
+    const graph = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "verifyToken", startLine: 1, endLine: 30, nameLine: 1, exported: true }],
+          references: [],
+        },
+        "src/session.ts": {
+          definitions: [{ name: "createSession", startLine: 1, endLine: 10, nameLine: 1, exported: true }],
+          references: [{ name: "verifyToken", line: 4 }],
+        },
+        "pkg/auth/verify_test.go": {
+          definitions: [{ name: "TestVerifyToken", startLine: 4, endLine: 8, nameLine: 4, exported: true }],
+          references: [{ name: "verifyToken", line: 5 }],
+        },
+        "py/check_auth.py": {
+          definitions: [{ name: "check_session_flow", startLine: 4, endLine: 8, nameLine: 4, exported: true }],
+          references: [{ name: "createSession", line: 5 }],
+        },
+        "src/pages/login-card.tsx": {
+          definitions: [{ name: "LoginCard", startLine: 9, endLine: 15, nameLine: 9, exported: true }],
+          references: [{ name: "verifyToken", line: 10 }],
+        },
+      },
+    })
+
+    // Confirm everything forms ONE single connected component before packing
+    expect(graph.components).toHaveLength(1)
+    expect(Object.values(graph.shapeClasses).filter((cls) => cls.isEcho)).toHaveLength(1)
+
+    const targetChars = 1000
+    const batches = packReviewBatches(graph, { targetChars })
+
+    // Every batch conforms to ReviewBatch Effect Schema and respects targetChars
+    expect(batches).toHaveLength(4)
+    for (const batch of batches) {
+      expect(Schema.is(ReviewBatch)(batch)).toBe(true)
+      expect(batch.estimatedChars).toBeLessThanOrEqual(targetChars)
+    }
+
+    // Strict 100% hunk coverage (every hunk appears in exactly one batch)
+    const allBatchHunks = batches.flatMap((b) => b.hunkIds)
+    expect(new Set(allBatchHunks).size).toBe(allBatchHunks.length)
+    expect([...allBatchHunks].sort()).toEqual(Object.keys(graph.hunks).sort())
+
+    // Pure-echo hunks are peeled into a trailing pure-echo batch
+    const echoBatches = batches.filter((b) => b.isPureEcho)
+    expect(echoBatches).toHaveLength(1)
+    expect(batches.at(-1)!.isPureEcho).toBe(true)
+    expect([...echoBatches[0]!.files].sort()).toEqual(["src/echo1.ts", "src/echo2.ts", "src/echo3.ts"])
+
+    // Topological peeling orders foundation batches before sink/leaf batches with zero path regexes
+    const nonEchoBatches = batches.filter((b) => !b.isPureEcho)
+    expect(nonEchoBatches.map((b) => [...b.files].sort())).toEqual([
+      ["src/auth.ts"],
+      ["src/session.ts"],
+      ["pkg/auth/verify_test.go", "py/check_auth.py", "src/pages/login-card.tsx"],
+    ])
+
+    // Single file under targetChars (src/auth.ts with 2 hunks) is never split across batches
+    const authBatch = nonEchoBatches[0]!
+    const authHunkIds = Object.values(graph.hunks)
+      .filter((h) => h.file === "src/auth.ts")
+      .map((h) => h.id)
+    expect(authHunkIds).toHaveLength(2)
+    expect(authBatch.hunkIds).toEqual(authHunkIds)
+
+    // Cross-batch causal edges remain visible in formatted output with peer batch/file annotation
+    const formatted = formatGraphForReview(graph, batches)
+    expect(formatted).toContain("(B1:src/auth.ts) --def-use:verifyToken-->")
+    expect(formatted).toContain("--def-use:verifyToken--> H3 (B2:src/session.ts)")
+  })
+
+  test("packReviewBatches places renamed module hunks in foundation ahead of sink import updates", () => {
+    const patches: FileDiff.Info[] = [
+      makePatch(
+        "src/sessionAuth.ts",
+        [
+          "@@ -1,2 +1,4 @@",
+          "-// oldAuth module",
+          "+// sessionAuth module",
+          `+${pad("renameA", 220)}`,
+          `+${pad("renameB", 220)}`,
+          " export const ok = true",
+        ].join("\n"),
+        { oldFile: "src/oldAuth.ts" },
+      ),
+      makePatch("src/alphaImporter.ts", '@@ -1,1 +1,1 @@\n-import { ok } from "./oldAuth"\n+import { ok } from "./sessionAuth"'),
+      makePatch("src/betaImporter.ts", '@@ -1,1 +1,2 @@\n-import { ok } from "./oldAuth"\n+import { ok } from "./sessionAuth"\n+export const ready = ok'),
+    ]
+
+    const graph = buildDeterministicGraph({ patches })
+    expect(graph.components).toHaveLength(1)
+    expect(graph.edges.filter((edge) => edge.kind === "rename")).toHaveLength(2)
+
+    // Alphabetically alphaImporter/betaImporter sort before sessionAuth, so foundation-first order must place sessionAuth first.
+    const batches = packReviewBatches(graph, { targetChars: 600 })
+    expect(batches).toHaveLength(2)
+    expect(batches[0]!.files).toEqual(["src/sessionAuth.ts"])
+    expect([...batches[1]!.files].sort()).toEqual(["src/alphaImporter.ts", "src/betaImporter.ts"])
+    for (const batch of batches) {
+      expect(Schema.is(ReviewBatch)(batch)).toBe(true)
+      expect(batch.estimatedChars).toBeLessThanOrEqual(600)
+    }
+  })
+
+  test("packReviewBatches splits a single file that alone exceeds targetChars across batches under targetChars", () => {
+    const oversizedSingleFile = buildDeterministicGraph({
+      patches: [
+        makePatch(
+          "src/mega.ts",
+          [
+            "@@ -1,1 +1,2 @@",
+            "-export function megaFn() {",
+            "+export function megaFn(a: number) {",
+            `+  ${pad("mega1", 320)}`,
+            "@@ -20,1 +21,1 @@",
+            "-  return 1",
+            `+  ${pad("mega2", 320)}`,
+            "@@ -40,1 +42,1 @@",
+            "-  return 2",
+            `+  ${pad("mega3", 320)}`,
+          ].join("\n"),
+        ),
+      ],
+      fileSymbols: {
+        "src/mega.ts": {
+          definitions: [{ name: "megaFn", startLine: 1, endLine: 50, nameLine: 1, exported: true }],
+          references: [],
+        },
+      },
+    })
+    expect(oversizedSingleFile.components).toHaveLength(1)
+    const megaBatches = packReviewBatches(oversizedSingleFile, { targetChars: 500 })
+    expect(megaBatches).toHaveLength(3)
+    for (const batch of megaBatches) {
+      expect(Schema.is(ReviewBatch)(batch)).toBe(true)
+      expect(batch.estimatedChars).toBeLessThanOrEqual(500)
+    }
+    expect(megaBatches.flatMap((b) => b.hunkIds).sort()).toEqual(Object.keys(oversizedSingleFile.hunks).sort())
+  })
+
+  test("packReviewBatches classifies external-caller-only hunks as foundation and routes external callers only to their defining batch", () => {
+    const patches: FileDiff.Info[] = [
+      makePatch(
+        "src/auth.ts",
+        [
+          "@@ -1,2 +1,4 @@",
+          "-export function verifyToken(raw: string) {",
+          "+export function verifyToken(raw: string, strict: boolean) {",
+          `+  ${pad("authPayloadA", 320, "y")}`,
+          `+  ${pad("authPayloadB", 320, "y")}`,
+          "   return raw.length > 0",
+        ].join("\n"),
+      ),
+      makePatch(
+        "src/session.ts",
+        [
+          "@@ -1,1 +1,4 @@",
+          "-export function createSession(tok: string) {",
+          "+export function createSession(tok: string, strict: boolean) {",
+          `+  ${pad("sessionPayloadA", 320, "y")}`,
+          `+  ${pad("sessionPayloadB", 320, "y")}`,
+          "+  return verifyToken(tok, strict)",
+        ].join("\n"),
+      ),
+      // Non-test leaf consumer calling only verifyToken: src/session.ts has zero in-diff outgoing edges, only external-caller E3.
+      makePatch("src/cli-entry.ts", ["@@ -3,1 +3,1 @@", "-verifyToken('a')", "+verifyToken('a', true)"].join("\n")),
+      makePatch("src/c1.ts", "@@ -2,1 +2,1 @@\n-const result = verifyToken(request.token)\n+const result = verifyToken(request.token, true)"),
+      makePatch("src/c2.ts", "@@ -2,1 +2,1 @@\n-const output = verifyToken(context.token)\n+const output = verifyToken(context.token, true)"),
+      makePatch("src/c3.ts", "@@ -2,1 +2,1 @@\n-const answer = verifyToken(payload.token)\n+const answer = verifyToken(payload.token, true)"),
+    ]
+
+    const graph = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/auth.ts": {
+          definitions: [{ name: "verifyToken", startLine: 1, endLine: 10, nameLine: 1, exported: true }],
+          references: [],
+        },
+        "src/session.ts": {
+          definitions: [{ name: "createSession", startLine: 1, endLine: 10, nameLine: 1, exported: true }],
+          references: [{ name: "verifyToken", line: 4 }],
+        },
+        "src/cli-entry.ts": {
+          definitions: [],
+          references: [{ name: "verifyToken", line: 3 }],
+        },
+      },
+      externalCallers: [
+        { id: "E1", file: "src/legacy-api.ts", line: 14, symbol: "verifyToken", snippet: "verifyToken(hdr)" },
+        { id: "E2", file: "src/legacy-rpc.ts", line: 28, symbol: "verifyToken", snippet: "verifyToken(meta.tok)" },
+        { id: "E3", file: "src/worker.ts", line: 42, symbol: "createSession", snippet: "createSession(job.tok)" },
+      ],
+    })
+
+    // All hunks + all 3 external callers belong to one single connected component before splitting
+    expect(graph.components).toHaveLength(1)
+    expect([...graph.components[0]!.externalCallerIds].sort()).toEqual(["E1", "E2", "E3"])
+
+    const batches = packReviewBatches(graph, { targetChars: 900 })
+    const authBatch = batches.find((b) => b.files.includes("src/auth.ts"))!
+    const sessionBatch = batches.find((b) => b.files.includes("src/session.ts"))!
+    const sinkBatch = batches.find((b) => b.files.includes("src/cli-entry.ts"))!
+    const echoBatch = batches.find((b) => b.isPureEcho)!
+
+    // Every batch is distinct (session stays foundation via E3 instead of merging with cli-entry), conforms to schema, and stays under targetChars
+    expect(new Set([authBatch.id, sessionBatch.id, sinkBatch.id, echoBatch.id]).size).toBe(4)
+    expect(batches.map((b) => b.id)).toEqual([authBatch.id, sessionBatch.id, sinkBatch.id, echoBatch.id])
+    for (const batch of batches) {
+      expect(Schema.is(ReviewBatch)(batch)).toBe(true)
+      expect(batch.estimatedChars).toBeLessThanOrEqual(900)
+    }
+
+    // External callers and symbols are routed strictly to the batch containing their defining hunk
+    expect(authBatch.symbols).toEqual(["verifyToken"])
+    expect([...authBatch.externalCallerIds].sort()).toEqual(["E1", "E2"])
+
+    expect(sessionBatch.symbols).toEqual(["createSession"])
+    expect(sessionBatch.externalCallerIds).toEqual(["E3"])
+
+    expect(sinkBatch.symbols).toEqual([])
+    expect(sinkBatch.externalCallerIds).toEqual([])
+
+    expect(echoBatch.symbols).toEqual([])
+    expect(echoBatch.externalCallerIds).toEqual([])
+
+    // 100% hunk coverage invariant
+    expect(batches.flatMap((b) => b.hunkIds).sort()).toEqual(Object.keys(graph.hunks).sort())
+  })
+
+  test("computeBatchTargetChars clamps by contextTokens and packReviewBatches falls back to it when targetChars is omitted", () => {
+    expect(computeBatchTargetChars(undefined)).toBe(12_000)
+    expect(computeBatchTargetChars(0)).toBe(12_000)
+    expect(computeBatchTargetChars(-1_000)).toBe(12_000)
+    expect(computeBatchTargetChars(16_000)).toBe(4_000)
+    expect(computeBatchTargetChars(32_000)).toBe(6_400)
+    expect(computeBatchTargetChars(64_000)).toBe(12_000)
+    expect(computeBatchTargetChars(200_000)).toBe(12_000)
+
+    // Two unrelated ~3_000-char files: fit together under 12_000 (200k tokens), split under 4_000 (16k tokens).
+    const twoMediumFiles = Array.from({ length: 2 }, (_, file) => {
+      const lines = Array.from({ length: 10 + file }, (_, line) => `+const m${file}_${line} = "${"z".repeat(260)}"`)
+      return makePatch(`src/med${file}/mod.ts`, [`@@ -0,0 +1,${lines.length} @@`, ...lines].join("\n"))
+    })
+    const graph = buildDeterministicGraph({ patches: twoMediumFiles })
+
+    expect(packReviewBatches(graph, { contextTokens: 200_000 })).toHaveLength(1)
+    expect(packReviewBatches(graph, { contextTokens: 16_000 })).toHaveLength(2)
+    // Explicit targetChars takes precedence over contextTokens.
+    expect(packReviewBatches(graph, { targetChars: 12_000, contextTokens: 16_000 })).toHaveLength(1)
   })
 })

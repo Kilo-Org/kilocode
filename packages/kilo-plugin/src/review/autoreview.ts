@@ -6,7 +6,7 @@ import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect, Option, Schema, Stream } from "effect"
 import type { Env } from "./env"
-import { buildChangeGraph, type ChangeGraph } from "./graph"
+import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
 import type { ReviewStore } from "./graph-tools"
 import { generatePrompt } from "./prompt"
@@ -64,7 +64,6 @@ export function writeAutoReviewEnabled(storage: Context["storage"], enabled: boo
 }
 
 type SessionCycleState = {
-  busy: boolean
   inFlight: boolean
   cycles: number
   lastReviewedHash?: string
@@ -78,7 +77,7 @@ export type AutoReviewDecision =
 
 /**
  * Pure per-session state machine enforcing bounded auto-review cycles:
- * - Only triggers on `busy -> idle` transitions.
+ * - Triggered on durable `session.execution.succeeded` events (never on user interrupts or failed turns).
  * - Resets cycle count when a new human prompt arrives.
  * - Skips immediately when `contentHash` is unchanged (zero self-trigger / infinite-loop risk).
  * - Hard-caps at `MAX_AUTOREVIEW_CYCLES` per turn before escalating to the user.
@@ -88,21 +87,12 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
   const getOrCreate = (sessionID: string): SessionCycleState => {
     const existing = sessions.get(sessionID)
     if (existing) return existing
-    const fresh: SessionCycleState = { busy: false, inFlight: false, cycles: 0 }
+    const fresh: SessionCycleState = { inFlight: false, cycles: 0 }
     sessions.set(sessionID, fresh)
     return fresh
   }
 
   return {
-    markBusy: (sessionID: string) => {
-      getOrCreate(sessionID).busy = true
-    },
-    consumeIdleAfterBusy: (sessionID: string): boolean => {
-      const state = sessions.get(sessionID)
-      if (!state || !state.busy) return false
-      state.busy = false
-      return true
-    },
     evaluate: (input: {
       readonly sessionID: string
       readonly contentHash: string
@@ -150,18 +140,12 @@ export function generateAutoReviewPrompt(input: {
   readonly maxCycles?: number
 }) {
   const max = input.maxCycles ?? MAX_AUTOREVIEW_CYCLES
-  const guidance = [
-    `AUTONOMOUS AUTO-REVIEW CYCLE ${input.cycle}/${max}.`,
-    "Do NOT call the question tool.",
-    "After reviewing the findings from review_get_results, filter strictly to high-confidence CRITICAL and WARNING findings (ignore SUGGESTIONs).",
-    `If there are 0 CRITICAL/WARNING findings, reply briefly with "Auto-review cycle ${input.cycle}/${max}: APPROVE (no blocking issues)." and make NO file edits.`,
-    "If there are >= 1 CRITICAL/WARNING findings, fix them directly in the codebase, run relevant verification (typecheck/tests), and summarize the fixes concisely.",
-  ].join(" ")
   return generatePrompt(
-    { target: { kind: "uncommitted" }, effort: "normal", guidance },
+    { target: { kind: "uncommitted" }, effort: "normal", guidance: "" },
     input.scope,
     input.graph,
     input.reviewId,
+    { autonomous: { cycle: input.cycle, maxCycles: max } },
   )
 }
 
@@ -222,17 +206,16 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
 
   if (!ctx.event) return
 
-  yield* ctx.event.subscribe({ types: ["session.status", "session.deleted"] }).pipe(
+  yield* ctx.event.subscribe({ types: ["session.execution.succeeded", "session.deleted"] }).pipe(
     Stream.runForEach((event) =>
       Effect.gen(function* () {
         switch (event.type) {
           case "session.deleted":
             tracker.forget(event.data.sessionID)
             return
-          case "session.status":
-            yield* handleStatusEvent({
+          case "session.execution.succeeded":
+            yield* maybeTriggerAutoReview({
               sessionID: event.data.sessionID,
-              status: event.data.status,
               ctx,
               bus,
               env,
@@ -256,32 +239,6 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
   )
 })
 
-const handleStatusEvent = Effect.fn("KiloReview.handleAutoReviewStatus")(function* (input: {
-  readonly sessionID: SessionID
-  readonly status: { readonly type: "idle" | "busy" | "retry" }
-  readonly ctx: Context
-  readonly bus: Bus.Interface
-  readonly env: Env
-  readonly reviewStore: ReviewStore
-  readonly tracker: ReturnType<typeof createAutoReviewTracker>
-}) {
-  switch (input.status.type) {
-    case "busy":
-      input.tracker.markBusy(input.sessionID)
-      return
-    case "retry":
-      return
-    case "idle":
-      if (!input.tracker.consumeIdleAfterBusy(input.sessionID)) return
-      yield* maybeTriggerAutoReview(input)
-      return
-    default: {
-      const _: never = input.status.type
-      throw new Error(`Unhandled session status type: ${String(_)}`)
-    }
-  }
-})
-
 const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(function* (input: {
   readonly sessionID: SessionID
   readonly ctx: Context
@@ -296,28 +253,49 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
 
   // Never trigger nested auto-reviews on child/sub-agent sessions.
   const session = yield* ctx.session.get({ sessionID }).pipe(
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Auto-review could not load session", { sessionID, cause: Cause.pretty(cause) }).pipe(
+            Effect.as(undefined),
+          ),
+    ),
   )
-  if (!session || session.parentID) return
+  if (
+    !session ||
+    session.parentID ||
+    session.location.directory !== env.location.directory ||
+    session.location.workspaceID !== env.location.workspaceID
+  ) {
+    return
+  }
 
   const scope = yield* initScope({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, env).pipe(
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Auto-review could not resolve uncommitted scope", {
+            sessionID,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(undefined)),
+    ),
   )
   if (!scope || !("patches" in scope) || !scope.patches || scope.patches.length === 0) return
 
   const messages = yield* ctx.session.context({ sessionID }).pipe(
     Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([] as SessionMessage.Info[]),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Auto-review could not load session context", {
+            sessionID,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as([] as SessionMessage.Info[])),
     ),
   )
 
-  const graph = yield* buildChangeGraph({ patches: scope.patches, directory: env.directory, messages }).pipe(
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-  )
-  if (!graph || graph.stats.totalHunks === 0) return
-
+  const contentHash = computePatchesHash(scope.patches)
   const latestUserPromptId = findLatestHumanPromptId(messages)
-  const decision = tracker.evaluate({ sessionID, contentHash: graph.contentHash, latestUserPromptId })
+  const decision = tracker.evaluate({ sessionID, contentHash, latestUserPromptId })
 
   switch (decision.kind) {
     case "skip":
@@ -328,7 +306,19 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
       return
     }
     case "run": {
-      tracker.beginCycle(sessionID, graph.contentHash)
+      const graph = yield* buildChangeGraph({ patches: scope.patches, directory: env.directory, messages }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Auto-review could not build ChangeGraph", {
+                sessionID,
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.as(undefined)),
+        ),
+      )
+      if (!graph || graph.stats.totalHunks === 0) return
+
+      tracker.beginCycle(sessionID, contentHash)
       yield* Effect.gen(function* () {
         const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
         if (ctx.tool) {
@@ -342,8 +332,15 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
             ),
           )
         }
+        const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
         const text = generateAutoReviewPrompt({ scope, graph, reviewId: run.reviewId, cycle: decision.cycle })
-        yield* ctx.session.prompt({ sessionID, text })
+        yield* bus.publish(TuiEvent.ToastShow, {
+          title: description,
+          message: `Reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s)`,
+          variant: "info",
+          duration: 5000,
+        })
+        yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
       }).pipe(
         Effect.ensuring(Effect.sync(() => tracker.finishCycle(sessionID))),
         Effect.catchCause((cause) =>

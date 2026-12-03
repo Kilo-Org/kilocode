@@ -617,13 +617,7 @@ function partitionComponents(
     if (parent.has(edge.fromId) && parent.has(edge.toId)) union(edge.fromId, edge.toId)
   }
 
-  const callersByHunk = new Map<string, string[]>()
-  for (const edge of edges) {
-    if (edge.kind !== "external-caller") continue
-    const list = callersByHunk.get(edge.fromId) ?? []
-    list.push(edge.toId)
-    callersByHunk.set(edge.fromId, list)
-  }
+  const callersByHunk = indexCallersByHunk(edges)
 
   const groups = new Map<string, IndexedHunk[]>()
   for (const hunk of hunks) {
@@ -646,6 +640,10 @@ function partitionComponents(
       isPureEcho: shapeClassIds.every((id) => shapeClasses[id]?.isEcho === true),
     }
   })
+}
+
+export function computePatchesHash(patches: readonly FileDiff.Info[]): string {
+  return Bun.hash(patches.map((p) => `${p.file}:${p.status}:${p.patch}`).join("\0")).toString(16)
 }
 
 function assembleGraph(input: {
@@ -674,7 +672,7 @@ function assembleGraph(input: {
     .filter((cls) => cls.isEcho)
     .reduce((sum, cls) => sum + (cls.hunkIds.length - 1), 0)
 
-  const contentHash = Bun.hash(input.patches.map((p) => `${p.file}:${p.status}:${p.patch}`).join("\0")).toString(16)
+  const contentHash = computePatchesHash(input.patches)
 
   return {
     version: 1,
@@ -808,6 +806,18 @@ function collectIdentifierReferences(
     }
   }
   return refs
+}
+
+/** Indexes `external-caller` edges by defining `hunkId` (single source of truth shared with batch packing). */
+export function indexCallersByHunk(edges: readonly CausalEdge[]): Map<string, string[]> {
+  const callersByHunk = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (edge.kind !== "external-caller") continue
+    const list = callersByHunk.get(edge.fromId) ?? []
+    list.push(edge.toId)
+    callersByHunk.set(edge.fromId, list)
+  }
+  return callersByHunk
 }
 
 function unique<T>(items: readonly T[]) {

@@ -159,6 +159,13 @@ describe("generatePrompt contract", () => {
     expect(text).toContain("NO_FINDINGS")
   })
 
+  test("includes a review-pass step checking additions against existing code for duplication", () => {
+    for (const text of all) {
+      expect(text).toContain("4. Check new additions for duplication against existing code")
+      expect(text).toContain("citing the existing file and symbol")
+    }
+  })
+
   test("each target has its exact header", () => {
     expect(all[0]).toContain("## Local Review for **uncommitted changes**")
     expect(all[1]).toContain("## Local Review for **branch diff**: `feature` -> `origin/v2`")

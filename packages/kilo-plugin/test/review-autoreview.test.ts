@@ -1,15 +1,24 @@
+import type { Bus } from "@opencode/core/bus"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { FileDiff } from "@opencode/schema/file-diff"
+import { SessionID } from "@opencode/schema/session-id"
 import { describe, expect, test } from "bun:test"
-import { Effect, type Schema } from "effect"
+import { Deferred, Effect, Queue, type Schema, Stream } from "effect"
+import { execFileSync } from "node:child_process"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import {
   createAutoReviewTracker,
   generateAutoReviewPrompt,
   parseAutoReviewArgs,
   readAutoReviewEnabled,
+  registerAutoReview,
   writeAutoReviewEnabled,
 } from "../src/review/autoreview"
+import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
+import { createReviewStore } from "../src/review/graph-tools"
 import type { Scope } from "../src/review/scope"
 
 function memoryStorage(): Context["storage"] {
@@ -47,16 +56,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     expect(await Effect.runPromise(readAutoReviewEnabled(storage))).toBe(false)
   })
 
-  test("createAutoReviewTracker enforces busy->idle transitions, skips unchanged diffs, caps at 2 cycles, and resets on new human prompt", () => {
+  test("createAutoReviewTracker skips unchanged diffs, caps at 2 cycles, and resets on new human prompt", () => {
     const tracker = createAutoReviewTracker(2)
     const sid = "ses_1"
 
-    // Idle without prior busy is ignored
-    expect(tracker.consumeIdleAfterBusy(sid)).toBe(false)
-
-    // Turn 1: busy -> idle with hash_a runs cycle 1
-    tracker.markBusy(sid)
-    expect(tracker.consumeIdleAfterBusy(sid)).toBe(true)
+    // Turn 1 with hash_a runs cycle 1
     expect(tracker.evaluate({ sessionID: sid, contentHash: "hash_a", latestUserPromptId: "msg_u1" })).toEqual({
       kind: "run",
       cycle: 1,
@@ -117,9 +121,161 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     const prompt = generateAutoReviewPrompt({ scope, graph, reviewId: "rev_abc123", cycle: 1 })
     expect(prompt).toContain("AUTONOMOUS AUTO-REVIEW CYCLE 1/2")
     expect(prompt).toContain("Do NOT call the question tool.")
-    expect(prompt).toContain("CRITICAL and WARNING")
+    expect(prompt).toContain("CRITICAL** and **WARNING")
     expect(prompt).toContain("reviewId=rev_abc123")
     expect(prompt).toContain("review_submit_batch")
     expect(prompt).toContain("review_get_results")
+    // Autonomous mode must not embed contradictory human-review no-edit / question directives.
+    expect(prompt).not.toContain("<user-guidance>")
+    expect(prompt).not.toContain("Example question tool call")
+    expect(prompt).not.toContain("not permission to edit")
+  })
+
+  test("registerAutoReview triggers on session.execution.succeeded after /autoreview --enable, skips child/foreign sessions and unchanged diffs", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-test-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export const strict = true\n")
+
+      const storage = memoryStorage()
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const commands = new Map<
+        string,
+        { execute: (input: { sessionID: SessionID; prompt: { text: string }; delivery: "queue" }) => Effect.Effect<void, unknown> }
+      >()
+      const syntheticCalls: { sessionID: string; text: string; description?: string; delivery?: string }[] = []
+      const barriers = new Map<string, Deferred.Deferred<void>>()
+      let toolReloads = 0
+
+      const rootSessionID = SessionID.make("ses_root_autoreview")
+      const childSessionID = SessionID.make("ses_child_autoreview")
+      const foreignSessionID = SessionID.make("ses_foreign_autoreview")
+      const patches: FileDiff.Info[] = [
+        {
+          file: "src/auth.ts",
+          patch: "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n",
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ]
+
+      const ctx = {
+        storage,
+        command: {
+          transform: (
+            cb: (editor: {
+              add: (def: {
+                name: string
+                execute: (input: { sessionID: SessionID; prompt: { text: string }; delivery: "queue" }) => Effect.Effect<void, unknown>
+              }) => void
+            }) => void,
+          ) =>
+            Effect.sync(() => {
+              cb({ add: (def) => commands.set(def.name, def) })
+            }),
+        },
+        tool: {
+          reload: () =>
+            Effect.sync(() => {
+              toolReloads += 1
+            }),
+        },
+        event: {
+          subscribe: (filter?: { readonly types?: readonly string[] }) =>
+            Stream.fromQueue(events).pipe(
+              Stream.filter((e) => !filter?.types || filter.types.includes(e.type)),
+            ),
+        },
+        session: {
+          get: (input: { sessionID: SessionID }) => {
+            const barrier = barriers.get(input.sessionID)
+            if (barrier) {
+              barriers.delete(input.sessionID)
+              return Deferred.succeed(barrier, undefined).pipe(Effect.as(undefined))
+            }
+            if (input.sessionID === childSessionID) {
+              return Effect.succeed({ id: childSessionID, parentID: rootSessionID, location: { directory: dir } })
+            }
+            if (input.sessionID === foreignSessionID) {
+              return Effect.succeed({ id: foreignSessionID, location: { directory: "/other/worktree" } })
+            }
+            return Effect.succeed({ id: rootSessionID, location: { directory: dir } })
+          },
+          context: () => Effect.succeed([{ id: "msg_u1", type: "user", text: "Enable strict auth" }]),
+          synthetic: (input: { sessionID: string; text: string; description?: string; delivery?: string }) =>
+            Effect.sync(() => {
+              syntheticCalls.push(input)
+            }),
+          prompt: () => Effect.void,
+        },
+      } as unknown as Context
+
+      const bus = {
+        publish: () => Effect.void,
+      } as unknown as Bus.Interface
+
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" as const }] }),
+          diff: () => Effect.succeed({ data: patches }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      const reviewStore = createReviewStore()
+      let barrierSeq = 0
+      const drainEvents = () =>
+        Effect.gen(function* () {
+          const barrierID = SessionID.make(`ses_barrier_${++barrierSeq}`)
+          const done = yield* Deferred.make<void>()
+          barriers.set(barrierID, done)
+          yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: barrierID } })
+          yield* Deferred.await(done)
+        })
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore })
+
+            // 1. Enable via /autoreview --enable command
+            const cmd = commands.get("autoreview")
+            expect(cmd).toBeDefined()
+            yield* cmd!.execute({ sessionID: rootSessionID, prompt: { text: "--enable" }, delivery: "queue" })
+
+            // 2. Child sub-agent and foreign-location sessions must NOT trigger auto-review
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: childSessionID } })
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: foreignSessionID } })
+            yield* drainEvents()
+            expect(syntheticCalls).toHaveLength(0)
+
+            // 3. Root session finishing with uncommitted changes MUST trigger Cycle 1/2
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* drainEvents()
+            expect(syntheticCalls).toHaveLength(1)
+            expect(syntheticCalls[0]!.sessionID).toBe(rootSessionID)
+            expect(toolReloads).toBe(1)
+            expect(reviewStore.hasRuns()).toBe(true)
+            expect(syntheticCalls[0]!.description).toContain("Auto-review cycle 1/2")
+            expect(syntheticCalls[0]!.text).toContain("AUTONOMOUS AUTO-REVIEW CYCLE 1/2")
+            expect(syntheticCalls[0]!.text).toContain("<change-graph>")
+
+            // 4. Same root session finishing again with unchanged diff MUST NOT re-trigger
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* drainEvents()
+            expect(syntheticCalls).toHaveLength(1)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

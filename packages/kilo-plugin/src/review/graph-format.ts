@@ -1,8 +1,9 @@
 import { Schema } from "effect"
 import path from "node:path"
-import type { ChangeGraph, GraphComponent } from "./graph"
+import { indexCallersByHunk, type ChangeGraph, type GraphComponent } from "./graph"
 
 const DEFAULT_BATCH_TARGET_CHARS = 12_000
+const MIN_BATCH_TARGET_CHARS = 4_000
 export const MAX_CONCURRENT_BATCHES = 5
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 const MAX_EDGES_PER_BATCH = 16
@@ -19,53 +20,221 @@ export const ReviewBatch = Schema.Struct({
 }).annotate({ identifier: "ChangeGraph.ReviewBatch" })
 export type ReviewBatch = typeof ReviewBatch.Type
 
+type PackedGroup = {
+  readonly componentIds: string[]
+  readonly hunkIds: string[]
+  chars: number
+  readonly locked: boolean
+}
+
+type SplitSlice = {
+  readonly hunkIds: readonly string[]
+  readonly chars: number
+  readonly isPureEcho: boolean
+}
+
+/**
+ * Computes the per-batch diff char budget for a sub-agent's context window.
+ * Clamps 5% of estimated context chars (`contextTokens * 4 * 0.05`) between `4_000` and `DEFAULT_BATCH_TARGET_CHARS`
+ * (`12_000` attention sweet-spot ceiling), falling back to `DEFAULT_BATCH_TARGET_CHARS` when omitted or non-positive.
+ */
+export function computeBatchTargetChars(contextTokens?: number): number {
+  if (contextTokens === undefined || !Number.isFinite(contextTokens) || contextTokens <= 0) {
+    return DEFAULT_BATCH_TARGET_CHARS
+  }
+  return Math.min(DEFAULT_BATCH_TARGET_CHARS, Math.max(MIN_BATCH_TARGET_CHARS, Math.floor(contextTokens * 4 * 0.05)))
+}
+
 /**
  * Bin-packs `ChangeGraph.components` into vertical `ReviewBatch`es bounded by `targetChars` (attention sweet spot;
- * callers can scale `targetChars` down for smaller sub-agent context windows). Concurrency is bounded separately
- * via wave dispatch (`MAX_CONCURRENT_BATCHES`), so packing never merges batches past `targetChars`.
+ * callers can scale `targetChars` down directly or via `contextTokens` for smaller sub-agent context windows).
+ * Oversized single components are split deterministically before dispatch (topological foundation/sink/echo peel,
+ * then file locality). Concurrency is bounded separately via wave dispatch (`MAX_CONCURRENT_BATCHES`), so packing
+ * never merges batches past `targetChars`.
  */
-export function packReviewBatches(graph: ChangeGraph, options?: { readonly targetChars?: number }): ReviewBatch[] {
-  const targetChars = options?.targetChars ?? DEFAULT_BATCH_TARGET_CHARS
-  const pureEcho = graph.components.filter((c) => c.isPureEcho)
-  const active = graph.components.filter((c) => !c.isPureEcho)
+export function packReviewBatches(
+  graph: ChangeGraph,
+  options?: { readonly targetChars?: number; readonly contextTokens?: number },
+): ReviewBatch[] {
+  const targetChars = options?.targetChars ?? computeBatchTargetChars(options?.contextTokens)
+  const callersByHunk = indexCallersByHunk(graph.edges)
+  const pureEcho = [...graph.components.filter((c) => c.isPureEcho)].sort((a, b) =>
+    componentLocalityKey(graph, a).localeCompare(componentLocalityKey(graph, b)),
+  )
+  const active = [...graph.components.filter((c) => !c.isPureEcho)].sort((a, b) =>
+    componentLocalityKey(graph, a).localeCompare(componentLocalityKey(graph, b)),
+  )
 
-  const sorted = [...active].sort((a, b) => componentLocalityKey(graph, a).localeCompare(componentLocalityKey(graph, b)))
-  const rawGroups: { components: GraphComponent[]; chars: number }[] = []
+  const activeGroups: PackedGroup[] = []
+  const echoGroups: PackedGroup[] = []
 
-  for (const comp of sorted) {
-    const chars = estimateComponentChars(graph, comp)
-    const last = rawGroups[rawGroups.length - 1]
-    if (last && last.chars + chars <= targetChars) {
-      last.components.push(comp)
-      last.chars += chars
+  for (const comp of active) {
+    const chars = estimateHunksChars(graph, comp.hunkIds)
+    if (chars <= targetChars) {
+      appendToPackedGroups(activeGroups, comp.id, comp.hunkIds, chars, targetChars)
       continue
     }
-    rawGroups.push({ components: [comp], chars })
+    for (const slice of splitOversizedComponent(graph, comp, targetChars)) {
+      if (slice.isPureEcho) {
+        appendToPackedGroups(echoGroups, comp.id, slice.hunkIds, slice.chars, targetChars)
+        continue
+      }
+      activeGroups.push({
+        componentIds: [comp.id],
+        hunkIds: [...slice.hunkIds],
+        chars: slice.chars,
+        locked: true,
+      })
+    }
   }
 
-  const batches = rawGroups.map((group, idx) => toReviewBatch(`B${idx + 1}`, group.components, group.chars, graph, false))
-  if (pureEcho.length > 0) {
-    const echoChars = pureEcho.reduce((sum, c) => sum + estimateComponentChars(graph, c), 0)
-    batches.push(toReviewBatch(`B${batches.length + 1}`, pureEcho, echoChars, graph, true))
+  for (const comp of pureEcho) {
+    const chars = estimateHunksChars(graph, comp.hunkIds)
+    if (chars <= targetChars) {
+      appendToPackedGroups(echoGroups, comp.id, comp.hunkIds, chars, targetChars)
+      continue
+    }
+    for (const ids of splitHunksByFileLocality(graph, comp.hunkIds, targetChars)) {
+      echoGroups.push({
+        componentIds: [comp.id],
+        hunkIds: ids,
+        chars: estimateHunksChars(graph, ids),
+        locked: true,
+      })
+    }
   }
-  return batches
+
+  const activeBatches = activeGroups.map((group, idx) =>
+    toReviewBatch(`B${idx + 1}`, group.componentIds, group.hunkIds, group.chars, graph, callersByHunk, false),
+  )
+  const echoBatches = echoGroups.map((group, idx) =>
+    toReviewBatch(
+      `B${activeBatches.length + idx + 1}`,
+      group.componentIds,
+      group.hunkIds,
+      group.chars,
+      graph,
+      callersByHunk,
+      true,
+    ),
+  )
+  return [...activeBatches, ...echoBatches]
+}
+
+function appendToPackedGroups(
+  groups: PackedGroup[],
+  componentId: string,
+  hunkIds: readonly string[],
+  chars: number,
+  targetChars: number,
+) {
+  const last = groups[groups.length - 1]
+  if (last && !last.locked && last.chars + chars <= targetChars) {
+    last.componentIds.push(componentId)
+    last.hunkIds.push(...hunkIds)
+    last.chars += chars
+    return
+  }
+  groups.push({ componentIds: [componentId], hunkIds: [...hunkIds], chars, locked: false })
+}
+
+function splitOversizedComponent(graph: ChangeGraph, comp: GraphComponent, targetChars: number): SplitSlice[] {
+  const buckets = partitionComponentHunks(graph, comp.hunkIds)
+  return buckets.flatMap((hunkIds) => {
+    const chars = estimateHunksChars(graph, hunkIds)
+    const slices = chars > targetChars ? splitHunksByFileLocality(graph, hunkIds, targetChars) : [hunkIds]
+    return slices.map((ids) => ({
+      hunkIds: ids,
+      chars: estimateHunksChars(graph, ids),
+      isPureEcho: ids.length > 0 && ids.every((id) => isEchoHunk(graph, id)),
+    }))
+  })
+}
+
+function partitionComponentHunks(graph: ChangeGraph, hunkIds: readonly string[]): readonly (readonly string[])[] {
+  const foundationIds = new Set(
+    graph.edges
+      .filter((edge) => edge.kind === "def-use" || edge.kind === "rename" || edge.kind === "external-caller")
+      .map((edge) => edge.fromId),
+  )
+  const echoHunks = hunkIds.filter((id) => isEchoHunk(graph, id))
+  const nonEcho = hunkIds.filter((id) => !isEchoHunk(graph, id))
+  const foundationHunks = nonEcho.filter((id) => foundationIds.has(id))
+  const sinkHunks = nonEcho.filter((id) => !foundationIds.has(id))
+  return [foundationHunks, sinkHunks, echoHunks].filter((bucket) => bucket.length > 0)
+}
+
+function splitHunksByFileLocality(graph: ChangeGraph, hunkIds: readonly string[], targetChars: number): string[][] {
+  const byFile = new Map<string, string[]>()
+  for (const hunkId of hunkIds) {
+    const file = graph.hunks[hunkId]!.file
+    const list = byFile.get(file) ?? []
+    list.push(hunkId)
+    byFile.set(file, list)
+  }
+
+  const fileGroups = [...byFile.entries()]
+    .sort(([fileA], [fileB]) => fileLocalityKey(fileA).localeCompare(fileLocalityKey(fileB)))
+    .map(([, ids]) => ({ item: ids, chars: estimateHunksChars(graph, ids) }))
+
+  const slices: string[][] = []
+  let pending: { readonly item: string[]; readonly chars: number }[] = []
+  const flushPending = () => {
+    if (pending.length === 0) return
+    slices.push(...packByBudget(pending, targetChars).map((group) => group.flat()))
+    pending = []
+  }
+
+  for (const group of fileGroups) {
+    if (group.chars > targetChars) {
+      flushPending()
+      slices.push(
+        ...packByBudget(
+          group.item.map((id) => ({ item: id, chars: estimateHunkChars(graph, id) })),
+          targetChars,
+        ),
+      )
+      continue
+    }
+    pending.push(group)
+  }
+  flushPending()
+  return slices
+}
+
+function packByBudget<T>(items: readonly { readonly item: T; readonly chars: number }[], targetChars: number): T[][] {
+  const groups: T[][] = []
+  let current: T[] = []
+  let currentChars = 0
+  for (const entry of items) {
+    if (current.length > 0 && currentChars + entry.chars > targetChars) {
+      groups.push(current)
+      current = []
+      currentChars = 0
+    }
+    current.push(entry.item)
+    currentChars += entry.chars
+  }
+  if (current.length > 0) groups.push(current)
+  return groups
 }
 
 function toReviewBatch(
   id: string,
-  components: readonly GraphComponent[],
+  componentIds: readonly string[],
+  hunkIds: readonly string[],
   estimatedChars: number,
   graph: ChangeGraph,
+  callersByHunk: ReadonlyMap<string, readonly string[]>,
   isPureEcho: boolean,
 ): ReviewBatch {
-  const hunkIds = components.flatMap((c) => c.hunkIds)
   const files = [...new Set(hunkIds.map((hId) => graph.hunks[hId]!.file))]
-  const symbols = [...new Set(components.flatMap((c) => c.symbols))]
-  const externalCallerIds = [...new Set(components.flatMap((c) => c.externalCallerIds))]
+  const symbols = [...new Set(hunkIds.flatMap((hId) => graph.hunks[hId]?.symbolsDefined ?? []))]
+  const externalCallerIds = [...new Set(hunkIds.flatMap((hId) => callersByHunk.get(hId) ?? []))]
   return {
     id,
-    componentIds: components.map((c) => c.id),
-    hunkIds,
+    componentIds: [...new Set(componentIds)],
+    hunkIds: [...hunkIds],
     files,
     symbols,
     externalCallerIds,
@@ -74,20 +243,30 @@ function toReviewBatch(
   }
 }
 
-function componentLocalityKey(graph: ChangeGraph, comp: GraphComponent) {
-  const firstFile = graph.hunks[comp.hunkIds[0]!]?.file ?? ""
-  return `${path.dirname(firstFile)}/${path.basename(firstFile)}`
+function isEchoHunk(graph: ChangeGraph, hunkId: string): boolean {
+  const hunk = graph.hunks[hunkId]
+  return hunk ? graph.shapeClasses[hunk.shapeClassId]?.isEcho === true : false
 }
 
-function estimateComponentChars(graph: ChangeGraph, comp: GraphComponent) {
+function fileLocalityKey(file: string) {
+  return `${path.dirname(file)}/${path.basename(file)}`
+}
+
+function componentLocalityKey(graph: ChangeGraph, comp: GraphComponent) {
+  return fileLocalityKey(graph.hunks[comp.hunkIds[0]!]?.file ?? "")
+}
+
+function estimateHunkChars(graph: ChangeGraph, hunkId: string) {
+  const hunk = graph.hunks[hunkId]
+  if (!hunk) return 0
   let chars = 0
-  for (const hunkId of comp.hunkIds) {
-    const hunk = graph.hunks[hunkId]
-    if (!hunk) continue
-    for (const line of hunk.removed) chars += line.length + 2
-    for (const line of hunk.added) chars += line.length + 2
-  }
+  for (const line of hunk.removed) chars += line.length + 2
+  for (const line of hunk.added) chars += line.length + 2
   return chars
+}
+
+function estimateHunksChars(graph: ChangeGraph, hunkIds: readonly string[]) {
+  return hunkIds.reduce((sum, hunkId) => sum + estimateHunkChars(graph, hunkId), 0)
 }
 
 /**
@@ -118,15 +297,24 @@ export function formatGraphForReview(graph: ChangeGraph, batches: readonly Revie
     }
   }
 
+  const batchByHunk = new Map<string, string>()
+  for (const batch of batches) {
+    for (const hunkId of batch.hunkIds) batchByHunk.set(hunkId, batch.id)
+  }
+
   lines.push("", "batches:")
   for (const batch of batches) {
-    lines.push(...formatBatchLines(graph, batch))
+    lines.push(...formatBatchLines(graph, batch, batchByHunk))
   }
 
   return lines.join("\n")
 }
 
-function formatBatchLines(graph: ChangeGraph, batch: ReviewBatch): string[] {
+function formatBatchLines(
+  graph: ChangeGraph,
+  batch: ReviewBatch,
+  batchByHunk: ReadonlyMap<string, string>,
+): string[] {
   const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
   const syms =
     batch.symbols.length > 0
@@ -140,9 +328,16 @@ function formatBatchLines(graph: ChangeGraph, batch: ReviewBatch): string[] {
   for (const hunkId of batch.hunkIds) {
     lines.push(formatHunkLine(graph, hunkId))
   }
-  const edges = graph.edges.filter((e) => e.kind !== "external-caller" && hunkSet.has(e.fromId) && hunkSet.has(e.toId))
+  const edgeEndpoint = (hunkId: string) => {
+    if (hunkSet.has(hunkId)) return hunkId
+    const meta = [batchByHunk.get(hunkId), graph.hunks[hunkId]?.file].filter(Boolean).join(":")
+    return meta ? `${hunkId} (${meta})` : hunkId
+  }
+  const edges = graph.edges.filter((e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)))
   for (const edge of edges.slice(0, MAX_EDGES_PER_BATCH)) {
-    lines.push(`  edge: ${edge.fromId} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edge.toId}`)
+    lines.push(
+      `  edge: ${edgeEndpoint(edge.fromId)} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edgeEndpoint(edge.toId)}`,
+    )
   }
   if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
   for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
