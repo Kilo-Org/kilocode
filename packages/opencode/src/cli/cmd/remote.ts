@@ -7,7 +7,7 @@ import type { Argv } from "yargs"
 // Re-export so existing unit tests that import from this module keep working.
 export { buildInstanceAdvertisement }
 
-export function remoteOptions(yargs: Argv) {
+function remoteOptions(yargs: Argv) {
   return yargs.option("tenant", {
     type: "string",
     describe: "Share only sessions belonging to this organization ID or personal",
@@ -30,7 +30,11 @@ export const RemoteCommand = cmd({
     if (tenant !== undefined) {
       const { openTenantRoster } = await import("@/kilocode/account/tenant-roster")
       const { openUrl } = await import("@opencode-ai/core/open")
-      const selection = await openTenantRoster(tenant, ({ url }) => console.error("Open to authorize Kilo roster: " + url), openUrl)
+      const selection = await openTenantRoster(
+        tenant,
+        ({ url }) => console.error("Open to authorize Kilo roster: " + url),
+        openUrl,
+      )
       KiloSessions.selectRemoteRoster(selection)
     }
     await bootstrap(process.cwd(), async () => {

@@ -445,7 +445,7 @@ describe("KiloSessions.setInstanceAdvertisement (K1 W1 / DEF-1)", () => {
         })
         const handler = RemoteCommand.handler
         if (typeof handler !== "function") throw new Error("remote command handler is missing")
-        const result = await Promise.resolve(handler({ _: [], $0: "kilo" })).catch((err: unknown) => err)
+        const result = await Promise.resolve(handler({ _: [], $0: "kilo", tenant: undefined })).catch((err: unknown) => err)
         expect(result).toBe(stop)
         const payload = await capturedGetSessions()()
         expect(payload.instance?.kind).toBe("remote")

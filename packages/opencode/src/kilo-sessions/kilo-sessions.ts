@@ -1295,7 +1295,7 @@ export namespace KiloSessions {
         },
         getToken: async () => {
           if (selected) return selected.getToken(AbortSignal.timeout(10_000))
-          if (!credential) return
+          if (!credential) return undefined
           serveAccount.checkLiveConnectBinding(credential.binding)
           if (first !== undefined) {
             const token = first
