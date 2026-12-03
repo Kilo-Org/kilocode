@@ -22,6 +22,7 @@ import {
 import {
   createReviewGraphStore,
   publishReviewGraphNotice,
+  publishReviewStatusNotice,
   stripUiOnlyReviewMessages,
   type ReviewGraphStore,
 } from "./graph-summary"
@@ -40,6 +41,9 @@ export const Plugin = define({
     const env = yield* initEnv(ctx, bus)
     const reviewStore = createReviewStore()
     const graphStore = createReviewGraphStore()
+    // A manual /review fans out sub-agent batches for minutes on a large branch. Claiming the session before the
+    // slow scope and graph work stops repeated submissions from starting several runs at once.
+    const reviewsInFlight = new Set<SessionID>()
     let emitSettings: (settings: KiloReviewRpc.ReviewSettings) => Effect.Effect<void, unknown> = () => Effect.void
 
     yield* ctx.rpc
@@ -119,74 +123,98 @@ export const Plugin = define({
             )
             const args = parseArgs(input.prompt.text, refs)
             if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
-            const scope = yield* initScope(args, env)
-            const patches = "patches" in scope ? scope.patches : undefined
-            const shouldBuildGraph = args.effort !== "quick" && Boolean(patches && patches.length > 0)
-            const messages = shouldBuildGraph
-              ? yield* ctx.session.context({ sessionID: input.sessionID }).pipe(
-                  Effect.catchCause((cause) => {
-                    if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
-                    return Effect.logWarning("Could not load session history for /review provenance", {
-                      sessionID: input.sessionID,
-                      cause: Cause.pretty(cause),
-                    }).pipe(Effect.as([] as SessionMessage.Info[]))
-                  }),
-                )
-              : []
-            const graph = shouldBuildGraph
-              ? yield* buildChangeGraph({ patches: patches!, directory: env.directory, messages }).pipe(
-                    // The builder wraps promises, so a rejection is a defect that only a cause handler sees.
+            const claimed = yield* Effect.sync(() => {
+              if (reviewsInFlight.has(input.sessionID)) return false
+              reviewsInFlight.add(input.sessionID)
+              return true
+            })
+            if (!claimed) {
+              yield* publishReviewStatusNotice({
+                bus,
+                sessionID: input.sessionID,
+                description:
+                  "A /review is already running for this session. Wait for it to finish before starting another.",
+              })
+              return
+            }
+            return yield* Effect.gen(function* () {
+              yield* publishReviewStatusNotice({
+                bus,
+                sessionID: input.sessionID,
+                description: "Preparing /review: gathering changes...",
+              })
+              // Give the durable notice to the event loop before the slow scope and graph work begins.
+              yield* Effect.yieldNow
+
+              const scope = yield* initScope(args, env)
+              const patches = "patches" in scope ? scope.patches : undefined
+              const shouldBuildGraph = args.effort !== "quick" && Boolean(patches && patches.length > 0)
+              const messages = shouldBuildGraph
+                ? yield* ctx.session.context({ sessionID: input.sessionID }).pipe(
                     Effect.catchCause((cause) => {
                       if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
-                      const message = `Could not build the change graph for /review: ${Cause.pretty(cause)}`
-                      return bus
-                        .publish(TuiEvent.ToastShow, { message, variant: "error", duration: 10_000 })
-                        .pipe(Effect.andThen(Effect.fail(new Error(message))))
+                      return Effect.logWarning("Could not load session history for /review provenance", {
+                        sessionID: input.sessionID,
+                        cause: Cause.pretty(cause),
+                      }).pipe(Effect.as([] as SessionMessage.Info[]))
                     }),
                   )
-                : undefined
-            const run =
-              graph && graph.stats.totalHunks > 0
-                ? reviewStore.register({ graph, batches: packReviewBatches(graph) })
-                : undefined
+                : []
+              const graph = shouldBuildGraph
+                ? yield* buildChangeGraph({ patches: patches!, directory: env.directory, messages }).pipe(
+                      // The builder wraps promises, so a rejection is a defect that only a cause handler sees.
+                      Effect.catchCause((cause) => {
+                        if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
+                        const message = `Could not build the change graph for /review: ${Cause.pretty(cause)}`
+                        return bus
+                          .publish(TuiEvent.ToastShow, { message, variant: "error", duration: 10_000 })
+                          .pipe(Effect.andThen(Effect.fail(new Error(message))))
+                      }),
+                    )
+                  : undefined
+              const run =
+                graph && graph.stats.totalHunks > 0
+                  ? reviewStore.register({ graph, batches: packReviewBatches(graph) })
+                  : undefined
 
-            const handledByHarness = yield* tryManualHarnessFanOut({
-              ctx,
-              bus,
-              scope,
-              args,
-              graph,
-              run,
-              graphStore,
-              input,
-            })
-            if (handledByHarness) return
-
-            if (run && graph) {
-              const title = `Review graph: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)`
-              yield* graphStore.publish({ sessionID: input.sessionID, run, graph, title })
-            }
-
-            if (run && ctx.tool) {
-              yield* ctx.tool.reload().pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning("Could not reload /review structured graph tools", { cause: Cause.pretty(cause) }),
-                ),
-              )
-            }
-            const text = generatePrompt(args, scope, graph, run?.reviewId)
-
-            yield* ctx.session
-              .prompt({
-                ...input.prompt,
-                sessionID: input.sessionID,
-                text,
-                metadata: KiloPromptInjected.command(name, input.prompt.text),
-                delivery: input.delivery,
+              const handledByHarness = yield* tryManualHarnessFanOut({
+                ctx,
+                bus,
+                scope,
+                args,
+                graph,
+                run,
+                graphStore,
+                input,
               })
-              .pipe(Effect.asVoid)
+              if (handledByHarness) return
+
+              if (run && graph) {
+                const title = `Review graph: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)`
+                yield* graphStore.publish({ sessionID: input.sessionID, run, graph, title })
+              }
+
+              if (run && ctx.tool) {
+                yield* ctx.tool.reload().pipe(
+                  Effect.catchCause((cause) =>
+                    Cause.hasInterruptsOnly(cause)
+                      ? Effect.interrupt
+                      : Effect.logWarning("Could not reload /review structured graph tools", { cause: Cause.pretty(cause) }),
+                  ),
+                )
+              }
+              const text = generatePrompt(args, scope, graph, run?.reviewId)
+
+              yield* ctx.session
+                .prompt({
+                  ...input.prompt,
+                  sessionID: input.sessionID,
+                  text,
+                  metadata: KiloPromptInjected.command(name, input.prompt.text),
+                  delivery: input.delivery,
+                })
+                .pipe(Effect.asVoid)
+            }).pipe(Effect.ensuring(Effect.sync(() => reviewsInFlight.delete(input.sessionID))))
           }),
       }),
     )

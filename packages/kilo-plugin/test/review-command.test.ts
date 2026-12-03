@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { DateTime, Effect, Layer, Schema } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -512,6 +512,149 @@ printf '%s\\n' '${JSON.stringify(response)}'
         .execute({ name: "review", invocation: { sessionID, prompt: { text: "uncommitted" }, delivery: "steer" } })
         .pipe(Effect.flip)
       expect(String(error)).toContain("No changes to review.")
+    }),
+  )
+
+  it.effect("manual /review publishes a preparing notice before resolving the change scope", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      // A fresh gate per scope read: the first run must resume after its release, the next one must not block.
+      const gates: Deferred.Deferred<void>[] = []
+      const started = yield* Deferred.make<void>()
+      const notices: { sessionID?: string; description?: string; text: string; metadata?: Record<string, unknown> }[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "session.synthetic") {
+            notices.push(
+              event.data as { sessionID: string; description?: string; text: string; metadata?: Record<string, unknown> },
+            )
+          }
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const prompts: string[] = []
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.gen(function* () {
+              const gate = yield* Deferred.make<void>()
+              gates.push(gate)
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(gate)
+              return { location: publicLocation, data: { provider: "git", branch: { current: "main" } } }
+            }),
+          status: () => Effect.succeed({ location: publicLocation, data: [] }),
+          base: () => Effect.succeed({ location: publicLocation, data: null }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
+        },
+        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        session: {
+          prompt: (input) =>
+            Effect.sync(() => {
+              prompts.push(input.text)
+              return {} as never
+            }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_preparing")
+      const review = yield* command
+        .execute({ name: "review", invocation: { sessionID, prompt: { text: "" }, delivery: "steer" } })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      // The scope read blocks here, so the notice has to be published before it starts.
+      yield* Deferred.await(started)
+      expect(notices).toEqual([
+        {
+          sessionID,
+          text: "",
+          description: "Preparing /review: gathering changes...",
+          metadata: { source: "kilo.review.graph", uiOnly: true },
+        },
+      ])
+      yield* Deferred.succeed(gates[0]!, undefined)
+      yield* Fiber.join(review)
+      expect(prompts).toHaveLength(1)
+    }),
+  )
+
+  it.effect("manual /review refuses a second run for a session that is already reviewing", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const gates: Deferred.Deferred<void>[] = []
+      const started = yield* Deferred.make<void>()
+      const restarted = yield* Deferred.make<void>()
+      const notices: { sessionID?: string; description?: string; text: string; metadata?: Record<string, unknown> }[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "session.synthetic") {
+            notices.push(
+              event.data as { sessionID: string; description?: string; text: string; metadata?: Record<string, unknown> },
+            )
+          }
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const prompts: string[] = []
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.gen(function* () {
+              const gate = yield* Deferred.make<void>()
+              gates.push(gate)
+              yield* Deferred.succeed(gates.length === 1 ? started : restarted, undefined)
+              yield* Deferred.await(gate)
+              return { location: publicLocation, data: { provider: "git", branch: { current: "main" } } }
+            }),
+          status: () => Effect.succeed({ location: publicLocation, data: [] }),
+          base: () => Effect.succeed({ location: publicLocation, data: null }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
+        },
+        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        session: {
+          prompt: (input) =>
+            Effect.sync(() => {
+              prompts.push(input.text)
+              return {} as never
+            }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_in_flight")
+      const invocation = { sessionID, prompt: { text: "" }, delivery: "steer" as const }
+      const first = yield* command
+        .execute({ name: "review", invocation })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* Deferred.await(started)
+
+      // Repeated submissions while the first run is still preparing must not start another review.
+      for (let i = 0; i < 2; i++) {
+        yield* command.execute({ name: "review", invocation })
+      }
+      expect(prompts).toHaveLength(0)
+      expect(notices.filter((notice) => notice.description?.startsWith("A /review is already running"))).toHaveLength(2)
+
+      yield* Deferred.succeed(gates[0]!, undefined)
+      yield* Fiber.join(first)
+      expect(prompts).toHaveLength(1)
+
+      // The claim is released once the run finishes, so the next /review is accepted.
+      const second = yield* command
+        .execute({ name: "review", invocation })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* Deferred.await(restarted)
+      yield* Deferred.succeed(gates[1]!, undefined)
+      yield* Fiber.join(second)
+      expect(prompts).toHaveLength(2)
     }),
   )
 

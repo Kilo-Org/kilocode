@@ -192,6 +192,29 @@ export function createReviewGraphStore(): ReviewGraphStore {
 }
 
 /**
+ * Publishes a UI-only review status notice with empty model `text`: the single-line `description` renders in the
+ * transcript while the plugin's session hooks strip the message before any model call. Use it as soon as a review
+ * starts so a slow scope or graph build still shows immediate feedback.
+ */
+export const publishReviewStatusNotice = Effect.fn("KiloReview.publishReviewStatusNotice")(function* (input: {
+  readonly bus: Bus.Interface
+  readonly sessionID: SessionID
+  readonly description: string
+  readonly metadata?: Record<string, unknown>
+}) {
+  yield* input.bus.publish(SessionEvent.Synthetic, {
+    sessionID: input.sessionID,
+    text: "",
+    description: input.description,
+    metadata: {
+      source: REVIEW_GRAPH_NOTICE_SOURCE,
+      uiOnly: true,
+      ...input.metadata,
+    },
+  })
+})
+
+/**
  * Publishes the review start notice for UI surfaces while keeping the rendered graph out of model context:
  * - Emits `KiloReviewRpc.graphUpdated` for TUI `session.panel` and RPC subscribers.
  * - Publishes a `SessionEvent.Synthetic` UI notice with empty model `text`, single-line `description`, and
@@ -220,13 +243,11 @@ export const publishReviewGraphNotice = Effect.fn("KiloReview.publishReviewGraph
         }
       })()
 
-  yield* input.bus.publish(SessionEvent.Synthetic, {
+  yield* publishReviewStatusNotice({
+    bus: input.bus,
     sessionID: input.sessionID,
-    text: "",
     description: input.statusText,
     metadata: {
-      source: REVIEW_GRAPH_NOTICE_SOURCE,
-      uiOnly: true,
       reviewId: input.run.reviewId,
       markdown: summary.markdown,
       mermaid: summary.mermaid,
