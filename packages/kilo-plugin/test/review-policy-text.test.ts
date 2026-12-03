@@ -134,6 +134,14 @@ describe("resolvePolicySource", () => {
       const oversized = yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })
       expect(oversized.kind).toBe("none")
       expect(oversized.kind === "none" && oversized.reason).toContain("32 KiB")
+
+      // Blob over 2,000 lines (even under 32 KiB) returns none with a reason so git show is not clipped.
+      writeFileSync(path.join(dir, "REVIEW.md"), "a\n".repeat(MAX_POLICY_LINES + 1))
+      git("add", "REVIEW.md")
+      git("commit", "-m", "too many lines")
+      const tooManyLines = yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })
+      expect(tooManyLines.kind).toBe("none")
+      expect(tooManyLines.kind === "none" && tooManyLines.reason).toContain(`${MAX_POLICY_LINES} lines`)
     }),
   )
 

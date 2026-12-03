@@ -118,6 +118,9 @@ async function checkGitPolicy(
   const content = await git(["cat-file", "blob", parsed.object])
   if (!content) return { kind: "none" }
   if (content.includes("\0")) return skipped("REVIEW.md at the base revision appears to be a binary file")
+  if (content.split(/\r?\n/).length > MAX_POLICY_LINES) {
+    return skipped(`REVIEW.md at the base revision exceeds ${MAX_POLICY_LINES} lines`)
+  }
   return { kind: "git", revision: commit }
 }
 
