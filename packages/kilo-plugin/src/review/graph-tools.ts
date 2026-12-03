@@ -1,11 +1,15 @@
+import { FileDiff } from "@opencode/schema/file-diff"
 import type { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
 import type { ChangeGraph } from "./graph"
 import type { ReviewBatch } from "./graph-format"
+import { HunkProvenance } from "./graph-provenance"
 
 const MAX_STORED_RUNS = 16
 const DEFAULT_CALLER_LIMIT = 50
 const MAX_CALLER_LIMIT = 200
+const MAX_INLINE_HUNK_LINES = 150
+const MAX_INLINE_HUNK_CHARS = 6_000
 
 export const ReviewTrack = Schema.Literals([
   "security",
@@ -53,6 +57,46 @@ export const BatchSubmission = Schema.Struct({
   }),
 }).annotate({ identifier: "ChangeGraph.BatchSubmission" })
 export type BatchSubmission = typeof BatchSubmission.Type
+
+const BatchHunkHeader = {
+  id: Schema.String,
+  file: Schema.String,
+  oldFile: Schema.optionalKey(Schema.String),
+  status: FileDiff.Info.fields.status,
+  oldStart: Schema.Int,
+  oldLines: Schema.Int,
+  newStart: Schema.Int,
+  newLines: Schema.Int,
+  enclosingSymbol: Schema.optionalKey(Schema.String),
+  symbolsDefined: Schema.Array(Schema.String),
+  provenance: Schema.optionalKey(HunkProvenance),
+}
+
+export const BatchHunkPayload = Schema.Union([
+  Schema.Struct({
+    ...BatchHunkHeader,
+    kind: Schema.Literal("inline"),
+    removed: Schema.Array(Schema.String),
+    added: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    ...BatchHunkHeader,
+    kind: Schema.Literal("echo"),
+    shapeClassId: Schema.String,
+    echoOf: Schema.String,
+  }),
+  Schema.Struct({
+    ...BatchHunkHeader,
+    kind: Schema.Literal("read-from-disk"),
+    reason: Schema.Literals(["added-file", "large-hunk"]),
+  }),
+]).pipe(Schema.toTaggedUnion("kind"), Schema.annotate({ identifier: "ChangeGraph.BatchHunkPayload" }))
+export type BatchHunkPayload = typeof BatchHunkPayload.Type
+
+const GetBatchInput = Schema.Struct({
+  reviewId: Schema.String.annotate({ description: "Review run ID from <change-graph>." }),
+  batchId: Schema.String.annotate({ description: "Batch ID to fetch parsed hunks for (e.g. B1)." }),
+})
 
 const GetCallersInput = Schema.Struct({
   reviewId: Schema.String.annotate({ description: "Review run ID from <change-graph>." }),
@@ -114,7 +158,119 @@ export function createReviewStore(): ReviewStore {
 }
 
 export function makeReviewTools(store: ReviewStore) {
-  return [makeGetCallersTool(store), makeSubmitBatchTool(store), makeGetResultsTool(store)] as const
+  return [
+    makeGetBatchTool(store),
+    makeGetCallersTool(store),
+    makeSubmitBatchTool(store),
+    makeGetResultsTool(store),
+  ] as const
+}
+
+function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, typeof Schema.String> {
+  return {
+    name: "review_get_batch",
+    description:
+      "Retrieve the parsed diff hunks (removed/added lines, line ranges, symbols, provenance), causal edges, and external callers for a Semantic Change Graph batch directly from memory. For mechanical echo classes, returns full lines only for the representative hunk and compact pointers for identical echo hunks.",
+    input: GetBatchInput,
+    output: Schema.String,
+    execute: (params) =>
+      Effect.sync(() => {
+        const run = store.get(params.reviewId)
+        if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
+
+        const batch = run.batches.find((b) => b.id === params.batchId)
+        if (!batch) {
+          return {
+            output: JSON.stringify({
+              ok: false,
+              error: `Unknown batchId: ${params.batchId}`,
+              validBatchIds: run.batches.map((b) => b.id),
+            }),
+          }
+        }
+
+        const hunkSet = new Set(batch.hunkIds)
+        const batchEchoReps = new Map<string, string>()
+        const hunks = batch.hunkIds.map((hunkId) => formatHunkPayload(run.graph, hunkId, batchEchoReps))
+        const edges = run.graph.edges.filter(
+          (e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)),
+        )
+        const allCallers = batch.externalCallerIds
+          .map((id) => run.graph.externalCallers[id])
+          .filter((c) => c !== undefined)
+
+        return {
+          output: JSON.stringify({
+            ok: true,
+            reviewId: run.reviewId,
+            batchId: batch.id,
+            isPureEcho: batch.isPureEcho,
+            files: batch.files,
+            symbols: batch.symbols,
+            hunks,
+            edges,
+            externalCallerTotal: allCallers.length,
+            externalCallers: allCallers.slice(0, DEFAULT_CALLER_LIMIT),
+          }),
+        }
+      }),
+  }
+}
+
+function formatHunkPayload(
+  graph: ChangeGraph,
+  hunkId: string,
+  batchEchoReps: Map<string, string>,
+): BatchHunkPayload {
+  const hunk = graph.hunks[hunkId]!
+  const header = {
+    id: hunk.id,
+    file: hunk.file,
+    ...(hunk.oldFile ? { oldFile: hunk.oldFile } : {}),
+    status: hunk.status,
+    oldStart: hunk.oldStart,
+    oldLines: hunk.oldLines,
+    newStart: hunk.newStart,
+    newLines: hunk.newLines,
+    ...(hunk.enclosingSymbol ? { enclosingSymbol: hunk.enclosingSymbol } : {}),
+    symbolsDefined: hunk.symbolsDefined,
+    ...(hunk.provenance ? { provenance: hunk.provenance } : {}),
+  }
+
+  const shapeClass = graph.shapeClasses[hunk.shapeClassId]
+  if (shapeClass?.isEcho) {
+    // Only collapse when raw lines are byte-for-byte identical to an earlier hunk in this same batch,
+    // so cross-batch splits never lose their representative and identifier/literal outliers stay visible.
+    const exactKey = `${hunk.shapeClassId}\0${hunk.removed.join("\n")}\0${hunk.added.join("\n")}`
+    const repId = batchEchoReps.get(exactKey)
+    if (repId) {
+      return {
+        ...header,
+        kind: "echo",
+        shapeClassId: hunk.shapeClassId,
+        echoOf: repId,
+      }
+    }
+    batchEchoReps.set(exactKey, hunk.id)
+  }
+
+  if (hunk.status === "added") {
+    return { ...header, kind: "read-from-disk", reason: "added-file" }
+  }
+
+  const lineCount = hunk.removed.length + hunk.added.length
+  const charCount =
+    hunk.removed.reduce((sum, l) => sum + l.length + 1, 0) + hunk.added.reduce((sum, l) => sum + l.length + 1, 0)
+  if (lineCount > MAX_INLINE_HUNK_LINES || charCount > MAX_INLINE_HUNK_CHARS) {
+    return { ...header, kind: "read-from-disk", reason: "large-hunk" }
+  }
+
+  return {
+    ...header,
+    kind: "inline",
+    removed: hunk.removed,
+    added: hunk.added,
+  }
 }
 
 function makeGetCallersTool(store: ReviewStore): Tool.Info<typeof GetCallersInput, typeof Schema.String> {

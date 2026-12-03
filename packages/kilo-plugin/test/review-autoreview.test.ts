@@ -2,6 +2,7 @@ import type { Bus } from "@opencode/core/bus"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { SessionID } from "@opencode/schema/session-id"
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Queue, type Schema, Stream } from "effect"
 import { execFileSync } from "node:child_process"
@@ -18,6 +19,7 @@ import {
 } from "../src/review/autoreview"
 import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
+import { extractCurrentTurnTouchedFiles } from "../src/review/graph-provenance"
 import { createReviewStore } from "../src/review/graph-tools"
 import type { Scope } from "../src/review/scope"
 
@@ -98,6 +100,18 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       kind: "run",
       cycle: 1,
     })
+
+    // Stopping/aborting Cycle 1 prevents Cycle 2 from starting on the same turn, until a new human prompt arrives
+    tracker.beginCycle(sid, "hash_c")
+    tracker.abortTurn(sid)
+    expect(tracker.evaluate({ sessionID: sid, contentHash: "hash_d", latestUserPromptId: "msg_u2" })).toEqual({
+      kind: "skip",
+      reason: "aborted",
+    })
+    expect(tracker.evaluate({ sessionID: sid, contentHash: "hash_d", latestUserPromptId: "msg_u3" })).toEqual({
+      kind: "run",
+      cycle: 1,
+    })
   })
 
   test("generateAutoReviewPrompt embeds ChangeGraph, reviewId, structured tools, and autonomous CRITICAL/WARNING fix directive", () => {
@@ -159,6 +173,14 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
           deletions: 1,
           status: "modified",
         },
+        // Stale uncommitted change from earlier in the day — NOT touched during this turn!
+        {
+          file: "src/stale-morning.ts",
+          patch: "--- a/src/stale-morning.ts\n+++ b/src/stale-morning.ts\n@@ -1,1 +1,1 @@\n-export const oldVal = 1\n+export const oldVal = 2\n",
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
       ]
 
       const ctx = {
@@ -203,7 +225,30 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             }
             return Effect.succeed({ id: rootSessionID, location: { directory: dir } })
           },
-          context: () => Effect.succeed([{ id: "msg_u1", type: "user", text: "Enable strict auth" }]),
+          context: () =>
+            Effect.succeed([
+              { id: "msg_u1", type: "user", text: "Enable strict auth" },
+              {
+                id: "msg_a1",
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_1",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: {
+                        path: path.join(dir, "src", "auth.ts"),
+                        oldString: "export const strict = false",
+                        newString: "export const strict = true",
+                      },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
           synthetic: (input: { sessionID: string; text: string; description?: string; delivery?: string }) =>
             Effect.sync(() => {
               syntheticCalls.push(input)
@@ -222,7 +267,12 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         vcs: {
           get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
           status: () =>
-            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" as const }] }),
+            Effect.succeed({
+              data: [
+                { file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" as const },
+                { file: "src/stale-morning.ts", additions: 1, deletions: 1, status: "modified" as const },
+              ],
+            }),
           diff: () => Effect.succeed({ data: patches }),
           base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
           branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
@@ -266,6 +316,8 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             expect(syntheticCalls[0]!.description).toContain("Auto-review cycle 1/2")
             expect(syntheticCalls[0]!.text).toContain("AUTONOMOUS AUTO-REVIEW CYCLE 1/2")
             expect(syntheticCalls[0]!.text).toContain("<change-graph>")
+            expect(syntheticCalls[0]!.text).toContain("src/auth.ts")
+            expect(syntheticCalls[0]!.text).not.toContain("src/stale-morning.ts")
 
             // 4. Same root session finishing again with unchanged diff MUST NOT re-trigger
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
@@ -277,5 +329,199 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test("registerAutoReview does NOT trigger when a manual /review turn applies fixes", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-manual-review-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export const strict = true\n")
+
+      const storage = memoryStorage()
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const barriers = new Map<SessionID, Deferred.Deferred<void>>()
+      const syntheticCalls: { sessionID: string; text: string }[] = []
+      const rootSessionID = SessionID.make("ses_root_manual_review")
+      const patches: FileDiff.Info[] = [
+        {
+          file: "src/auth.ts",
+          patch: "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n",
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ]
+
+      await Effect.runPromise(writeAutoReviewEnabled(storage, true))
+
+      const ctx = {
+        storage,
+        command: { transform: () => Effect.void },
+        tool: { reload: () => Effect.void },
+        event: {
+          subscribe: (filter?: { readonly types?: readonly string[] }) =>
+            Stream.fromQueue(events).pipe(Stream.filter((e) => !filter?.types || filter.types.includes(e.type))),
+        },
+        session: {
+          get: (input: { sessionID: SessionID }) => {
+            const barrier = barriers.get(input.sessionID)
+            if (barrier) {
+              barriers.delete(input.sessionID)
+              return Deferred.succeed(barrier, undefined).pipe(Effect.as(undefined))
+            }
+            return Effect.succeed({ id: rootSessionID, location: { directory: dir } })
+          },
+          context: () =>
+            Effect.succeed([
+              { id: "msg_r1", type: "user", text: "You are Kilo Code...\n<review-scope>\ntarget: uncommitted\n</review-scope>" },
+              {
+                id: "msg_r2",
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_fix",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: {
+                        filePath: path.join(dir, "src", "auth.ts"),
+                        oldString: "export const strict = false",
+                        newString: "export const strict = true",
+                      },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
+          synthetic: (input: { sessionID: string; text: string }) =>
+            Effect.sync(() => {
+              syntheticCalls.push(input)
+            }),
+          prompt: () => Effect.void,
+        },
+      } as unknown as Context
+
+      const bus = { publish: () => Effect.void } as unknown as Bus.Interface
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" as const }] }),
+          diff: () => Effect.succeed({ data: patches }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore: createReviewStore() })
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            const barrierID = SessionID.make("ses_barrier_manual")
+            const done = yield* Deferred.make<void>()
+            barriers.set(barrierID, done)
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: barrierID } })
+            yield* Deferred.await(done)
+            expect(syntheticCalls).toHaveLength(0)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("extractCurrentTurnTouchedFiles captures v2 edit/write/patch tools and preserves files edited before steered user prompts", () => {
+    const dir = "/repo"
+    const messages = [
+      // Prior completed turn (must be excluded)
+      { id: "msg_0", type: "user", text: "Earlier task" },
+      {
+        id: "msg_1",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "c0",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: { path: "/repo/src/prior-turn.ts", oldString: "a", newString: "b" },
+              content: [],
+            },
+          },
+        ],
+      },
+      { id: "msg_2", type: "idle", outcome: "succeeded" },
+      // Current turn: initial prompt + edit + patch, then steered user prompt + follow-up without edits
+      { id: "msg_3", type: "user", text: "Implement auth and cleanup" },
+      {
+        id: "msg_4",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "c1",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: { path: "/repo/src/auth.ts", oldString: "a", newString: "b" },
+              content: [],
+            },
+          },
+          {
+            type: "tool",
+            id: "c2",
+            name: "write",
+            state: {
+              status: "completed",
+              input: { path: "src/new-util.ts", content: "export const ok = true\n" },
+              content: [],
+            },
+          },
+          {
+            type: "tool",
+            id: "c3",
+            name: "patch",
+            state: {
+              status: "completed",
+              input: {
+                patchText: [
+                  "*** Begin Patch",
+                  "*** Add File: src/added.ts",
+                  "+export const added = 1",
+                  "*** Delete File: src/removed.ts",
+                  "*** Update File: src/old-name.ts",
+                  "*** Move to: src/new-name.ts",
+                  "@@",
+                  "-export const x = 1",
+                  "+export const x = 2",
+                  "*** End Patch",
+                ].join("\n"),
+              },
+              content: [],
+            },
+          },
+        ],
+      },
+      { id: "msg_5", type: "user", text: "Also run the tests" },
+      { id: "msg_6", type: "assistant", content: [{ type: "text", text: "All tests pass." }] },
+      { id: "msg_7", type: "idle", outcome: "succeeded" },
+    ] as unknown as SessionMessage.Info[]
+
+    const touched = extractCurrentTurnTouchedFiles({ messages, directory: dir })
+    expect(touched.has("src/prior-turn.ts")).toBe(false)
+    expect(touched.has("src/auth.ts")).toBe(true)
+    expect(touched.has("src/new-util.ts")).toBe(true)
+    expect(touched.has("src/added.ts")).toBe(true)
+    expect(touched.has("src/removed.ts")).toBe(true)
+    expect(touched.has("src/old-name.ts")).toBe(true)
+    expect(touched.has("src/new-name.ts")).toBe(true)
   })
 })

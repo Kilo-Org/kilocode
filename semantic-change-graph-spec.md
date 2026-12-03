@@ -165,11 +165,11 @@ Local `REVIEW.md` loading is already implemented in `/review` (landing on `with-
 - [x] **Track 2 — Opt-In `/autoreview` Cycle (`packages/kilo-plugin/src/review/autoreview.ts`):** `/autoreview --enable` / `--disable` / `--status` persisted in `ctx.storage`, durable `session.execution.succeeded` root-session watcher, `ctx.session.synthetic` + toast injection, `createAutoReviewTracker` (unchanged-hash skip, 2-cycle cap, human-prompt reset), and `generateAutoReviewPrompt` (`CRITICAL`/`WARNING` only), red-green integration tested.
 - [x] **Verification:** `bun typecheck` (0 errors), `bun test test/review*.test.ts` (**109 pass, 0 fail** across 9 files, 692 assertions), `bun script/kilocode/metrics/check.ts` (0 regressions).
 
-### Outstanding (Queued Next & Pre-Demo Polish)
+### Outstanding (Pre-Demo Polish)
 
-- [ ] **Scope `/autoreview` strictly to current-execution changes:** Today `/autoreview` resolves all uncommitted files in the working tree, which re-reviews stale uncommitted work from earlier in the day that already passed review. Filter `/autoreview` using Layer 2 (`SessionProvenance`) so it reviews **only hunks/components touched during the current agent execution** (plus their direct causal edges and external callers), skipping untouched pre-existing uncommitted hunks.
-- [ ] **In-memory batch diff pull (`review_get_batch`):** Add `review_get_batch({ reviewId, batchId })` to `graph-tools.ts` and update `prompt.ts` so sub-agents pull their parsed hunks (and 1 representative hunk + echo locations for `[PURE-ECHO]` batches) straight from `reviewStore` instead of shelling out to `git diff`, reserving `read` strictly for surrounding context outside a hunk.
-- [ ] **Active sub-agent model context-window scaling:** `computeBatchTargetChars(contextTokens)` downward scaling (clamped `4_000..12_000`) + wiring active model context limit from `ctx.model`.
+- [x] **Scope `/autoreview` strictly to current-execution changes:** Implemented via `extractCurrentTurnTouchedFiles` (`graph-provenance.ts`) + `narrowUncommittedScope` (`autoreview.ts`) — filters `scope.patches` strictly to files touched since the latest human prompt, skipping stale uncommitted files and read-only turns.
+- [x] **In-memory batch diff pull (`review_get_batch`):** Implemented in `graph-tools.ts` + wired into `prompt.ts` — returns parsed batch hunks (and representative-only lines + `echoOf` pointers for mechanical echo classes) directly from `reviewStore`, eliminating redundant per-subagent `git diff` shell calls.
+- [x] **Model-aware downward scaling helper (`computeBatchTargetChars`):** Implemented in `graph-format.ts` (clamped `4_000..12_000`); remaining follow-up is wiring the active sub-agent model's context limit from `ctx.model`.
 - [ ] **Formal A/B Proof & Recall Benchmark:** Capture concrete before/after token, latency, and findings deltas on a real 15–25 file diff + a known-buggy commit (Sentry Warden recall check) for the demo & PR `## Proof`.
 - [ ] **File-body size accounting:** Extend `packReviewBatches` budget estimation from diff chars alone to include unique target file-body sizes.
 

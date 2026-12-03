@@ -1,5 +1,6 @@
 import type { SessionMessage } from "@opencode/schema/session-message"
-import { Option, Schema } from "effect"
+import { Patch } from "@opencode/util/patch"
+import { Option, Result, Schema } from "effect"
 import path from "node:path"
 
 const MAX_PROMPT_SUMMARY_CHARS = 120
@@ -26,18 +27,14 @@ export type HunkProvenance = typeof HunkProvenance.Type
 const FileToolCall = Schema.Union([
   Schema.Struct({
     name: Schema.Literal("edit"),
-    input: Schema.Struct({ filePath: Schema.String, newString: Schema.String }),
+    input: Schema.Struct({ path: Schema.String, newString: Schema.String }),
   }),
   Schema.Struct({
     name: Schema.Literal("write"),
-    input: Schema.Struct({ filePath: Schema.String, content: Schema.String }),
+    input: Schema.Struct({ path: Schema.String, content: Schema.String }),
   }),
   Schema.Struct({
-    name: Schema.Literal("multiedit"),
-    input: Schema.Struct({ filePath: Schema.String, edits: Schema.Array(Schema.Struct({ newString: Schema.String })) }),
-  }),
-  Schema.Struct({
-    name: Schema.Literal("apply_patch"),
+    name: Schema.Literal("patch"),
     input: Schema.Struct({ patchText: Schema.String }),
   }),
 ]).pipe(Schema.toTaggedUnion("name"))
@@ -107,6 +104,99 @@ export function deriveSessionProvenance(input: {
     provenance[hunk.id] = matchHunkProvenance(hunk, lineIndex, fileFallback)
   }
   return provenance
+}
+
+/**
+ * Extracts repository-relative file paths touched by completed assistant file-edit tools (or snapshots)
+ * since the latest human prompt, so `/autoreview` reviews only files changed during the current execution
+ * rather than re-reviewing stale uncommitted changes from earlier in the day.
+ */
+export function extractCurrentTurnTouchedFiles(input: {
+  readonly messages: readonly SessionMessage.Info[]
+  readonly directory: string
+}): Set<string> {
+  let latestHumanIdx = -1
+  for (let i = input.messages.length - 1; i >= 0; i--) {
+    const msg = input.messages[i]!
+    if (msg.type === "user" && !isReviewCommandText(msg.text) && !isAutoReviewText(msg.text)) {
+      latestHumanIdx = i
+      break
+    }
+  }
+  if (latestHumanIdx === -1) return new Set()
+
+  const startIdx = findTurnStartIndex(input.messages, latestHumanIdx)
+  const touched = new Set<string>()
+  for (let i = startIdx; i < input.messages.length; i++) {
+    const msg = input.messages[i]!
+    switch (msg.type) {
+      case "assistant":
+        collectAssistantTouchedFiles(msg, input.directory, touched)
+        break
+      case "user":
+      case "agent-switched":
+      case "model-switched":
+      case "location-switched":
+      case "synthetic":
+      case "system":
+      case "skill":
+      case "shell":
+      case "compaction":
+      case "idle":
+        break
+      default: {
+        const _: never = msg
+        throw new Error(`Unhandled session message type: ${JSON.stringify(_)}`)
+      }
+    }
+  }
+  return touched
+}
+
+function findTurnStartIndex(messages: readonly SessionMessage.Info[], latestHumanIdx: number): number {
+  if (!messages.some((msg) => msg.type === "idle")) return latestHumanIdx + 1
+  for (let i = latestHumanIdx - 1; i >= 0; i--) {
+    if (messages[i]!.type === "idle") return i + 1
+  }
+  return 0
+}
+
+function collectAssistantTouchedFiles(
+  msg: Extract<SessionMessage.Info, { readonly type: "assistant" }>,
+  directory: string,
+  touched: Set<string>,
+) {
+  for (const part of msg.content) {
+    switch (part.type) {
+      case "tool":
+        switch (part.state.status) {
+          case "completed":
+            for (const touch of extractToolLineTouches(part.name, part.state.input, directory)) {
+              touched.add(touch.file)
+            }
+            break
+          case "streaming":
+          case "running":
+          case "error":
+            break
+          default: {
+            const _: never = part.state
+            throw new Error(`Unhandled tool state status: ${JSON.stringify(_)}`)
+          }
+        }
+        break
+      case "text":
+      case "reasoning":
+        break
+      default: {
+        const _: never = part
+        throw new Error(`Unhandled assistant content type: ${JSON.stringify(_)}`)
+      }
+    }
+  }
+  for (const rel of msg.snapshot?.files ?? []) {
+    touched.add(normalizeRelative(rel, directory))
+  }
 }
 
 function indexAssistantMessage(
@@ -181,18 +271,11 @@ function extractToolLineTouches(
   const call = decoded.value
   switch (call.name) {
     case "edit":
-      return [{ file: normalizeRelative(call.input.filePath, directory), lines: call.input.newString.split("\n") }]
+      return [{ file: normalizeRelative(call.input.path, directory), lines: call.input.newString.split("\n") }]
     case "write":
-      return [{ file: normalizeRelative(call.input.filePath, directory), lines: call.input.content.split("\n") }]
-    case "multiedit":
-      return [
-        {
-          file: normalizeRelative(call.input.filePath, directory),
-          lines: call.input.edits.flatMap((e) => e.newString.split("\n")),
-        },
-      ]
-    case "apply_patch":
-      return parseApplyPatchTouches(call.input.patchText, directory)
+      return [{ file: normalizeRelative(call.input.path, directory), lines: call.input.content.split("\n") }]
+    case "patch":
+      return parsePatchTouches(call.input.patchText, directory)
     default: {
       const _: never = call
       throw new Error(`Unhandled file tool call: ${JSON.stringify(_)}`)
@@ -200,21 +283,31 @@ function extractToolLineTouches(
   }
 }
 
-function parseApplyPatchTouches(patchText: string, directory: string) {
-  const touches: { file: string; lines: string[] }[] = []
-  let current: { file: string; lines: string[] } | undefined
-  for (const line of patchText.split("\n")) {
-    const header = line.match(/^\*\*\* (?:Update|Add) File:\s*(.+)$/)
-    if (header?.[1]) {
-      current = { file: normalizeRelative(header[1].trim(), directory), lines: [] }
-      touches.push(current)
-      continue
+function parsePatchTouches(patchText: string, directory: string) {
+  const parsed = Patch.parse(patchText)
+  if (Result.isFailure(parsed)) return []
+  return parsed.success.flatMap((hunk) => {
+    switch (hunk.type) {
+      case "add":
+        return [{ file: normalizeRelative(hunk.path, directory), lines: hunk.contents.split("\n") }]
+      case "delete":
+        return [{ file: normalizeRelative(hunk.path, directory), lines: [] }]
+      case "update": {
+        const lines = hunk.chunks.flatMap((chunk) => [...chunk.newLines])
+        if (hunk.movePath) {
+          return [
+            { file: normalizeRelative(hunk.path, directory), lines: [] },
+            { file: normalizeRelative(hunk.movePath, directory), lines },
+          ]
+        }
+        return [{ file: normalizeRelative(hunk.path, directory), lines }]
+      }
+      default: {
+        const _: never = hunk
+        throw new Error(`Unhandled patch hunk type: ${JSON.stringify(_)}`)
+      }
     }
-    if (current && line.startsWith("+") && !line.startsWith("+++")) {
-      current.lines.push(line.slice(1))
-    }
-  }
-  return touches
+  })
 }
 
 function matchHunkProvenance(
@@ -280,4 +373,8 @@ function summarizePrompt(text: string) {
 
 function isReviewCommandText(text: string) {
   return text.trimStart().startsWith("/review")
+}
+
+function isAutoReviewText(text: string) {
+  return text.includes("AUTONOMOUS AUTO-REVIEW CYCLE")
 }

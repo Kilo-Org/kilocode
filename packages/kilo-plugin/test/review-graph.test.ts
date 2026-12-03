@@ -11,7 +11,7 @@ import os from "node:os"
 import path from "node:path"
 import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
 import { computeBatchTargetChars, formatGraphForReview, packReviewBatches, ReviewBatch } from "../src/review/graph-format"
-import { createReviewStore, makeReviewTools } from "../src/review/graph-tools"
+import { BatchHunkPayload, createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import { generatePrompt } from "../src/review/prompt"
 import type { Scope } from "../src/review/scope"
 
@@ -681,7 +681,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
             state: {
               status: "completed",
               input: {
-                filePath: "/repo/src/auth.ts",
+                path: "/repo/src/auth.ts",
                 oldString: "export function verify(tok: string) {",
                 newString: "export function verify(tok: string) {\n  if (tok.length < 16) return false",
               },
@@ -702,7 +702,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
             state: {
               status: "completed",
               input: {
-                filePath: "/repo/src/config.ts",
+                path: "/repo/src/config.ts",
                 content: "export const retries = 3\nexport const backoffMs = 250\n",
               },
               content: [{ type: "text", text: "ok" }],
@@ -760,8 +760,37 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(store.hasRuns()).toBe(false)
     const run = store.register({ graph, batches })
     expect(store.hasRuns()).toBe(true)
-    const [getCallers, submitBatch, getResults] = makeReviewTools(store)
+    const [getBatch, getCallers, submitBatch, getResults] = makeReviewTools(store)
     const toolCtx = {} as never
+
+    // 0. review_get_batch returns BatchHunkPayload discriminated union (inline for surgical hunks)
+    const batchRes = JSON.parse(
+      (await Effect.runPromise(getBatch.execute({ reviewId: run.reviewId, batchId: "B1" }, toolCtx))).output!,
+    )
+    expect(batchRes.ok).toBe(true)
+    expect(batchRes.hunks).toHaveLength(1)
+    expect(Schema.is(BatchHunkPayload)(batchRes.hunks[0])).toBe(true)
+    expect(batchRes.hunks[0].kind).toBe("inline")
+    expect(batchRes.hunks[0].id).toBe("H1")
+    expect(batchRes.hunks[0].added).toContain("export function checkAuth(tok: string, strict: boolean) {")
+    expect(batchRes.externalCallerTotal).toBe(2)
+
+    // Whole-file additions and oversized hunks emit kind: "read-from-disk" instead of JSON-escaping bulk content
+    const addedGraph = buildDeterministicGraph({
+      patches: [
+        makePatch("src/brand-new.ts", "@@ -0,0 +1,2 @@\n+export const a = 1\n+export const b = 2", { status: "added" }),
+      ],
+    })
+    const addedBatches = packReviewBatches(addedGraph)
+    const addedRun = store.register({ graph: addedGraph, batches: addedBatches })
+    const addedRes = JSON.parse(
+      (await Effect.runPromise(getBatch.execute({ reviewId: addedRun.reviewId, batchId: addedBatches[0]!.id }, toolCtx)))
+        .output!,
+    )
+    expect(Schema.is(BatchHunkPayload)(addedRes.hunks[0])).toBe(true)
+    expect(addedRes.hunks[0].kind).toBe("read-from-disk")
+    expect(addedRes.hunks[0].reason).toBe("added-file")
+    expect(addedRes.hunks[0].added).toBeUndefined()
 
     // 1. review_get_callers supports filtering and pagination
     const callersRes = JSON.parse(
@@ -899,9 +928,72 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       run.reviewId,
     )
     expect(prompt).toContain(`reviewId=${run.reviewId}`)
+    expect(prompt).toContain("review_get_batch")
     expect(prompt).toContain("review_submit_batch")
     expect(prompt).toContain("review_get_callers")
     expect(prompt).toContain("review_get_results")
+
+    // 5. review_get_batch collapses byte-for-byte identical echo hunks within a batch,
+    // preserves full lines for structurally similar hunks with differing identifiers/literals (outlier scanning),
+    // and keeps an in-batch representative when an echo class is split across batches.
+    const identicalEchoPatches: FileDiff.Info[] = [
+      makePatch("src/i1.ts", "@@ -2,1 +2,1 @@\n-const result = oldFn(req.tok)\n+const result = newFn(req.tok, true)"),
+      makePatch("src/i2.ts", "@@ -3,1 +3,1 @@\n-const result = oldFn(req.tok)\n+const result = newFn(req.tok, true)"),
+      makePatch("src/i3.ts", "@@ -4,1 +4,1 @@\n-const result = oldFn(req.tok)\n+const result = newFn(req.tok, true)"),
+    ]
+    const identicalGraph = buildDeterministicGraph({ patches: identicalEchoPatches })
+    const identicalBatches = packReviewBatches(identicalGraph)
+    const identicalRun = store.register({ graph: identicalGraph, batches: identicalBatches })
+    const identicalRes = JSON.parse(
+      (
+        await Effect.runPromise(
+          getBatch.execute({ reviewId: identicalRun.reviewId, batchId: identicalBatches[0]!.id }, toolCtx),
+        )
+      ).output!,
+    )
+    expect(identicalRes.ok).toBe(true)
+    expect(identicalRes.isPureEcho).toBe(true)
+    expect(identicalRes.hunks).toHaveLength(3)
+    expect(identicalRes.hunks[0].added).toBeDefined()
+    expect(identicalRes.hunks[1].echoOf).toBe(identicalRes.hunks[0].id)
+    expect(identicalRes.hunks[1].added).toBeUndefined()
+    expect(identicalRes.hunks[2].echoOf).toBe(identicalRes.hunks[0].id)
+
+    // Cross-batch split: every split batch must retain full lines for its own first identical hunk
+    const splitBatches = packReviewBatches(identicalGraph, { targetChars: 120 })
+    expect(splitBatches.length).toBeGreaterThan(1)
+    const splitRun = store.register({ graph: identicalGraph, batches: splitBatches })
+    for (const batch of splitBatches) {
+      const splitRes = JSON.parse(
+        (await Effect.runPromise(getBatch.execute({ reviewId: splitRun.reviewId, batchId: batch.id }, toolCtx)))
+          .output!,
+      )
+      expect(splitRes.hunks[0].added).toBeDefined()
+      expect(splitRes.hunks[0].echoOf).toBeUndefined()
+    }
+
+    // Structurally similar echo hunks with differing identifiers/literals must keep full lines for outlier scanning
+    const variantEchoPatches: FileDiff.Info[] = [
+      makePatch("src/e1.ts", "@@ -2,1 +2,1 @@\n-const result = oldFn(request.tok)\n+const result = newFn(request.tok, true)"),
+      makePatch("src/e2.ts", "@@ -3,1 +3,1 @@\n-const value = oldFn(session.tok)\n+const value = newFn(session.tok, true)"),
+      makePatch("src/e3.ts", "@@ -4,1 +4,1 @@\n-const output = oldFn(payload.tok)\n+const output = newFn(payload.tok, false)"),
+    ]
+    const variantGraph = buildDeterministicGraph({ patches: variantEchoPatches })
+    const variantBatches = packReviewBatches(variantGraph)
+    const variantRun = store.register({ graph: variantGraph, batches: variantBatches })
+    const variantRes = JSON.parse(
+      (
+        await Effect.runPromise(
+          getBatch.execute({ reviewId: variantRun.reviewId, batchId: variantBatches[0]!.id }, toolCtx),
+        )
+      ).output!,
+    )
+    expect(variantRes.ok).toBe(true)
+    expect(variantRes.isPureEcho).toBe(true)
+    expect(variantRes.hunks).toHaveLength(3)
+    expect(variantRes.hunks.every((h: { added?: string[]; echoOf?: string }) => Array.isArray(h.added) && !h.echoOf)).toBe(
+      true,
+    )
   })
 
   test("generatePrompt keeps the small-tier rule for one batch, fans out per track on deep, and lists unindexed files", () => {

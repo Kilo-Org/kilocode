@@ -8,9 +8,10 @@ import { Cause, Effect, Option, Schema, Stream } from "effect"
 import type { Env } from "./env"
 import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
+import { extractCurrentTurnTouchedFiles } from "./graph-provenance"
 import type { ReviewStore } from "./graph-tools"
 import { generatePrompt } from "./prompt"
-import { initScope, type Scope } from "./scope"
+import { initScope, size, type Scope } from "./scope"
 
 export const AUTOREVIEW_COMMAND = "autoreview"
 export const AUTOREVIEW_DESCRIPTION = "toggle opt-in automatic code review after coding turns (--enable | --disable)"
@@ -65,6 +66,7 @@ export function writeAutoReviewEnabled(storage: Context["storage"], enabled: boo
 
 type SessionCycleState = {
   inFlight: boolean
+  aborted: boolean
   cycles: number
   lastReviewedHash?: string
   lastUserPromptId?: string
@@ -72,13 +74,14 @@ type SessionCycleState = {
 
 export type AutoReviewDecision =
   | { readonly kind: "run"; readonly cycle: number }
-  | { readonly kind: "skip"; readonly reason: "in-flight" | "unchanged" }
+  | { readonly kind: "skip"; readonly reason: "in-flight" | "unchanged" | "aborted" }
   | { readonly kind: "limit-reached"; readonly cycles: number }
 
 /**
  * Pure per-session state machine enforcing bounded auto-review cycles:
  * - Triggered on durable `session.execution.succeeded` events (never on user interrupts or failed turns).
- * - Resets cycle count when a new human prompt arrives.
+ * - Stopping or failing a cycle aborts auto-review for the remainder of that human turn (Cycle 2 will not start).
+ * - Resets cycle count and aborted flag when a new human prompt arrives.
  * - Skips immediately when `contentHash` is unchanged (zero self-trigger / infinite-loop risk).
  * - Hard-caps at `MAX_AUTOREVIEW_CYCLES` per turn before escalating to the user.
  */
@@ -87,7 +90,7 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
   const getOrCreate = (sessionID: string): SessionCycleState => {
     const existing = sessions.get(sessionID)
     if (existing) return existing
-    const fresh: SessionCycleState = { inFlight: false, cycles: 0 }
+    const fresh: SessionCycleState = { inFlight: false, aborted: false, cycles: 0 }
     sessions.set(sessionID, fresh)
     return fresh
   }
@@ -102,8 +105,10 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       if (state.inFlight) return { kind: "skip", reason: "in-flight" }
       if (input.latestUserPromptId && input.latestUserPromptId !== state.lastUserPromptId) {
         state.cycles = 0
+        state.aborted = false
         state.lastUserPromptId = input.latestUserPromptId
       }
+      if (state.aborted) return { kind: "skip", reason: "aborted" }
       if (state.lastReviewedHash === input.contentHash) return { kind: "skip", reason: "unchanged" }
       if (state.cycles >= maxCycles) return { kind: "limit-reached", cycles: state.cycles }
       return { kind: "run", cycle: state.cycles + 1 }
@@ -117,6 +122,11 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
     finishCycle: (sessionID: string) => {
       const state = sessions.get(sessionID)
       if (state) state.inFlight = false
+    },
+    abortTurn: (sessionID: string) => {
+      const state = getOrCreate(sessionID)
+      state.inFlight = false
+      state.aborted = true
     },
     forget: (sessionID: string) => {
       sessions.delete(sessionID)
@@ -206,37 +216,47 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
 
   if (!ctx.event) return
 
-  yield* ctx.event.subscribe({ types: ["session.execution.succeeded", "session.deleted"] }).pipe(
-    Stream.runForEach((event) =>
-      Effect.gen(function* () {
-        switch (event.type) {
-          case "session.deleted":
-            tracker.forget(event.data.sessionID)
-            return
-          case "session.execution.succeeded":
-            yield* maybeTriggerAutoReview({
-              sessionID: event.data.sessionID,
-              ctx,
-              bus,
-              env,
-              reviewStore,
-              tracker,
-            })
-            return
-          default: {
-            const _: never = event
-            throw new Error(`Unhandled autoreview event: ${JSON.stringify(_)}`)
+  yield* ctx.event
+    .subscribe({
+      types: ["session.execution.succeeded", "session.execution.interrupted", "session.execution.failed", "session.deleted"],
+    })
+    .pipe(
+      Stream.runForEach((event) =>
+        Effect.gen(function* () {
+          switch (event.type) {
+            case "session.deleted":
+              tracker.forget(event.data.sessionID)
+              return
+            case "session.execution.interrupted":
+              if (event.data.reason === "user") tracker.abortTurn(event.data.sessionID)
+              return
+            case "session.execution.failed":
+              tracker.abortTurn(event.data.sessionID)
+              return
+            case "session.execution.succeeded":
+              yield* maybeTriggerAutoReview({
+                sessionID: event.data.sessionID,
+                ctx,
+                bus,
+                env,
+                reviewStore,
+                tracker,
+              })
+              return
+            default: {
+              const _: never = event
+              throw new Error(`Unhandled autoreview event: ${JSON.stringify(_)}`)
+            }
           }
-        }
-      }),
-    ),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.interrupt
-        : Effect.logWarning("Auto-review event watcher stopped", { cause: Cause.pretty(cause) }),
-    ),
-    Effect.forkScoped({ startImmediately: true }),
-  )
+        }),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Auto-review event watcher stopped", { cause: Cause.pretty(cause) }),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    )
 })
 
 const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(function* (input: {
@@ -293,7 +313,15 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
     ),
   )
 
-  const contentHash = computePatchesHash(scope.patches)
+  // Manual `/review` turns (including fixes applied via the post-review question tool) must not spawn `/autoreview`.
+  if (isLatestUserMessageManualReview(messages)) return
+
+  const touchedFiles = extractCurrentTurnTouchedFiles({ messages, directory: env.directory })
+  const scopedPatches = scope.patches.filter((patch) => touchedFiles.has(patch.file))
+  if (scopedPatches.length === 0) return
+
+  const scopedScope = narrowUncommittedScope(scope, scopedPatches)
+  const contentHash = computePatchesHash(scopedPatches)
   const latestUserPromptId = findLatestHumanPromptId(messages)
   const decision = tracker.evaluate({ sessionID, contentHash, latestUserPromptId })
 
@@ -306,7 +334,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
       return
     }
     case "run": {
-      const graph = yield* buildChangeGraph({ patches: scope.patches, directory: env.directory, messages }).pipe(
+      const graph = yield* buildChangeGraph({ patches: scopedPatches, directory: env.directory, messages }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
@@ -333,7 +361,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
           )
         }
         const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
-        const text = generateAutoReviewPrompt({ scope, graph, reviewId: run.reviewId, cycle: decision.cycle })
+        const text = generateAutoReviewPrompt({ scope: scopedScope, graph, reviewId: run.reviewId, cycle: decision.cycle })
         yield* bus.publish(TuiEvent.ToastShow, {
           title: description,
           message: `Reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s)`,
@@ -358,10 +386,42 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
   }
 })
 
+function narrowUncommittedScope(
+  scope: Scope,
+  patches: readonly {
+    readonly file: string
+    readonly additions: number
+    readonly deletions: number
+    readonly status: "added" | "deleted" | "modified"
+  }[],
+): Scope {
+  if (scope.target !== "uncommitted") return scope
+  const fileSet = new Set(patches.map((p) => p.file))
+  const files = scope.files.filter((f) => fileSet.has(f.file))
+  return { ...scope, files, patches: patches as typeof scope.patches, size: size(files) }
+}
+
+function isManualReviewPrompt(text: string): boolean {
+  return (
+    text.trimStart().startsWith("/review") ||
+    (text.includes("<review-scope>") && !text.includes("AUTONOMOUS AUTO-REVIEW CYCLE"))
+  )
+}
+
+function isLatestUserMessageManualReview(messages: readonly SessionMessage.Info[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]!
+    if (msg.type === "user") return isManualReviewPrompt(msg.text)
+  }
+  return false
+}
+
 function findLatestHumanPromptId(messages: readonly SessionMessage.Info[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
-    if (msg.type === "user" && !msg.text.includes("AUTONOMOUS AUTO-REVIEW CYCLE")) return msg.id
+    if (msg.type === "user" && !msg.text.includes("AUTONOMOUS AUTO-REVIEW CYCLE") && !isManualReviewPrompt(msg.text)) {
+      return msg.id
+    }
   }
   return undefined
 }
