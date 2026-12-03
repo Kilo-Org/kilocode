@@ -688,7 +688,7 @@ test("logout refuses a store lock held by a separate process", async () => {
 })
 
 test("lock, store and revoke failure stay typed and do not lose the durable grant", async () => {
-  const { account, issued, events, faults, store } = fixture()
+  const { account, create, issued, events, faults, store } = fixture()
   faults.locked = true
   await expect(account.start("device")).rejects.toMatchObject({ reason: "account_busy" })
   faults.locked = false
@@ -707,8 +707,14 @@ test("lock, store and revoke failure stay typed and do not lose the durable gran
   faults.revoke = true
   await expect(account.logout()).rejects.toMatchObject({ reason: "revocation_pending" })
   expect(await store.read()).toEqual({ phase: "revoking", refresh })
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "revocation_pending" } })
+  const standalone = create()
   faults.revoke = false
-  await account.logout()
+  await standalone.logout()
+  expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+  const replacement = await standalone.start("device")
+  await standalone.complete(replacement.attemptID)
+  expect(await account.read()).toMatchObject({ state: signedIn })
   expect(events.filter((event) => event === "revoke")).toHaveLength(2)
 })
 

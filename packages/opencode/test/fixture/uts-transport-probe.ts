@@ -1,6 +1,7 @@
 // kilocode_change - new file
 import { client, managedFetch } from "../../src/kilocode/account/uts"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
+import { CacheManager, CodeIndexConfigManager, CodeIndexServiceFactory } from "@kilocode/kilo-indexing/engine"
 import { createSessionIngestWriter } from "../../src/kilo-sessions/session-ingest-writer"
 import { randomBytes, randomUUID, generateKeyPairSync } from "node:crypto"
 import { join } from "node:path"
@@ -36,7 +37,7 @@ const uploadPath = "/api/session/fixture/ingest"
 using peer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  ...(mode === "tls" ? { tls: { key: Bun.file(join(root, "key")), cert: Bun.file(join(root, "cert")) } } : {}),
+  ...(mode.startsWith("tls") ? { tls: { key: Bun.file(join(root, "key")), cert: Bun.file(join(root, "cert")) } } : {}),
   async fetch(request) {
     const path = new URL(request.url).pathname
     if (path === `/api/organizations/${org}/policy/permission`) {
@@ -55,35 +56,58 @@ using peer = Bun.serve({
         return new Response("wrong upload", { status: 400 })
       return new Response("scoped upload delivered")
     }
-    if (path !== "/token") return new Response("scoped bearer delivered")
+    if (path !== "/legacy" && path !== "/trace-control" && request.headers.get("Authorization") !== "Bearer " + access) {
+      return new Response(null, { status: 401 })
+    }
+    return path === "/api/v1/embeddings"
+      ? Response.json({ data: [{ embedding: [0.25] }] })
+      : new Response("scoped bearer delivered")
+  },
+})
+
+let minted = 0
+using issuer = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch(request) {
+    if (new URL(request.url).pathname !== "/token") return new Response(null, { status: 404 })
+    minted++
     const token = { access_token: access, expires_in: 600, token_type: "Bearer", scope: "kilo-gateway:inference" }
     return Response.json({ ...token, issued_tokens: [{ ...token, audience: "kilo-gateway" }] })
   },
 })
 
 // Only the local network crosses the test boundary. Preserve the caller's fetch options when redirecting the fixture.
-const loopbackRequest = (url: string, init: BunFetchRequestInit) =>
-  fetch(new URL(new URL(url).pathname, peer.url), init)
+const loopbackRequest = (url: string, init: BunFetchRequestInit) => {
+  const { pathname } = new URL(url)
+  return fetch(new URL(pathname, pathname === "/token" ? issuer.url : peer.url), init)
+}
 const managed = client("development", loopbackRequest)
 const grant = { sub: "fixture", sid, key, refresh }
-if (mode === "tls") {
+if (mode.startsWith("tls")) {
   // The ordinary fetch is the control for the process-wide TLS option.
   console.log("legacy", await fetch(new URL("/legacy", peer.url)).then((reply) => reply.status))
 } else {
   await fetch(new URL("/trace-control", peer.url)).then((reply) => reply.text())
 }
+const send = (path: string, init: RequestInit, signal: AbortSignal) =>
+  managed.gateway(grant, "http://localhost:3010/api/v1/" + path, init, signal, () => {})
 try {
-  const reply = await managed.gateway(
-    grant,
-    "http://localhost:3010/api/v1/models",
-    {},
-    AbortSignal.timeout(5_000),
-    () => {},
-  )
-  console.log("managed", await reply.text())
+  if (mode.endsWith("indexing")) {
+    const config = new CodeIndexConfigManager({ enabled: true, embedderProvider: "kilo", modelId: "fixture", modelDimension: 1 }, true)
+    const factory = new CodeIndexServiceFactory(config, root, new CacheManager(root, root), root, undefined, {
+      managed: (body, timeout) => send("embeddings", { method: "POST", body }, AbortSignal.timeout(timeout ?? 5_000)),
+    })
+    const { embeddings } = await factory.createEmbedder().createEmbeddings(["fixture"])
+    if (embeddings[0]?.[0] !== 0.25) throw new Error("unexpected managed embedding")
+    console.log("managed embedding delivered")
+  } else {
+    const reply = await send("models", {}, AbortSignal.timeout(5_000))
+    console.log("managed", await reply.text())
+  }
 } catch (error) {
-  if (mode !== "tls") throw error
-  console.log("managed certificate refused")
+  if (!mode.startsWith("tls") || process.env.NODE_EXTRA_CA_CERTS || minted !== 1) throw error
+  console.log("managed certificate refused after mint")
 }
 const policy = await createPolicyClient({ fetch: managedFetch }).get({
   origin: peer.url.origin,
@@ -106,6 +130,6 @@ try {
   const reply = await upload.fetch(upload.url + uploadPath, { method: "POST", body: '{"data":[]}' })
   console.log(await reply.text())
 } catch (error) {
-  if (mode !== "tls") throw error
+  if (!mode.startsWith("tls") || process.env.NODE_EXTRA_CA_CERTS) throw error
   console.log("upload certificate refused")
 }
