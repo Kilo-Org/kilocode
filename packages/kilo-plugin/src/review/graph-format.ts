@@ -161,7 +161,7 @@ function formatHunkLine(graph: ChangeGraph, hunkId: string) {
   const cls = graph.shapeClasses[h.shapeClassId]
   const echo = cls?.isEcho ? ` [${cls.id} x${cls.hunkIds.length}]` : ""
   const fn = h.enclosingSymbol ? ` (${h.enclosingSymbol})` : ""
-  const prov = h.provenance ? (h.provenance.kind === "session" ? ` [P${h.provenance.promptIndex}]` : " [manual]") : ""
+  const prov = h.provenance ? ` ${formatProvenanceTag(h.provenance)}` : ""
   // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
   const range =
     h.newLines > 0
@@ -170,11 +170,33 @@ function formatHunkLine(graph: ChangeGraph, hunkId: string) {
   return `  hunk ${h.id}: ${h.file}:${range}${fn}${echo}${prov}`
 }
 
+function formatProvenanceTag(provenance: NonNullable<ChangeGraph["hunks"][string]["provenance"]>): string {
+  switch (provenance.kind) {
+    case "session":
+      return `[P${provenance.promptIndex}]`
+    case "manual":
+      return "[manual]"
+    default: {
+      const _: never = provenance
+      throw new Error(`Unhandled hunk provenance kind: ${JSON.stringify(_)}`)
+    }
+  }
+}
+
 function collectPromptLegend(graph: ChangeGraph) {
   const seen = new Map<number, string>()
   for (const hunk of Object.values(graph.hunks)) {
-    if (hunk.provenance?.kind === "session") {
-      seen.set(hunk.provenance.promptIndex, hunk.provenance.promptSummary)
+    if (!hunk.provenance) continue
+    switch (hunk.provenance.kind) {
+      case "session":
+        seen.set(hunk.provenance.promptIndex, hunk.provenance.promptSummary)
+        break
+      case "manual":
+        break
+      default: {
+        const _: never = hunk.provenance
+        throw new Error(`Unhandled hunk provenance kind: ${JSON.stringify(_)}`)
+      }
     }
   }
   return [...seen.entries()]

@@ -1,5 +1,5 @@
 import type { SessionMessage } from "@opencode/schema/session-message"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import path from "node:path"
 
 const MAX_PROMPT_SUMMARY_CHARS = 120
@@ -23,29 +23,26 @@ export const HunkProvenance = Schema.Union([SessionHunkProvenance, ManualHunkPro
 )
 export type HunkProvenance = typeof HunkProvenance.Type
 
-const EditToolInput = Schema.Struct({
-  filePath: Schema.String,
-  newString: Schema.String,
-})
+const FileToolCall = Schema.Union([
+  Schema.Struct({
+    name: Schema.Literal("edit"),
+    input: Schema.Struct({ filePath: Schema.String, newString: Schema.String }),
+  }),
+  Schema.Struct({
+    name: Schema.Literal("write"),
+    input: Schema.Struct({ filePath: Schema.String, content: Schema.String }),
+  }),
+  Schema.Struct({
+    name: Schema.Literal("multiedit"),
+    input: Schema.Struct({ filePath: Schema.String, edits: Schema.Array(Schema.Struct({ newString: Schema.String })) }),
+  }),
+  Schema.Struct({
+    name: Schema.Literal("apply_patch"),
+    input: Schema.Struct({ patchText: Schema.String }),
+  }),
+]).pipe(Schema.toTaggedUnion("name"))
 
-const WriteToolInput = Schema.Struct({
-  filePath: Schema.String,
-  content: Schema.String,
-})
-
-const MultiEditToolInput = Schema.Struct({
-  filePath: Schema.String,
-  edits: Schema.Array(Schema.Struct({ newString: Schema.String })),
-})
-
-const ApplyPatchToolInput = Schema.Struct({
-  patchText: Schema.String,
-})
-
-const isEditToolInput = Schema.is(EditToolInput)
-const isWriteToolInput = Schema.is(WriteToolInput)
-const isMultiEditToolInput = Schema.is(MultiEditToolInput)
-const isApplyPatchToolInput = Schema.is(ApplyPatchToolInput)
+const decodeFileToolCall = Schema.decodeUnknownOption(FileToolCall)
 
 type PromptRef = {
   readonly promptIndex: number
@@ -75,18 +72,34 @@ export function deriveSessionProvenance(input: {
   let promptIndex = 0
 
   for (const msg of input.messages) {
-    if (msg.type === "user") {
-      if (isReviewCommandText(msg.text)) continue
-      promptIndex += 1
-      currentPrompt = {
-        promptIndex,
-        promptId: msg.id,
-        promptSummary: summarizePrompt(msg.text),
+    switch (msg.type) {
+      case "user":
+        if (isReviewCommandText(msg.text)) break
+        promptIndex += 1
+        currentPrompt = {
+          promptIndex,
+          promptId: msg.id,
+          promptSummary: summarizePrompt(msg.text),
+        }
+        break
+      case "assistant":
+        if (currentPrompt) indexAssistantMessage(msg, currentPrompt, input.directory, lineIndex, fileFallback)
+        break
+      case "agent-switched":
+      case "model-switched":
+      case "location-switched":
+      case "synthetic":
+      case "system":
+      case "skill":
+      case "shell":
+      case "compaction":
+      case "idle":
+        break
+      default: {
+        const _: never = msg
+        throw new Error(`Unhandled session message type: ${JSON.stringify(_)}`)
       }
-      continue
     }
-    if (msg.type !== "assistant" || !currentPrompt) continue
-    indexAssistantMessage(msg, currentPrompt, input.directory, lineIndex, fileFallback)
   }
 
   const provenance: Record<string, HunkProvenance> = {}
@@ -104,17 +117,17 @@ function indexAssistantMessage(
   fileFallback: Map<string, LineTouch>,
 ) {
   for (const part of msg.content) {
-    if (part.type !== "tool" || part.state.status !== "completed") continue
-    const touches = extractToolLineTouches(part.name, part.state.input, directory)
-    for (const touch of touches) {
-      const perFile = lineIndex.get(touch.file) ?? new Map<string, LineTouch>()
-      for (const line of touch.lines) {
-        const hash = hashLine(line)
-        if (hash) perFile.set(hash, { ...prompt, tool: part.name })
+    switch (part.type) {
+      case "tool":
+        indexToolPart(part, prompt, directory, lineIndex, fileFallback)
+        break
+      case "text":
+      case "reasoning":
+        break
+      default: {
+        const _: never = part
+        throw new Error(`Unhandled assistant content type: ${JSON.stringify(_)}`)
       }
-      lineIndex.set(touch.file, perFile)
-      // Latest tool touch wins for deletion-only / line-hash-miss fallbacks (matches lineIndex last-write-wins).
-      fileFallback.set(touch.file, { ...prompt, tool: part.name })
     }
   }
 
@@ -125,30 +138,66 @@ function indexAssistantMessage(
   }
 }
 
+function indexToolPart(
+  part: Extract<SessionMessage.AssistantContent, { readonly type: "tool" }>,
+  prompt: PromptRef,
+  directory: string,
+  lineIndex: Map<string, Map<string, LineTouch>>,
+  fileFallback: Map<string, LineTouch>,
+) {
+  switch (part.state.status) {
+    case "completed": {
+      const touches = extractToolLineTouches(part.name, part.state.input, directory)
+      for (const touch of touches) {
+        const perFile = lineIndex.get(touch.file) ?? new Map<string, LineTouch>()
+        for (const line of touch.lines) {
+          const hash = hashLine(line)
+          if (hash) perFile.set(hash, { ...prompt, tool: part.name })
+        }
+        lineIndex.set(touch.file, perFile)
+        // Latest tool touch wins for deletion-only / line-hash-miss fallbacks (matches lineIndex last-write-wins).
+        fileFallback.set(touch.file, { ...prompt, tool: part.name })
+      }
+      return
+    }
+    case "streaming":
+    case "running":
+    case "error":
+      return
+    default: {
+      const _: never = part.state
+      throw new Error(`Unhandled tool state status: ${JSON.stringify(_)}`)
+    }
+  }
+}
+
 function extractToolLineTouches(
   toolName: string,
   input: Readonly<Record<string, unknown>>,
   directory: string,
 ): { readonly file: string; readonly lines: readonly string[] }[] {
-  const name = toolName.toLowerCase()
-  if (name === "edit" && isEditToolInput(input)) {
-    return [{ file: normalizeRelative(input.filePath, directory), lines: input.newString.split("\n") }]
+  const decoded = decodeFileToolCall({ name: toolName.toLowerCase(), input })
+  if (Option.isNone(decoded)) return []
+  const call = decoded.value
+  switch (call.name) {
+    case "edit":
+      return [{ file: normalizeRelative(call.input.filePath, directory), lines: call.input.newString.split("\n") }]
+    case "write":
+      return [{ file: normalizeRelative(call.input.filePath, directory), lines: call.input.content.split("\n") }]
+    case "multiedit":
+      return [
+        {
+          file: normalizeRelative(call.input.filePath, directory),
+          lines: call.input.edits.flatMap((e) => e.newString.split("\n")),
+        },
+      ]
+    case "apply_patch":
+      return parseApplyPatchTouches(call.input.patchText, directory)
+    default: {
+      const _: never = call
+      throw new Error(`Unhandled file tool call: ${JSON.stringify(_)}`)
+    }
   }
-  if (name === "write" && isWriteToolInput(input)) {
-    return [{ file: normalizeRelative(input.filePath, directory), lines: input.content.split("\n") }]
-  }
-  if (name === "multiedit" && isMultiEditToolInput(input)) {
-    return [
-      {
-        file: normalizeRelative(input.filePath, directory),
-        lines: input.edits.flatMap((e) => e.newString.split("\n")),
-      },
-    ]
-  }
-  if (name === "apply_patch" && isApplyPatchToolInput(input)) {
-    return parseApplyPatchTouches(input.patchText, directory)
-  }
-  return []
 }
 
 function parseApplyPatchTouches(patchText: string, directory: string) {
