@@ -1,3 +1,4 @@
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { Entry, Match } from "@opencode/schema/filesystem"
 import { RelativePath } from "@opencode/schema/schema"
@@ -651,6 +652,84 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test("Layer 2 lazy SessionProvenance maps hunks to prompts across line shifts, tags manual edits, and degrades cleanly without messages", () => {
+    const dir = "/repo"
+    const patches: FileDiff.Info[] = [
+      // H1: originally edited in P1, then shifted down to line 40 by P2 -> still matches P1 by added-line hash!
+      makePatch("src/auth.ts", "@@ -40,1 +40,2 @@\n export function verify(tok: string) {\n+  if (tok.length < 16) return false"),
+      // H2: edited in P2 via write tool
+      makePatch("src/config.ts", "@@ -1,1 +1,2 @@\n export const retries = 3\n+export const backoffMs = 250"),
+      // H3: edited manually by the human outside any session tool call -> tagged manual
+      makePatch("src/manual.ts", "@@ -1,1 +1,1 @@\n-export const note = 'a'\n+export const note = 'hand-edited'"),
+    ]
+
+    const messages = [
+      { id: "msg_1", type: "user", text: "Tighten token length check in verify" },
+      {
+        id: "msg_2",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_1",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: {
+                filePath: "/repo/src/auth.ts",
+                oldString: "export function verify(tok: string) {",
+                newString: "export function verify(tok: string) {\n  if (tok.length < 16) return false",
+              },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+      { id: "msg_3", type: "user", text: "Add backoffMs config constant" },
+      {
+        id: "msg_4",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_2",
+            name: "write",
+            state: {
+              status: "completed",
+              input: {
+                filePath: "/repo/src/config.ts",
+                content: "export const retries = 3\nexport const backoffMs = 250\n",
+              },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+      // /review command itself should not become a provenance prompt
+      { id: "msg_5", type: "user", text: "/review uncommitted" },
+    ] as unknown as SessionMessage.Info[]
+
+    const graph = buildDeterministicGraph({ patches, messages, directory: dir })
+    const authHunk = Object.values(graph.hunks).find((h) => h.file === "src/auth.ts")!
+    const configHunk = Object.values(graph.hunks).find((h) => h.file === "src/config.ts")!
+    const manualHunk = Object.values(graph.hunks).find((h) => h.file === "src/manual.ts")!
+
+    expect(authHunk.provenance).toMatchObject({ kind: "session", promptIndex: 1, tool: "edit" })
+    expect(configHunk.provenance).toMatchObject({ kind: "session", promptIndex: 2, tool: "write" })
+    expect(manualHunk.provenance).toEqual({ kind: "manual" })
+
+    const rendered = formatGraphForReview(graph, packReviewBatches(graph))
+    expect(rendered).toContain("session-prompts (factual attribution only")
+    expect(rendered).toContain('P1: "Tighten token length check in verify"')
+    expect(rendered).toContain('P2: "Add backoffMs config constant"')
+    expect(rendered).toContain("src/auth.ts:40-41 [P1]")
+    expect(rendered).toContain("src/manual.ts:1-1 [manual]")
+
+    // Without messages (CI/PR), provenance is cleanly omitted (progressive enhancement)
+    const noSession = buildDeterministicGraph({ patches })
+    expect(Object.values(noSession.hunks).every((h) => h.provenance === undefined)).toBe(true)
   })
 
   test("generatePrompt keeps the small-tier rule for one batch, fans out per track on deep, and lists unindexed files", () => {

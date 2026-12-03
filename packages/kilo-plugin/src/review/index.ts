@@ -4,6 +4,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect } from "effect"
 import { help, parseArgs } from "./args"
@@ -40,9 +41,20 @@ export const Plugin = define({
             if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
             const scope = yield* initScope(args, env)
             const patches = "patches" in scope ? scope.patches : undefined
-            const graph =
-              args.effort !== "quick" && patches && patches.length > 0
-                ? yield* buildChangeGraph({ patches, directory: env.directory }).pipe(
+            const shouldBuildGraph = args.effort !== "quick" && Boolean(patches && patches.length > 0)
+            const messages = shouldBuildGraph
+              ? yield* ctx.session.context({ sessionID: input.sessionID }).pipe(
+                  Effect.catchCause((cause) => {
+                    if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
+                    return Effect.logWarning("Could not load session history for /review provenance", {
+                      sessionID: input.sessionID,
+                      cause: Cause.pretty(cause),
+                    }).pipe(Effect.as([] as SessionMessage.Info[]))
+                  }),
+                )
+              : []
+            const graph = shouldBuildGraph
+              ? yield* buildChangeGraph({ patches: patches!, directory: env.directory, messages }).pipe(
                     // The builder wraps promises, so a rejection is a defect that only a cause handler sees.
                     Effect.catchCause((cause) => {
                       if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt

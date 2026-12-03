@@ -1,10 +1,12 @@
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { FileDiff } from "@opencode/schema/file-diff"
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { parsePatch } from "diff"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
 import { findExternalCallers } from "./graph-callers"
+import { deriveSessionProvenance, HunkProvenance } from "./graph-provenance"
 
 /** Minimum identical-shape hunks required before collapsing into an echo class (precision over recall). */
 const ECHO_THRESHOLD = 3
@@ -63,6 +65,7 @@ export const IndexedHunk = Schema.Struct({
   exportedSymbols: Schema.Array(Schema.String),
   symbolsReferenced: Schema.Array(Schema.String),
   shapeClassId: Schema.String,
+  provenance: Schema.optionalKey(HunkProvenance),
 }).annotate({ identifier: "ChangeGraph.IndexedHunk" })
 export type IndexedHunk = typeof IndexedHunk.Type
 
@@ -147,6 +150,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   readonly directory: string
   readonly path?: string
   readonly ripgrep?: Ripgrep.Interface
+  readonly messages?: readonly SessionMessage.Info[]
 }) {
   const rawHunks = indexHunks(input.patches)
   const files = unique(input.patches.map((patch) => patch.file))
@@ -164,11 +168,16 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
     parsers,
     collectReferences: collectIdentifierReferences,
   })
+  const provenance =
+    input.messages && input.messages.length > 0
+      ? deriveSessionProvenance({ messages: input.messages, hunks: enriched, directory: input.directory })
+      : {}
   return assembleGraph({
     patches: input.patches,
     hunks: enriched,
     changedSymbols,
     externalCallers,
+    provenance,
     parsers,
   })
 })
@@ -178,15 +187,22 @@ export function buildDeterministicGraph(input: {
   readonly patches: readonly FileDiff.Info[]
   readonly fileSymbols?: Readonly<Record<string, FileSymbols>>
   readonly externalCallers?: readonly ExternalCaller[]
+  readonly messages?: readonly SessionMessage.Info[]
+  readonly directory?: string
 }): ChangeGraph {
   const rawHunks = indexHunks(input.patches)
   const enriched = attachSymbols(rawHunks, input.fileSymbols ?? {})
   const changedSymbols = collectChangedSymbols(enriched)
+  const provenance =
+    input.messages && input.messages.length > 0
+      ? deriveSessionProvenance({ messages: input.messages, hunks: enriched, directory: input.directory ?? "." })
+      : {}
   return assembleGraph({
     patches: input.patches,
     hunks: enriched,
     changedSymbols,
     externalCallers: input.externalCallers ?? [],
+    provenance,
   })
 }
 
@@ -637,14 +653,19 @@ function assembleGraph(input: {
   readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
   readonly changedSymbols: ReadonlySet<string>
   readonly externalCallers: readonly ExternalCaller[]
+  readonly provenance?: Readonly<Record<string, HunkProvenance>>
   readonly parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
 }): ChangeGraph {
   const { hunks, shapeClasses } = classifyShapes(input.hunks, input.changedSymbols, input.parsers)
-  const edges = extractEdges(hunks, input.changedSymbols, input.externalCallers)
-  const components = partitionComponents(hunks, shapeClasses, edges)
+  const withProvenance = hunks.map((hunk) => {
+    const prov = input.provenance?.[hunk.id]
+    return prov ? { ...hunk, provenance: prov } : hunk
+  })
+  const edges = extractEdges(withProvenance, input.changedSymbols, input.externalCallers)
+  const components = partitionComponents(withProvenance, shapeClasses, edges)
 
   const hunkRecord: Record<string, IndexedHunk> = {}
-  for (const hunk of hunks) hunkRecord[hunk.id] = hunk
+  for (const hunk of withProvenance) hunkRecord[hunk.id] = hunk
 
   const callerRecord: Record<string, ExternalCaller> = {}
   for (const caller of input.externalCallers) callerRecord[caller.id] = caller

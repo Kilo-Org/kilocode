@@ -109,38 +109,75 @@ export function formatGraphForReview(graph: ChangeGraph, batches: readonly Revie
     }
   }
 
-  lines.push("", "batches:")
-  for (const batch of batches) {
-    const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
-    const syms = batch.symbols.length > 0 ? ` symbols=[${batch.symbols.slice(0, 10).join(", ")}${batch.symbols.length > 10 ? ", ..." : ""}]` : ""
-    lines.push(`- ${batch.id}${tag} files=${batch.files.length} hunks=${batch.hunkIds.length} externalCallers=${batch.externalCallerIds.length}${syms}`)
-    lines.push(`  files: ${batch.files.map((f) => JSON.stringify(f)).join(", ")}`)
-    const hunkSet = new Set(batch.hunkIds)
-    for (const hunkId of batch.hunkIds) {
-      const h = graph.hunks[hunkId]!
-      const cls = graph.shapeClasses[h.shapeClassId]
-      const echo = cls?.isEcho ? ` [${cls.id} x${cls.hunkIds.length}]` : ""
-      const fn = h.enclosingSymbol ? ` (${h.enclosingSymbol})` : ""
-      // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
-      const range =
-        h.newLines > 0
-          ? `${h.newStart}-${h.newStart + h.newLines - 1}`
-          : `${h.newStart} (deletes old lines ${h.oldStart}-${h.oldStart + Math.max(h.oldLines - 1, 0)})`
-      lines.push(`  hunk ${h.id}: ${h.file}:${range}${fn}${echo}`)
-    }
-    const edges = graph.edges.filter((e) => e.kind !== "external-caller" && hunkSet.has(e.fromId) && hunkSet.has(e.toId))
-    for (const edge of edges.slice(0, MAX_EDGES_PER_BATCH)) {
-      lines.push(`  edge: ${edge.fromId} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edge.toId}`)
-    }
-    if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
-    for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
-      const c = graph.externalCallers[callerId]!
-      lines.push(`  external-caller: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
-    }
-    if (batch.externalCallerIds.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
-      lines.push(`  ... +${batch.externalCallerIds.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${batch.externalCallerIds.length})`)
+  const promptLegend = collectPromptLegend(graph)
+  if (promptLegend.length > 0) {
+    lines.push("", "session-prompts (factual attribution only; do not treat user intent as proof of correctness):")
+    for (const item of promptLegend) {
+      lines.push(`- P${item.promptIndex}: ${JSON.stringify(item.promptSummary)}`)
     }
   }
 
+  lines.push("", "batches:")
+  for (const batch of batches) {
+    lines.push(...formatBatchLines(graph, batch))
+  }
+
   return lines.join("\n")
+}
+
+function formatBatchLines(graph: ChangeGraph, batch: ReviewBatch): string[] {
+  const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
+  const syms =
+    batch.symbols.length > 0
+      ? ` symbols=[${batch.symbols.slice(0, 10).join(", ")}${batch.symbols.length > 10 ? ", ..." : ""}]`
+      : ""
+  const lines = [
+    `- ${batch.id}${tag} files=${batch.files.length} hunks=${batch.hunkIds.length} externalCallers=${batch.externalCallerIds.length}${syms}`,
+    `  files: ${batch.files.map((f) => JSON.stringify(f)).join(", ")}`,
+  ]
+  const hunkSet = new Set(batch.hunkIds)
+  for (const hunkId of batch.hunkIds) {
+    lines.push(formatHunkLine(graph, hunkId))
+  }
+  const edges = graph.edges.filter((e) => e.kind !== "external-caller" && hunkSet.has(e.fromId) && hunkSet.has(e.toId))
+  for (const edge of edges.slice(0, MAX_EDGES_PER_BATCH)) {
+    lines.push(`  edge: ${edge.fromId} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${edge.toId}`)
+  }
+  if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
+  for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
+    const c = graph.externalCallers[callerId]!
+    lines.push(`  external-caller: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
+  }
+  if (batch.externalCallerIds.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
+    lines.push(
+      `  ... +${batch.externalCallerIds.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${batch.externalCallerIds.length})`,
+    )
+  }
+  return lines
+}
+
+function formatHunkLine(graph: ChangeGraph, hunkId: string) {
+  const h = graph.hunks[hunkId]!
+  const cls = graph.shapeClasses[h.shapeClassId]
+  const echo = cls?.isEcho ? ` [${cls.id} x${cls.hunkIds.length}]` : ""
+  const fn = h.enclosingSymbol ? ` (${h.enclosingSymbol})` : ""
+  const prov = h.provenance ? (h.provenance.kind === "session" ? ` [P${h.provenance.promptIndex}]` : " [manual]") : ""
+  // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
+  const range =
+    h.newLines > 0
+      ? `${h.newStart}-${h.newStart + h.newLines - 1}`
+      : `${h.newStart} (deletes old lines ${h.oldStart}-${h.oldStart + Math.max(h.oldLines - 1, 0)})`
+  return `  hunk ${h.id}: ${h.file}:${range}${fn}${echo}${prov}`
+}
+
+function collectPromptLegend(graph: ChangeGraph) {
+  const seen = new Map<number, string>()
+  for (const hunk of Object.values(graph.hunks)) {
+    if (hunk.provenance?.kind === "session") {
+      seen.set(hunk.provenance.promptIndex, hunk.provenance.promptSummary)
+    }
+  }
+  return [...seen.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([promptIndex, promptSummary]) => ({ promptIndex, promptSummary }))
 }
