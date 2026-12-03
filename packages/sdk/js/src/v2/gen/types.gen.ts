@@ -294,6 +294,7 @@ export type KiloManagedAccountError = {
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
     | "rate_limited"
+    | "reconnect_required"
     | "pending"
   retryAfterSeconds?: number
 }
@@ -3410,6 +3411,7 @@ export type ProviderAuthError1 = {
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
       | "rate_limited"
+      | "reconnect_required"
   }
 }
 
@@ -6142,6 +6144,7 @@ export type EventKiloSessionsRemoteStatusChanged = {
   properties: {
     enabled: boolean
     connected: boolean
+    notice?: string
   }
 }
 
@@ -17580,6 +17583,7 @@ export type KiloAuthStatusResponses = {
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
             | "rate_limited"
+            | "reconnect_required"
           retryAfterSeconds?: number
           version?: null
         }
@@ -19463,6 +19467,38 @@ export type RemoteEnableErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * Unauthorized
+   */
+  401: {
+    error: "signed_out"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  403: {
+    error: "reconnect_required"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  429: {
+    error: "rate_limited"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  503: {
+    error: "unavailable"
+    message: string
+    retryAfterSeconds?: number
+  }
 }
 
 export type RemoteEnableError = RemoteEnableErrors[keyof RemoteEnableErrors]
