@@ -459,7 +459,6 @@ async function policyAccount() {
   const dir = join(root, "store")
   const env = "development" as const
   const custody = fileCredentials(dir)
-  const signal = AbortSignal.timeout(5_000)
   const { issuer } = fixture()
   const org = randomUUID()
   const labels = new Map([[refresh, "personal"]])
@@ -499,9 +498,9 @@ async function policyAccount() {
   })
   const select = (policy = current) => {
     next = policy
-    return selectPolicyOrganization(run, org, () => {}, async () => {}, signal)
+    return selectPolicyOrganization(run, org, () => {}, async () => {}, AbortSignal.timeout(5_000))
   }
-  const logout = () => run((store) => revokeAccount(store, issuer, signal))
+  const logout = () => run((store) => revokeAccount(store, issuer, AbortSignal.timeout(5_000)))
   await run(async (store) => {
     await store.write({ phase: "verifying", grant })
     store.verify(grant.sub)
@@ -579,7 +578,7 @@ test("logout revokes recoverable grants even when a journal credential is absent
   }
 })
 
-test("journals an issued policy grant after a competing store operation releases its lock", async () => {
+test("publishes an issued policy grant after a competing store operation releases its lock", async () => {
   const { root, issuer, org, run, current, attempts, logout } = await policyAccount()
   const locked = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
@@ -617,33 +616,50 @@ test("journals an issued policy grant after a competing store operation releases
   }
 })
 
-test("retries revocation in process when an issued grant cannot be journaled", async () => {
-  const { root, issuer, org, run, current } = await policyAccount()
-  let issuing = false
-  let attempts = 0
+test("logout recovers an issued policy grant after publication times out and revoke fails", async () => {
+  const { root, issuer, org, run, current, attempts, refused, logout } = await policyAccount()
+  const locked = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let holder: Promise<void> | undefined
   issuer.acquirePolicy = async (_org, _grant, _display, _open, _signal, receive) => {
-    issuing = true
-    try {
-      await receive(current, true)
-      return current
-    } finally {
-      issuing = false
-    }
-  }
-  issuer.revoke = async () => {
-    attempts++
-    throw new Error("Issuer did not acknowledge revocation")
-  }
-  const unavailable: LocalAccount = async (use) => {
-    if (issuing) throw new AccountError("Fixture denied journal access", "store_unavailable")
-    return run(use)
+    holder = run(async () => {
+      locked.resolve()
+      await release.promise
+    })
+    await locked.promise
+    await receive(current, true)
+    return current
   }
   try {
-    await rejects(selectPolicyOrganization(unavailable, org, () => {}, async () => {}, AbortSignal.timeout(5_000)), {
+    refused.add("current")
+    const selection = selectPolicyOrganization(run, org, () => {}, async () => {}, AbortSignal.timeout(10_000))
+    // Keep holding the actual mutation lock until publication times out and the issuer has refused cleanup.
+    await rejects(selection, { reason: "revocation_pending" })
+    expect(attempts).toEqual(["current"])
+
+    release.resolve()
+    await holder
+    refused.clear()
+    attempts.length = 0
+    expect(await logout()).toBe("signed_out")
+    expect(attempts).toEqual(["personal", "current"])
+  } finally {
+    release.resolve()
+    await holder
+    await rm(root, { recursive: true, force: true })
+  }
+}, 12_000)
+
+test("retries revocation in process when an issued grant cannot be journaled", async () => {
+  const { root, current, select, faults, attempts, refused } = await policyAccount()
+  try {
+    faults.remember = current.sid
+    refused.add("current")
+    await rejects(select(), {
       reason: "store_unavailable",
       message: "Kilo could not save the organization grant or confirm its revocation",
     })
-    expect(attempts).toBe(3)
+    expect(attempts).toEqual(["current", "current", "current"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

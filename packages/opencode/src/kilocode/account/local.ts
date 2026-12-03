@@ -132,12 +132,13 @@ export async function selectPolicyOrganization(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
 ) {
-  const { record, oauth, version } = await run(async (store, oauth) => ({
+  const { record, oauth, version, rememberPolicy } = await run(async (store, oauth) => ({
     record: await store.read(signal),
     version: store.version(),
     oauth,
+    rememberPolicy: store.rememberPolicy,
   }))
-  if (record?.phase !== "active" || !(await oauth.status(record.grant, signal))) {
+  if (!version || record?.phase !== "active" || !(await oauth.status(record.grant, signal))) {
     throw new AccountError("Sign in to your Kilo account before selecting an organization")
   }
   let issued: PolicyGrant | undefined
@@ -145,11 +146,10 @@ export async function selectPolicyOrganization(
   try {
     await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant, authorized) => {
       issued = grant
-      // Journal and publish under one lock: a concurrent retirement scan must not see an in-flight grant.
+      await rememberPolicy(grant, version)
+      journaled = true
+      if (!authorized) return
       await withPolicyStore(run, async (store) => {
-        await store.rememberPolicy(grant)
-        journaled = true
-        if (!authorized) return
         signal.throwIfAborted()
         if (store.version() !== version) {
           throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
@@ -184,7 +184,7 @@ export async function selectPolicyOrganization(
     const pending = await withPolicyStore(run, async (store) => {
       const active = await store.read(signal)
       const except = active?.phase === "active" || active?.phase === "revoking" ? active.policy?.sid : undefined
-      return store.policyRevocations(signal, { except })
+      return store.policyRevocations(signal, { except, retiring: true })
     })
     const recovery = await revokePolicies(pending, oauth, signal, (sid) =>
       withPolicyStore(run, (store) => store.acknowledgePolicy(sid)),
