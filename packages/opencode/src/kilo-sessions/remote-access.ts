@@ -10,6 +10,12 @@ export class RemoteAccessError extends Error {
   }
 }
 
+export class RemoteRegistrationUncertain extends Error {
+  constructor(cause: unknown) {
+    super("Could not verify remote registration; the local session was kept", { cause })
+  }
+}
+
 export function remoteAccessError(error: unknown): RemoteAccessError {
   if (error instanceof RemoteAccessError) return error
   if (error instanceof AccountError) {

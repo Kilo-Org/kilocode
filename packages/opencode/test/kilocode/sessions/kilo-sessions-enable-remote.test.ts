@@ -4,7 +4,7 @@
 // cover the four outcomes a caller must distinguish: signed out, success, a retryable failure, and a
 // refusal that needs the user to reconnect.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
-import { AccountError } from "../../../src/kilocode/account/uts"
+import { AccountError, type RelaySessionRegistration } from "../../../src/kilocode/account/uts"
 import { Bus } from "../../../src/bus"
 import { provide } from "../../../src/kilocode/instance"
 import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
@@ -20,12 +20,15 @@ const account = {
   signedOut: false,
   error: undefined as unknown,
   registrationError: undefined as Error | undefined,
+  registrations: [] as RelaySessionRegistration[],
+  heartbeatError: undefined as Error | undefined,
 }
 
 void mock.module("@/kilocode/account/serve", () => ({
   serveAccount: {
     checkLiveConnectBinding: () => {},
-    registerRelaySession: async () => {
+    registerRelaySession: async (_binding: unknown, session: RelaySessionRegistration) => {
+      account.registrations.push(session)
       if (account.registrationError) throw account.registrationError
     },
     liveConnectCredential: async () => {
@@ -45,6 +48,8 @@ describe("KiloSessions.enableRemote managed credential", () => {
     account.signedOut = false
     account.error = undefined
     account.registrationError = undefined
+    account.registrations.length = 0
+    account.heartbeatError = undefined
     options = undefined
     KiloSessions.resetInstanceAdvertisementForTests()
 
@@ -60,7 +65,9 @@ describe("KiloSessions.enableRemote managed credential", () => {
       return {
         connectionId: "test-conn",
         send() {},
-        heartbeat: async () => {},
+        heartbeat: async () => {
+          if (account.heartbeatError) throw account.heartbeatError
+        },
         close() {},
         get connected() {
           return true
@@ -165,6 +172,31 @@ describe("KiloSessions.enableRemote managed credential", () => {
         account.registrationError = undefined
         await KiloSessions.attachRemoteSession(id)
         expect(KiloSessions.hasRemoteSession(id)).toBe(true)
+      },
+    })
+  })
+
+  test("rolls back the remote draft when the ownership acknowledgement is missing", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        await KiloSessions.enableRemote()
+        const created = await Server.Default().app.request("/session", {
+          method: "POST",
+          headers: { "x-kilo-directory": tmp.path, "Content-Type": "application/json" },
+          body: "{}",
+        })
+        expect(created.status).toBe(200)
+        const { id } = z.object({ id: z.string() }).parse(await created.json())
+        account.heartbeatError = new Error("Ownership was not acknowledged")
+        const error = await KiloSessions.attachRemoteSession(id, true).catch((cause: unknown) => cause)
+        expect(error).toBe(account.heartbeatError)
+        expect(account.registrations).toEqual([
+          { sessionId: id, operation: "prepare" },
+          { sessionId: id, operation: "cancel" },
+        ])
+        expect(KiloSessions.hasRemoteSession(id)).toBe(false)
       },
     })
   })

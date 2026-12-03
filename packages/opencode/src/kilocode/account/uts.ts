@@ -272,6 +272,10 @@ function scopedRequestFailure(error: unknown): unknown {
 
 export type PersonalProfile = { email: string; name: string | null }
 export type ValidatedProfile = { profile: PersonalProfile; expiresAt: number }
+export type RelaySessionRegistration = { sessionId: string } & (
+  | { operation?: undefined; parentSessionId?: string }
+  | { operation: "prepare" | "confirm" | "cancel" }
+)
 export type AccountClient = {
   acquire: (
     kind: "browser" | "device",
@@ -286,7 +290,7 @@ export type AccountClient = {
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
-  registerRelaySession: (grant: Grant, session: { sessionId: string; parentSessionId?: string }, signal: AbortSignal, check: () => void) => Promise<void>
+  registerRelaySession: (grant: Grant, session: RelaySessionRegistration, signal: AbortSignal, check: () => void) => Promise<void>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -663,12 +667,13 @@ export function client(
     return { token: token.access, expiresAt: token.expiresAt }
   }
 
-  async function registerRelaySession(grant: Grant, session: { sessionId: string; parentSessionId?: string }, signal: AbortSignal, check: () => void) {
+  async function registerRelaySession(grant: Grant, session: RelaySessionRegistration, signal: AbortSignal, check: () => void) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
     const token = await scopedToken(grant, "registration", signal)
     signal.throwIfAborted()
     check()
-    const response = await request(where.ingest + "/api/session", {
+    const path = session.operation ? "/api/session/remote-registration" : "/api/session"
+    const response = await request(where.ingest + path, {
       method: "POST",
       headers: { Authorization: "Bearer " + token.access, "Content-Type": "application/json" },
       body: JSON.stringify(session),
@@ -676,6 +681,11 @@ export function client(
       signal,
       ...secureFetch,
     } satisfies BunFetchRequestInit)
+    if (session.operation === "cancel" && response.status === 404) {
+      const body = await json(response)
+      check()
+      if (z.object({ error: z.literal("session_not_found") }).safeParse(body).success) return
+    }
     void response.body?.cancel().catch(() => {})
     check()
     if (!response.ok) throw new AccountError("Could not register the session with the relay (HTTP " + response.status + ")")

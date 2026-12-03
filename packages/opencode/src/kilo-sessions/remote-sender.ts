@@ -9,6 +9,7 @@ import { RemoteProtocol } from "@/kilo-sessions/remote-protocol"
 import { enabled as prEnabled, parsePrUrl, type PrLink } from "@/kilo-sessions/pr-link"
 import { consumeRenameAdoption, markRenameAdopted } from "@/kilo-sessions/rename-adoptions"
 import type { RemoteWS } from "@/kilo-sessions/remote-ws"
+import { RemoteRegistrationUncertain } from "@/kilo-sessions/remote-access"
 import { GlobalBus } from "@/bus/global"
 import { RemoteAttachments } from "@/kilocode/remote-attachments"
 import { Session } from "@/session/session"
@@ -237,7 +238,7 @@ export namespace RemoteSender {
     // actually touch the AttachedState).
     //
     // Attaching registers the session and waits for its ownership acknowledgement.
-    attachSession?: (sessionID: SessionID) => Promise<void>
+    attachSession?: (sessionID: SessionID, fresh?: boolean) => Promise<void>
     detachSession?: (sessionID: SessionID) => Promise<void>
     hasSession?: (sessionID: SessionID) => boolean
     ownedCount?: () => number
@@ -400,9 +401,9 @@ export namespace RemoteSender {
       })
     const attachSession =
       options.attachSession ??
-      (async (id: SessionID) => {
+      (async (id: SessionID, fresh?: boolean) => {
         const { KiloSessions } = await import("@/kilo-sessions/kilo-sessions")
-        await KiloSessions.attachRemoteSession(id)
+        await KiloSessions.attachRemoteSession(id, fresh)
       })
     const detachSession =
       options.detachSession ??
@@ -1142,13 +1143,10 @@ export namespace RemoteSender {
                 const created = await sessionCreate(createInput)
                 // Do not report a session until the relay confirms it can route commands.
                 try {
-                  await attachSession(created.id)
+                  await attachSession(created.id, true)
                 } catch (attachError) {
-                  // Roll back the newly-created root session so the DB does
-                  // not keep an orphan the relay never accepted.
-                  // Swallow the cleanup error here — the original attach
-                  // failure is what the caller must see, so we re-throw it
-                  // below.
+                  if (attachError instanceof RemoteRegistrationUncertain) throw attachError
+                  // The relay did not keep this registration; remove the local draft.
                   options.log.warn("create session rolled back", { id: msg.id, sessionID: created.id })
                   try {
                     await sessionRemove(created.id)
@@ -1177,7 +1175,11 @@ export namespace RemoteSender {
             })
           } catch (error) {
             options.log.error("create session failed", { id: msg.id, error: errorName(error) })
-            options.conn.send({ type: "response", id: msg.id, error: "failed to create session" })
+            options.conn.send({
+              type: "response",
+              id: msg.id,
+              error: error instanceof RemoteRegistrationUncertain ? error.message : "failed to create session",
+            })
           }
         })()
         return

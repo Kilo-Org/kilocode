@@ -21,7 +21,7 @@ import type * as SDK from "@kilocode/sdk/v2"
 import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
-import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
+import { RemoteAccessError, RemoteRegistrationUncertain, remoteAccessError } from "@/kilo-sessions/remote-access"
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { Instance } from "@/kilocode/instance"
@@ -448,7 +448,12 @@ export namespace KiloSessions {
   }
 
   const remoteEnabled = process.env["KILO_REMOTE"] === "1"
-  let remote: { conn: RemoteWS.Connection; sender: RemoteSender.Sender; register: (id: string) => Promise<void> } | undefined
+  let remote: {
+    conn: RemoteWS.Connection
+    sender: RemoteSender.Sender
+    register: (id: string, fresh?: boolean) => Promise<void>
+    settleRegistration: (id: string, operation: "confirm" | "cancel") => Promise<void>
+  } | undefined
   let enabling: Promise<void> | undefined
   let remoteSeq = 0
   // kilocode_change - K1 W1: module-level instance advertisement flag.
@@ -1157,16 +1162,36 @@ export namespace KiloSessions {
       // (setInterval runs outside AsyncLocalStorage scope)
       const directory = Instance.directory
       const registrations = new Map<string, Promise<void>>()
-      function register(id: string): Promise<void> {
+      async function settleRegistration(sessionId: string, operation: "confirm" | "cancel") {
+        try {
+          await serveAccount.registerRelaySession(binding, { sessionId, operation })
+        } catch (cause) {
+          throw new RemoteRegistrationUncertain(cause)
+        }
+        if (operation === "cancel") registrations.delete(sessionId)
+      }
+      function register(id: string, fresh = false): Promise<void> {
         const current = registrations.get(id)
         if (current) return current
         const registration = (async () => {
           const { AppRuntime } = await import("@/effect/app-runtime")
           const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
           if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
-          if (session.parentID) await register(session.parentID)
+          if (session.parentID) {
+            if (fresh) throw new Error("Remote registration drafts must be root sessions")
+            await register(session.parentID)
+          }
           if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
-          await serveAccount.registerRelaySession(binding, { sessionId: id, parentSessionId: session.parentID })
+          if (!fresh) {
+            await serveAccount.registerRelaySession(binding, { sessionId: id, parentSessionId: session.parentID })
+            return
+          }
+          try {
+            await serveAccount.registerRelaySession(binding, { sessionId: id, operation: "prepare" })
+          } catch (error) {
+            await settleRegistration(id, "cancel")
+            throw error
+          }
         })()
         registrations.set(id, registration)
         void registration.catch(() => registrations.delete(id))
@@ -1358,7 +1383,7 @@ export namespace KiloSessions {
         // back to KiloSessions. The sender does NOT spawn a process per
         // session — concurrent remote sessions share this CLI process with
         // per-directory InstanceRef isolation.
-        attachSession: (id) => KiloSessions.attachRemoteSession(id),
+        attachSession: KiloSessions.attachRemoteSession,
         detachSession: (id) => KiloSessions.detachRemoteSession(id),
         hasSession: (id) => KiloSessions.hasRemoteSession(id),
         ownedCount: () => KiloSessions.ownedRemoteSessionCount(),
@@ -1399,7 +1424,7 @@ export namespace KiloSessions {
         return
       }
 
-      remote = { conn, sender, register }
+      remote = { conn, sender, register, settleRegistration }
       log.info("remote connection enabled", { connected: conn.connected })
       Telemetry.trackRemoteConnectionOpened()
       void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: conn.connected })
@@ -1517,13 +1542,23 @@ export namespace KiloSessions {
     throw new Error(outcome.reason)
   }
 
-  export async function attachRemoteSession(id: string) {
+  export async function attachRemoteSession(id: string, fresh = false) {
     const host = remote
     if (!host) throw new Error("No remote relay connection")
-    await host.register(id)
-    if (remote !== host) throw new Error("Remote relay has changed")
-    await attachedState.announce(id, { confirmOwnership: true })
-    if (remote !== host) throw new Error("Remote relay has changed")
+    await host.register(id, fresh)
+    try {
+      if (remote !== host) throw new Error("Remote relay has changed")
+      await attachedState.announce(id, { confirmOwnership: true })
+    } catch (error) {
+      if (fresh) await host.settleRegistration(id, "cancel")
+      throw error
+    }
+    if (fresh) await host.settleRegistration(id, "confirm")
+    if (remote !== host) {
+      const error = new Error("Remote relay has changed")
+      if (fresh) throw new RemoteRegistrationUncertain(error)
+      throw error
+    }
   }
 
   // kilocode_change - K1 W1: session-detach semantics. The exit_cli handler
