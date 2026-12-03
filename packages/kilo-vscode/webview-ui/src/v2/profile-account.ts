@@ -47,8 +47,14 @@ async function readAccount(rpc: ProfileRpc): Promise<AccountRead> {
     // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
     // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
     if (nonterminal(value)) return { ok: false, outcome: { kind: "unavailable" } }
-    // A stored legacy row with no managed account is not a sign-out: it is the guided Reconnect every client offers.
-    if (!value.authenticated) return { ok: false, outcome: { kind: value.legacyAccount ? "reconnect" : "signedOut" } }
+    if (!value.authenticated) {
+      // Only a confirmed managed sign-out (an explicit null version) may clear the shown account. A signed-out
+      // status without one means the stored handle has no usable record yet: the account is unreadable, not gone.
+      const confirmed = value.uts === undefined || (value.uts.state === "signed_out" && value.uts.version === null)
+      if (!confirmed) return { ok: false, outcome: { kind: "unavailable" } }
+      // A stored legacy row with no managed account is the guided Reconnect every client offers.
+      return { ok: false, outcome: { kind: value.legacyAccount ? "reconnect" : "signedOut" } }
+    }
     return { ok: true, value }
   } catch (error) {
     return { ok: false, outcome: { kind: isUnauthorized(error) ? "signedOut" : "unavailable" } }

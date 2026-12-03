@@ -977,6 +977,44 @@ describe("guided v2 reconnect", () => {
       }
     }))
 
+  it("withdraws a shown reconnect status together with its offer", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      expect(profile.status()).toBe("reconnect")
+      expect(profile.offer()).toBeDefined()
+      // The account moved to a managed transition the offer cannot follow: both the offer and the notice go.
+      site.account.managed = { state: "pending" }
+      site.event()
+      await flush()
+      expect(profile.offer()).toBeUndefined()
+      expect(profile.status()).toBeUndefined()
+    }))
+
+  it("starts the reconnect preflight without an offer", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      profile.refresh()
+      await flush()
+      expect(profile.status()).toBe("reconnect")
+      profile.reconnect()
+      await flush()
+      expect(site.selectors).toEqual([true])
+      expect(profile.auth()).toMatchObject({ status: "pending", mode: "reconnect" })
+    }))
+
+  it("never turns the reconnect fallback into a plain login", () =>
+    run(async (profile, site) => {
+      profile.refresh()
+      await flush()
+      expect(profile.status()).toBeUndefined()
+      profile.reconnect()
+      await flush()
+      expect(site.connectCalls()).toBe(0)
+      expect(profile.auth()).toMatchObject({ status: "error", mode: "reconnect" })
+    }))
+
   for (const managed of [
     { state: "signed_out" },
     { state: "failed", reason: "revocation_pending" },

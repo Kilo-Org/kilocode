@@ -231,7 +231,10 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                         <Show
                           when={profileStatus() === "unavailable"}
                           fallback={
-                            <Button variant="primary" onClick={handleLogin}>
+                            <Button
+                              variant="primary"
+                              onClick={profileStatus() === "reconnect" ? () => props.profile.reconnect() : handleLogin}
+                            >
                               {language.t(
                                 profileStatus() === "reconnect" ? "profile.action.reconnect" : "profile.action.login",
                               )}

@@ -282,6 +282,65 @@ const REJECTED_BODY = JSON.stringify({
   root.remove()
 }
 
+// 4b. A shown reconnect status without an offer: the fallback button starts the reconnect preflight, never login.
+{
+  posted.length = 0
+  const [data] = createSignal<ProfileData | null>(null)
+  const [auth] = createSignal({ status: "idle" as const })
+  let logins = 0
+  let reconnects = 0
+  const fakeProfile = {
+    data,
+    status: () => "reconnect" as const,
+    auth,
+    refresh: () => undefined,
+    usage: () => undefined,
+    usageLoading: () => false,
+    usageError: () => undefined,
+    requestUsage: () => undefined,
+    refreshUsage: () => undefined,
+    offer: () => undefined,
+    reconnect: () => {
+      reconnects++
+    },
+    login: () => {
+      logins++
+    },
+    cancel: () => undefined,
+    logout: () => undefined,
+    setOrganization: () => undefined,
+  }
+
+  const root = document.createElement("div")
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <VSCodeProvider>
+        <LanguageProvider>
+          <DialogProvider>
+            <V2Scope value={{ open: () => undefined } as never}>
+              <ProfilePanel profile={fakeProfile as never} />
+            </V2Scope>
+          </DialogProvider>
+        </LanguageProvider>
+      </VSCodeProvider>
+    ),
+    root,
+  )
+
+  assert.ok(root.textContent?.includes("older token"))
+  const reconnect = [...root.querySelectorAll("button")].find(
+    (node) => node.textContent?.trim() === "Reconnect to Kilo",
+  )
+  assert.ok(reconnect, "the shown reconnect status offers its own action")
+  reconnect.click()
+  assert.equal(reconnects, 1)
+  assert.equal(logins, 0, "the reconnect fallback never starts a plain login")
+
+  dispose()
+  root.remove()
+}
+
 // 5. Bounded managed 429: the interval is clamped and rendered through the localized copy.
 {
   // The marker is required; Retry-After is only its fallback and an untyped 429 stays generic.

@@ -159,9 +159,14 @@ export function createProfile(v2: V2 = useV2()): Profile {
       },
     )
   }
+  const hideOffer = () => {
+    setOffer(undefined)
+    // A reconnect notice is only meaningful while its offer is shown; never leave it standing alone.
+    if (profileStatus() === "reconnect") setProfileStatus(undefined)
+  }
   const clearOffer = () => {
     watchingOffer = false
-    setOffer(undefined)
+    hideOffer()
     clearTimeout(offerTimer)
     offerTimer = undefined
   }
@@ -173,7 +178,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       setOffer((previous) => previous ?? ++generation)
     } else {
       if (!watchingOffer || !managedBusy(current)) return clearOffer()
-      setOffer(undefined)
+      hideOffer()
     }
     scheduleOfferObservation()
   }
@@ -251,7 +256,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   onCleanup(
     v2.data.on("provider.updated", (event) => {
       if (event.location?.directory !== v2.directory) return
-      setOffer(undefined)
+      hideOffer()
       const phase = auth()
       if (disposed || signingOut || live(phase)) return
       // A newer observation owns the first publication too, even when there is no painted account to compare.
@@ -724,8 +729,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if ((phase.status !== "idle" && phase.mode === "reconnect") || offer() !== undefined) return
       begin("login")
     },
-    reconnect(offerID: number) {
-      if (auth().status === "idle" && offer() === offerID) begin("reconnect")
+    reconnect(offerID?: number) {
+      if (auth().status !== "idle") return
+      // Without an offer ID this is the fallback from a shown reconnect status: its preflight decides eligibility.
+      if (offerID === undefined) return begin("reconnect")
+      if (offer() === offerID) begin("reconnect")
     },
     retry(flow: number) {
       const phase = auth()
@@ -829,7 +837,7 @@ export type Profile = {
   offer: () => number | undefined
   setVisible: (visible: boolean) => void
   login: () => void
-  reconnect: (offerID: number) => void
+  reconnect: (offerID?: number) => void
   retry: (flow: number) => void
   confirm: (phase: HeldPhase) => void
   checkSettlement: (phase: ReconnectSettlement) => void

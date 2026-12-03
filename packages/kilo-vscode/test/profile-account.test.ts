@@ -115,6 +115,23 @@ describe("readProfile", () => {
     ).toEqual({ kind: "signedOut" })
   })
 
+  test("an unconfirmed managed sign-out is unavailable, never a cleared account", async () => {
+    const authStatus = (uts: KiloGatewayRpc.ManagedAuthStatus) => async () => ({
+      authenticated: false,
+      organizationID: null,
+      server: "uts",
+      uts,
+    })
+    // The CLI sends a signed-out status without the explicit null version while the stored handle has no
+    // usable record yet; that must not clear the shown account.
+    expect(await readProfile(mockRpc({ authStatus: authStatus({ state: "signed_out" }) }))).toEqual({
+      kind: "unavailable",
+    })
+    expect(await readProfile(mockRpc({ authStatus: authStatus({ state: "signed_out", version: null }) }))).toEqual({
+      kind: "signedOut",
+    })
+  })
+
   test("a legacy-only account offers Reconnect without requesting profile data", async () => {
     const unexpected = async () => {
       throw new Error("unexpected account read")
