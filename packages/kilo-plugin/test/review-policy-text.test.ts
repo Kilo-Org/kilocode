@@ -9,7 +9,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { testEffect } from "../../core/test/lib/effect"
 import { parseArgs } from "../src/review/args"
 import { githubPullRequestRepo, githubRepo, githubRepoSpec } from "../src/review/github"
-import { MAX_POLICY_BYTES, resolvePolicySource } from "../src/review/policyText"
+import { MAX_POLICY_BYTES, MAX_POLICY_LINE_CHARS, MAX_POLICY_LINES, resolvePolicySource } from "../src/review/policyText"
 import type { Scope } from "../src/review/scope"
 
 const it = testEffect(AppNodeBuilder.build(FSUtil.node))
@@ -127,15 +127,54 @@ describe("resolvePolicySource", () => {
       git("commit", "-m", "blank policy")
       expect(yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })).toEqual({ kind: "none" })
 
-      // Oversized blob (> 32 KiB).
+      // Oversized blob (> 32 KiB) returns none with a reason.
       writeFileSync(path.join(dir, "REVIEW.md"), "a".repeat(MAX_POLICY_BYTES + 1))
       git("add", "REVIEW.md")
       git("commit", "-m", "oversized policy")
-      expect(yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })).toEqual({ kind: "none" })
+      const oversized = yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })
+      expect(oversized.kind).toBe("none")
+      expect(oversized.kind === "none" && oversized.reason).toContain("32 KiB")
     }),
   )
 
-  it.live("with --local-policy, checks a regular readable non-blank REVIEW.md <= 32 KiB on disk", () =>
+  it.live("supports SHA-256 Git repositories (64-character commit IDs)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmp
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: "pipe" }).trim()
+      git("init", "--object-format=sha256", "-b", "main")
+      git("config", "user.name", "Test")
+      git("config", "user.email", "test@example.test")
+      git("config", "commit.gpgsign", "false")
+      git("config", "core.hooksPath", "/dev/null")
+      writeFileSync(path.join(dir, "REVIEW.md"), "sha256 policy\n")
+      git("add", "REVIEW.md")
+      git("commit", "-m", "initial")
+      const sha256 = git("rev-parse", "HEAD")
+      expect(sha256).toHaveLength(64)
+      expect(yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })).toEqual({
+        kind: "git",
+        revision: sha256,
+      })
+    }),
+  )
+
+  it.live("falls back to built-in policy for explicit PR targets without a resolved baseRef instead of guessing origin/HEAD", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmp
+      const git = initGitRepo(dir)
+      writeFileSync(path.join(dir, "REVIEW.md"), "main policy\n")
+      git("add", "REVIEW.md")
+      git("commit", "-m", "initial")
+      const mainSha = git("rev-parse", "HEAD")
+      git("update-ref", "refs/remotes/origin/main", mainSha)
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+      const explicitPr: Scope = { target: "pull-request", ref: "16746" }
+      expect(yield* resolvePolicySource({ directory: dir, scope: explicitPr })).toEqual({ kind: "none" })
+    }),
+  )
+
+  it.live("with --local-policy, checks regular readable non-binary REVIEW.md within read-tool limits", () =>
     Effect.gen(function* () {
       const dir = yield* tmp
       expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "none" })
@@ -144,7 +183,24 @@ describe("resolvePolicySource", () => {
       expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "none" })
 
       writeFileSync(path.join(dir, "REVIEW.md"), "a".repeat(MAX_POLICY_BYTES + 1))
-      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "none" })
+      const tooBig = yield* resolvePolicySource({ directory: dir, localPolicy: true })
+      expect(tooBig.kind).toBe("none")
+      expect(tooBig.kind === "none" && tooBig.reason).toContain("32 KiB")
+
+      writeFileSync(path.join(dir, "REVIEW.md"), Buffer.from([0x23, 0x20, 0x00, 0x61]))
+      const binary = yield* resolvePolicySource({ directory: dir, localPolicy: true })
+      expect(binary.kind).toBe("none")
+      expect(binary.kind === "none" && binary.reason).toContain("binary")
+
+      writeFileSync(path.join(dir, "REVIEW.md"), "x".repeat(MAX_POLICY_LINE_CHARS + 1))
+      const longLine = yield* resolvePolicySource({ directory: dir, localPolicy: true })
+      expect(longLine.kind).toBe("none")
+      expect(longLine.kind === "none" && longLine.reason).toContain(`${MAX_POLICY_LINE_CHARS} characters`)
+
+      writeFileSync(path.join(dir, "REVIEW.md"), "a\n".repeat(MAX_POLICY_LINES + 1))
+      const tooManyLines = yield* resolvePolicySource({ directory: dir, localPolicy: true })
+      expect(tooManyLines.kind).toBe("none")
+      expect(tooManyLines.kind === "none" && tooManyLines.reason).toContain(`${MAX_POLICY_LINES} lines`)
 
       writeFileSync(path.join(dir, "REVIEW.md"), "# Local Policy\n")
       expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "local" })
@@ -161,20 +217,22 @@ describe("resolvePolicySource", () => {
       git("commit", "-m", "symlink policy")
 
       expect(yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })).toEqual({ kind: "none" })
-      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "none" })
+      expect((yield* resolvePolicySource({ directory: dir, localPolicy: true })).kind).toBe("none")
 
       rmSync(path.join(dir, "REVIEW.md"))
       execFileSync("mkfifo", [path.join(dir, "REVIEW.md")])
-      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "none" })
+      expect((yield* resolvePolicySource({ directory: dir, localPolicy: true })).kind).toBe("none")
     }),
   )
 
-  unreadable("returns none for an unreadable REVIEW.md under --local-policy", () =>
+  unreadable("returns none with a reason for an unreadable REVIEW.md under --local-policy", () =>
     Effect.gen(function* () {
       const dir = yield* tmp
       writeFileSync(path.join(dir, "REVIEW.md"), "secret\n")
       chmodSync(path.join(dir, "REVIEW.md"), 0o000)
-      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "none" })
+      const result = yield* resolvePolicySource({ directory: dir, localPolicy: true })
+      expect(result.kind).toBe("none")
+      expect(result.kind === "none" && result.reason).toContain("could not be read")
     }),
   )
 

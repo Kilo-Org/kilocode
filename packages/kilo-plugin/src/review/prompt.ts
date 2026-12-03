@@ -359,7 +359,7 @@ function surface(scope: Scope) {
     case "worktree":
     case "commit": {
       const pr = scope.context?.pullRequest
-        ? "Pull request metadata is available in Repository Context above for PR-level checks; findings still go to this session only, so do not post comments or reviews to the pull request."
+        ? `Pull request metadata is available for #${scope.context.pullRequest.number}: run \`gh pr view ${quote(scope.context.pullRequest.url)} --json title,body,baseRefName,headRefName\` if the policy needs the PR title or body (keep the local diff scope unchanged). Findings still go to this session only, so do not post comments or reviews to the pull request.`
         : "There is no pull request title or body to check, and nowhere to post inline comments."
       return `Surface: a local review of work in the developer's own checkout. CI status for the reviewed revision is not assumed: only defer to CI when there is evidence CI ran on this exact revision; otherwise leave CI coverage unknown and do not skip findings on the assumption that CI will catch them. ${pr}`
     }

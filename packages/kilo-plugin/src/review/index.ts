@@ -4,6 +4,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
+import { TuiEvent } from "@opencode/schema/tui-event"
 import { Effect, type Scope } from "effect"
 import { help, parseArgs } from "./args"
 import { initEnv } from "./env"
@@ -44,6 +45,13 @@ export const Plugin = define<Bus.Service | Scope.Scope>({
               githubRepos: env.githubRepos,
               localPolicy: args.localPolicy,
             })
+            if (policy.kind === "none" && policy.reason) {
+              yield* bus.publish(TuiEvent.ToastShow, {
+                message: policy.reason,
+                variant: "warning",
+                duration: 10_000,
+              })
+            }
             const text = generatePrompt({ args, scope, policy })
 
             yield* ctx.session

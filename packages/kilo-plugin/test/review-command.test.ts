@@ -540,6 +540,20 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(prompts.at(-1)).not.toContain("Flag AGENTS.md style violations.")
       expect(prompts.at(-1)).not.toContain("the only permitted review topics")
 
+      // An invalid local policy (e.g. a line over 2,000 chars) falls back to built-in policy and notifies the user.
+      const bus = yield* Bus.Service
+      const toasts: string[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "tui.toast.show") toasts.push((event.data as { message: string }).message)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      writeFileSync(path.join(root, "REVIEW.md"), "x".repeat(2001))
+      yield* run("staged --local-policy")
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+      expect(toasts.at(-1)).toContain("2000 characters")
+
       rmSync(path.join(root, "REVIEW.md"))
       yield* run("staged --local-policy")
       expect(prompts.at(-1)).toBe(prompts[0])

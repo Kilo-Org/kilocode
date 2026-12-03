@@ -6,21 +6,28 @@ import { githubPullRequestRepo, githubRepoSpec } from "./github"
 import type { Scope } from "./scope"
 
 const FILE = "REVIEW.md"
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
 
 /** Maximum byte size accepted for `REVIEW.md` (32 KiB). */
 export const MAX_POLICY_BYTES = 32 * 1024
+/** Matches the `read` tool's per-call line count and line length limits so a preflight-approved file is never truncated. */
+export const MAX_POLICY_LINES = 2000
+export const MAX_POLICY_LINE_CHARS = 2000
 
 export type PolicySource =
   | { readonly kind: "git"; readonly revision: string }
   | { readonly kind: "local" }
-  | { readonly kind: "none" }
+  | { readonly kind: "none"; readonly reason?: string }
 
 /**
  * Resolves where the reviewer should read `REVIEW.md` from without injecting repository markdown into the user prompt:
  * - Cross-repository pull requests (explicit URL or bare number with a mismatched `GH_REPO`) fall back to `none`.
- * - With `localPolicy: true` (`--local-policy`), verifies a regular, readable, non-blank `REVIEW.md` <= 32 KiB on disk.
- * - Otherwise verifies a regular, non-blank `REVIEW.md` blob <= 32 KiB at the target's trusted Git base revision and
- *   returns its verified commit SHA so the model can read it via `git show <sha>:REVIEW.md`.
+ * - With `localPolicy: true` (`--local-policy`), validates a regular, readable, non-binary, non-blank `REVIEW.md` on
+ *   disk within the `read` tool's exact limits (<= 32 KiB, <= 2,000 lines, <= 2,000 chars per line).
+ * - Otherwise validates a regular, non-binary, non-blank `REVIEW.md` blob <= 32 KiB at the target's trusted Git base
+ *   revision (40- or 64-char SHA) so the model can read it via `git show <sha>:REVIEW.md`.
+ * - Returns `{ kind: "none", reason }` when a policy file exists but fails validation so the harness can notify the user
+ *   and fall back to the built-in policy.
  */
 export const resolvePolicySource = Effect.fn("KiloReview.resolvePolicySource")(function* (input: {
   readonly directory: string
@@ -55,9 +62,12 @@ function isCrossRepoPullRequest(scope: Scope, githubRepos: ReadonlySet<string>, 
 async function checkLocalPolicy(directory: string): Promise<PolicySource> {
   const file = path.join(directory, FILE)
   const stat = await fs.lstat(file).catch(() => undefined)
-  if (!stat?.isFile() || stat.size <= 0 || stat.size > MAX_POLICY_BYTES) return { kind: "none" }
+  if (!stat) return { kind: "none" }
+  if (!stat.isFile()) return skipped("REVIEW.md is not a regular file")
+  if (stat.size <= 0) return { kind: "none" }
+  if (stat.size > MAX_POLICY_BYTES) return skipped("REVIEW.md exceeds the 32 KiB limit")
   const handle = await fs.open(file, "r").catch(() => undefined)
-  if (!handle) return { kind: "none" }
+  if (!handle) return skipped("REVIEW.md could not be read")
   const buffer = Buffer.alloc(MAX_POLICY_BYTES + 1)
   let total = 0
   let failed = false
@@ -71,8 +81,22 @@ async function checkLocalPolicy(directory: string): Promise<PolicySource> {
     total += read.bytesRead
   }
   await handle.close().catch(() => undefined)
-  if (failed || total === 0 || total > MAX_POLICY_BYTES) return { kind: "none" }
-  return buffer.subarray(0, total).toString("utf8").trim().length > 0 ? { kind: "local" } : { kind: "none" }
+  if (failed) return skipped("REVIEW.md could not be read")
+  if (total === 0) return { kind: "none" }
+  if (total > MAX_POLICY_BYTES) return skipped("REVIEW.md exceeds the 32 KiB limit")
+  return validateLocalBuffer(buffer.subarray(0, total))
+}
+
+function validateLocalBuffer(data: Buffer): PolicySource {
+  if (data.includes(0)) return skipped("REVIEW.md appears to be a binary file")
+  const text = data.toString("utf8")
+  if (!text.trim()) return { kind: "none" }
+  const lines = text.split(/\r?\n/)
+  if (lines.length > MAX_POLICY_LINES) return skipped(`REVIEW.md exceeds ${MAX_POLICY_LINES} lines`)
+  if (lines.some((line) => line.length > MAX_POLICY_LINE_CHARS)) {
+    return skipped(`REVIEW.md has a line exceeding ${MAX_POLICY_LINE_CHARS} characters`)
+  }
+  return { kind: "local" }
 }
 
 async function checkGitPolicy(
@@ -84,14 +108,16 @@ async function checkGitPolicy(
   const base = await trustedBaseRevision(git, scope)
   if (!base) return { kind: "none" }
   const commit = await git(["rev-parse", "--verify", `${base}^{commit}`])
-  if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) return { kind: "none" }
+  if (!commit || !OBJECT_ID.test(commit)) return { kind: "none" }
   const entry = await git(["ls-tree", commit, "--", FILE])
   const parsed = parseBlobEntry(entry)
   if (!parsed) return { kind: "none" }
   const size = Number(await git(["cat-file", "-s", parsed.object]))
-  if (!Number.isFinite(size) || size <= 0 || size > MAX_POLICY_BYTES) return { kind: "none" }
+  if (!Number.isFinite(size) || size <= 0) return { kind: "none" }
+  if (size > MAX_POLICY_BYTES) return skipped("REVIEW.md at the base revision exceeds the 32 KiB limit")
   const content = await git(["cat-file", "blob", parsed.object])
   if (!content) return { kind: "none" }
+  if (content.includes("\0")) return skipped("REVIEW.md at the base revision appears to be a binary file")
   return { kind: "git", revision: commit }
 }
 
@@ -113,7 +139,8 @@ async function trustedBaseRevision(
       return `${scope.ref}^`
     case "pull-request":
     case "pull-request-local":
-      return scope.context?.pullRequest?.baseRef ?? defaultBranchBase(git)
+      // Explicit PR targets do not populate `pullRequest.baseRef`; use the built-in policy rather than guessing `origin/HEAD`.
+      return scope.context?.pullRequest?.baseRef
     default: {
       const _: never = scope
       throw new Error(`Unhandled review target: ${JSON.stringify(_)}`)
@@ -132,4 +159,8 @@ function parseBlobEntry(output: string | undefined) {
   const line = output.split("\n")[0]
   const match = /^(100644|100755)\s+blob\s+([0-9a-f]+)\t/.exec(line)
   return match ? { object: match[2] } : undefined
+}
+
+function skipped(detail: string): PolicySource {
+  return { kind: "none", reason: `${detail}; using the built-in review policy instead.` }
 }

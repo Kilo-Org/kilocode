@@ -322,7 +322,8 @@ describe("generatePrompt review policy", () => {
       },
     }
     const policy = section(custom(branchWithPr), "Review Policy")
-    expect(policy).toContain("Pull request metadata is available in Repository Context above for PR-level checks")
+    expect(policy).toContain("Pull request metadata is available for #42")
+    expect(policy).toContain("gh pr view 'https://github.com/Kilo-Org/kilocode/pull/42' --json title,body,baseRefName,headRefName")
     expect(policy).not.toContain("There is no pull request title or body to check")
   })
 
