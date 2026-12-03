@@ -273,15 +273,16 @@ export type AccountClient = {
 }
 
 type Wait = (ms: number, signal: AbortSignal) => Promise<void>
+export const secureAccountFetchOptions = { verbose: false, tls: { rejectUnauthorized: true } } as const
+
 export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
-  const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   const where = location(env)
   const grantScope = [PROFILE_SCOPE, GATEWAY_SCOPE, ...(env === "staging" ? [] : hostedScopes)].join(" ")
-  type Destination = "profile" | "balance" | "gateway" | HostedScope
+  type Destination = "profile" | "balance" | "gateway"
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken }
@@ -310,7 +311,7 @@ export function client(
       method: "POST",
       body,
       redirect: "error",
-      ...secureFetch,
+      ...secureAccountFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
     } satisfies BunFetchRequestInit)
@@ -476,7 +477,7 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(grant: Grant, destination: Destination | HostedScope, signal: AbortSignal): Promise<ScopedToken> {
     const target =
       destination === "gateway"
         ? gatewayTarget
@@ -573,7 +574,7 @@ export function client(
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
       headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
-      ...secureFetch,
+      ...secureAccountFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
     } satisfies BunFetchRequestInit)
     if (!response.ok) {
@@ -632,7 +633,7 @@ export function client(
       headers,
       redirect: "error",
       signal,
-      ...secureFetch,
+      ...secureAccountFetchOptions,
     } satisfies BunFetchRequestInit)
     try {
       check()
@@ -655,7 +656,7 @@ export function client(
     profile,
     balance,
     gateway,
-    hostedCredential: async (grant, scope, signal) => (await scopedToken(grant, scope, signal)).access,
+    hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,
     forget,
   }
 }

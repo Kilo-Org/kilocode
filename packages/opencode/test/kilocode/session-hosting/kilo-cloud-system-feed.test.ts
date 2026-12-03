@@ -66,10 +66,10 @@ it.effect("maps the system feed onto Cloud and keeps both event streams unbounde
     // the attached root session.
     expect(seen[0].url).toBe(`http://127.0.0.1:9/kilo/cloud-agent/event?directory=${directory}`)
     expect(seen[0].url).not.toContain("wrk_att")
-    // Both event streams are long-lived; every other route keeps the default bound.
-    expect(seen[0].signal).toBeNull()
+    // Both event streams carry the account lease, not a request timeout alone.
+    expect(seen[0].signal).not.toBeNull()
     expect(seen[1].url).toBe(`http://127.0.0.1:9/kilo/event?directory=${directory}`)
-    expect(seen[1].signal).toBeNull()
+    expect(seen[1].signal).not.toBeNull()
     expect(seen[2].url).toBe(`http://127.0.0.1:9/kilo/session/${SESSION}`)
     expect(seen[2].signal).not.toBeNull()
 

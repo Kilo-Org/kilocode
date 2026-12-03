@@ -120,7 +120,7 @@ function client(
 ) {
   return kiloCloud({
     account: signedIn
-      ? async () => ({ userID: "fixture", check() {}, credential: async (scope) => scope })
+      ? async () => ({ userID: "fixture", signal: new AbortController().signal, check() {}, credential: async (scope) => scope })
       : testAccount(undefined),
     env: { ...testHostedEnv(app.worker.url), ...env },
     clock: () => NOW,

@@ -15,6 +15,7 @@ import { waitForAccount } from "./wait"
 
 export interface HostedAccount {
   userID: string
+  signal: AbortSignal
   check(): void
   credential(scope: HostedScope, signal: AbortSignal): Promise<string>
 }
@@ -109,8 +110,17 @@ export function managedAccount(
 ) {
   let state: FlowState = { phase: "idle" }
   let cached: Snapshot | undefined
+  let hostedLease: { stamp: string | null; cancel: AbortController; timer: NodeJS.Timeout } | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
   let storeReadReleased: Promise<void> | undefined
+
+  function retireHostedLease() {
+    if (!hostedLease) return
+    const { cancel, timer } = hostedLease
+    hostedLease = undefined
+    clearInterval(timer)
+    cancel.abort(fail("inactive"))
+  }
 
   async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
     try {
@@ -248,6 +258,7 @@ export function managedAccount(
       ...(reconnect ? { reconnect } : {}),
     } satisfies FlowState
     cached = undefined
+    retireHostedLease()
     state = owner
     return challenge.promise
   }
@@ -306,6 +317,7 @@ export function managedAccount(
       let stamp: string | null | undefined
       try {
         stamp = version()
+        if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
@@ -453,12 +465,26 @@ export function managedAccount(
       if (state !== owner || version() !== stamp) throw fail("inactive")
     }
     check()
+    if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
+    if (!hostedLease) {
+      const cancel = new AbortController()
+      const timer = setInterval(() => {
+        try {
+          check()
+        } catch {
+          retireHostedLease()
+        }
+      }, 500).unref()
+      hostedLease = { stamp, cancel, timer }
+    }
+    const leaseSignal = hostedLease.cancel.signal
     return {
       userID: grant.sub,
+      signal: leaseSignal,
       check,
       async credential(scope: HostedScope, signal: AbortSignal) {
         check()
-        const token = await oauth.hostedCredential(grant, scope, signal)
+        const token = await oauth.hostedCredential(grant, scope, AbortSignal.any([signal, leaseSignal]))
         check()
         return token
       },
@@ -487,6 +513,7 @@ export function managedAccount(
       }
     })
     cached = undefined
+    retireHostedLease()
     state = { phase: "logging_out", finished }
     if (previous.phase === "enrolling") previous.cancel.abort()
     return finished

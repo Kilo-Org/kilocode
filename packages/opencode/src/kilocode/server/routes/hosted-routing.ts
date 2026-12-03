@@ -175,7 +175,7 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
       }),
       Effect.catch((error) => {
         if (error.code === "not_found") invalidate(plan.entry)
-        return Effect.succeed(failure(error.code))
+        return Effect.succeed(failure(error.code, error.status))
       }),
     )
   })
@@ -318,10 +318,14 @@ const MESSAGE: Record<Failure | FailureCode, string> = {
   operation_key_reuse_mismatch: "This operation key was used for a different request",
 }
 
-function failure(reason: Failure | FailureCode) {
+function failure(reason: Failure | FailureCode, status = STATUS[reason]) {
   return HttpServerResponse.jsonUnsafe(
-    { error: "KILO_SESSION_ATTACHMENT", code: reason, message: MESSAGE[reason] },
-    { status: STATUS[reason] },
+    {
+      error: "KILO_SESSION_ATTACHMENT",
+      code: reason,
+      message: reason === "unauthorized" && status === 403 ? "You do not have access to this hosted session" : MESSAGE[reason],
+    },
+    { status },
   )
 }
 

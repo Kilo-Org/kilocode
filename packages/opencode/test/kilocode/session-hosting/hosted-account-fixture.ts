@@ -7,7 +7,7 @@ export function testAccount(
 ): CloudAuth.LoadHostedAccount {
   return async () => {
     if (!token) throw new AccountError("No managed account", "inactive")
-    return { userID, check() {}, credential: async (scope) => typeof token === "function" ? token(scope) : token }
+    return { userID, signal: new AbortController().signal, check() {}, credential: async (scope) => typeof token === "function" ? token(scope) : token }
   }
 }
 

@@ -1,5 +1,5 @@
 import type { HostedAccount } from "@/kilocode/account/serve"
-import { AccountError, HostedScopes, type HostedScope } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes, secureAccountFetchOptions, type HostedScope } from "@/kilocode/account/uts"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { AgentStartRequestSchema, AgentStartResponseSchema } from "@/kilocode/cloud/contracts"
 import { createBearerHttpClient, type BearerRequest } from "@/kilocode/cloud/http"
@@ -514,14 +514,32 @@ export function provider(options: Options): Provider {
     Effect.gen(function* () {
       const token = yield* CloudAuth.hostedBearer(auth, scope).pipe(Effect.mapError(authFailure))
       return yield* Effect.tryPromise({
-        try: () => {
+        try: async (signal) => {
           auth.account.check()
-          return createBearerHttpClient({ origin, apiKey: token, fetch: options.fetch }).request(req)
+          const fetcher = options.fetch ?? globalThis.fetch
+          const response = await createBearerHttpClient({
+            origin,
+            apiKey: token,
+            fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
+              ...init,
+              signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
+              ...secureAccountFetchOptions,
+            }), { preconnect: fetcher.preconnect }),
+          }).request(req)
+          try {
+            auth.account.check()
+          } catch (error) {
+            void response.body?.cancel().catch(() => undefined)
+            throw error
+          }
+          return response
         },
         catch: (error) =>
-          error instanceof AccountError
-            ? authFailure(CloudAuth.hostedFailure(error))
-            : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
+          auth.account.signal.aborted
+            ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
+            : error instanceof AccountError
+              ? authFailure(CloudAuth.hostedFailure(error))
+              : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
       })
     })
 

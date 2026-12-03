@@ -16,13 +16,17 @@ async function run(args: string[], env: NodeJS.ProcessEnv) {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ])
-  expect(status, diagnostic).toBe(0)
+  expect(status).toBe(0)
   return { output, diagnostic }
 }
 
 test("does not emit a managed issuer form or bearer in Bun curl traces", async () => {
   const { output, diagnostic } = await run(["trace"], { BUN_CONFIG_VERBOSE_FETCH: "curl" })
   expect(output).toContain("scoped bearer delivered")
+  expect(output).toContain("worker refused")
+  expect(output).toContain("worker again delivered")
+  expect(output).toContain("web delivered")
+  expect(output).toContain("exchanges 4 hosted deliveries 3")
   expect(/refresh_token=|authorization: Bearer|DPoP:/i.test(diagnostic)).toBe(false)
 })
 
@@ -57,8 +61,13 @@ test.skipIf(!Bun.which("openssl"))(
       const rejected = await run(["tls", root], env)
       expect(rejected.output).toContain("legacy 200")
       expect(rejected.output).toContain("managed certificate refused")
+      expect(rejected.output).toContain("worker refused")
+      expect(rejected.output).toContain("web refused")
+      expect(rejected.output).toContain("exchanges 4 hosted deliveries 0")
       const trusted = await run(["tls", root], { ...env, NODE_EXTRA_CA_CERTS: cert })
       expect(trusted.output).toContain("managed scoped bearer delivered")
+      expect(trusted.output).toContain("worker again delivered")
+      expect(trusted.output).toContain("web delivered")
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -2,6 +2,7 @@ import * as Attachments from "@/kilocode/server/hosted-attachments"
 import { SessionHostPaths } from "@/kilocode/server/httpapi/groups/session-host"
 import { MAX_BODY_BYTES } from "@/kilocode/server/routes/hosted-routing"
 import { HostedFailure, type NativeRequest } from "@/kilocode/session-hosting/types"
+import { provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import * as HttpApiServer from "@/server/routes/instance/httpapi/server"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Layer } from "effect"
@@ -9,6 +10,7 @@ import { HttpRouter } from "effect/unstable/http"
 import { resetDatabase } from "../../fixture/db"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
 import { hosted, provider } from "./hosted-fixture"
+import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
@@ -407,6 +409,28 @@ describe("hosted attachment routing", () => {
 
     expect(response.status).toBe(404)
     expect(await response.json()).toEqual({ error: "MESSAGE_NOT_FOUND" })
+    expect(Attachments.store.lookup(entry.id).kind).toBe("found")
+  })
+
+  test("preserves the hosted receiver's access refusal through an attachment", async () => {
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ message: "upstream-only detail" }, { status: 403 }),
+    })
+    const cloud = kiloCloud({ env: testHostedEnv(peer.url.origin), account: testAccount("fixture-hosted-bearer") })
+    const entry = Attachments.store.mint({
+      provider: cloud,
+      session: hosted(cloud.id, SESSION),
+      expiresAt: Date.now() + 60_000,
+    })
+    const response = await app().request(`/session/${SESSION}/message?workspace=${entry.id}`)
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({
+      error: "KILO_SESSION_ATTACHMENT",
+      code: "unauthorized",
+      message: "You do not have access to this hosted session",
+    })
     expect(Attachments.store.lookup(entry.id).kind).toBe("found")
   })
 

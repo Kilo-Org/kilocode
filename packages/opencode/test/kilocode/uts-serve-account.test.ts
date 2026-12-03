@@ -8,6 +8,9 @@ import { join } from "node:path"
 import { managedAccount } from "../../src/kilocode/account/serve"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
 import { AccountError, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import { Effect } from "effect"
+import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
+import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
 
 const sid = randomUUID()
 const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
@@ -108,6 +111,53 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   await account.logout()
   expect(events).toEqual(["enrolling", "device", "verifying", "active", "revoking", "revoke"])
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+})
+
+test.each(["logout", "replace"] as const)("retires a held hosted response and open stream on %s", async (action) => {
+  const { account, issued, issuer, storeState } = fixture()
+  issuer.hostedCredential = async () => "fixture-hosted-bearer"
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname === "/kilo/event") {
+        return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode("data: connected\n\n")) },
+        }), { headers: { "content-type": "text/event-stream" } })
+      }
+      held.resolve()
+      await release.promise
+      return Response.json([{ id: "old-account" }])
+    },
+  })
+  const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
+  const response = await Effect.runPromise(cloud.route!({
+    session: { providerID: PROVIDER, sessionID: "ses_00000000000000000000000001" },
+    method: "GET",
+    path: "/event",
+    query: new URLSearchParams(),
+    headers: new Headers(),
+  }))
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error("Expected event stream")
+  try {
+    expect(await reader.read()).toMatchObject({ done: false })
+    const old = Effect.runPromise(Effect.flip(cloud.list()))
+    await held.promise
+    const tail = reader.read().then((event) => event.done, () => true)
+    if (action === "logout") await account.logout()
+    else storeState.version = randomUUID()
+    expect(await old).toMatchObject({ code: "signed_out" })
+    expect(await tail).toBe(true)
+  } finally {
+    release.resolve()
+    await reader.cancel().catch(() => undefined)
+  }
 })
 
 test("enrollment waits for its own pending status store read", async () => {
