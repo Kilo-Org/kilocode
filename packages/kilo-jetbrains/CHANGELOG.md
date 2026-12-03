@@ -798,6 +798,19 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.14] - 2026-12-03
+
+### Added
+- feat(cli): enforce exclusive organization locks in Core by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16787
+
+### Fixed
+- fix(jetbrains): hide badges on empty Agent Manager sections by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16811
+
+### Changed
+- release(jetbrains): v7.2.1-rc.13 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16808
+- ci: exchange release smoke OIDC for scoped credentials by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16807
+
+
 ## [7.2.1-rc.13] - 2026-12-03
 
 ### Fixed
