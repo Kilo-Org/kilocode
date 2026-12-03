@@ -12426,6 +12426,26 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KiloAccountContextError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KiloAccountContextError"
+                }
+              }
+            }
           }
         },
         "description": "Generate a task-focused branch name from the current conversation.",

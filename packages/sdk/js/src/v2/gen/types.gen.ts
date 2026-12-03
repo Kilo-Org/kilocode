@@ -16926,6 +16926,14 @@ export type BranchNameGenerateErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type BranchNameGenerateError = BranchNameGenerateErrors[keyof BranchNameGenerateErrors]

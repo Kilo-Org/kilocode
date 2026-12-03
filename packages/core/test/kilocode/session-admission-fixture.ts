@@ -11,7 +11,10 @@ export const signedOutAdmission = [
     SessionAdmission.Service,
     Credential.Service.pipe(
       Effect.map((credentials) =>
-        SessionAdmission.Service.of({ check: (session) => SessionAdmission.check(credentials, session) }),
+        SessionAdmission.Service.of({
+          check: (session) => SessionAdmission.check(credentials, session),
+          created: () => Effect.void,
+        }),
       ),
     ),
   ).pipe(Layer.provide(signedOutCredentials)),

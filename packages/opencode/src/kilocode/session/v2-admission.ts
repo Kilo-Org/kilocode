@@ -9,7 +9,7 @@ import { Config } from "@/config/config"
 import { InstanceStore } from "@/project/instance-store"
 import { localAccountVersion } from "@/kilocode/account/local"
 import { admit } from "@/kilocode/permission/managed-context"
-import { assertUnbound, ensureBillingTable } from "@/kilocode/session/execution"
+import { assertUnbound, ensureBillingTable, rememberFresh } from "@/kilocode/session/execution"
 import { SessionID } from "@/session/schema"
 import { Storage } from "@/storage/storage"
 
@@ -27,6 +27,7 @@ const node = makeGlobalNode({
       yield* ensureBillingTable(db)
 
       return Admission.Service.of({
+        created: (id) => rememberFresh(db, SessionID.make(id)),
         check: Effect.fn("Kilo.SessionV2.admit")(function* (session, reserve = false) {
           // In UTS mode read only the local grant pointer. V2 must not mint a delegated bearer.
           const binding = yield* usesManagedKiloAccount()

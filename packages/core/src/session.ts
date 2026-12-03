@@ -262,6 +262,7 @@ const layer = Layer.effect(
             }),
           )
         if (projected.type === "existing") return projected.session
+        yield* admission.created(sessionID) // kilocode_change - record first-use scope for V1 continuation
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
       }),

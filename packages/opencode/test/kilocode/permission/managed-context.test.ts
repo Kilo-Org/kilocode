@@ -71,10 +71,11 @@ const serve = (handler: (pathname: string, bearer: string | null, request: Reque
     (server) => Effect.promise(() => server.stop(true)),
   )
 
-const profile = (id = "oauth/member", ids = [org, other, denied], managed = true) =>
+const profile = (id = "oauth/member", ids = [org, other, denied], managed = true, allowed = ids) =>
   Response.json({
     user: { id, email: "test@example.com" },
     hasPersonalAccount: true,
+    organizations: allowed.map((id) => ({ id, name: "Fixture organization", role: "member" })),
     clientContext: {
       status: "available",
       lockedOrganizationId: null,
@@ -83,6 +84,30 @@ const profile = (id = "oauth/member", ids = [org, other, denied], managed = true
   })
 const response = (value: object = policy, etag = '"opaque"') =>
   Response.json(value, { headers: { etag, "Content-Type": "application/vnd.kilo.permission-policy+json" } })
+
+it.live("rejects switching and work for an enrolled organization excluded from Cloud's access list", () =>
+  Effect.gen(function* () {
+    const hits: string[] = []
+    const server = yield* serve((url) => {
+      hits.push(url)
+      return url === "/api/profile" ? profile("oauth/member", [org, denied], false, [org]) : response()
+    })
+    yield* legacy({
+      KILO_API_URL: server.url.origin,
+      KILO_ORG_ID: undefined,
+      KILO_API_KEY: "member",
+      KILO_AUTH_CONTENT: JSON.stringify({ kilo: { type: "oauth", access: "member", refresh: "", expires: 0 } }),
+    })
+    const auth = yield* Auth.Service
+    const cfg = TestConfig.make()
+    expect((yield* context(auth, cfg, { organization: denied })).denial?.reason).toBe("organization_unknown")
+    process.env.KILO_ORG_ID = denied
+    expect(yield* admit(auth, cfg).pipe(Effect.flip)).toMatchObject({ reason: "organization_unknown" })
+    process.env.KILO_ORG_ID = org
+    expect((yield* admit(auth, cfg))?.organization).toBe(org)
+    expect(hits).toEqual(["/api/profile"])
+  }),
+)
 
 it.live("keeps the selected organization on a third-party model and invalidates scope after an account switch", () =>
   Effect.gen(function* () {

@@ -84,6 +84,7 @@ it.instance("a locked inference guard verifies the exact legacy credential and o
               return Response.json({
                 user: { id: "oauth/locked" },
                 hasPersonalAccount: true,
+                organizations: [{ id: org, name: "Fixture", role: "member" }],
                 clientContext: {
                   status: "available",
                   lockedOrganizationId: org,

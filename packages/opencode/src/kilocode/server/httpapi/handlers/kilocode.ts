@@ -169,6 +169,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
     }) {
       const id = ctx.params.sessionID
       const session = yield* mapStorageNotFound(sessions.get(id))
+      const ticket = yield* prompt.checkpoint(id)
       const blocked = new InvalidRequestError({ message: "This session cannot be resumed in its current state." })
       if (session.revert || session.time.archived) return yield* blocked
       yield* runState.assertNotBusy(id).pipe(Effect.mapError(() => blocked))
@@ -188,12 +189,16 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       const messages = yield* mapStorageNotFound(sessions.messages({ sessionID: id }))
       if (KiloSessionContinuation.target(messages) !== ctx.payload.messageID) return yield* blocked
       yield* sessions.admit(id)
+      if (!ticket.current()) return false
       yield* prompt
-        .loop({
-          sessionID: id,
-          resume: ctx.payload.messageID,
-          snapshotInitialization: ctx.payload.snapshotInitialization,
-        })
+        .loop(
+          {
+            sessionID: id,
+            resume: ctx.payload.messageID,
+            snapshotInitialization: ctx.payload.snapshotInitialization,
+          },
+          ticket,
+        )
         .pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void

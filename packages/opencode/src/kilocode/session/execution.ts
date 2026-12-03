@@ -49,6 +49,14 @@ export const ensureBillingTable = (db: Database.Interface["db"]) =>
     )
     .pipe(Effect.orDie)
 
+export const rememberFresh = (db: Database.Interface["db"], id: SessionID) =>
+  db
+    .insert(Table)
+    .values({ id, history: { fresh: true } })
+    .onConflictDoNothing()
+    .run()
+    .pipe(Effect.orDie, Effect.asVoid)
+
 export const assertUnbound = Effect.fn("SessionBilling.assertUnbound")(function* (
   db: Database.Interface["db"],
   storage: Storage.Interface,
@@ -95,7 +103,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
 
   const create = Effect.fn("SessionBilling.create")(function* (id: SessionID, source?: SessionID) {
     if (!source) {
-      yield* insert({ id, history: { fresh: true } })
+      yield* rememberFresh(db, id)
       return
     }
     const parent = yield* read(source)

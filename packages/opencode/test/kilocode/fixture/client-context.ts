@@ -4,6 +4,7 @@ export function profile(id: string, organizations: { id: string; managed: boolea
   return Response.json({
     user: { id, email: "member@example.test" },
     hasPersonalAccount: true,
+    organizations: organizations.map(({ id }) => ({ id, name: "Fixture organization", role: "member" })),
     clientContext: { status: "available", lockedOrganizationId: null, organizations },
   })
 }

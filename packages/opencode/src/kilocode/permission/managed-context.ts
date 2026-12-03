@@ -122,7 +122,7 @@ const messages = {
     "Access to the organization that restricts this account is blocked. Contact its administrator to restore access or remove the restriction.",
   personal_account_disabled: "This Kilo account does not have Personal access. Select an authorized organization.",
   organization_unknown:
-    "Kilo Cloud did not confirm policy enrollment for the selected organization. Refresh account context and try again.",
+    "Kilo Cloud did not confirm access and policy enrollment for the selected organization. Refresh account context and try again.",
   credential_scope_mismatch:
     "The active Kilo credential or configuration does not permit this organization selection. Check the account and organization overrides.",
   context_changed: "Kilo account context changed while it was being checked. Retry the operation.",
@@ -401,7 +401,14 @@ const assess = Effect.fnUntraced(function* (selection: LegacySelection, use: Cli
   }
   if (selection.mismatch) return deny("credential_scope_mismatch", state)
   if (!org && !state.hasPersonalAccount) return deny("personal_account_disabled", state)
-  if (org && !state.organizations.some((entry) => entry.id === org)) return deny("organization_unknown", state)
+  // Enrollment describes policy coverage; only the profile list confirms access.
+  if (
+    org &&
+    (!state.organizations.some((entry) => entry.id === org) ||
+      !use.profile?.organizations?.some((entry) => entry.id.toLowerCase() === org))
+  ) {
+    return deny("organization_unknown", state)
+  }
   const incumbent = selection.incumbent
   if (incumbent) {
     const saved = yield* Effect.promise(() =>

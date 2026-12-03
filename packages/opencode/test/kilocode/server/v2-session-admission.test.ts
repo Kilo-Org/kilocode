@@ -97,6 +97,7 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
             return Response.json({
               user: { id: "oauth/v2-fixture", email: "fixture@example.test" },
               hasPersonalAccount: true,
+              organizations: [{ id: org, name: "Fixture", role: "member" }],
               clientContext: {
                 status: "available",
                 lockedOrganizationId: null,
@@ -109,6 +110,7 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
       (server) => Effect.promise(() => server.stop(true)),
     )
     const test = yield* setup
+    const fresh = yield* setup
     yield* env({ KILO_API_URL: server.url.origin })
     const queued = yield* test.prompt("msg_v2_signedout", false)
     expect(queued.status).toBe(200)
@@ -118,6 +120,19 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
     expect(deferred.status).toBe(200)
 
     process.env.KILO_API_KEY = "v2-fixture"
+    const instance = yield* TestInstance
+    const continueV1 = () =>
+      requestInDirectory(`/session/${fresh.id}/message`, instance.directory, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ noReply: true, parts: [{ type: "text", text: "Continue an untouched V2 session" }] }),
+      })
+    expect((yield* continueV1()).status).toBe(200)
+    process.env.KILO_ORG_ID = org
+    const switched = yield* continueV1()
+    expect(switched.status).toBe(409)
+    expect(yield* switched.json).toMatchObject({ reason: "session_scope_changed" })
+    delete process.env.KILO_ORG_ID
     const resumed = yield* test.prompt("msg_v2_signedout", true)
     const blocked = yield* test.prompt("msg_v2_blocked", false)
     for (const response of [resumed, blocked]) {
@@ -149,7 +164,10 @@ it.instance("preserves signed-out enqueue and refuses a new or resumed prompt wi
     expect(yield* history.json).toMatchObject({ reason: "session_scope_changed" })
     expect(yield* test.input("msg_v2_history")).toBeUndefined()
     expect(calls.length).toBeGreaterThanOrEqual(2)
-    expect(new Set(calls)).toEqual(new Set(["/api/profile"]))
+    // V1 may load the authenticated catalog, but neither path should call inference.
+    expect(
+      calls.every((route) => route === "/api/profile" || route === `/api/gateway/v1/organizations/${org}/models`),
+    ).toBe(true)
   }),
 )
 

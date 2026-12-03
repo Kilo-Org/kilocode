@@ -9,7 +9,10 @@ import { isKiloAuthKey, usesManagedKiloAccount } from "./managed-account-mode"
 
 type Check = (session: SessionSchema.Info, reserve?: boolean) => Effect.Effect<void, AccountContextError>
 
-export class Service extends Context.Service<Service, { readonly check: Check }>()("@kilocode/SessionV2Admission") {}
+export class Service extends Context.Service<
+  Service,
+  { readonly check: Check; readonly created: (id: SessionSchema.ID) => Effect.Effect<void> }
+>()("@kilocode/SessionV2Admission") {}
 
 export const Current = Context.Reference<Check>("@kilocode/CurrentSessionV2Admission", {
   defaultValue: () => () => Effect.void,
@@ -52,6 +55,7 @@ export const node = makeGlobalNode({
     Credential.Service.use((credentials) =>
       Effect.succeed(
         Service.of({
+          created: () => Effect.void,
           check: (session) =>
             Effect.suspend(() =>
               usesManagedKiloAccount() || process.env.KILO_API_KEY?.trim()

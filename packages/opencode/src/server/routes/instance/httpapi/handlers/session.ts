@@ -305,13 +305,18 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof SummarizePayload.Type
     }) {
-      const info = yield* requireSession(ctx.params.sessionID) // kilocode_change
-      yield* session.admit(ctx.params.sessionID) // kilocode_change
-      yield* revertSvc.cleanup(info) // kilocode_change
+      // kilocode_change start
+      const info = yield* requireSession(ctx.params.sessionID)
+      const ticket = yield* promptSvc.checkpoint(ctx.params.sessionID)
+      yield* session.admit(ctx.params.sessionID)
+      if (!ticket.current()) return false
+      yield* revertSvc.cleanup(info)
+      // kilocode_change end
       const messages = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
       const defaultAgent = yield* agentSvc.defaultAgent()
       const currentAgent = messages.findLast((message) => message.info.role === "user")?.info.agent ?? defaultAgent
 
+      if (!ticket.current()) return false // kilocode_change
       yield* compactSvc.create({
         sessionID: ctx.params.sessionID,
         agent: currentAgent,
@@ -321,8 +326,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         },
         auto: ctx.payload.auto ?? false,
       })
-      yield* promptSvc.loop({ sessionID: ctx.params.sessionID })
-      return true
+      yield* promptSvc.loop({ sessionID: ctx.params.sessionID }, ticket) // kilocode_change
+      return ticket.current() // kilocode_change
     })
 
     // kilocode_change start - reject an undecodable attachment synchronously, before either prompt route
@@ -349,6 +354,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         .pipe(
           // kilocode_change start - reject only typed user image validation defects as request errors
           Effect.catchCause((cause): Effect.Effect<never, InvalidRequestError | AccountContextError> => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
             const error = Cause.squash(cause)
             if (error instanceof AccountContextError) return Effect.fail(error)
             if (
@@ -372,9 +378,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* rejectBadAttachments(ctx.payload) // kilocode_change - synchronous 400 instead of a post-204 session.error
-      yield* session.admit(ctx.params.sessionID) // kilocode_change - do not return accepted for denied work
+      // kilocode_change start - do not return accepted for denied work or fork after Stop
+      const ticket = yield* promptSvc.checkpoint(ctx.params.sessionID)
+      yield* session.admit(ctx.params.sessionID)
+      if (!ticket.current()) return HttpApiSchema.NoContent.make()
+      // kilocode_change end
       yield* promptSvc
-        .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID } as unknown as SessionPrompt.PromptInput)
+        .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID } as unknown as SessionPrompt.PromptInput, ticket) // kilocode_change
         .pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void // kilocode_change - Stop is not an error
