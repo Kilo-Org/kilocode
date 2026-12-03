@@ -50,6 +50,13 @@ function normalize(value: string) {
   return value.replaceAll("\\", "/")
 }
 
+// The store creates and validates its own owner-only directory. A Node temp directory inherits the
+// runner's ambient ACLs on Windows, so point the store at a fresh child that it creates itself.
+async function privateStore(prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  return { root, dir: join(root, "store") }
+}
+
 test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("linux", { XDG_DATA_HOME: "/tmp/xdg" }, "/home/u").dir)).toBe("/tmp/xdg/kilo-uts")
   expect(normalize(accountLocation("linux", { XDG_DATA_HOME: "relative" }, "/home/u").dir)).toBe(
@@ -352,7 +359,7 @@ test("a disappearing SQLite sidecar does not hide access errors or invalidate th
 })
 
 test("a saved native handle survives a keyring outage without being re-stamped", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-outage-"))
+  const { root, dir } = await privateStore("kilo-uts-outage-")
   const vault = new Map<string, string>()
   const native = nativeCredentials(() => backend(vault))
   try {
@@ -398,12 +405,12 @@ test("a saved native handle survives a keyring outage without being re-stamped",
       async () => ({ name: "native", factory: native }),
     )
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
 test("a signed-out read does not pin custody before the first grant", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-custody-"))
+  const { root, dir } = await privateStore("kilo-uts-custody-")
   const vault = new Map<string, string>()
   const native = nativeCredentials(() => backend(vault))
   const selected: Array<"native" | "file" | null> = []
@@ -444,12 +451,12 @@ test("a signed-out read does not pin custody before the first grant", async () =
     )
     expect(selected).toEqual([null, null, "native"])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
 test("signing out clears the custody tag so the next enrollment probes again", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-empty-"))
+  const { root, dir } = await privateStore("kilo-uts-empty-")
   const vault = new Map<string, string>()
   const native = nativeCredentials(() => backend(vault))
   const selected: Array<"native" | "file" | null> = []
@@ -483,7 +490,7 @@ test("signing out clears the custody tag so the next enrollment probes again", a
     )
     expect(selected).toEqual([null, null])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 

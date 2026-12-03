@@ -219,10 +219,7 @@ export namespace RemoteSender {
       // kilocode_change start - injectable create hook for create_session.
       // Production forwards {agent, model, metadata} to Session.Service.create.
       readonly create?: (input?: CreateSessionInput) => Promise<Session.Info>
-      // kilocode_change - injectable remove hook used to roll back an orphan
-      // root session when the spawn fails after creation. The default
-      // delegates to Session.Service.remove and only swallows its own errors
-      // so the original spawn failure is what reaches the caller.
+      // kilocode_change - removes an imported clone whose attach failed.
       readonly remove?: (sessionID: SessionID) => Promise<void>
       // kilocode_change - injectable setTitle for system session.renamed handling
       readonly setTitle?: (input: { sessionID: SessionID; title: string }) => Promise<void>
@@ -236,11 +233,8 @@ export namespace RemoteSender {
     // shims so the production call sites stay the only places that
     // actually touch the AttachedState).
     //
-    // `attachSession`'s `requireShare` option belongs to the create_session
-    // command: it makes the attach fail unless the relay accepted the
-    // session's ingest bootstrap, so the command rolls the new session back
-    // instead of hosting one the relay refuses (KiloSessions.ensureSharedSession).
-    attachSession?: (sessionID: SessionID, opts?: { requireShare?: boolean }) => Promise<void>
+    // Attaching registers the session and waits for its ownership acknowledgement.
+    attachSession?: (sessionID: SessionID, keepForReconnect?: boolean) => Promise<void>
     detachSession?: (sessionID: SessionID) => Promise<void>
     hasSession?: (sessionID: SessionID) => boolean
     ownedCount?: () => number
@@ -371,11 +365,7 @@ export namespace RemoteSender {
         return AppRuntime.runPromise(Session.Service.use((svc) => svc.children(sessionID)))
       },
     }
-    // kilocode_change start - orphan rollback for create_session: when
-    // sessionCreate succeeds but the spawn fails, the newly-created root
-    // session would otherwise stay in the DB with no child to serve it. The
-    // default remove() delegates to Session.Service.remove and swallows its
-    // own errors so the caller still observes the original spawn failure.
+    // kilocode_change start - roll back incomplete clone imports
     const sessionRemove =
       session.remove ??
       (async (id: SessionID) => {
@@ -403,9 +393,9 @@ export namespace RemoteSender {
       })
     const attachSession =
       options.attachSession ??
-      (async (id: SessionID, opts?: { requireShare?: boolean }) => {
+      (async (id: SessionID, keepForReconnect?: boolean) => {
         const { KiloSessions } = await import("@/kilo-sessions/kilo-sessions")
-        await KiloSessions.attachRemoteSession(id, opts)
+        await KiloSessions.attachRemoteSession(id, keepForReconnect)
       })
     const detachSession =
       options.detachSession ??
@@ -1003,7 +993,7 @@ export namespace RemoteSender {
         // session metadata so the first kilo_meta carries the claim. Handler
         // (a) accepts an absent `sessionId` (instance-picker path), (b)
         // resolves the target directory from that session or options.directory,
-        // (c) attaches in-process; attach failures roll back via sessionRemove.
+        // (c) attaches in-process and keeps new local roots if ownership is unconfirmed.
         // kilocode_change - clone: an optional cloneFromKiloSessionId imports a
         // cloud session in-process (importFromCloud) instead of a fresh
         // sessionCreate; a missing importFromCloud seam is a wiring bug, never
@@ -1143,33 +1133,21 @@ export namespace RemoteSender {
               directory: targetDirectory,
               fn: async () => {
                 const created = await sessionCreate(createInput)
-                // attachSession is the duplicate-safe seam: it mutates the
-                // attached set exactly once and fires conn.heartbeat() only
-                // when the set actually changes, so the relay learns about
-                // the new session before we respond.
-                //
-                // requireShare makes the attach wait for the relay's answer to
-                // the session's ingest bootstrap (POST /api/session). A relay
-                // that refuses the session leaves nothing to share, so the
-                // session is rolled back below and never logged as started.
+                // Do not report a session until the relay confirms it can route commands.
                 try {
-                  await attachSession(created.id, { requireShare: true })
-                } catch (attachError) {
-                  // Roll back the newly-created root session so the DB does
-                  // not keep an orphan the relay never accepted.
-                  // Swallow the cleanup error here — the original attach
-                  // failure is what the caller must see, so we re-throw it
-                  // below.
-                  options.log.warn("create session rolled back", { id: msg.id, sessionID: created.id })
-                  try {
-                    await sessionRemove(created.id)
-                  } catch (cleanupError) {
-                    options.log.error("create session cleanup failed", {
-                      id: msg.id,
-                      error: errorName(cleanupError),
-                    })
-                  }
-                  throw attachError
+                  await attachSession(created.id, true)
+                } catch (error) {
+                  options.log.warn("create session kept locally", {
+                    id: msg.id,
+                    sessionID: created.id,
+                    error: errorName(error),
+                  })
+                  options.conn.send({
+                    type: "response",
+                    id: msg.id,
+                    error: "Remote ownership was not confirmed. The session was kept locally.",
+                  })
+                  return
                 }
                 // The session is attached and this run hosts it; log its start
                 // with the model and directory already in hand.
@@ -1181,6 +1159,7 @@ export namespace RemoteSender {
                 return created
               },
             })
+            if (!result) return
             options.conn.send({
               type: "response",
               id: msg.id,

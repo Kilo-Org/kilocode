@@ -169,8 +169,9 @@ function matchLegacyOpenApi(input: Record<string, unknown>) {
         // metadata, so the legacy SDK should not expose auth schemes or
         // generated 401 error unions.
         delete operation.security
-        // Remote enable has a typed business refusal, separate from middleware auth.
+        // kilocode_change start - remote enable has a typed account refusal, separate from middleware auth
         if (path !== "/remote/enable" || method !== "post") delete operation.responses?.["401"]
+        // kilocode_change end
         normalizeLegacyErrorResponses(operation)
       }
       normalizeLegacyOperation(operation, path, method)

@@ -12,6 +12,7 @@ const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
 const liveScope = "session-ingest:live.connect"
+const registrationScope = "session-ingest:sessions.write"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -137,7 +138,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
-  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, liveScope])
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, liveScope, registrationScope])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -181,7 +182,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope, liveScope])
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope, liveScope, registrationScope])
         return device()
       }
       const fields = new URLSearchParams(await request.text())

@@ -83,6 +83,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async liveConnectCredential() { throw new Error("unexpected relay mint") },
+    async registerRelaySession() { throw new Error("unexpected relay registration") },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
@@ -100,6 +101,7 @@ const profileScope = "kilo-api:profile.read"
 function relayIssuer() {
   const liveExchanges: string[] = []
   const upgrades: string[] = []
+  const frames: string[] = []
   const gates = { beforeLive: undefined as (() => Promise<void>) | undefined }
   const faults = { introspect: undefined as Response | undefined, live: undefined as Response | undefined }
   let current: ServerWebSocket<undefined> | undefined
@@ -138,7 +140,7 @@ function relayIssuer() {
     },
     websocket: {
       open(ws) { current = ws },
-      message() {},
+      message(_ws, message) { frames.push(String(message)) },
     },
   })
   const env = { ...process.env }
@@ -151,7 +153,7 @@ function relayIssuer() {
   storeState.record = { phase: "active", grant: { ...grant, key } }
   storeState.version = randomUUID()
   return {
-    account, storeState, liveExchanges, upgrades, faults, gates, url: server.url.origin.replace("http:", "ws:"),
+    account, storeState, liveExchanges, upgrades, frames, faults, gates, url: server.url.origin.replace("http:", "ws:"),
     disconnect() { current?.close(4001, "fixture renewal") },
     [Symbol.dispose]() {
       server.stop(true)
@@ -210,6 +212,32 @@ test("each real relay attempt exchanges a fresh bearer and an account switch fen
   } finally {
     releaseMint.resolve()
     connection.close()
+  }
+})
+
+test("a live relay drops an outbound frame after the account version changes", async () => {
+  using issuer = relayIssuer()
+  const initial = await issuer.account.liveConnectCredential()
+  if (!initial) throw new Error("fixture account unavailable")
+  const opened = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<string | undefined>()
+  const conn = RemoteWS.connect({
+    url: issuer.url,
+    getToken: async () => initial.token,
+    getSessions: async () => ({ sessions: [] }),
+    checkBinding: () => issuer.account.checkLiveConnectBinding(initial.binding),
+    log: { info() {}, warn() {}, error() {} },
+    onOpen: () => opened.resolve(),
+    onClose: (_code, _reason, failure) => stopped.resolve(failure?.outcome),
+  })
+  try {
+    await opened.promise
+    issuer.storeState.version = randomUUID()
+    conn.send({ type: "response", id: "stale-command", result: "must stay local" })
+    await expect(stopped.promise).resolves.toBe("reconnect_required")
+    expect(issuer.frames).toEqual([])
+  } finally {
+    conn.close()
   }
 })
 
