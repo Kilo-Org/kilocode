@@ -29,7 +29,8 @@ function accountVersion(row: unknown): string | null {
   const { handle, revoking } = Metadata.parse(row)
   return handle && revoking ? `revoking:${handle}` : handle
 }
-const Retired = z.array(z.object({ handle: Handle }))
+const Backend = z.enum(["native", "file"])
+const Retired = z.array(z.object({ handle: Handle, backend: Backend.nullable() }))
 export type AccountStore = {
   version: () => string | null
   /** The custody backend recorded with this account, so a restart resolves the same store after a keyring outage. */
@@ -131,7 +132,7 @@ export async function withAccountStore<T>(
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
-        "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -143,8 +144,15 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
     }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
+      // One statement: an interrupted upgrade cannot add the column and then skip the backfill. The shipping base
+      // wrote every retired handle to native custody before rows recorded their backend.
+      metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT DEFAULT 'native'")
+    }
     let factory = native
+    let backendName: AccountBackend | null = null
     let chosenBackend: AccountBackend | undefined
+    let resolve = async (_backend: AccountBackend | null): Promise<KeyringFactory> => native
     if (select) {
       const row = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
       // Pre-upgrade handles were written to the native store; never infer that from a probe.
@@ -155,13 +163,16 @@ export async function withAccountStore<T>(
       }
       const chosen = await select(saved)
       factory = chosen.factory
+      backendName = chosen.name
+      resolve = async (backend) =>
+        backend === null || backend === chosen.name ? chosen.factory : (await select(backend)).factory
       // A read of an empty store must not pin custody: a keyring that exists now may be gone at first sign-in.
       // Choose the backend when a new enrollment writes its record, and keep an existing record's backend exactly.
       if (row.handle) {
         if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
       } else if (row.backend === null) chosenBackend = chosen.name
     }
-    return await fn(credentialStore(metadata, env, factory, chosenBackend))
+    return await fn(credentialStore(metadata, env, factory, backendName, chosenBackend, resolve))
   } finally {
     lock.run("ROLLBACK")
   }
@@ -171,7 +182,9 @@ function credentialStore(
   metadata: Database,
   env: Environment,
   native: typeof keyring,
-  chosenBackend?: AccountBackend,
+  backendName: AccountBackend | null,
+  chosenBackend: AccountBackend | undefined,
+  resolve: (backend: AccountBackend | null) => Promise<KeyringFactory>,
 ): AccountStore {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   let verified: string | undefined
@@ -180,8 +193,12 @@ function credentialStore(
   // the id of one account beside the handle of another. A new enrollment persists the custody it chose with its first
   // record, so a later restart resolves the same backend without probing.
   const publish = metadata.transaction((next: string | null, verified: string | undefined, backend?: AccountBackend) => {
-    const { handle: previous } = Metadata.parse(pointer.get())
-    if (previous) metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [previous])
+    const { handle: previous, backend: previousBackend } = Metadata.parse(pointer.get())
+    if (previous)
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, ?)", [
+        previous,
+        previousBackend ?? backendName,
+      ])
     metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
     if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
     if (backend !== undefined) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [backend])
@@ -190,14 +207,21 @@ function credentialStore(
   })
 
   async function cleanup(handle: string, confirmed: boolean, signal?: AbortSignal) {
-    const removed = await native(env, handle).clear(signal)
+    // A retired handle is removed through the custody that wrote it, even if the active account has since chosen a
+    // different backend: a late native write cannot be found in the owner-only file store.
+    const row = metadata.query("SELECT backend FROM retired WHERE handle = ?").get(handle) as
+      | { backend: string | null }
+      | null
+    const stored = row?.backend
+    const backend: AccountBackend | null = stored === "native" || stored === "file" ? stored : null
+    const removed = await (await resolve(backend))(env, handle).clear(signal)
     if (removed || confirmed) metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
     else metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), handle])
   }
 
   async function cleanupUncertain(signal?: AbortSignal) {
     const [first] = Retired.parse(
-      metadata.query("SELECT handle FROM retired WHERE confirmed = 0 ORDER BY checked LIMIT 1").all(),
+      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 ORDER BY checked LIMIT 1").all(),
     )
     if (first)
       await cleanup(first.handle, false, signal).catch(() => {
@@ -232,7 +256,7 @@ function credentialStore(
       if (!record && operation === "logout") {
         // Publication inserts its predecessor as the newest confirmed retirement in the same transaction.
         const [previous] = Retired.parse(
-          metadata.query("SELECT handle FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
+          metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 ORDER BY rowid DESC LIMIT 1").all(),
         )
         const retained = previous && (await readRecord(previous.handle, signal))
         if (retained?.phase === "verifying" && (verified_sub === null || retained.grant.sub === verified_sub)) {
@@ -253,7 +277,10 @@ function credentialStore(
     async write(record: Record, signal?: AbortSignal) {
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
-      metadata.run("INSERT INTO retired (handle, confirmed) VALUES (?, 0)", [handle])
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [
+        handle,
+        pendingBackend ?? backendName ?? null,
+      ])
       await native(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
       const subject = record.phase === "active" ? verified : undefined
@@ -271,7 +298,9 @@ function credentialStore(
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
-      const retired = Retired.parse(metadata.query("SELECT handle FROM retired WHERE confirmed = 1 LIMIT 8").all())
+      const retired = Retired.parse(
+        metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 LIMIT 8").all(),
+      )
       for (const { handle } of retired) await cleanup(handle, true, signal)
       if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 LIMIT 1").get()) {
         throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")

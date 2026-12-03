@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
 import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
@@ -6,6 +7,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
 import { CredentialFacilityAbsent, type NativeBackend } from "../../../src/kilocode/account/custody/types"
+import { fileCredentials } from "../../../src/kilocode/account/file"
 import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
@@ -46,6 +48,13 @@ function backend(vault: Map<string, string>, overrides: Partial<NativeBackend> =
 
 function normalize(value: string) {
   return value.replaceAll("\\", "/")
+}
+
+// The store creates and validates its own owner-only directory. A Node temp directory inherits the
+// runner's ambient ACLs on Windows, so point the store at a fresh child that it creates itself.
+async function privateStore(prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  return { root, dir: join(root, "store") }
 }
 
 test("account data directory follows each supported platform store", () => {
@@ -350,7 +359,7 @@ test("a disappearing SQLite sidecar does not hide access errors or invalidate th
 })
 
 test("a saved native handle survives a keyring outage without being re-stamped", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-outage-"))
+  const { root, dir } = await privateStore("kilo-uts-outage-")
   const vault = new Map<string, string>()
   const native = nativeCredentials(() => backend(vault))
   try {
@@ -396,12 +405,12 @@ test("a saved native handle survives a keyring outage without being re-stamped",
       async () => ({ name: "native", factory: native }),
     )
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
 test("a signed-out read does not pin custody before the first grant", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-custody-"))
+  const { root, dir } = await privateStore("kilo-uts-custody-")
   const vault = new Map<string, string>()
   const native = nativeCredentials(() => backend(vault))
   const selected: Array<"native" | "file" | null> = []
@@ -442,12 +451,12 @@ test("a signed-out read does not pin custody before the first grant", async () =
     )
     expect(selected).toEqual([null, null, "native"])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
 test("signing out clears the custody tag so the next enrollment probes again", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-empty-"))
+  const { root, dir } = await privateStore("kilo-uts-empty-")
   const vault = new Map<string, string>()
   const native = nativeCredentials(() => backend(vault))
   const selected: Array<"native" | "file" | null> = []
@@ -481,6 +490,110 @@ test("signing out clears the custody tag so the next enrollment probes again", a
     )
     expect(selected).toEqual([null, null])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a retired handle is cleaned through the backend that wrote it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-retired-"))
+  // The Windows store provisions its owner-only ACL only for a leaf it creates, so the store is a child directory.
+  const dir = join(root, "store")
+  const nativeVault = new Map<string, string>()
+  let lateHandle = ""
+  const native = nativeCredentials(() =>
+    backend(nativeVault, {
+      writeRefresh(name, value) {
+        // The native write lands, then the call reports a timeout: the handle stays retired without a publish.
+        nativeVault.set(name, value)
+        lateHandle = name
+        throw new Error("native write timed out after it landed")
+      },
+    }),
+  )
+  const file = fileCredentials(dir)
+  try {
+    await rejects(
+      withAccountStore(
+        dir,
+        "development",
+        (store) => store.write(enrolling),
+        undefined,
+        async () => ({ name: "native" as const, factory: native }),
+      ),
+      /store_unavailable|Kilo/,
+    )
+    expect(lateHandle).not.toBe("")
+    expect(nativeVault.has(lateHandle)).toBe(true)
+    // The next enrollment has no keyring and chooses file custody. The retired native write must still be removed
+    // through its own backend instead of being looked up in the file store.
+    const selected: Array<"native" | "file" | null> = []
+    await withAccountStore(
+      dir,
+      "development",
+      (store) => store.clear(),
+      undefined,
+      async (saved) => {
+        selected.push(saved)
+        return saved === "native"
+          ? { name: "native" as const, factory: native }
+          : { name: "file" as const, factory: file }
+      },
+    )
+    expect(nativeVault.has(lateHandle)).toBe(false)
+    expect(selected).toEqual([null, "native"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("an upgrade retires an untagged legacy handle through native custody", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-upgrade-"))
+  const dir = join(root, "store")
+  const handle = randomUUID()
+  const vaults = { native: new Map<string, string>(), file: new Map<string, string>() }
+  vaults.native.set(handle, JSON.stringify(enrolling))
+  const custody = (vault: Map<string, string>) => (_env: string, name: string) => ({
+    async read() {
+      return vault.get(name)
+    },
+    async write(value: string) {
+      vault.set(name, value)
+    },
+    async clear() {
+      return vault.delete(name)
+    },
+  })
+  try {
+    // Let the store create the leaf first, so Windows provisions its owner-only ACL like any other store.
+    await withAccountStore(dir, "development", async () => {})
+    const metadata = join(dir, "development.keyring.sqlite")
+    const db = new Database(metadata)
+    // Replace the provisioned schema with the shipping base's: no backend column, so the retired handle has no tag.
+    db.exec(
+      "DROP TABLE retired; DROP TABLE account;" +
+        "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT) STRICT;" +
+        "CREATE TABLE retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
+        "INSERT INTO account (id) VALUES (1);",
+    )
+    db.run("INSERT INTO retired (handle, confirmed) VALUES (?, 1)", [handle])
+    db.close()
+    // The upgrade has no keyring and selects file custody; the untagged row was written to native.
+    const selected: Array<"native" | "file" | null> = []
+    await withAccountStore(
+      dir,
+      "development",
+      (store) => store.clear(),
+      undefined,
+      async (saved) => {
+        selected.push(saved)
+        return saved === "native"
+          ? { name: "native" as const, factory: custody(vaults.native) }
+          : { name: "file" as const, factory: custody(vaults.file) }
+      },
+    )
+    expect(vaults.native.has(handle)).toBe(false)
+    expect(selected).toEqual([null, "native"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

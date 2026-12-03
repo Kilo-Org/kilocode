@@ -5,6 +5,7 @@ import type { Model } from "@/provider/provider"
 import type { Provider } from "@/provider/models"
 import { environment, GatewayReauthorizationRequired, managedGatewayBase } from "../account/uts"
 import { serveAccount } from "../account/serve"
+import { buildTimeoutSignal, requestTimeout, wrapFirstByte } from "./provider"
 
 const CATALOG_TTL_MS = 60_000
 export type ManagedCatalog = { status: "managed"; stamp: string; models: Provider["models"] }
@@ -62,7 +63,7 @@ export function recordModel(model: Model, version: string) {
   versions.set(model, version)
 }
 
-export function languageModel(model: Model, denyTraining: boolean) {
+export function languageModel(model: Model, denyTraining: boolean, options: Record<string, unknown> = model.options) {
   const stamp = versions.get(model)
   if (stamp === undefined) throw new Error("Select a Kilo model from the signed-in account’s catalog.")
   const gateway = createManagedKilo({
@@ -76,15 +77,29 @@ export function languageModel(model: Model, denyTraining: boolean) {
     fetch: async (input, init) => {
       const req = new Request(input, init)
       req.headers.delete(HEADER_ORGANIZATIONID)
+      // Preserve the non-managed request guards: one configured deadline bounds the connection phase, then the
+      // remaining deadline bounds the first response byte. They are combined with the caller's cancellation.
+      const timeout = buildTimeoutSignal(options)
+      const deadlineMs = requestTimeout(options)
+      const firstByte = deadlineMs === undefined ? undefined : new AbortController()
+      const signals = [req.signal, timeout.signal, firstByte?.signal].filter(
+        (signal): signal is AbortSignal => signal !== undefined,
+      )
+      const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals)
+      const guarded = () => timeout.signal?.aborted === true || firstByte?.signal.aborted === true
       try {
-        return await serveAccount.gateway(stamp, req.url, {
+        const response = await serveAccount.gateway(stamp, req.url, {
           method: req.method,
           body: req.body,
           headers: req.headers,
-          signal: req.signal,
+          signal,
         })
+        timeout.clear()
+        const remaining = deadlineMs === undefined ? undefined : deadlineMs - Date.now()
+        return remaining !== undefined && firstByte ? wrapFirstByte(response, Math.max(remaining, 1), firstByte) : response
       } catch (cause) {
-        if (req.signal.aborted) throw cause
+        timeout.clear()
+        if (req.signal.aborted || guarded()) throw cause
         throw new APICallError({
           message:
             cause instanceof GatewayReauthorizationRequired
