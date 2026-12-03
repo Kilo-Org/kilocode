@@ -434,35 +434,41 @@ describe("hosted attachment routing", () => {
     expect(Attachments.store.lookup(entry.id).kind).toBe("found")
   })
 
-  test("tells the caller to clear the organization selection when an attachment needs an organization sign-in", async () => {
-    let calls = 0
-    using peer = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => {
-        calls++
-        return Response.json([])
-      },
+  // A fresh descriptor routes straight to the provider; an expired one is renewed through attach first.
+  for (const [descriptor, offset] of [
+    ["fresh", 60_000],
+    ["expired", -1],
+  ] as const) {
+    test(`tells the caller to clear the organization selection when the attachment descriptor is ${descriptor}`, async () => {
+      let calls = 0
+      using peer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => {
+          calls++
+          return Response.json([])
+        },
+      })
+      const cloud = kiloCloud({
+        env: testHostedEnv(peer.url.origin, peer.url.origin, "00000000-0000-4000-8000-000000000001"),
+        account: testAccount("fixture-hosted-bearer"),
+      })
+      const entry = Attachments.store.mint({
+        provider: cloud,
+        session: hosted(cloud.id, SESSION),
+        expiresAt: Date.now() + offset,
+      })
+      const response = await app().request(`/session/${SESSION}/message?workspace=${entry.id}`)
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: "KILO_SESSION_ATTACHMENT",
+        code: "organization_sign_in_required",
+        message: expect.stringContaining("Clear the selected organization"),
+      })
+      expect(calls).toBe(0)
+      expect(Attachments.store.lookup(entry.id).kind).toBe("found")
     })
-    const cloud = kiloCloud({
-      env: testHostedEnv(peer.url.origin, peer.url.origin, "00000000-0000-4000-8000-000000000001"),
-      account: testAccount("fixture-hosted-bearer"),
-    })
-    const entry = Attachments.store.mint({
-      provider: cloud,
-      session: hosted(cloud.id, SESSION),
-      expiresAt: Date.now() + 60_000,
-    })
-    const response = await app().request(`/session/${SESSION}/message?workspace=${entry.id}`)
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({
-      error: "KILO_SESSION_ATTACHMENT",
-      code: "organization_sign_in_required",
-      message: expect.stringContaining("Clear the selected organization"),
-    })
-    expect(calls).toBe(0)
-    expect(Attachments.store.lookup(entry.id).kind).toBe("found")
-  })
+  }
 
   test("keeps matching attachments when a 404 body is not JSON and forwards it unchanged", async () => {
     const api = app()

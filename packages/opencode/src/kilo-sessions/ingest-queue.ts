@@ -87,11 +87,23 @@ export namespace IngestQueue {
   type Timer = ReturnType<typeof setTimeout>
 
   /**
-   * One flush of a session's batch. `leases` are the account leases of the
-   * acknowledged work that claimed the batch; when one retires, `stop` aborts the
-   * upload and the batch is dropped instead of retried.
+   * Keyed batch items, each mapped to the account lease of the acknowledged work that alone wants it. An item a
+   * background update also wrote has no owner.
    */
-  type Flight = { sessionId: string; leases: Set<AbortSignal>; stop: AbortController; release: (() => void)[] }
+  type Owners = Map<string, AbortSignal>
+
+  /**
+   * One flush of a session's batch. When the lease of an owned item retires, `stop` aborts the upload; the
+   * retired work's items are dropped and every other item goes back to the queue.
+   */
+  type Flight = {
+    sessionId: string
+    entries: [string, Data][]
+    owners: Owners
+    leases: Set<AbortSignal>
+    stop: AbortController
+    release: (() => void)[]
+  }
 
   export type Options = {
     getShare: (sessionId: string) => Promise<Share | undefined>
@@ -118,7 +130,7 @@ export namespace IngestQueue {
     // (`session_close`) may pull the flush earlier.
     const queue = new Map<
       string,
-      { timeout: Timer; due: number; data: Map<string, Data>; client: Client; leases: Set<AbortSignal> }
+      { timeout: Timer; due: number; data: Map<string, Data>; client: Client; owners: Owners }
     >()
 
     // Per-session retry state.
@@ -213,7 +225,7 @@ export namespace IngestQueue {
       data: Map<string, Data>,
       client: Client,
       terminal: boolean,
-      leases: Set<AbortSignal>,
+      owners: Owners,
     ) {
       const existing = queue.get(sessionId)
       if (existing) {
@@ -228,43 +240,37 @@ export namespace IngestQueue {
       const timeout = set(() => {
         void flush(sessionId)
       }, wait)
-      queue.set(sessionId, { timeout, due, data, client, leases })
+      queue.set(sessionId, { timeout, due, data, client, owners })
     }
 
     function enqueue(
       sessionId: string,
-      items: Data[],
+      entries: Iterable<readonly [string, Data]>,
       client: Client,
       mode: "overwrite" | "fill",
       due: number,
       terminal = false,
-      leases: Set<AbortSignal> = new Set(),
+      owner: (key: string) => AbortSignal | undefined = () => undefined,
     ) {
       const existing = queue.get(sessionId)
-      if (existing) {
-        for (const item of items) {
-          const k = key(item)
-          // overwrite: normal event updates (newer data should win)
-          // fill: retry requeue (never clobber newer updates that arrived while a flush was in-flight)
-          if (mode === "fill" && existing.data.has(k)) continue
-          existing.data.set(k, item)
-        }
-        for (const lease of leases) existing.leases.add(lease)
-        schedule(sessionId, due, existing.data, mode === "fill" ? existing.client : client, terminal, existing.leases)
-        return
+      const data = existing?.data ?? new Map<string, Data>()
+      const owners = existing?.owners ?? new Map<string, AbortSignal>()
+      for (const [k, item] of entries) {
+        // overwrite: normal event updates (newer data should win)
+        // fill: retry requeue (never clobber newer updates that arrived while a flush was in-flight)
+        if (mode === "fill" && data.has(k)) continue
+        // An item stays owned by acknowledged work only while no background update wants it too.
+        const lease = owner(k)
+        if (!lease) owners.delete(k)
+        else if (!data.has(k) || owners.has(k)) owners.set(k, lease)
+        data.set(k, item)
       }
-
-      const data = new Map<string, Data>()
-      for (const item of items) {
-        data.set(key(item), item)
-      }
-
-      schedule(sessionId, due, data, client, terminal, new Set(leases))
+      schedule(sessionId, due, data, existing && mode === "fill" ? existing.client : client, terminal, owners)
     }
 
-    function requeue(flight: Flight, items: Data[], client: Client, delay: number) {
+    function requeue(flight: Flight, entries: [string, Data][], client: Client, delay: number) {
       if (shutting) return
-      enqueue(flight.sessionId, items, client, "fill", now() + delay, false, flight.leases)
+      enqueue(flight.sessionId, entries, client, "fill", now() + delay, false, (k) => flight.owners.get(k))
     }
 
     /** Binds `flight` to `lease`: once the lease retires, the flight's upload stops. */
@@ -288,10 +294,24 @@ export namespace IngestQueue {
       clear(queued.timeout)
       queue.delete(sessionId)
 
-      const flight: Flight = { sessionId, leases: new Set(), stop: new AbortController(), release: [] }
-      for (const lease of queued.leases) claim(flight, lease)
-      const items = Array.from(queued.data.values())
-      const done = run(flight, items, queued.client)
+      // Items of retired acknowledged work are dropped; background items in the same batch still flush.
+      for (const [k, lease] of queued.owners) {
+        if (!lease.aborted) continue
+        queued.data.delete(k)
+        queued.owners.delete(k)
+      }
+      if (queued.data.size === 0) return
+
+      const flight: Flight = {
+        sessionId,
+        entries: Array.from(queued.data),
+        owners: queued.owners,
+        leases: new Set(),
+        stop: new AbortController(),
+        release: [],
+      }
+      for (const lease of queued.owners.values()) claim(flight, lease)
+      const done = run(flight, queued.client)
       inflight.set(done, flight)
       try {
         await done
@@ -317,16 +337,19 @@ export namespace IngestQueue {
       return fresh ?? (shutting ? fallback : undefined)
     }
 
-    async function run(flight: Flight, items: Data[], fallback: Client) {
+    async function run(flight: Flight, fallback: Client) {
       const { sessionId } = flight
+      const items = flight.entries.map(([, item]) => item)
       const stopped = flight.stop.signal
-      // A batch whose claiming lease retired is dropped, never retried: its
-      // acknowledged work has already failed and the account no longer owns it.
-      const retired = () => {
+      // Once an owning lease retires, the upload stops: that acknowledged work has already failed and the
+      // account no longer owns it, so its items are dropped, never retried. Background items are requeued.
+      const retired = (client: Client) => {
         if (!stopped.aborted) return false
         options.log.error("share sync stopped", { sessionId, reason: "account lease retired" })
         retry.delete(sessionId)
         outcome.set(sessionId, "failed")
+        const kept = flight.entries.filter(([k]) => !flight.owners.get(k)?.aborted)
+        if (kept.length > 0) requeue(flight, kept, client, 0)
         return true
       }
       try {
@@ -355,7 +378,7 @@ export namespace IngestQueue {
           })
         }
 
-        if (retired()) return
+        if (retired(client)) return
         const response = await client
           .fetch(`${client.url}${share.ingestPath}?v=2`, {
             method: "POST",
@@ -365,7 +388,7 @@ export namespace IngestQueue {
             signal: stopped,
           })
           .catch(() => undefined)
-        if (!response?.ok && retired()) return
+        if (!response?.ok && retired(client)) return
 
         if (!response) {
           // Network failures are assumed transient; retry with backoff and a small budget.
@@ -387,7 +410,7 @@ export namespace IngestQueue {
           retry.set(sessionId, { count, until: now() + delay })
           outcome.set(sessionId, "retry")
           options.log.error("share sync failed", { sessionId, error: "network", attempt: count, retryInMs: delay })
-          requeue(flight, items, client, delay)
+          requeue(flight, flight.entries, client, delay)
           return
         }
 
@@ -452,7 +475,7 @@ export namespace IngestQueue {
           attempt: count,
           retryInMs: delay,
         })
-        requeue(flight, items, client, delay)
+        requeue(flight, flight.entries, client, delay)
       } catch (error) {
         outcome.set(sessionId, "failed")
         options.log.error("share sync failed", { sessionId, error })
@@ -469,7 +492,7 @@ export namespace IngestQueue {
       // Returns true when the item was queued, false when skipped (no client) so
       // callers can defer dedupe bookkeeping until the item is actually accepted.
       // `lease` is the account lease of acknowledged work: a retired lease skips
-      // the batch, and a queued batch stays bound to it like a settled one.
+      // the batch, and items only it wrote are dropped once it retires.
       const client = await options.getClient(sessionId)
       if (!client) {
         outcome.set(sessionId, "failed")
@@ -487,7 +510,15 @@ export namespace IngestQueue {
       // Terminal batches do not inherit the open debounce window — only backoff.
       const base = terminal ? now() : (queue.get(sessionId)?.due ?? now() + 1000)
       const due = Math.max(base, until)
-      enqueue(sessionId, data, client, "overwrite", due, terminal, lease ? new Set([lease]) : undefined)
+      enqueue(
+        sessionId,
+        data.map((item) => [key(item), item] as const),
+        client,
+        "overwrite",
+        due,
+        terminal,
+        () => lease,
+      )
       return true
     }
 
@@ -500,10 +531,10 @@ export namespace IngestQueue {
      * timeout; a permanent failure fails at once. Unlike `drain`, this never
      * switches the queue into shutdown mode.
      *
-     * `lease` is the account lease of the acknowledged work. The requested
-     * sessions' queued and in-flight batches are bound to it: once it retires,
-     * their uploads stop, they are dropped rather than retried, and settlement
-     * fails at once. Batches of other sessions are untouched.
+     * `lease` is the account lease of the acknowledged work: once it retires,
+     * settlement fails at once. Items only that work wrote are dropped by the
+     * flush (see `enqueue`); background items of the same sessions, and other
+     * sessions' batches, stay queued.
      */
     async function settle(sessionIds: string[], timeoutMs = 15_000, lease?: AbortSignal) {
       const ids = [...new Set(sessionIds)]
@@ -522,28 +553,11 @@ export namespace IngestQueue {
         await Promise.race([timeout, retired.promise, ...(work ? [work] : [])])
         if (timer !== undefined) clear(timer)
       }
-      const claimAll = () => {
-        if (!lease) return
-        for (const flight of inflight.values()) if (ids.includes(flight.sessionId)) claim(flight, lease)
-        for (const id of ids) queue.get(id)?.leases.add(lease)
-      }
-      const cancel = () => {
-        for (const id of ids) {
-          const queued = queue.get(id)
-          if (!lease || !queued?.leases.has(lease)) continue
-          clear(queued.timeout)
-          queue.delete(id)
-          retry.delete(id)
-          outcome.set(id, "failed")
-        }
-        return { ok: false as const, reason: "cancelled" as const }
-      }
       const due = (id: string) => retry.get(id)?.until ?? 0
       // Only flush a session whose backoff window has elapsed. Flushing a
       // backed-off session resets its timer and would spend the whole retry
       // budget within the settle timeout.
       const kick = () => {
-        claimAll()
         for (const id of ids) {
           if (!queue.has(id)) continue
           if (now() < due(id)) continue
@@ -555,7 +569,7 @@ export namespace IngestQueue {
         kick()
 
         while (true) {
-          if (lease?.aborted) return cancel()
+          if (lease?.aborted) return { ok: false as const, reason: "cancelled" as const }
           // Join the selected sessions' flushes before reading an outcome, so a stale
           // `failed`/`retry` value from a prior attempt is never judged.
           const pending = Array.from(inflight)

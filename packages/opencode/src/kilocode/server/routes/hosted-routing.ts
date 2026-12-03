@@ -45,7 +45,7 @@ export type Failure = "unknown" | "expired" | "disposed" | "unavailable" | "too_
 export type Plan =
   | { readonly type: "local"; readonly directory: string }
   | { readonly type: "route"; readonly entry: Attachments.Entry }
-  | { readonly type: "fail"; readonly reason: Failure }
+  | { readonly type: "fail"; readonly reason: Failure | "organization_sign_in_required" }
 
 export type Routed = Extract<Plan, { type: "route" | "fail" }>
 
@@ -122,19 +122,23 @@ export function resolve(
     if (found.kind !== "found") return { type: "fail", reason: found.kind } satisfies Plan
     const entry = found.entry
     if (entry.expiresAt <= Date.now()) {
-      const attached = yield* entry.provider
+      const renewed = yield* entry.provider
         .attach({
           id: entry.session,
           ...(entry.organizationID ? { organizationID: entry.organizationID } : {}),
         })
         .pipe(
+          Effect.map((attached) => ({ expiresAt: attached.expiresAt })),
           Effect.catch((error) => {
             if (error.code === "not_found") invalidate(entry, store)
-            return Effect.succeed(undefined)
+            // The organization refusal keeps its remedy; any other renewal failure is an unavailable session.
+            return Effect.succeed({
+              reason: error.code === "organization_sign_in_required" ? error.code : ("unavailable" as const),
+            })
           }),
         )
-      if (!attached) return { type: "fail", reason: "unavailable" } satisfies Plan
-      store.renew(entry, { expiresAt: attached.expiresAt })
+      if ("reason" in renewed) return { type: "fail", reason: renewed.reason } satisfies Plan
+      store.renew(entry, renewed)
     } else {
       store.renew(entry, { expiresAt: entry.expiresAt })
     }
