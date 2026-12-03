@@ -478,9 +478,18 @@ export function managedAccount(
     return finished
   }
 
-  async function gateway(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+  async function gateway(
+    accountVersion: string,
+    url: string,
+    init: RequestInit,
+    dispatchSignal?: () => AbortSignal,
+  ): Promise<Response> {
     const owner = state
-    const { state: status } = await read()
+    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    signal.throwIfAborted()
+    const { state: status } = await waitForAccount(read(), signal)
+    if (owner !== state) throw fail("inactive")
+    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
     const snapshot = cached
     if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
     const { grant, oauth, version: stamp } = snapshot.lease
@@ -490,7 +499,13 @@ export function managedAccount(
       }
     }
     check()
-    return oauth.gateway(grant, url, init, init.signal ?? AbortSignal.timeout(300_000), check)
+    return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
+  }
+
+  // Observers can detect local account changes without retrying a refused or throttled issuer operation.
+  function revision() {
+    const stamp = version()
+    return stamp === null ? state.phase : state.phase + ":" + createHash("sha256").update(stamp).digest("base64url")
   }
 
   function ingestAccountSnapshot() {
@@ -645,6 +660,7 @@ export function managedAccount(
     },
     read,
     gateway,
+    revision,
     sessionIngestCredential,
     captureSessionIngestOwner,
     presenceSession,

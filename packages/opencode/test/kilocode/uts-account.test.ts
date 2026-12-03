@@ -610,6 +610,57 @@ test("the Gateway receives only its own scoped token and a denial is not retried
   expect(requests).toEqual([`${issuer}/token`, target])
 })
 
+test("refresh throttling keeps the issuer's bounded retry window without dispatching an embedding", async () => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("rate_limited", 429, "9876")
+  }))
+  await expect(oauth.gateway(grant, "http://localhost:3010/api/v1/embeddings", { method: "POST" }, signal, () => {}))
+    .rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: 600 })
+  expect(requests).toEqual([issuer + "/token"])
+})
+
+test.each([400, 401, 403])("a Gateway mint refusal (%d) is terminal only for embeddings", async (status) => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("invalid_target", status)
+  }))
+  const gateway = "http://localhost:3010/api/v1/"
+  await expect(oauth.gateway(grant, gateway + "embeddings", { method: "POST" }, signal, () => {}))
+    .rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  await expect(oauth.gateway(grant, gateway + "models", {}, signal, () => {}))
+    .rejects.toMatchObject({ reason: "unavailable" })
+  expect(requests).toEqual([issuer + "/token", issuer + "/token"])
+})
+test.each([401, 403])("an embeddings %d evicts the rejected gateway bearer", async (status) => {
+  let mints = 0
+  let requests = 0
+  let current: string | undefined
+  let rejected: string | undefined
+  const oauth = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const answer = tokens(undefined, { jti: ++mints }, "kilo-gateway")
+      current = "Bearer " + (await answer.clone().json()).access_token
+      return answer
+    }
+    const sent = request.headers.get("Authorization")
+    expect(sent === current).toBe(true)
+    if (++requests === 1) {
+      rejected = current
+      return new Response(null, { status })
+    }
+    expect(sent === rejected).toBe(false)
+    return new Response(null, { status: 200 })
+  }))
+  const target = "http://localhost:3010/api/v1/embeddings"
+  const dispatch = () => oauth.gateway(grant, target, { method: "POST" }, signal, () => {})
+  expect((await dispatch()).status).toBe(status)
+  expect((await dispatch()).status).toBe(200)
+  expect({ mints, requests }).toEqual({ mints: 2, requests: 2 })
+})
+
 test("does not send a profile-scoped token to the Gateway", async () => {
   const called: string[] = []
   const oauth = client("development", transport((request) => {

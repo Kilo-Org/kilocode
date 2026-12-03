@@ -214,6 +214,8 @@ class OAuthError extends AccountError {
       status === 503 && code === "temporarily_unavailable"
         ? "Kilo sign-in is temporarily unavailable; try again later"
         : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
+      "unavailable",
+      status === 503 && retryAfter > 0 ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retryAfter / 1000)) : undefined,
     )
   }
 }
@@ -299,7 +301,14 @@ export type AccountClient = {
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
-  gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  gateway: (
+    grant: Grant,
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void,
+    dispatchSignal?: () => AbortSignal,
+  ) => Promise<Response>
   ingestCredential: (grant: Grant, signal: AbortSignal) => Promise<string>
   eventTicket: (grant: Grant, base: string, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
@@ -354,9 +363,10 @@ export function client(
       const code = parsed.success ? parsed.data.error : "request_failed"
       const retry = retryAfter(response.headers.get("Retry-After"))
       if (
-        path === "/device_authorization" &&
         response.status === 429 &&
-        (code === "slow_down" || code === "rate_limited")
+        ((path === "/device_authorization" && (code === "slow_down" || code === "rate_limited")) ||
+          path === "/introspect" ||
+          body.get("grant_type") === "refresh_token")
       ) {
         const seconds = Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retry / 1000) || 60)
         throw new AccountError(
@@ -669,7 +679,14 @@ export function client(
     return response
   }
 
-  async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
+  async function gateway(
+    grant: Grant,
+    input: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void,
+    dispatchSignal?: () => AbortSignal,
+  ) {
     const url = new URL(input)
     if (
       url.origin !== new URL(where.gateway).origin ||
@@ -679,7 +696,16 @@ export function client(
     ) {
       throw new AccountError("Kilo Gateway request has an unexpected destination")
     }
-    const token = await scopedToken(grant, "gateway", signal)
+    const token = await scopedToken(grant, "gateway", signal).catch((error: unknown) => {
+      if (
+        url.pathname === "/api/v1/embeddings" &&
+        error instanceof OAuthError &&
+        (error.status === 400 || error.status === 401 || error.status === 403)
+      ) {
+        throw new AccountError("Kilo refused to authorize codebase indexing", "not_available_in_this_mode")
+      }
+      throw error
+    })
     signal.throwIfAborted()
     check()
     const headers = new Headers(init.headers)
@@ -691,7 +717,7 @@ export function client(
       ...init,
       headers,
       redirect: "error",
-      signal,
+      signal: dispatchSignal?.() ?? signal,
       ...utsFetchOptions,
     } satisfies BunFetchRequestInit)
     try {
