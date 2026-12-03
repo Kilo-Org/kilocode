@@ -18,7 +18,9 @@ const INGEST_SCOPE = "session-ingest:sessions.write"
 const SHARE_SCOPE = "session-ingest:sessions.share"
 const DELETE_SCOPE = "session-ingest:sessions.delete-personal"
 const INGEST_AUDIENCE = "session-ingest"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE}`
+const EVENT_SCOPE = "event-service:events.subscribe"
+const EVENT_AUDIENCE = "event-service"
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
 const INGEST_GRANT_SCOPE = `${INGEST_SCOPE} ${SHARE_SCOPE} ${DELETE_SCOPE}`
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
@@ -29,8 +31,13 @@ const ingestTargets = {
 } as const
 /** A Session Ingest operation and the one scope its token carries. */
 export type IngestOperation = keyof typeof ingestTargets
-type Target = typeof profileTarget | typeof gatewayTarget | (typeof ingestTargets)[IngestOperation]
-const SCOPES = [PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE, SHARE_SCOPE, DELETE_SCOPE] as const
+const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
+type Target =
+  | typeof profileTarget
+  | typeof gatewayTarget
+  | (typeof ingestTargets)[IngestOperation]
+  | typeof eventTarget
+const SCOPES = [PROFILE_SCOPE, GATEWAY_SCOPE, INGEST_SCOPE, SHARE_SCOPE, DELETE_SCOPE, EVENT_SCOPE] as const
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
@@ -93,6 +100,20 @@ export function managedShareUrl(env: Environment, shareToken: string): string {
   return `${new URL(location(env).profile).origin}/s/${encodeURIComponent(shareToken)}`
 }
 
+export function managedEventServiceBase(env: Environment): string | undefined {
+  if (env === "production") return "https://events.kiloapps.io"
+  // Event Service has no staging receiver. Never send a staging bearer to production.
+  if (env === "staging") return undefined
+  const base = process.env.KILO_EVENT_SERVICE_URL || process.env.EVENT_SERVICE_URL || "http://localhost:8809"
+  const url = new URL(base.replace(/^ws:/, "http:"))
+  if (
+    url.protocol !== "http:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new AccountError("Invalid development Event Service endpoint")
+  return url.origin
+}
+
 export class AccountError extends Error {
   constructor(
     message: string,
@@ -112,6 +133,12 @@ export class GatewayReauthorizationRequired extends AccountError {
 export class SessionIngestReauthorizationRequired extends AccountError {
   constructor() {
     super("To reconnect session sync, run `kilo account logout` and `kilo account login`.")
+  }
+}
+
+export class EventsReauthorizationRequired extends AccountError {
+  constructor() {
+    super("To share which sessions you are viewing, run `kilo account logout` and `kilo account login`.")
   }
 }
 
@@ -142,14 +169,16 @@ const Access = z.object({
   scope: z.enum(SCOPES),
 })
 const TokenResponse = Access.extend({
-  issued_tokens: z.tuple([Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE]) })]),
+  issued_tokens: z.tuple([
+    Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE]) }),
+  ]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE]),
+  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE]),
   client_id: z.literal(CLIENT),
   scope: z.enum(SCOPES),
   exp: z.number().int().positive(),
@@ -291,6 +320,7 @@ export type AccountClient = {
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   ingestCredential: (grant: Grant, operation: IngestOperation, signal: AbortSignal) => Promise<string>
+  eventTicket: (grant: Grant, base: string, signal: AbortSignal, check: () => void) => Promise<Response>
   revoke: (refresh: string, signal: AbortSignal) => Promise<void>
   forget: (sid?: string) => void
 }
@@ -443,12 +473,12 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo device verification URL")
     }
-    display({ kind: "device", url: verify, code: challenge.user_code })
+    const deadline = started + challenge.expires_in * 1000
+    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
     const params = tokenParams({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: challenge.device_code,
     })
-    const deadline = started + challenge.expires_in * 1000
     const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     let interval = challenge.interval * 1000
     let delay = interval
@@ -501,13 +531,15 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  async function mintScopedToken(grant: Grant, destination: Destination, signal: AbortSignal): Promise<ScopedToken> {
+  async function mintScopedToken(grant: Grant, destination: Destination | "events", signal: AbortSignal): Promise<ScopedToken> {
     const target =
       destination === "gateway"
         ? gatewayTarget
-        : destination === "profile" || destination === "balance"
-          ? profileTarget
-          : ingestTargets[destination]
+        : destination === "events"
+          ? eventTarget
+          : destination === "profile" || destination === "balance"
+            ? profileTarget
+            : ingestTargets[destination]
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
@@ -516,6 +548,9 @@ export function client(
         }
         if (target.audience === INGEST_AUDIENCE && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new SessionIngestReauthorizationRequired()
+        }
+        if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new EventsReauthorizationRequired()
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -630,6 +665,29 @@ export function client(
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
+  async function eventTicket(grant: Grant, base: string, signal: AbortSignal, check: () => void) {
+    if (base !== managedEventServiceBase(env)) throw new AccountError("Unexpected Event Service destination")
+    signal.throwIfAborted()
+    check()
+    const { access } = await mintScopedToken(grant, "events", signal)
+    signal.throwIfAborted()
+    check()
+    const response = await request(base + "/connect-ticket", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${access}` },
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+      ...utsFetchOptions,
+    } satisfies BunFetchRequestInit)
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
+  }
+
   async function gateway(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
     const url = new URL(input)
     if (
@@ -674,11 +732,11 @@ export function client(
     return (await scopedToken(grant, operation, signal)).access
   }
 
-  return { acquire, status, revoke, profile, balance, gateway, ingestCredential, forget }
+  return { acquire, status, revoke, profile, balance, gateway, eventTicket, ingestCredential, forget }
 }
 
 export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
+  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
 ) => void
 
 type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }

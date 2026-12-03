@@ -694,6 +694,16 @@ export const dict = {
   "profile.unavailable": "ไม่สามารถโหลดโปรไฟล์ Kilo ของคุณได้ ขณะนี้อาจไม่สามารถเชื่อมต่อ Kilo ได้",
   "profile.stale": "ไม่สามารถรีเฟรชโปรไฟล์ของคุณได้ กำลังแสดงข้อมูลที่โหลดล่าสุด",
   "profile.action.login": "เข้าสู่ระบบด้วย Kilo Code",
+  "profile.reconnect.title": "โหมดบัญชี Kilo",
+  "profile.reconnect.description":
+    "เชื่อมต่อ Kilo ใหม่เพื่อย้ายบัญชีนี้ไปยังการลงชื่อเข้าใช้ที่ปลอดภัยใหม่ บัญชีของคุณยังคงเดิม",
+  "profile.reconnect.action": "เชื่อมต่อ Kilo ใหม่",
+  "profile.reconnect.confirm.title": "นี่คือบัญชี Kilo ของคุณหรือไม่",
+  "profile.reconnect.confirm.description":
+    "Kilo ไม่สามารถยืนยันบัญชีที่บันทึกไว้ในอุปกรณ์นี้ได้ จึงตรวจสอบบัญชีที่คุณลงชื่อเข้าใช้ การอนุมัติจะคงบัญชีเดิมไว้",
+  "profile.reconnect.confirm.account": "เชื่อมต่อใหม่ในชื่อ {account}",
+  "profile.reconnect.cancel": "ยกเลิก",
+  "deviceAuth.title.reconnect": "กำลังเชื่อมต่อบัญชี Kilo ของคุณใหม่",
   "profile.balance.title": "ยอดคงเหลือ",
   "profile.balance.refresh": "รีเฟรชยอดคงเหลือ",
   "profile.usage.title": "แผนและการใช้งาน",
