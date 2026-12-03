@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
 import { z } from "zod"
-import { client } from "../../src/kilocode/account/uts"
+import { client, managedEventServiceBase } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -11,6 +11,7 @@ import { localAccount } from "../../src/kilocode/account/local"
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
 const gatewayScope = "kilo-gateway:inference"
+const eventScope = "event-service:events.subscribe"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -22,7 +23,8 @@ const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
 function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
-  const tokenScope = audience === "kilo-gateway" ? gatewayScope : scope
+  const tokenScope =
+    audience === "kilo-gateway" ? gatewayScope : audience === "event-service" ? eventScope : scope
   const claims = {
     iss: issuer,
     env: "development",
@@ -79,13 +81,13 @@ function proof(request: Request) {
   return { jti: payload.jti, jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url") }
 }
 
-function device() {
+function device(expiresIn = 60, interval = 1) {
   return Response.json({
     device_code: "device_code",
     user_code: "BCDF-GHJK",
     verification_uri: issuer + "/device",
-    interval: 1,
-    expires_in: 60,
+    interval,
+    expires_in: expiresIn,
   })
 }
 
@@ -136,7 +138,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
-  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -180,7 +182,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope])
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([scope, gatewayScope, eventScope])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -208,6 +210,27 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     ),
   ).toEqual(grant)
   expect(waits).toEqual([1000, 1000, 6000, 8000])
+})
+
+test("the displayed device deadline keeps the time already spent requesting a short code", async () => {
+  const start = 1_000
+  const now = spyOn(Date, "now").mockReturnValue(start)
+  try {
+    const oauth = client(
+      "development",
+      transport((request) => {
+        expect(new URL(request.url).pathname).toBe("/device_authorization")
+        now.mockReturnValue(start + 750)
+        return device(2, 2)
+      }),
+    )
+    const shown: unknown[] = []
+    await expect(oauth.acquire("device", key, (challenge) => shown.push(challenge), async () => {}, signal))
+      .rejects.toMatchObject({ reason: "expired" })
+    expect(shown).toEqual([{ kind: "device", url: issuer + "/device", code: "BCDF-GHJK", expiresAt: start + 2_000 }])
+  } finally {
+    now.mockRestore()
+  }
 })
 
 test.each([
@@ -569,6 +592,58 @@ test("a stored profile-only grant gives a sign-out and sign-in remedy without se
     "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
   )
   expect(targets).toEqual([`${issuer}/token`])
+})
+
+test("presence mints a fresh scoped bearer on every ticket request over the pinned transport", async () => {
+  const mints: string[] = []
+  const jtis: string[] = []
+  const base = "https://events.kiloapps.io"
+  const oauth = client("production", async (url, init: BunFetchRequestInit) => {
+    const request = new Request(url, init)
+    if (url === "https://uts.kiloapps.io/token") {
+      const form = new URLSearchParams(await request.text())
+      expect(form.get("scope")).toBe(eventScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:event-service")
+      const jti = randomUUID()
+      mints.push(jti)
+      return tokens(undefined, { iss: "https://uts.kiloapps.io", env: "production", jti }, "event-service")
+    }
+    expect(url).toBe(base + "/connect-ticket")
+    expect(init.redirect).toBe("error")
+    expect(init.verbose).toBe(false)
+    expect(init.tls?.rejectUnauthorized).toBe(true)
+    const payload = request.headers.get("Authorization")?.split(".")[1] ?? ""
+    const claims = z.object({ jti: z.uuid() }).parse(JSON.parse(Buffer.from(payload, "base64url").toString()))
+    jtis.push(claims.jti)
+    return new Response(null, { status: jtis.length === 1 ? 503 : 200 })
+  })
+  await expect(oauth.eventTicket(grant, "https://untrusted.invalid", signal, () => {})).rejects.toThrow()
+  expect((await oauth.eventTicket(grant, base, signal, () => {})).status).toBe(503)
+  expect((await oauth.eventTicket(grant, base, signal, () => {})).status).toBe(200)
+  expect(jtis).toEqual(mints)
+  expect(new Set(jtis).size).toBe(2)
+})
+
+test("Event Service overrides cannot change the production receiver or enable a non-loopback development receiver", () => {
+  const prior = process.env.KILO_EVENT_SERVICE_URL
+  process.env.KILO_EVENT_SERVICE_URL = "https://untrusted.invalid"
+  try {
+    expect(managedEventServiceBase("production")).toBe("https://events.kiloapps.io")
+    expect(managedEventServiceBase("staging")).toBeUndefined()
+    expect(() => managedEventServiceBase("development")).toThrow("Invalid development Event Service endpoint")
+  } finally {
+    if (prior === undefined) delete process.env.KILO_EVENT_SERVICE_URL
+    else process.env.KILO_EVENT_SERVICE_URL = prior
+  }
+})
+
+test("a grant without the event scope gives a sign-in remedy", async () => {
+  const oauth = client("development", transport(() => failure("invalid_scope")))
+  const base = managedEventServiceBase("development")
+  if (!base) throw new Error("No development event endpoint")
+  await expect(oauth.eventTicket(grant, base, signal, () => {})).rejects.toThrow(
+    "run `kilo account logout` and `kilo account login`",
+  )
 })
 
 test.skipIf(process.platform !== "linux")("Gateway mint is shared across native account read leases", async () => {

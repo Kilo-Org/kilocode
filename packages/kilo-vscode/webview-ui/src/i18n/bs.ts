@@ -704,6 +704,16 @@ export const dict = {
   "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
   "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
   "profile.action.login": "Prijavite se putem Kilo Code",
+  "profile.reconnect.title": "Kilo način računa",
+  "profile.reconnect.description":
+    "Ponovo povežite Kilo da premjestite ovaj račun na novu sigurnu prijavu. Vaš račun ostaje isti.",
+  "profile.reconnect.action": "Ponovo poveži Kilo",
+  "profile.reconnect.confirm.title": "Je li ovo vaš Kilo račun?",
+  "profile.reconnect.confirm.description":
+    "Kilo nije mogao potvrditi račun sačuvan na ovom uređaju, pa je provjerio račun s kojim ste se prijavili. Odobravanje zadržava isti račun.",
+  "profile.reconnect.confirm.account": "Ponovo se poveži kao {account}",
+  "profile.reconnect.cancel": "Otkaži",
+  "deviceAuth.title.reconnect": "Ponovno povezivanje vašeg Kilo računa",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
   "profile.usage.title": "Planovi i korištenje",
