@@ -657,6 +657,16 @@ export const dict = {
   "profile.unavailable": "Kilo 프로필을 불러올 수 없습니다. 지금은 Kilo에 연결할 수 없을 수 있습니다.",
   "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
   "profile.action.login": "Kilo Code로 로그인",
+  "profile.reconnect.title": "Kilo 계정 모드",
+  "profile.reconnect.description":
+    "이 계정을 새로운 보안 로그인으로 옮기려면 Kilo를 다시 연결하세요. 계정은 그대로 유지됩니다.",
+  "profile.reconnect.action": "Kilo 다시 연결",
+  "profile.reconnect.confirm.title": "이 Kilo 계정이 맞나요?",
+  "profile.reconnect.confirm.description":
+    "Kilo가 이 기기에 저장된 계정을 확인하지 못해 로그인한 계정을 확인했습니다. 승인하면 동일한 계정이 유지됩니다.",
+  "profile.reconnect.confirm.account": "{account}(으)로 다시 연결",
+  "profile.reconnect.cancel": "취소",
+  "deviceAuth.title.reconnect": "Kilo 계정을 다시 연결하는 중",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
   "profile.usage.title": "요금제 및 사용량",
@@ -716,9 +726,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "모든 제공업체의 모델에서 웹 검색을 사용할 수 있도록 합니다.",
   "settings.checkpoints.title": "체크포인트",
   "settings.display.title": "디스플레이",
-  "settings.autocomplete.title": "자동 완성",
-  "settings.autocomplete.model.title": "자동 완성 모델",
-  "settings.autocomplete.model.description": "인라인 코드 완성에 사용되는 모델 선택",
   "settings.notifications.title": "알림",
   "settings.context.title": "컨텍스트",
 
@@ -893,13 +900,6 @@ export const dict = {
 
   "common.add": "추가",
 
-  "settings.autocomplete.autoTrigger.title": "자동 인라인 완성 활성화",
-  "settings.autocomplete.autoTrigger.description": "입력 시 인라인 완성 제안을 자동으로 표시",
-  "settings.autocomplete.smartKeybinding.title": "스마트 인라인 작업 키바인딩 활성화",
-  "settings.autocomplete.smartKeybinding.description": "인라인 작업을 트리거하는 스마트 키바인딩 사용",
-  "settings.autocomplete.chatAutocomplete.title": "채팅 텍스트 영역 자동완성 활성화",
-  "settings.autocomplete.chatAutocomplete.description": "채팅 텍스트 영역에서 자동완성 제안 표시",
-  "settings.autocomplete.modelsHint": "자동 완성에 사용되는 모델을 선택하려면 모델 설정을 참조하세요.",
   "settings.notifications.sounds": "소리",
   "settings.notifications.enable.title": "소리 알림 활성화",
   "settings.notifications.enable.description":

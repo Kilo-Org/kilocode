@@ -287,11 +287,14 @@ export type KiloManagedAccountError = {
     | "inactive"
     | "invalid_request"
     | "revocation_pending"
+    | "store_inconsistent"
+    | "store_prerequisite_absent"
     | "store_unavailable"
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
     | "rate_limited"
+    | "reconnect_required"
     | "pending"
   retryAfterSeconds?: number
 }
@@ -3373,6 +3376,10 @@ export type ProviderAuthAuthorization = {
   method: "auto" | "code"
   instructions: string
   attemptID?: string
+  /**
+   * Managed reconnect device deadline as Unix milliseconds
+   */
+  expiresAt?: number
 }
 
 export type ProviderAuthError1 = {
@@ -3397,11 +3404,14 @@ export type ProviderAuthError1 = {
       | "inactive"
       | "invalid_request"
       | "revocation_pending"
+      | "store_inconsistent"
+      | "store_prerequisite_absent"
       | "store_unavailable"
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
       | "rate_limited"
+      | "reconnect_required"
   }
 }
 
@@ -6134,6 +6144,7 @@ export type EventKiloSessionsRemoteStatusChanged = {
   properties: {
     enabled: boolean
     connected: boolean
+    notice?: string
   }
 }
 
@@ -11755,7 +11766,7 @@ export type AuthRemoveResponses = {
   /**
    * Successfully removed authentication credentials
    */
-  200: boolean
+  200: boolean | "local_reset"
 }
 
 export type AuthRemoveResponse = AuthRemoveResponses[keyof AuthRemoveResponses]
@@ -17565,11 +17576,14 @@ export type KiloAuthStatusResponses = {
             | "inactive"
             | "invalid_request"
             | "revocation_pending"
+            | "store_inconsistent"
+            | "store_prerequisite_absent"
             | "store_unavailable"
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
             | "rate_limited"
+            | "reconnect_required"
           retryAfterSeconds?: number
           version?: null
         }
@@ -17636,57 +17650,6 @@ export type KiloModesResponses = {
 }
 
 export type KiloModesResponse = KiloModesResponses[keyof KiloModesResponses]
-
-export type KiloFimData = {
-  body?: {
-    prefix: string
-    suffix: string
-    provider?: string
-    model?: string
-    maxTokens?: number
-    temperature?: number
-  }
-  path?: never
-  query?: {
-    directory?: string
-    workspace?: string
-  }
-  url: "/kilo/fim"
-}
-
-export type KiloFimErrors = {
-  /**
-   * BadRequest | InvalidRequestError
-   */
-  400: EffectHttpApiErrorBadRequest | InvalidRequestError
-  /**
-   * KiloAccountUnavailable
-   */
-  403: KiloAccountUnavailable
-}
-
-export type KiloFimError = KiloFimErrors[keyof KiloFimErrors]
-
-export type KiloFimResponses = {
-  /**
-   * Streaming FIM completion response
-   */
-  200: {
-    choices?: Array<{
-      delta?: {
-        content?: string
-      }
-      text?: string
-    }>
-    usage?: {
-      prompt_tokens?: number
-      completion_tokens?: number
-    }
-    cost?: number
-  }
-}
-
-export type KiloFimResponse = KiloFimResponses[keyof KiloFimResponses]
 
 export type KiloAudioTranscriptionsData = {
   body?: {
@@ -19444,6 +19407,7 @@ export type RemoteEnableData = {
   query?: {
     directory?: string
     workspace?: string
+    tenant?: "personal"
   }
   url: "/remote/enable"
 }
@@ -19453,6 +19417,38 @@ export type RemoteEnableErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * Unauthorized
+   */
+  401: {
+    error: "signed_out"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  403: {
+    error: "reconnect_required"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  429: {
+    error: "rate_limited"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  503: {
+    error: "unavailable"
+    message: string
+    retryAfterSeconds?: number
+  }
 }
 
 export type RemoteEnableError = RemoteEnableErrors[keyof RemoteEnableErrors]

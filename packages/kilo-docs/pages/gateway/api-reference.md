@@ -1,6 +1,6 @@
 ---
 title: "API Reference"
-description: "Complete API reference for the Kilo AI Gateway, including chat completions, FIM completions, and model listing endpoints."
+description: "Complete API reference for the Kilo AI Gateway, including chat completions and model listing endpoints."
 ---
 
 # API Reference
@@ -239,47 +239,6 @@ The gateway automatically handles common tool calling issues:
 - **Orphan cleanup**: Removes tool result messages without matching tool calls
 - **Missing results**: Inserts placeholder results for tool calls without responses
 - **ID normalization**: Normalizes tool call IDs per provider requirements (Anthropic, Mistral)
-
-## FIM completions
-
-Fill-in-the-middle completions for code generation, powered by Mistral Codestral.
-
-```
-POST /fim/completions
-```
-
-### Request body
-
-```typescript
-type FIMRequest = {
-  model: string // Must be a Mistral model (e.g., "mistralai/codestral-2508")
-  prompt: string // Code before the cursor
-  suffix?: string // Code after the cursor
-  max_tokens?: number // Maximum tokens (capped at 1000)
-  temperature?: number
-  stop?: string[]
-  stream?: boolean
-}
-```
-
-### Example request
-
-```bash
-curl -X POST "https://ai-gateway.kilo.ai/api/v1/fim/completions" \
-  -H "Authorization: Bearer $KILO_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "mistralai/codestral-2508",
-    "prompt": "def fibonacci(n):\n    if n <= 1:\n        return n\n    ",
-    "suffix": "\n\nprint(fibonacci(10))",
-    "max_tokens": 200,
-    "stream": false
-  }'
-```
-
-{% callout type="info" %}
-FIM completions are limited to Mistral models (model IDs starting with `mistralai/`). BYOK is supported with the `codestral` key type.
-{% /callout %}
 
 ## TypeSafe System One
 

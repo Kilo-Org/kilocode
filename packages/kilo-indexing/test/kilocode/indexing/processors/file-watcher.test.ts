@@ -20,6 +20,7 @@ import {
   type FileWatchSubscribe,
 } from "../../../../src/indexing/processors/file-watcher"
 import { CodeParser } from "../../../../src/indexing/processors/parser"
+import { EmbeddingProblem } from "../../../../src/indexing/shared/embedding-problem"
 import { loadIgnore, type IgnoreMatcher } from "../../../../src/indexing/shared/load-ignore"
 import { WorktreeOverlay } from "../../../../src/indexing/worktree-overlay"
 
@@ -434,7 +435,12 @@ describe("FileWatcher subscription", () => {
     }
   }
 
-  async function makeWatcher(subscribe: FileWatchSubscribe, ignoreInstance?: IgnoreMatcher, existingRoot?: string) {
+  async function makeWatcher(
+    subscribe: FileWatchSubscribe,
+    ignoreInstance?: IgnoreMatcher,
+    existingRoot?: string,
+    embedder = createEmbedder(),
+  ) {
     const root = existingRoot ?? (await mkdtemp(path.join(tmpdir(), "file-watcher-parcel-")))
     const cacheDir = path.join(root, ".cache")
     await mkdir(cacheDir, { recursive: true })
@@ -444,7 +450,7 @@ describe("FileWatcher subscription", () => {
     const watcher = new FileWatcher(
       root,
       cache,
-      createEmbedder(),
+      embedder,
       store,
       ignoreInstance,
       undefined,
@@ -465,6 +471,36 @@ describe("FileWatcher subscription", () => {
     }
     return { root, watcher, cache, store, drain, accumulated: internals.accumulatedEvents }
   }
+
+  test("preserves the managed embedding failure even when another changed file fails", async () => {
+    const backend = createFakeBackend()
+    const retry = new EmbeddingProblem("Embeddings are busy", 2)
+    const embedder = createEmbedder()
+    embedder.createEmbeddings = async (texts) => {
+      if (texts.some((text) => text.includes("gateway"))) throw retry
+      throw new Error("Unrelated embedding failure")
+    }
+    const { root, watcher, drain, store } = await makeWatcher(backend.subscribe, undefined, undefined, embedder)
+    try {
+      const failures: (Error | undefined)[] = []
+      watcher.onDidFinishBatchProcessing.on(({ batchError }) => failures.push(batchError))
+      await watcher.initialize()
+      const first = path.join(root, "first.md")
+      const second = path.join(root, "second.md")
+      await writeFile(first, "Unrelated local source content for the watched index. ".repeat(4))
+      await writeFile(second, "Synthetic gateway source content for the watched index. ".repeat(4))
+      backend.emit([{ path: first, type: "create" }, { path: second, type: "create" }])
+
+      await drain()
+
+      expect(failures).toHaveLength(1)
+      expect(failures[0]).toBe(retry)
+      expect(store.points).toEqual([])
+    } finally {
+      await watcher.shutdown()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 
   test("initialize subscribes once and maps parcel events (update -> change)", async () => {
     const backend = createFakeBackend()

@@ -6,7 +6,7 @@ export { KiloAuthPlugin, default } from "./plugin.js"
 // ============================================================================
 // Provider
 // ============================================================================
-export { createKilo } from "./provider.js"
+export { createKilo, createManagedKilo } from "./provider.js"
 export { createKiloDebug } from "./provider-debug.js"
 export { kiloCustomLoader } from "./loader.js"
 export { buildKiloHeaders, getEditorNameHeader, getFeatureHeader, getDefaultHeaders, getUserAgent } from "./headers.js"
@@ -55,16 +55,6 @@ export {
   type KiloEmbeddingModelCatalogIssue,
 } from "./api/embedding-models.js"
 export { resolveKiloGatewayBaseUrl, resolveKiloGatewayUrl, resolveKiloOpenRouterBaseUrl } from "./api/url.js"
-export {
-  AUTOCOMPLETE_MODELS,
-  DEFAULT_AUTOCOMPLETE_MODEL,
-  getAutocompleteModel,
-  getAutocompleteModelById,
-  validAutocompleteModel,
-  validAutocompleteProvider,
-  type AutocompleteModelDef,
-  type AutocompleteProviderID,
-} from "./autocomplete.js"
 export {
   fetchOrganizationModes,
   clearModesCache,
