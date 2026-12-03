@@ -130,12 +130,23 @@ export type ReviewStore = {
   readonly hasRuns: () => boolean
 }
 
+let reviewRunSequence = 0
+
+/** Distinguishes two registrations of identical patches within one process; the first run keeps the bare ID shape. */
+function nextReviewRunId() {
+  reviewRunSequence += 1
+  return reviewRunSequence === 1 ? "r1" : `r${reviewRunSequence}`
+}
+
 /** Bounded LRU in-memory store for active `/review` ChangeGraph runs shared across lead + child sub-agents. */
 export function createReviewStore(): ReviewStore {
   const runs = new Map<string, ReviewRun>()
   return {
     register: ({ graph, batches }) => {
-      const reviewId = `rev_${graph.contentHash.slice(0, 12)}`
+      // The ID must be unique per registration, never derived from the diff alone: a second review of the same
+      // patches (manual `/review` while auto-review is in flight) would otherwise share one submission map, and
+      // children that still hold the older ID would submit into the newer run.
+      const reviewId = `rev_${graph.contentHash.slice(0, 12)}_${nextReviewRunId()}`
       const run: ReviewRun = { reviewId, graph, batches, submissions: new Map(), lastAccessed: Date.now() }
       runs.delete(reviewId)
       runs.set(reviewId, run)

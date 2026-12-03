@@ -385,9 +385,13 @@ function workflow(input: {
     input.batches && input.reviewId
       ? `After sub-agents complete, call \`review_get_results\` with \`reviewId: "${input.reviewId}"\` to collect the validated, deduplicated findings and batch tags. Review every finding yourself and drop any that is low confidence, style-only, duplicated, missing an exact line anchor, unsupported by the diff or fetched context, or outside the review focus.`
       : "Review every finding yourself. Drop any that is low confidence, style-only, duplicated, missing an exact line anchor, unsupported by the diff or fetched context, or outside the review focus."
+  const step1 =
+    input.batches && input.reviewId
+      ? "Skip reading the full diff up front—go straight to step 2 and spawn the batch sub-agents immediately (each sub-agent pulls its parsed diff hunks via `review_get_batch`). Only read `unindexed-files` or surrounding file context needed to verify final findings."
+      : "Read the changes with the commands above."
   return `## Required Workflow
 
-1. Read the changes with the commands above.
+1. ${step1}
 2. ${delegation(input)}
 3. ${step3}
 4. ${step4}

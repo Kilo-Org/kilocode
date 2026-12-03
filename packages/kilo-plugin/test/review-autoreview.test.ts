@@ -20,7 +20,7 @@ import {
 import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
 import { extractCurrentTurnTouchedFiles } from "../src/review/graph-provenance"
-import { createReviewStore } from "../src/review/graph-tools"
+import { createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import type { Scope } from "../src/review/scope"
 
 function memoryStorage(): Context["storage"] {
@@ -386,7 +386,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
                     state: {
                       status: "completed",
                       input: {
-                        filePath: path.join(dir, "src", "auth.ts"),
+                        path: path.join(dir, "src", "auth.ts"),
                         oldString: "export const strict = false",
                         newString: "export const strict = true",
                       },
@@ -429,6 +429,249 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: barrierID } })
             yield* Deferred.await(done)
             expect(syntheticCalls).toHaveLength(0)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("harness-driven fan-out spawns child sessions directly, skips top-level turn on clean APPROVE, and injects only CRITICAL/WARNING directives when blocking", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-harness-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export const strict = true\n")
+
+      const storage = memoryStorage()
+      await Effect.runPromise(writeAutoReviewEnabled(storage, true))
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const barriers = new Map<SessionID, Deferred.Deferred<void>>()
+      const createdChildren: { id: SessionID; parentID?: SessionID; title?: string }[] = []
+      const childPrompts: { sessionID: SessionID; text: string }[] = []
+      const syntheticCalls: { sessionID: string; text: string; description?: string }[] = []
+      const notices: string[] = []
+
+      const rootSessionID = SessionID.make("ses_root_harness")
+      const reviewStore = createReviewStore()
+      const [, , submitBatch] = makeReviewTools(reviewStore)
+
+      let mode: "clean" | "blocking" | "silent" | "low-confidence" = "clean"
+      let patchVersion = 1
+      let promptVersion = 1
+      const currentPatches = (): FileDiff.Info[] => [
+        {
+          file: "src/auth.ts",
+          patch: `--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = ${patchVersion === 1 ? "true" : `Boolean(${patchVersion})`}\n`,
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ]
+
+      const ctx = {
+        storage,
+        command: { transform: () => Effect.void },
+        tool: { reload: () => Effect.void },
+        event: {
+          subscribe: (filter?: { readonly types?: readonly string[] }) =>
+            Stream.fromQueue(events).pipe(Stream.filter((e) => !filter?.types || filter.types.includes(e.type))),
+        },
+        session: {
+          get: (input: { sessionID: SessionID }) => {
+            const barrier = barriers.get(input.sessionID)
+            if (barrier) {
+              barriers.delete(input.sessionID)
+              return Deferred.succeed(barrier, undefined).pipe(Effect.as(undefined))
+            }
+            return Effect.succeed({ id: rootSessionID, location: { directory: dir } })
+          },
+          create: (input?: { parentID?: SessionID; title?: string }) =>
+            Effect.sync(() => {
+              const id = SessionID.make(`ses_child_${createdChildren.length + 1}`)
+              createdChildren.push({ id, parentID: input?.parentID, title: input?.title })
+              return { id }
+            }),
+          prompt: (input: { sessionID: SessionID; text: string }) =>
+            Effect.gen(function* () {
+              childPrompts.push(input)
+              // A child that finishes without calling `review_submit_batch` leaves its batch unreviewed.
+              if (mode === "silent") return
+              // Simulate the child review sub-agent submitting structured results via `review_submit_batch`
+              const reviewIdMatch = input.text.match(/reviewId: "([^"]+)"/)
+              const batchIdMatch = input.text.match(/batchId: "([^"]+)"/)
+              const findings =
+                mode === "clean"
+                  ? [
+                      {
+                        targetId: "H1",
+                        file: "src/auth.ts",
+                        line: 1,
+                        track: "business logic" as const,
+                        severity: "SUGGESTION" as const,
+                        confidence: 80,
+                        title: "Minor nit",
+                        problem: "Non-blocking suggestion",
+                        suggestion: "Optional tweak",
+                      },
+                    ]
+                  : mode === "low-confidence"
+                    ? [
+                        {
+                          targetId: "H1",
+                          file: "src/auth.ts",
+                          line: 1,
+                          track: "business logic" as const,
+                          severity: "WARNING" as const,
+                          confidence: 40,
+                          title: "Speculative strict flag concern",
+                          problem: "Below the auto-fix confidence floor",
+                          suggestion: "Inspect manually",
+                        },
+                      ]
+                    : [
+                        {
+                          targetId: "H1",
+                          file: "src/auth.ts",
+                          line: 1,
+                          track: "security" as const,
+                          severity: "WARNING" as const,
+                          confidence: 95,
+                          title: "Hardcoded strict flag",
+                          problem: "Strict flag cannot be toggled via config",
+                          suggestion: "Read from config",
+                        },
+                        {
+                          targetId: "H1",
+                          file: "src/auth.ts",
+                          line: 1,
+                          track: "business logic" as const,
+                          severity: "SUGGESTION" as const,
+                          confidence: 80,
+                          title: "Minor nit",
+                          problem: "Should be excluded from blocking fix directive",
+                          suggestion: "Ignore",
+                        },
+                      ]
+              yield* submitBatch.execute(
+                {
+                  reviewId: reviewIdMatch![1]!,
+                  batchId: batchIdMatch![1]!,
+                  tracksEvaluated: ["security", "business logic"],
+                  tags: ["security"],
+                  risk: mode === "blocking" ? "medium" : "low",
+                  findings,
+                },
+                {} as never,
+              )
+            }),
+          wait: () => Effect.void,
+          context: () =>
+            Effect.succeed([
+              { id: `msg_u${promptVersion}`, type: "user", text: "Enable strict auth" },
+              {
+                id: `msg_a${promptVersion}`,
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_1",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: {
+                        path: path.join(dir, "src", "auth.ts"),
+                        oldString: "export const strict = false",
+                        newString: "export const strict = true",
+                      },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
+          synthetic: (input: { sessionID: string; text: string; description?: string }) =>
+            Effect.sync(() => {
+              syntheticCalls.push(input)
+            }),
+        },
+      } as unknown as Context
+
+      const bus = {
+        publish: (_event: unknown, payload: { text?: string }) =>
+          Effect.sync(() => {
+            if (payload?.text) notices.push(payload.text)
+          }),
+      } as unknown as Bus.Interface
+
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" as const }] }),
+          diff: () => Effect.succeed({ data: currentPatches() }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      let bSeq = 0
+      const drain = () =>
+        Effect.gen(function* () {
+          const id = SessionID.make(`ses_bar_${++bSeq}`)
+          const done = yield* Deferred.make<void>()
+          barriers.set(id, done)
+          yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: id } })
+          yield* Deferred.await(done)
+        })
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore })
+
+            // 1. Clean run (only SUGGESTION): spawns child session directly, publishes APPROVE notice, ZERO top-level synthetic turn!
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* drain()
+            expect(createdChildren).toHaveLength(1)
+            expect(createdChildren[0]!.parentID).toBe(rootSessionID)
+            expect(childPrompts[0]!.text).toContain("review_get_batch")
+            expect(syntheticCalls).toHaveLength(0)
+            expect(notices.some((n) => n.includes("APPROVE (0 blocking issues"))).toBe(true)
+
+            // 2. Blocking run (1 WARNING + 1 SUGGESTION): injects focused fix directive containing ONLY the WARNING!
+            mode = "blocking"
+            patchVersion = 2
+            promptVersion = 2
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* drain()
+            expect(createdChildren).toHaveLength(2)
+            expect(syntheticCalls).toHaveLength(1)
+            expect(syntheticCalls[0]!.text).toContain("Hardcoded strict flag")
+            expect(syntheticCalls[0]!.text).not.toContain("Minor nit")
+
+            // 3. Child finishes without submitting: the cycle must NOT approve an incomplete review.
+            mode = "silent"
+            patchVersion = 3
+            promptVersion = 3
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* drain()
+            expect(createdChildren).toHaveLength(3)
+            expect(syntheticCalls).toHaveLength(1)
+            expect(notices.some((n) => n.includes("INCOMPLETE") && n.includes("missing B1"))).toBe(true)
+            expect(notices.at(-1)!.includes("APPROVE")).toBe(false)
+
+            // 4. A CRITICAL/WARNING below the confidence floor is surfaced but never auto-fixed or approved blindly.
+            mode = "low-confidence"
+            patchVersion = 4
+            promptVersion = 4
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* drain()
+            expect(syntheticCalls).toHaveLength(1)
+            expect(notices.at(-1)).toContain("1 lower-confidence finding(s) not auto-fixed")
           }),
         ),
       )

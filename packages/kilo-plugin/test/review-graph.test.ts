@@ -12,6 +12,7 @@ import path from "node:path"
 import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape } from "../src/review/graph"
 import { computeBatchTargetChars, formatGraphForReview, packReviewBatches, ReviewBatch } from "../src/review/graph-format"
 import { BatchHunkPayload, createReviewStore, makeReviewTools } from "../src/review/graph-tools"
+import { formatCleanApprovalReport, formatManualReviewSynthesisPrompt } from "../src/review/graph-runner"
 import { generatePrompt } from "../src/review/prompt"
 import type { Scope } from "../src/review/scope"
 
@@ -906,6 +907,13 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(goodRes.ok).toBe(true)
     expect(goodRes.acceptedFindings).toBe(2)
 
+    // 3b. Re-registering the same patches must not reuse the earlier run's ID or its submissions.
+    const rerun = store.register({ graph, batches })
+    expect(rerun.reviewId).not.toBe(run.reviewId)
+    expect(store.get(run.reviewId)).toBe(run)
+    expect(rerun.submissions.size).toBe(0)
+    expect(run.submissions.size).toBe(1)
+
     const results = JSON.parse(
       (await Effect.runPromise(getResults.execute({ reviewId: run.reviewId }, toolCtx))).output!,
     )
@@ -932,6 +940,25 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(prompt).toContain("review_submit_batch")
     expect(prompt).toContain("review_get_callers")
     expect(prompt).toContain("review_get_results")
+
+    // 4b. Post-fan-out synthesis prompt & zero-token clean approval formatter
+    const synthesis = formatManualReviewSynthesisPrompt({
+      scope,
+      summary: results,
+      unindexed: ["assets/logo.png"],
+      guidance: "Focus on auth",
+    })
+    expect(synthesis).toContain("Do NOT re-spawn batch sub-agents")
+    expect(synthesis).toContain("Unchanged caller omits strict arg")
+    expect(synthesis).toContain("`assets/logo.png`")
+    expect(synthesis).toContain("Fix all issues")
+
+    const cleanReport = formatCleanApprovalReport({
+      scope,
+      summary: { ...results, findings: [] },
+    })
+    expect(cleanReport).toContain("No issues found.")
+    expect(cleanReport).toContain("**APPROVE**")
 
     // 5. review_get_batch collapses byte-for-byte identical echo hunks within a batch,
     // preserves full lines for structurally similar hunks with differing identifiers/literals (outlier scanning),

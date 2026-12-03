@@ -1,19 +1,25 @@
 export * as KiloReview from "./index"
 
-import { define } from "@opencode/plugin/effect/plugin"
+import { define, type Context } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
+import type { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect } from "effect"
-import { help, parseArgs } from "./args"
-import { registerAutoReview } from "./autoreview"
+import { help, parseArgs, type Args } from "./args"
+import { publishNotice, registerAutoReview } from "./autoreview"
 import { initEnv } from "./env"
-import { buildChangeGraph } from "./graph"
+import { buildChangeGraph, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
-import { createReviewStore, makeReviewTools } from "./graph-tools"
-import { initScope } from "./scope"
+import {
+  formatCleanApprovalReport,
+  formatManualReviewSynthesisPrompt,
+  runHarnessBatchFanOut,
+} from "./graph-runner"
+import { createReviewStore, makeReviewTools, type ReviewRun } from "./graph-tools"
+import { initScope, type Scope } from "./scope"
 import { generatePrompt } from "./prompt"
 
 export const name = "review"
@@ -88,6 +94,18 @@ export const Plugin = define({
               graph && graph.stats.totalHunks > 0
                 ? reviewStore.register({ graph, batches: packReviewBatches(graph) })
                 : undefined
+
+            const handledByHarness = yield* tryManualHarnessFanOut({
+              ctx,
+              bus,
+              scope,
+              args,
+              graph,
+              run,
+              input,
+            })
+            if (handledByHarness) return
+
             if (run && ctx.tool) {
               yield* ctx.tool.reload().pipe(
                 Effect.catchCause((cause) =>
@@ -113,4 +131,85 @@ export const Plugin = define({
     )
     yield* registerAutoReview({ ctx, bus, env, reviewStore })
   }),
+})
+
+/**
+ * Runs harness-driven batch fan-out for manual `/review` when the change warrants sub-agents (`> 1` batch or
+ * non-`small` tier) and child session creation/waiting is available. Summons the top-level agent ONLY after all
+ * sub-agents return (or publishes a zero-token APPROVE report when clean). Falls back to the standard prompt
+ * when the harness cannot run, and also when it returns no submissions, after reporting that failure.
+ */
+const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(function* (params: {
+  readonly ctx: Context
+  readonly bus: Bus.Interface
+  readonly scope: Scope
+  readonly args: Args
+  readonly graph: ChangeGraph | undefined
+  readonly run: ReviewRun | undefined
+  readonly input: {
+    readonly sessionID: SessionID
+    readonly delivery: "steer" | "queue"
+    readonly prompt: { readonly text: string } & Record<string, unknown>
+  }
+}) {
+  const { ctx, bus, scope, args, graph, run, input } = params
+  if (!run || !graph || args.effort === "deep") return false
+  const isSmallSingleBatch = "size" in scope && scope.size.tier === "small" && run.batches.length <= 1
+  if (isSmallSingleBatch) return false
+  if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") return false
+
+  const statusText = `Running /review: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
+  yield* bus.publish(SessionEvent.Synthetic, {
+    sessionID: input.sessionID,
+    text: statusText,
+    description: statusText,
+  })
+  const summary = yield* runHarnessBatchFanOut({
+    ctx,
+    bus,
+    parentSessionID: input.sessionID,
+    run,
+    scope,
+  })
+  // The unique reviewId means late children from this attempt cannot land in a different run, so the standard
+  // prompt below can still review the same diff. Report the harness failure instead of continuing silently.
+  if (summary.submittedBatches.length === 0) {
+    const description = `Review: no results (0/${run.batches.length} batch(es))`
+    yield* publishNotice(
+      bus,
+      input.sessionID,
+      `${description}. Every harness review sub-agent failed or timed out; continuing with the standard review workflow.`,
+      description,
+    )
+    return false
+  }
+
+  const indexed = new Set(Object.values(graph.hunks).map((h) => h.file))
+  const unindexed = "files" in scope ? scope.files.map((f) => f.file).filter((f) => !indexed.has(f)) : []
+  if (summary.findings.length === 0 && unindexed.length === 0 && summary.missingBatches.length === 0) {
+    const report = formatCleanApprovalReport({ scope, summary })
+    yield* bus.publish(SessionEvent.Synthetic, {
+      sessionID: input.sessionID,
+      text: report,
+      description: "Review: APPROVE (0 issues)",
+    })
+    return true
+  }
+
+  const synthesis = formatManualReviewSynthesisPrompt({
+    scope,
+    summary,
+    unindexed,
+    guidance: args.guidance,
+  })
+  yield* ctx.session
+    .prompt({
+      ...input.prompt,
+      sessionID: input.sessionID,
+      text: synthesis,
+      metadata: KiloPromptInjected.command(name, input.prompt.text),
+      delivery: input.delivery,
+    })
+    .pipe(Effect.asVoid)
+  return true
 })

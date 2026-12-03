@@ -9,6 +9,7 @@ import type { Env } from "./env"
 import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
 import { extractCurrentTurnTouchedFiles } from "./graph-provenance"
+import { formatBlockingFixDirective, isHarnessReviewSession, runHarnessBatchFanOut } from "./graph-runner"
 import type { ReviewStore } from "./graph-tools"
 import { generatePrompt } from "./prompt"
 import { initScope, size, type Scope } from "./scope"
@@ -17,6 +18,9 @@ export const AUTOREVIEW_COMMAND = "autoreview"
 export const AUTOREVIEW_DESCRIPTION = "toggle opt-in automatic code review after coding turns (--enable | --disable)"
 export const AUTOREVIEW_STORAGE_KEY = "autoreview/enabled"
 export const MAX_AUTOREVIEW_CYCLES = 2
+
+/** A `CRITICAL`/`WARNING` below this confidence is surfaced to the operator but never auto-fixed. */
+export const MIN_BLOCKING_CONFIDENCE = 80
 
 const AutoReviewConfig = Schema.Struct({
   enabled: Schema.Boolean,
@@ -268,6 +272,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
   readonly tracker: ReturnType<typeof createAutoReviewTracker>
 }) {
   const { sessionID, ctx, bus, env, reviewStore, tracker } = input
+  if (isHarnessReviewSession(sessionID)) return
   const enabled = yield* readAutoReviewEnabled(ctx.storage)
   if (!enabled) return
 
@@ -349,6 +354,56 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
       tracker.beginCycle(sessionID, contentHash)
       yield* Effect.gen(function* () {
         const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
+        const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
+        const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
+        yield* bus.publish(SessionEvent.Synthetic, {
+          sessionID,
+          text: statusText,
+          description: statusText,
+        })
+
+        // Prefer harness-driven wave fan-out (zero Lead Turn 1 overhead, zero top-level wakeup when clean).
+        if (typeof ctx.session.create === "function" && typeof ctx.session.wait === "function") {
+          const summary = yield* runHarnessBatchFanOut({
+            ctx,
+            bus,
+            parentSessionID: sessionID,
+            run,
+            scope: scopedScope,
+          })
+          const blocking = summary.findings.filter(
+            (f) =>
+              (f.severity === "CRITICAL" || f.severity === "WARNING") && f.confidence >= MIN_BLOCKING_CONFIDENCE,
+          )
+          if (blocking.length > 0) {
+            const directive = formatBlockingFixDirective({
+              cycle: decision.cycle,
+              maxCycles: MAX_AUTOREVIEW_CYCLES,
+              findings: blocking,
+              missingBatches: summary.missingBatches,
+            })
+            yield* ctx.session.synthetic({ sessionID, text: directive, description, delivery: "queue" })
+            return
+          }
+          // Never report APPROVE for a review that did not finish: a batch that failed, timed out, or never
+          // submitted leaves findings unknown, so the cycle has to say so instead of ending on approval.
+          if (summary.missingBatches.length > 0) {
+            const incomplete = `${description}: INCOMPLETE (${summary.submittedBatches.length}/${run.batches.length} batch(es) submitted; missing ${summary.missingBatches.join(", ")}). No approval issued — run \`/review\` to retry.`
+            yield* publishNotice(bus, sessionID, incomplete, description)
+            return
+          }
+          const lowerConfidence = summary.findings.filter(
+            (f) => f.severity === "CRITICAL" || f.severity === "WARNING",
+          )
+          const caveat =
+            lowerConfidence.length > 0
+              ? ` ${lowerConfidence.length} lower-confidence finding(s) not auto-fixed — run \`/review\` to inspect.`
+              : ""
+          const approved = `${description}: APPROVE (0 blocking issues across ${summary.submittedBatches.length}/${run.batches.length} batch(es)).${caveat}`
+          yield* publishNotice(bus, sessionID, approved, description)
+          return
+        }
+
         if (ctx.tool) {
           yield* ctx.tool.reload().pipe(
             Effect.catchCause((cause) =>
@@ -360,13 +415,11 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
             ),
           )
         }
-        const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
-        const text = generateAutoReviewPrompt({ scope: scopedScope, graph, reviewId: run.reviewId, cycle: decision.cycle })
-        yield* bus.publish(TuiEvent.ToastShow, {
-          title: description,
-          message: `Reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s)`,
-          variant: "info",
-          duration: 5000,
+        const text = generateAutoReviewPrompt({
+          scope: scopedScope,
+          graph,
+          reviewId: run.reviewId,
+          cycle: decision.cycle,
         })
         yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
       }).pipe(
@@ -426,7 +479,7 @@ function findLatestHumanPromptId(messages: readonly SessionMessage.Info[]): stri
   return undefined
 }
 
-function publishNotice(bus: Bus.Interface, sessionID: SessionID, text: string, toastTitle: string) {
+export function publishNotice(bus: Bus.Interface, sessionID: SessionID, text: string, toastTitle: string) {
   return Effect.gen(function* () {
     yield* bus.publish(SessionEvent.Synthetic, { sessionID, text, description: text })
     yield* bus.publish(TuiEvent.ToastShow, { title: toastTitle, message: text, variant: "info", duration: 5000 })
