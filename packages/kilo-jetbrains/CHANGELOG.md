@@ -798,6 +798,12 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.14] - 2026-12-03
+
+### Fixed
+
+- Hide badges on empty Agent Manager sections.
+
 ## [7.2.1-rc.13] - 2026-12-03
 
 ### Fixed
