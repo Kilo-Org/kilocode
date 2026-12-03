@@ -39,7 +39,7 @@ export async function exchange(kind, env, fetcher = fetch) {
   }
   if (kind === "bench") {
     const reply = await json(new URL("/v1/ci/kilo-bench-token", sts), "STS checkout exchange", attestation.value, fetcher, {})
-    if (reply?.status !== "issued" || typeof reply.token !== "string" || !/^[A-Za-z0-9_-]{1,2048}$/.test(reply.token)) {
+    if (reply?.status !== "issued" || typeof reply.token !== "string" || !/^[A-Za-z0-9._-]{1,2048}$/.test(reply.token)) {
       throw new Error("Invalid STS checkout response")
     }
     return reply.token

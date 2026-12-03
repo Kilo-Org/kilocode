@@ -39,8 +39,9 @@ const githubRequest = {
 }
 
 test("returns the installation credential without sending it or any repo secret to another service", async () => {
-  const { requests, fetch } = standIn(oidc, { status: "issued", token: "fixture-installation-token" })
-  assert.equal(await exchange("bench", env, fetch), "fixture-installation-token")
+  const token = "fixture.installation.token"
+  const { requests, fetch } = standIn(oidc, { status: "issued", token })
+  assert.equal(await exchange("bench", env, fetch), token)
   assert.deepEqual(requests, [githubRequest, {
     url: "https://sts.kiloapps.io/v1/ci/kilo-bench-token",
     bearer: "Bearer fixture.oidc.token",
