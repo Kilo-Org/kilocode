@@ -8,7 +8,7 @@ import {
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
-import { AccountError, environment, type AccountClient, type Environment, type Grant, type PersonalProfile, type RelaySessionRegistration } from "./uts"
+import { AccountError, environment, type AccountClient, type Environment, type Grant, type PersonalProfile } from "./uts"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
@@ -458,7 +458,7 @@ export function managedAccount(
     return lease
   }
 
-  async function registerRelaySession(binding: RelayBinding, session: RelaySessionRegistration) {
+  async function registerRelaySession(binding: RelayBinding, session: { sessionId: string; parentSessionId?: string }) {
     const signal = AbortSignal.timeout(20_000)
     const lease = await relayLease(binding, signal)
     await lease.oauth.registerRelaySession(lease.grant, session, signal, () => checkLiveConnectBinding(binding))

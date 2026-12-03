@@ -224,7 +224,7 @@ describe("kilo remote session log (two lines per session)", () => {
     expect(started![1].directory).toBe("/tmp/process-default")
   })
 
-  test("logs no start line when the attach is rolled back", async () => {
+  test("logs no start line when the relay does not acknowledge ownership", async () => {
     const { lines } = capture()
     await runSession({
       lines,
@@ -234,7 +234,7 @@ describe("kilo remote session log (two lines per session)", () => {
 
     expect(lineOf(lines, "remote session started")).toBeUndefined()
     expect(lineOf(lines, "remote session ended")).toBeUndefined()
-    expect(lineOf(lines, "create session failed")).toBeDefined()
+    expect(lineOf(lines, "create session kept locally")).toBeDefined()
   })
 
   test("logs no start line when the relay refuses the session bootstrap", async () => {
@@ -245,12 +245,9 @@ describe("kilo remote session log (two lines per session)", () => {
       shareRejected: true,
     })
 
-    // The relay refused the session, so the command rolls it back and the
-    // session never gets a start line (nor a paired end line later).
     expect(lineOf(lines, "remote session started")).toBeUndefined()
     expect(lineOf(lines, "remote session ended")).toBeUndefined()
-    expect(lineOf(lines, "create session rolled back")).toBeDefined()
-    expect(lineOf(lines, "create session failed")).toBeDefined()
+    expect(lineOf(lines, "create session kept locally")).toBeDefined()
   })
 
   test("logs no end line when the detach fails", async () => {

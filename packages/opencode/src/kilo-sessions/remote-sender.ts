@@ -9,7 +9,6 @@ import { RemoteProtocol } from "@/kilo-sessions/remote-protocol"
 import { enabled as prEnabled, parsePrUrl, type PrLink } from "@/kilo-sessions/pr-link"
 import { consumeRenameAdoption, markRenameAdopted } from "@/kilo-sessions/rename-adoptions"
 import type { RemoteWS } from "@/kilo-sessions/remote-ws"
-import { RemoteRegistrationUncertain } from "@/kilo-sessions/remote-access"
 import { GlobalBus } from "@/bus/global"
 import { RemoteAttachments } from "@/kilocode/remote-attachments"
 import { Session } from "@/session/session"
@@ -220,10 +219,7 @@ export namespace RemoteSender {
       // kilocode_change start - injectable create hook for create_session.
       // Production forwards {agent, model, metadata} to Session.Service.create.
       readonly create?: (input?: CreateSessionInput) => Promise<Session.Info>
-      // kilocode_change - injectable remove hook used to roll back an orphan
-      // root session when the spawn fails after creation. The default
-      // delegates to Session.Service.remove and only swallows its own errors
-      // so the original spawn failure is what reaches the caller.
+      // kilocode_change - removes an imported clone whose attach failed.
       readonly remove?: (sessionID: SessionID) => Promise<void>
       // kilocode_change - injectable setTitle for system session.renamed handling
       readonly setTitle?: (input: { sessionID: SessionID; title: string }) => Promise<void>
@@ -238,7 +234,7 @@ export namespace RemoteSender {
     // actually touch the AttachedState).
     //
     // Attaching registers the session and waits for its ownership acknowledgement.
-    attachSession?: (sessionID: SessionID, fresh?: boolean) => Promise<void>
+    attachSession?: (sessionID: SessionID, keepForReconnect?: boolean) => Promise<void>
     detachSession?: (sessionID: SessionID) => Promise<void>
     hasSession?: (sessionID: SessionID) => boolean
     ownedCount?: () => number
@@ -369,11 +365,7 @@ export namespace RemoteSender {
         return AppRuntime.runPromise(Session.Service.use((svc) => svc.children(sessionID)))
       },
     }
-    // kilocode_change start - orphan rollback for create_session: when
-    // sessionCreate succeeds but the spawn fails, the newly-created root
-    // session would otherwise stay in the DB with no child to serve it. The
-    // default remove() delegates to Session.Service.remove and swallows its
-    // own errors so the caller still observes the original spawn failure.
+    // kilocode_change start - roll back incomplete clone imports
     const sessionRemove =
       session.remove ??
       (async (id: SessionID) => {
@@ -401,9 +393,9 @@ export namespace RemoteSender {
       })
     const attachSession =
       options.attachSession ??
-      (async (id: SessionID, fresh?: boolean) => {
+      (async (id: SessionID, keepForReconnect?: boolean) => {
         const { KiloSessions } = await import("@/kilo-sessions/kilo-sessions")
-        await KiloSessions.attachRemoteSession(id, fresh)
+        await KiloSessions.attachRemoteSession(id, keepForReconnect)
       })
     const detachSession =
       options.detachSession ??
@@ -1001,7 +993,7 @@ export namespace RemoteSender {
         // session metadata so the first kilo_meta carries the claim. Handler
         // (a) accepts an absent `sessionId` (instance-picker path), (b)
         // resolves the target directory from that session or options.directory,
-        // (c) attaches in-process; attach failures roll back via sessionRemove.
+        // (c) attaches in-process and keeps new local roots if ownership is unconfirmed.
         // kilocode_change - clone: an optional cloneFromKiloSessionId imports a
         // cloud session in-process (importFromCloud) instead of a fresh
         // sessionCreate; a missing importFromCloud seam is a wiring bug, never
@@ -1144,19 +1136,18 @@ export namespace RemoteSender {
                 // Do not report a session until the relay confirms it can route commands.
                 try {
                   await attachSession(created.id, true)
-                } catch (attachError) {
-                  if (attachError instanceof RemoteRegistrationUncertain) throw attachError
-                  // The relay did not keep this registration; remove the local draft.
-                  options.log.warn("create session rolled back", { id: msg.id, sessionID: created.id })
-                  try {
-                    await sessionRemove(created.id)
-                  } catch (cleanupError) {
-                    options.log.error("create session cleanup failed", {
-                      id: msg.id,
-                      error: errorName(cleanupError),
-                    })
-                  }
-                  throw attachError
+                } catch (error) {
+                  options.log.warn("create session kept locally", {
+                    id: msg.id,
+                    sessionID: created.id,
+                    error: errorName(error),
+                  })
+                  options.conn.send({
+                    type: "response",
+                    id: msg.id,
+                    error: "Remote ownership was not confirmed. The session was kept locally.",
+                  })
+                  return
                 }
                 // The session is attached and this run hosts it; log its start
                 // with the model and directory already in hand.
@@ -1168,6 +1159,7 @@ export namespace RemoteSender {
                 return created
               },
             })
+            if (!result) return
             options.conn.send({
               type: "response",
               id: msg.id,
@@ -1175,11 +1167,7 @@ export namespace RemoteSender {
             })
           } catch (error) {
             options.log.error("create session failed", { id: msg.id, error: errorName(error) })
-            options.conn.send({
-              type: "response",
-              id: msg.id,
-              error: error instanceof RemoteRegistrationUncertain ? error.message : "failed to create session",
-            })
+            options.conn.send({ type: "response", id: msg.id, error: "failed to create session" })
           }
         })()
         return

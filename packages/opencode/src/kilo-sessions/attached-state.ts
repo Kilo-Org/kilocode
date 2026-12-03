@@ -53,12 +53,10 @@ export namespace AttachedState {
      *  already includes any in-flight pending ids). */
     setPresence(ids: readonly string[]): void
     /** Awaitable duplicate-safe announcement. No-ops when the id is already
-     *  present in either set. On heartbeat failure rolls back only its own
-     *  pending entry, does NOT touch `lastSentKey`, and re-throws — unless
-     *  presence adopted the id while the heartbeat was in flight, in which
-     *  case presence is authoritative and the attach resolves successfully.
-     *  On success advances `lastSentKey` to the current union. */
-    announce(id: string, opts?: { confirmOwnership: boolean }): Promise<void>
+     *  present in either set unless confirmation is required. A failed
+     *  heartbeat leaves `lastSentKey` unchanged and drops its pending entry
+     *  unless the caller keeps it for the next connection. */
+    announce(id: string, opts?: { confirmOwnership: boolean; keepForReconnect?: boolean }): Promise<void>
     /**
      * Awaitable session-detach. Removes the id from BOTH the presence and
      * pending sets and awaits a fresh heartbeat whose payload no longer
@@ -233,16 +231,11 @@ export namespace AttachedState {
               if (opts?.confirmOwnership) throw err
               return
             }
-            // Roll back only the entry this call added. If presence adopted
-            // the id while the heartbeat was in flight, presence is the
-            // authoritative owner and the attach succeeded from the
-            // caller's perspective — resolve cleanly and leave the union
-            // alone. Otherwise the id is truly unattached: drop the pending
-            // entry and surface the failure. lastSentKey is never touched
-            // here because the relay never observed the new union and a
-            // concurrent setPresence may have already advanced it.
+            // A pending entry for an already registered root is also the
+            // next live socket's ownership claim. Keep it when the caller
+            // is keeping the local session, but do not report an ACK.
             if (presence.has(id) && !opts?.confirmOwnership) return
-            pending.delete(id)
+            if (!opts?.keepForReconnect) pending.delete(id)
             throw err
           }
           // Success: the relay now has the union that includes this id.
