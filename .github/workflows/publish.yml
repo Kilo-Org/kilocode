@@ -985,6 +985,7 @@ jobs:
     name: Smoke Test (pre-publish gate)
     permissions:
       contents: read
+      id-token: write
     needs:
       - release-draft
       - build-cli
@@ -995,10 +996,6 @@ jobs:
     with:
       cli_artifact: smoke-cli
       cli_sha256: ${{ needs.smoke-cli.outputs.sha256 }}
-    secrets:
-      KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-      KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
-      BENCH_GITHUB_TOKEN: ${{ secrets.BENCH_GITHUB_TOKEN }}
   # kilocode_change end
 
   # kilocode_change start - the version commit and tag of the release. This job runs the version bump,
