@@ -287,11 +287,14 @@ export type KiloManagedAccountError = {
     | "inactive"
     | "invalid_request"
     | "revocation_pending"
+    | "store_inconsistent"
+    | "store_prerequisite_absent"
     | "store_unavailable"
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
     | "rate_limited"
+    | "reconnect_required"
     | "pending"
   retryAfterSeconds?: number
 }
@@ -3373,6 +3376,10 @@ export type ProviderAuthAuthorization = {
   method: "auto" | "code"
   instructions: string
   attemptID?: string
+  /**
+   * Managed reconnect device deadline as Unix milliseconds
+   */
+  expiresAt?: number
 }
 
 export type ProviderAuthError1 = {
@@ -3397,11 +3404,14 @@ export type ProviderAuthError1 = {
       | "inactive"
       | "invalid_request"
       | "revocation_pending"
+      | "store_inconsistent"
+      | "store_prerequisite_absent"
       | "store_unavailable"
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
       | "rate_limited"
+      | "reconnect_required"
   }
 }
 
@@ -3800,6 +3810,76 @@ export type Session7 = {
     diff?: string
     workspace?: "restored" | "snapshots-disabled" | "unavailable" | "not-a-git-repo"
   }
+}
+
+export type KiloAccountReason =
+  | "context_unavailable"
+  | "context_invalid"
+  | "credential_rejected"
+  | "locked_elsewhere"
+  | "lock_conflict"
+  | "organization_locked"
+  | "locked_organization_access_blocked"
+  | "personal_account_disabled"
+  | "organization_unknown"
+  | "organization_access_blocked"
+  | "credential_scope_mismatch"
+  | "context_changed"
+  | "policy_unavailable"
+  | "policy_unauthorized"
+  | "policy_invalid"
+  | "policy_update_required"
+  | "session_scope_changed"
+  | "session_scope_unknown"
+  | "execution_unavailable"
+
+export type KiloClientContext =
+  | {
+      status: "available"
+      organizations: Array<{
+        id: string
+        managed: boolean
+      }>
+      hasPersonalAccount: boolean
+      lockedOrganizationId: null
+    }
+  | {
+      status: "available"
+      organizations: Array<{
+        id: string
+        managed: boolean
+      }>
+      hasPersonalAccount: boolean
+      lockedOrganizationId: string
+      lockedOrganization: {
+        name: string
+        status: "available" | "access_blocked"
+      }
+    }
+  | {
+      status: "locked_elsewhere"
+      reason: "locked_elsewhere"
+      message: string
+    }
+  | {
+      status: "conflict"
+      reason: "lock_conflict"
+      message: string
+      organizations?: Array<{
+        id: string
+        name: string
+      }>
+    }
+  | {
+      status: "unavailable"
+      reason: "context_unavailable" | "context_invalid" | "credential_rejected"
+      message: string
+    }
+
+export type KiloAccountContextError = {
+  reason: KiloAccountReason
+  message: string
+  context?: KiloClientContext
 }
 
 export type TextPartInput = {
@@ -4275,6 +4355,12 @@ export type ConflictError = {
   _tag: "ConflictError"
   message: string
   resource?: string
+}
+
+export type KiloWorkDenied = {
+  reason: KiloAccountReason
+  message: string
+  context?: KiloClientContext
 }
 
 export type EffectHttpApiErrorUnauthorized = {
@@ -4977,6 +5063,11 @@ export type UnauthorizedError = {
   message: string
 }
 
+export type ForbiddenError = {
+  _tag: "ForbiddenError"
+  message: string
+}
+
 export type UpstreamError = {
   _tag: "UpstreamError"
   message: string
@@ -5161,11 +5252,6 @@ export type SessionHostCreateConflictError = {
   code: "creation_in_progress" | "operation_key_reuse_mismatch" | "session_create_intent_conflict"
   message: string
   retryable: boolean
-}
-
-export type ForbiddenError = {
-  _tag: "ForbiddenError"
-  message: string
 }
 
 export type SessionHostContinueWorkspaceInput = {
@@ -5651,6 +5737,13 @@ export type PromptInput = {
   agents?: Array<PromptAgentAttachment>
 }
 
+export type KiloPromptAccountContextError = {
+  _tag: "KiloPromptAccountContextError"
+  reason: KiloAccountReason
+  message: string
+  context?: KiloClientContext
+}
+
 export type MessageNotFoundError = {
   _tag: "MessageNotFoundError"
   sessionID: string
@@ -6134,6 +6227,7 @@ export type EventKiloSessionsRemoteStatusChanged = {
   properties: {
     enabled: boolean
     connected: boolean
+    notice?: string
   }
 }
 
@@ -11755,7 +11849,7 @@ export type AuthRemoveResponses = {
   /**
    * Successfully removed authentication credentials
    */
-  200: boolean
+  200: boolean | "local_reset"
 }
 
 export type AuthRemoveResponse = AuthRemoveResponses[keyof AuthRemoveResponses]
@@ -14945,6 +15039,10 @@ export type SessionPromptErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionPromptError = SessionPromptErrors[keyof SessionPromptErrors]
@@ -15248,6 +15346,10 @@ export type SessionSummarizeErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionSummarizeError = SessionSummarizeErrors[keyof SessionSummarizeErrors]
@@ -15306,6 +15408,10 @@ export type SessionPromptAsyncErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionPromptAsyncError = SessionPromptAsyncErrors[keyof SessionPromptAsyncErrors]
@@ -15356,6 +15462,10 @@ export type SessionCommandErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type SessionCommandError = SessionCommandErrors[keyof SessionCommandErrors]
@@ -15402,9 +15512,9 @@ export type SessionShellErrors = {
    */
   404: NotFoundError
   /**
-   * SessionBusyError
+   * SessionBusyError | KiloAccountContextError
    */
-  409: SessionBusyError
+  409: SessionBusyError | KiloAccountContextError
 }
 
 export type SessionShellError = SessionShellErrors[keyof SessionShellErrors]
@@ -16817,6 +16927,14 @@ export type BranchNameGenerateErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type BranchNameGenerateError = BranchNameGenerateErrors[keyof BranchNameGenerateErrors]
@@ -17460,6 +17578,7 @@ export type KiloProfileData = {
   query?: {
     directory?: string
     workspace?: string
+    refresh?: boolean | "true" | "false"
   }
   url: "/kilo/profile"
 }
@@ -17508,6 +17627,8 @@ export type KiloProfileResponses = {
     } | null
     currentOrgId: string | null
     accountVersion?: string | null
+    clientContext?: KiloClientContext
+    workDenied?: KiloWorkDenied
   }
 }
 
@@ -17519,6 +17640,7 @@ export type KiloAuthStatusData = {
   query?: {
     directory?: string
     workspace?: string
+    refresh?: boolean | "true" | "false"
   }
   url: "/kilo/auth-status"
 }
@@ -17565,15 +17687,20 @@ export type KiloAuthStatusResponses = {
             | "inactive"
             | "invalid_request"
             | "revocation_pending"
+            | "store_inconsistent"
+            | "store_prerequisite_absent"
             | "store_unavailable"
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
             | "rate_limited"
+            | "reconnect_required"
           retryAfterSeconds?: number
           version?: null
         }
     legacyAccount?: boolean
+    clientContext?: KiloClientContext
+    workDenied?: KiloWorkDenied
   }
 }
 
@@ -17637,57 +17764,6 @@ export type KiloModesResponses = {
 
 export type KiloModesResponse = KiloModesResponses[keyof KiloModesResponses]
 
-export type KiloFimData = {
-  body?: {
-    prefix: string
-    suffix: string
-    provider?: string
-    model?: string
-    maxTokens?: number
-    temperature?: number
-  }
-  path?: never
-  query?: {
-    directory?: string
-    workspace?: string
-  }
-  url: "/kilo/fim"
-}
-
-export type KiloFimErrors = {
-  /**
-   * BadRequest | InvalidRequestError
-   */
-  400: EffectHttpApiErrorBadRequest | InvalidRequestError
-  /**
-   * KiloAccountUnavailable
-   */
-  403: KiloAccountUnavailable
-}
-
-export type KiloFimError = KiloFimErrors[keyof KiloFimErrors]
-
-export type KiloFimResponses = {
-  /**
-   * Streaming FIM completion response
-   */
-  200: {
-    choices?: Array<{
-      delta?: {
-        content?: string
-      }
-      text?: string
-    }>
-    usage?: {
-      prompt_tokens?: number
-      completion_tokens?: number
-    }
-    cost?: number
-  }
-}
-
-export type KiloFimResponse = KiloFimResponses[keyof KiloFimResponses]
-
 export type KiloAudioTranscriptionsData = {
   body?: {
     model: string
@@ -17716,6 +17792,10 @@ export type KiloAudioTranscriptionsErrors = {
    * KiloAccountUnavailable
    */
   403: KiloAccountUnavailable
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KiloAudioTranscriptionsError = KiloAudioTranscriptionsErrors[keyof KiloAudioTranscriptionsErrors]
@@ -17867,6 +17947,10 @@ export type KiloOrganizationSetErrors = {
    * KiloAccountUnavailable
    */
   403: KiloAccountUnavailable
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KiloOrganizationSetError = KiloOrganizationSetErrors[keyof KiloOrganizationSetErrors]
@@ -18061,6 +18145,10 @@ export type KilocodeResumeSessionErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * KiloAccountContextError
+   */
+  409: KiloAccountContextError
 }
 
 export type KilocodeResumeSessionError = KilocodeResumeSessionErrors[keyof KilocodeResumeSessionErrors]
@@ -19444,6 +19532,7 @@ export type RemoteEnableData = {
   query?: {
     directory?: string
     workspace?: string
+    tenant?: "personal"
   }
   url: "/remote/enable"
 }
@@ -19453,6 +19542,38 @@ export type RemoteEnableErrors = {
    * Bad request
    */
   400: BadRequestError
+  /**
+   * Unauthorized
+   */
+  401: {
+    error: "signed_out"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  403: {
+    error: "reconnect_required"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  429: {
+    error: "rate_limited"
+    message: string
+    retryAfterSeconds?: number
+  }
+  /**
+   * Error
+   */
+  503: {
+    error: "unavailable"
+    message: string
+    retryAfterSeconds?: number
+  }
 }
 
 export type RemoteEnableError = RemoteEnableErrors[keyof RemoteEnableErrors]
@@ -19659,6 +19780,10 @@ export type SessionHostProvidersErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -19706,6 +19831,10 @@ export type SessionHostListErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -19750,6 +19879,10 @@ export type SessionHostStartErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -19798,6 +19931,10 @@ export type SessionHostGetErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -19850,6 +19987,10 @@ export type SessionHostTranscriptErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -19900,6 +20041,10 @@ export type SessionHostAttachErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -19946,6 +20091,10 @@ export type SessionHostDetachErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20002,6 +20151,10 @@ export type SessionHostListWorkspacesErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20099,6 +20252,10 @@ export type SessionHostContinueWorkspaceErrors = {
    */
   402: SessionHostPaymentRequiredError | SessionHostInsufficientBalanceError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20147,6 +20304,10 @@ export type SessionHostListWorkspaceProfilesErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20305,6 +20466,10 @@ export type SessionHostSetWorkspacePersonalDefaultProfileErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20355,6 +20520,10 @@ export type SessionHostClearWorkspacePersonalDefaultProfileErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20407,6 +20576,10 @@ export type SessionHostDeleteWorkspaceErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20461,6 +20634,10 @@ export type SessionHostGetWorkspaceErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20510,6 +20687,10 @@ export type SessionHostGetWorkspaceStatusErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20563,6 +20744,10 @@ export type SessionHostGetWorkspacePullRequestErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20614,6 +20799,10 @@ export type SessionHostRefreshWorkspacePullRequestErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20667,6 +20856,10 @@ export type SessionHostGetWorkspaceChangesErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20718,6 +20911,10 @@ export type SessionHostRefreshWorkspaceChangesErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20774,6 +20971,10 @@ export type SessionHostGetWorkspaceChangeFileErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20825,6 +21026,10 @@ export type SessionHostGetWorkspacePullRequestDiffErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -20880,6 +21085,10 @@ export type SessionHostGetWorkspacePullRequestDiffFileErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20934,6 +21143,10 @@ export type SessionHostListWorkspaceSessionsErrors = {
    */
   402: SessionHostPaymentRequiredError
   /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
    * NotFoundError
    */
   404: NotFoundError
@@ -20983,6 +21196,10 @@ export type SessionHostStartWorkspaceSessionErrors = {
    * SessionHostPaymentRequiredError
    */
   402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
   /**
    * NotFoundError
    */
@@ -22616,9 +22833,9 @@ export type V2SessionPromptErrors = {
    */
   404: SessionNotFoundError
   /**
-   * ConflictError
+   * ConflictError | KiloPromptAccountContextError
    */
-  409: ConflictError
+  409: ConflictError | KiloPromptAccountContextError
 }
 
 export type V2SessionPromptError = V2SessionPromptErrors[keyof V2SessionPromptErrors]

@@ -42,6 +42,7 @@ import { openaiMessages, openaiTools } from "@/kilocode/auto-routing/messages"
 import { organization, token } from "@/kilocode/provider/catalog"
 import { KiloRoutedModel } from "@/kilocode/session/routed-model"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { ModelsDev } from "@/provider/models"
 import { Identity } from "@kilocode/kilo-telemetry"
 // kilocode_change end
@@ -113,6 +114,7 @@ const live: Layer.Layer<
     const models = yield* ModelsDev.Service
     const checkInference = ManagedInference.check(auth, config)
     const route = Effect.fn("LLM.route")(function* (input: StreamInput) {
+      if (input.model.providerID === "kilo" && usesManagedKiloAccount()) return undefined
       if (!KiloCustomRouter.isCustomRouter({ providerID: input.model.providerID, modelID: input.model.id })) {
         return undefined
       }
@@ -161,7 +163,6 @@ const live: Layer.Layer<
       if (input.model.providerID === "kilo") {
         const route = ManagedInference.routed.get(input.model)
         yield* checkInference({
-          credential: { local: false },
           scope: route?.scope ?? ManagedInference.selected.get(input.model),
           verify: ManagedInference.verify(models, route?.choice ?? input.model.api.id),
         })
@@ -378,7 +379,7 @@ const live: Layer.Layer<
 
       // Runtime seam: native is an opt-in adapter over @opencode-ai/llm. It
       // either returns a ready LLMEvent stream or a concrete fallback reason.
-      if (flags.experimentalNativeLlm) {
+      if (flags.experimentalNativeLlm && !(input.model.providerID === "kilo" && usesManagedKiloAccount())) { // kilocode_change
         const native = LLMNativeRuntime.stream({
           model: input.model,
           provider: item,

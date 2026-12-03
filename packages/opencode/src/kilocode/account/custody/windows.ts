@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto"
 import { win32 } from "node:path"
 import type * as FFI from "bun:ffi"
-import { publicJwk, type NativeBackend } from "./types"
+import { CredentialFacilityAbsent, publicJwk, type NativeBackend } from "./types"
 
 const CNG = {
   NCryptOpenStorageProvider: { args: ["ptr", "ptr", "u32"], returns: "i32" },
@@ -226,6 +226,8 @@ export function windowsBackendFrom(api: WindowsBindings): NativeBackend {
     if (cred.CredReadW(wide(name), GENERIC, 0, out) === 0) {
       const status = api.error()
       if (status === NOT_FOUND) return 0n
+      // No credential set exists for this Windows logon session (e.g. a network logon).
+      if (status === 1312) throw new CredentialFacilityAbsent("Credential Manager is absent for this Windows logon session")
       throw failure("CredReadW", status)
     }
     const ptr = out.at(0) ?? 0n

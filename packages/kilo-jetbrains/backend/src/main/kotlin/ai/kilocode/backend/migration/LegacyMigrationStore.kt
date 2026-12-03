@@ -23,8 +23,6 @@ interface LegacyMigrationStore {
     fun customModesRaw(): String?
     /** Raw JSON from customModePrompts globalState key */
     fun customModePromptsRaw(): String?
-    /** Raw JSON from ghostServiceSettings globalState key */
-    fun autocompleteRaw(): String?
     /** Value from a globalState key */
     fun globalStateValue(key: String): JsonElement?
     /** Raw JSON array from "taskHistory" globalState key */

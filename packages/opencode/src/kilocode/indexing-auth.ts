@@ -17,6 +17,7 @@ export type KiloIndexingAuth = {
   apiKey?: string
   baseUrl?: string
   organizationId?: string
+  managed?: boolean
 }
 
 const providers = [
@@ -73,7 +74,7 @@ export function resolveKiloIndexingAuth(input: {
   auth?: Auth
   env?: Env
 }): KiloIndexingAuth {
-  if (usesManagedKiloAccount()) return {}
+  if (usesManagedKiloAccount()) return { managed: true }
   const config = record(input.config)
   const options = record(record(config.provider).kilo)
   const provider = input.provider ?? record(input.provider)
@@ -101,12 +102,13 @@ export function resolveKiloIndexingAuth(input: {
 }
 
 export function hasKiloIndexingAuth(input: Parameters<typeof resolveKiloIndexingAuth>[0]): boolean {
-  return !!resolveKiloIndexingAuth(input).apiKey
+  const auth = resolveKiloIndexingAuth(input)
+  return !!(auth.apiKey || auth.managed)
 }
 
 export function shouldDefaultIndexingToKilo(indexing: unknown, auth: KiloIndexingAuth): boolean {
   const cfg = record(indexing)
-  if (cfg.provider !== undefined || !auth.apiKey) return false
+  if (cfg.provider !== undefined || !(auth.apiKey || auth.managed)) return false
   return !hasOtherProvider(cfg)
 }
 

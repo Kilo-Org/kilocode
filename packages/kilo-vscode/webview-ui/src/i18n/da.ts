@@ -703,6 +703,16 @@ export const dict = {
   "profile.unavailable": "Din Kilo-profil kunne ikke indlæses. Kilo er muligvis ikke tilgængelig lige nu.",
   "profile.stale": "Din profil kunne ikke opdateres. Viser de senest indlæste oplysninger.",
   "profile.action.login": "Log ind med Kilo Code",
+  "profile.reconnect.title": "Kilo-kontotilstand",
+  "profile.reconnect.description":
+    "Genforbind Kilo for at flytte denne konto til den nye sikre logind. Din konto forbliver den samme.",
+  "profile.reconnect.action": "Genforbind Kilo",
+  "profile.reconnect.confirm.title": "Er dette din Kilo-konto?",
+  "profile.reconnect.confirm.description":
+    "Kilo kunne ikke bekræfte den konto, der er gemt på denne enhed, og kontrollerede derfor den konto, du loggede ind med. Godkendelse beholder samme konto.",
+  "profile.reconnect.confirm.account": "Genforbind som {account}",
+  "profile.reconnect.cancel": "Annuller",
+  "deviceAuth.title.reconnect": "Genforbinder din Kilo-konto",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Opdatér saldo",
   "profile.usage.title": "Abonnementer og forbrug",
@@ -762,9 +772,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Gør websøgning tilgængelig for modeller fra alle udbydere.",
   "settings.checkpoints.title": "Kontrolpunkter",
   "settings.display.title": "Visning",
-  "settings.autocomplete.title": "Autofuldførelse",
-  "settings.autocomplete.model.title": "Autocomplete-model",
-  "settings.autocomplete.model.description": "Vælg den model, der bruges til inline kodefuldførelse",
   "settings.notifications.title": "Notifikationer",
   "settings.context.title": "Kontekst",
 
@@ -902,14 +909,6 @@ export const dict = {
 
   "common.add": "Tilføj",
 
-  "settings.autocomplete.autoTrigger.title": "Aktiver automatisk inline-fuldførelse",
-  "settings.autocomplete.autoTrigger.description": "Vis automatisk inline-fuldførelsesforslag under indtastning",
-  "settings.autocomplete.smartKeybinding.title": "Aktiver smart inline-opgave-tastaturgenvej",
-  "settings.autocomplete.smartKeybinding.description": "Brug en smart tastaturgenvej til at udløse inline-opgaver",
-  "settings.autocomplete.chatAutocomplete.title": "Aktiver chat-autofuldførelse",
-  "settings.autocomplete.chatAutocomplete.description": "Vis autofuldførelsesforslag i chatfeltet",
-  "settings.autocomplete.modelsHint":
-    "For at vælge hvilken model der bruges til autofuldførelse, se Modelindstillinger.",
   "settings.notifications.sounds": "Lyde",
   "settings.notifications.enable.title": "Aktivér lydnotifikationer",
   "settings.notifications.enable.description":

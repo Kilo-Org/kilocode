@@ -18,6 +18,7 @@
     "./config": "./src/config.ts",
     "./detect": "./src/detect.ts",
     "./embedding-models": "./src/kilo-embedding-models.ts",
+    "./embedding-problem": "./src/indexing/shared/embedding-problem.ts",
     "./engine": "./src/indexing/index.ts",
     "./file-extensions": "./src/file-extensions.ts",
     "./server": "./src/server/routes.ts",
