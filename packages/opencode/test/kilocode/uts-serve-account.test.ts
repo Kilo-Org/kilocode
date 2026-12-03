@@ -31,7 +31,7 @@ function fixture(timeout?: number) {
   const issued = Promise.withResolvers<typeof grant>()
   const events: string[] = []
   const faults = { locked: false, revoke: false, write: undefined as string | undefined, clear: false, fence: false }
-  const counts = { read: 0, status: 0, profile: 0, balance: 0 }
+  const counts = { read: 0, status: 0, profile: 0, balance: 0, events: 0 }
   const clock = { now: 0 }
   const storeState = {
     held: false,
@@ -76,7 +76,7 @@ function fixture(timeout?: number) {
     async acquire(flow, _key, display) {
       events.push(flow)
       display(flow === "device"
-        ? { kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK" }
+        ? { kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK", expiresAt: Date.now() + 60_000 }
         : { kind: "browser", url: "http://localhost:8800/authorize" })
       return issued.promise
     },
@@ -92,6 +92,7 @@ function fixture(timeout?: number) {
     async ingestCredential() {
       throw new Error("unexpected Session Ingest call")
     },
+    async eventTicket() { counts.events++; return Response.json({ ticket: "fixture-ticket" }) },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {
@@ -357,6 +358,45 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
 })
 
+test("a managed account generation cannot request tickets after logout", async () => {
+  const { account, issued, counts } = fixture()
+  const base = "http://127.0.0.1:8809"
+  const signal = new AbortController().signal
+  expect(await account.presenceSession()?.requestTicket(base, signal)).toBeUndefined()
+  const challenge = await account.start("device")
+  const completed = account.complete(challenge.attemptID)
+  issued.resolve(grant)
+  await completed
+  const session = account.presenceSession()
+  if (!session) throw new Error("No account generation after sign-in")
+  expect((await session.requestTicket(base, signal))?.status).toBe(200)
+  await expect(account.start("device")).rejects.toMatchObject({ reason: "already_signed_in" })
+  expect(account.presenceSession()).toBe(session)
+  const loggingOut = account.logout()
+  expect(session.signal.aborted).toBe(true)
+  await expect(session.requestTicket(base, signal)).rejects.toMatchObject({ name: "AbortError" })
+  await loggingOut
+  expect(await account.presenceSession()?.requestTicket(base, signal)).toBeUndefined()
+  expect(counts.events).toBe(1)
+})
+
+test("an idle CLI reports the absence of a grant after the issuer rejects enrollment", async () => {
+  const { account, issuer, issued } = fixture()
+  const acquire = issuer.acquire
+  issuer.acquire = async () => {
+    throw new AccountError("Issuer HTTP 503")
+  }
+  await expect(account.reconnect("device")).rejects.toMatchObject({ reason: "unavailable" })
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "unavailable", version: null } })
+
+  issuer.acquire = acquire
+  const challenge = await account.reconnect("device")
+  const completed = account.complete(challenge.attemptID)
+  issued.resolve(grant)
+  expect(await completed).toMatchObject({ confirmationRequired: true })
+  await account.cancelEnrollment(challenge.attemptID)
+})
+
 test("enrollment waits for its own pending status store read", async () => {
   const { account, issued, events, store, storeState } = fixture()
   const entered = Promise.withResolvers<void>()
@@ -497,13 +537,13 @@ test("hot status skips keyring and issuer until expiry or another process change
   const challenge = await account.start("device")
   issued.resolve(grant)
   await account.complete(challenge.attemptID)
-  expect(counts).toEqual({ read: 1, status: 0, profile: 1, balance: 0 })
+  expect(counts).toEqual({ read: 1, status: 0, profile: 1, balance: 0, events: 0 })
   await Promise.all(Array.from({ length: 20 }, async () => expect((await account.read()).state).toEqual(signedIn)))
   await account.read(true)
-  expect(counts).toEqual({ read: 1, status: 0, profile: 1, balance: 1 })
+  expect(counts).toEqual({ read: 1, status: 0, profile: 1, balance: 1, events: 0 })
   clock.now = 100
   await Promise.all(Array.from({ length: 5 }, async () => expect((await account.read()).state).toEqual(signedIn)))
-  expect(counts).toEqual({ read: 2, status: 1, profile: 2, balance: 1 })
+  expect(counts).toEqual({ read: 2, status: 1, profile: 2, balance: 1, events: 0 })
   await create().logout()
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
   await expect(account.complete(challenge.attemptID)).rejects.toMatchObject({ reason: "cancelled" })
@@ -842,6 +882,8 @@ test("reconnects the previously verified account without asking again", async ()
   const { account, create, issued, events, storeState } = fixture()
   storeState.subject = "fixture-subject"
   const started = await account.reconnect("device")
+  expect(started.expiresAt).toBeGreaterThan(Date.now())
+  expect(started.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000)
   issued.resolve(grant)
   const done = await account.complete(started.attemptID)
   expect(done).toMatchObject({
@@ -1013,6 +1055,29 @@ test("cancelling a held reconnect revokes the fresh grant and leaves the current
   await account.cancelEnrollment(started.attemptID)
   expect(await store.read()).toBeUndefined()
   expect(events).toEqual(["enrolling", "device", "verifying", "revoking", "revoke"])
+})
+
+test("reports a cancellation still settling as pending, and settles on the next read", async () => {
+  const { account, issued, issuer } = fixture()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const revoke = issuer.revoke.bind(issuer)
+  issuer.revoke = async (value) => {
+    entered.resolve()
+    await release.promise
+    return revoke(value, AbortSignal.timeout(20_000))
+  }
+  const started = await account.reconnect("device")
+  issued.resolve(grant)
+  await account.complete(started.attemptID)
+  const cancelling = account.cancelEnrollment(started.attemptID)
+  await entered.promise
+
+  // The DELETE has not settled at the CLI: enrollment is in progress, never a settled cancellation.
+  expect(await account.read()).toEqual({ state: { state: "pending" } })
+  release.resolve()
+  await cancelling
+  expect((await account.read()).state.state).not.toBe("pending")
 })
 
 test("publishes the verified subject with the active grant and keeps it across sign-out", async () => {

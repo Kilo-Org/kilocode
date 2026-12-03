@@ -3375,6 +3375,10 @@ export type ProviderAuthAuthorization = {
   method: "auto" | "code"
   instructions: string
   attemptID?: string
+  /**
+   * Managed reconnect device deadline as Unix milliseconds
+   */
+  expiresAt?: number
 }
 
 export type ProviderAuthError1 = {

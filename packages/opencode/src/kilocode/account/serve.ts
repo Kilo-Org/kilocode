@@ -8,7 +8,6 @@ import {
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
-import type { AccountStore } from "./store"
 import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import {
   AccountError,
@@ -21,7 +20,7 @@ import {
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
 
-type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string }
+type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -41,7 +40,7 @@ type FlowState =
         projection?: ReconnectCompletion
         expiredHold?: boolean
       }
-      failure?: Failed
+      failure?: { stamp: string | null; result: Failed }
     }
   | {
       phase: "enrolling"
@@ -60,6 +59,11 @@ type Snapshot = {
   lease: Lease
   projection: Extract<AccountRead, { state: SignedIn }>
   expiresAt: number
+}
+export type PresenceSession = {
+  signal: AbortSignal
+  isCurrent: () => boolean
+  requestTicket: (base: string, signal: AbortSignal) => Promise<Response | undefined>
 }
 
 const staleRead = Symbol("stale managed account read")
@@ -120,6 +124,21 @@ export function managedAccount(
   let cached: Snapshot | undefined
   let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
   let storeReadReleased: Promise<void> | undefined
+  let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
+
+  function retirePresence() {
+    const previous = presence
+    presence = undefined
+    previous?.cancel.abort()
+  }
+
+  function availableVersion(read: () => string | null) {
+    try {
+      return read()
+    } catch {
+      return undefined
+    }
+  }
 
   async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
     try {
@@ -185,6 +204,14 @@ export function managedAccount(
                   value.kind === "device"
                     ? `Open URL and enter code: ${value.code}`
                     : "Open URL to sign in to your Kilo account.",
+                ...(reconnect && value.kind === "device"
+                  ? {
+                      expiresAt: Math.min(
+                        value.expiresAt,
+                        Date.now() + Math.max(0, Math.floor(until - performance.now())),
+                      ),
+                    }
+                  : {}),
               })
             },
             async () => {},
@@ -287,7 +314,10 @@ export function managedAccount(
     }, signal)
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
-      return { state: owner.failure ?? (settled?.state === "failed" ? settled : { state: "signed_out" }) }
+      if (!local.record && settled?.state === "failed" && settled.reason === "unavailable") {
+        return { state: { ...settled, version: null } }
+      }
+      return { state: settled?.state === "failed" ? settled : { state: "signed_out" } }
     }
     if (local.record.phase !== "active") return { state: failure("revocation_pending") }
     const { grant } = local.record
@@ -313,7 +343,9 @@ export function managedAccount(
     for (let retry = 0; retry < 2; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
-      if (owner.phase === "cancelling") return { state: failure("cancelled") }
+      // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
+      // settled cancellation, so a host cannot reopen enrollment until a later read sees the settled state.
+      if (owner.phase === "cancelling") return { state: { state: "pending" } }
       if (owner.phase === "logging_out") return { state: failure("revocation_pending") }
       if (owner.phase === "cooldown") {
         const seconds = retryRemaining(owner.retryNotBefore)
@@ -321,10 +353,11 @@ export function managedAccount(
         state = { phase: "idle" }
         continue
       }
-      if (owner.failure) return { state: owner.failure }
       let stamp: string | null | undefined
       try {
         stamp = version()
+        if (owner.failure?.stamp === stamp) return { state: owner.failure.result }
+        if (owner.failure) delete owner.failure
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
         if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
@@ -430,10 +463,11 @@ export function managedAccount(
     const finished = current.completion.then((result) => {
       const cancelled = result.state === "failed" && result.reason !== "cancelled" ? result : failure("cancelled")
       if (state === owner) {
+        const stamp = cancelled.reason === "cancelled" ? undefined : availableVersion(version)
         state = {
           phase: "idle",
           settled: { attemptID, result: cancelled },
-          ...(cancelled.reason === "cancelled" ? {} : { failure: cancelled }),
+          ...(stamp === undefined ? {} : { failure: { stamp, result: cancelled } }),
         }
       }
       if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds)
@@ -461,7 +495,7 @@ export function managedAccount(
 
   function ingestAccountSnapshot() {
     const owner = state
-    if (owner.phase !== "idle" || owner.failure) return
+    if (owner.phase !== "idle") return
     let env: Environment
     let stamp: string | null
     try {
@@ -470,7 +504,7 @@ export function managedAccount(
     } catch {
       return
     }
-    if (stamp === null) return
+    if (stamp === null || owner.failure?.stamp === stamp) return
     const isCurrent = () =>
       state === owner && environment(process.env.KILO_CLI_UTS_ENVIRONMENT) === env && version() === stamp
     return { env, stamp, isCurrent }
@@ -522,29 +556,78 @@ export function managedAccount(
     return { token, owner, isCurrent: snapshot.isCurrent }
   }
 
+  /** Captures the account generation before any issuer or receiver request. */
+  function presenceSession(): PresenceSession | undefined {
+    if (state.phase !== "idle") return undefined
+    const stamp = version()
+    if (presence?.stamp === stamp) return presence.session
+    retirePresence()
+    const cancel = new AbortController()
+    const check = () => {
+      cancel.signal.throwIfAborted()
+      if (state.phase !== "idle" || version() !== stamp) throw fail("account_busy")
+    }
+    const session: PresenceSession = {
+      signal: cancel.signal,
+      isCurrent: () => {
+        try {
+          check()
+          return true
+        } catch {
+          return false
+        }
+      },
+      async requestTicket(base, attempt) {
+        const signal = AbortSignal.any([cancel.signal, attempt])
+        signal.throwIfAborted()
+        check()
+        if (stamp === null) return undefined
+        const prepared = AbortSignal.any([signal, AbortSignal.timeout(40_000)])
+        const { state: status } = await waitForAccount(read(), prepared)
+        check()
+        if (status.state === "signed_out") return undefined
+        if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
+        const snapshot = cached
+        if (snapshot?.lease.version !== stamp) throw fail("account_busy")
+        const { grant, oauth } = snapshot.lease
+        return oauth.eventTicket(grant, base, signal, check)
+      },
+    }
+    presence = { stamp, cancel, session }
+    return session
+  }
+
   function logout() {
     const previous = state
     if (previous.phase === "logging_out") return previous.finished
     const finished = Promise.resolve().then(async () => {
+      let stamp = availableVersion(version)
       try {
         if (previous.phase === "enrolling") await previous.completion
         if (previous.phase === "cancelling") await previous.finished.catch(() => undefined)
         const signal = AbortSignal.timeout(40_000)
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        const outcome = await run((store, oauth) => {
+        const outcome = await run(async (store, oauth) => {
           oauth.forget()
-          return revokeAccount(store, oauth, signal)
+          try {
+            return await revokeAccount(store, oauth, signal)
+          } catch (error) {
+            // Read the revocation fence while the local store lock still belongs to this logout.
+            stamp = availableVersion(store.version)
+            throw error
+          }
         })
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
         const failure = accountFailure(error)
-        state = { phase: "idle", failure }
+        state = { phase: "idle", ...(stamp === undefined ? {} : { failure: { stamp, result: failure } }) }
         throw fail(failure.reason, failure.retryAfterSeconds)
       }
     })
     cached = undefined
     state = { phase: "logging_out", finished }
+    retirePresence()
     if (previous.phase === "enrolling") previous.cancel.abort()
     return finished
   }
@@ -564,6 +647,7 @@ export function managedAccount(
     gateway,
     sessionIngestCredential,
     captureSessionIngestOwner,
+    presenceSession,
     complete,
     confirm,
     cancelEnrollment,

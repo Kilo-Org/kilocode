@@ -657,6 +657,16 @@ export const dict = {
   "profile.unavailable": "Kilo 프로필을 불러올 수 없습니다. 지금은 Kilo에 연결할 수 없을 수 있습니다.",
   "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
   "profile.action.login": "Kilo Code로 로그인",
+  "profile.reconnect.title": "Kilo 계정 모드",
+  "profile.reconnect.description":
+    "이 계정을 새로운 보안 로그인으로 옮기려면 Kilo를 다시 연결하세요. 계정은 그대로 유지됩니다.",
+  "profile.reconnect.action": "Kilo 다시 연결",
+  "profile.reconnect.confirm.title": "이 Kilo 계정이 맞나요?",
+  "profile.reconnect.confirm.description":
+    "Kilo가 이 기기에 저장된 계정을 확인하지 못해 로그인한 계정을 확인했습니다. 승인하면 동일한 계정이 유지됩니다.",
+  "profile.reconnect.confirm.account": "{account}(으)로 다시 연결",
+  "profile.reconnect.cancel": "취소",
+  "deviceAuth.title.reconnect": "Kilo 계정을 다시 연결하는 중",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
   "profile.usage.title": "요금제 및 사용량",
