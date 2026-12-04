@@ -1,3 +1,4 @@
+import * as Log from "@opencode-ai/core/util/log"
 import { readBoundedText } from "./response-json"
 
 /** The server reason on a failed request is useful, but it is untrusted text: keep it small. */
@@ -9,6 +10,11 @@ const MAX_ERROR_DETAIL_TIMEOUT_MS = 2_000
 const REDACTED = "[redacted]"
 const KEYS = ["message", "error", "detail", "reason", "json"] as const
 const DEPTH = 4
+
+const log = Log.create({ service: "cloud.error-detail" })
+
+/** A cookie header value runs to the end of its line, across all cookie pairs. */
+const COOKIE_HEADER = /(^|[\s,{])("?(?:set-)?cookie"?[ \t]*[:=][ \t]*)([^\n]*)/gim
 
 const RULES: ReadonlyArray<(text: string) => string> = [
   (text) =>
@@ -39,8 +45,15 @@ export async function readErrorDetail(
   response: Response,
   secrets: readonly string[] = [],
 ): Promise<string | undefined> {
+  if (response.body === null) return undefined
   const signal = AbortSignal.timeout(MAX_ERROR_DETAIL_TIMEOUT_MS)
-  const body = await readBoundedText(response, MAX_ERROR_DETAIL_BYTES, signal).catch(() => undefined)
+  const body = await readBoundedText(response, MAX_ERROR_DETAIL_BYTES, signal).catch(() => {
+    log.warn("rejection detail read failed", {
+      code: signal.aborted ? "timeout" : "unreadable",
+      status: response.status,
+    })
+    return undefined
+  })
   return body === undefined ? undefined : formatDetail(body, secrets)
 }
 
@@ -50,9 +63,17 @@ function formatDetail(body: string, secrets: readonly string[]) {
   const parsed = parseJson(trimmed)
   if (parsed !== undefined) {
     const message = messageFrom(parsed)
-    return message === undefined ? undefined : truncate(redact(collapse(message), secrets))
+    return message === undefined ? undefined : format(message, secrets)
   }
-  return truncate(redact(collapse(trimmed), secrets))
+  return format(trimmed, secrets)
+}
+
+function format(text: string, secrets: readonly string[]) {
+  return truncate(redact(collapse(redactCookieHeaders(text)), secrets))
+}
+
+function redactCookieHeaders(text: string) {
+  return text.replace(COOKIE_HEADER, (_match, leading: string, prefix: string) => `${leading}${prefix}${REDACTED}`)
 }
 
 function parseJson(text: string) {

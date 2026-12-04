@@ -268,6 +268,11 @@ describe("Cloud Agent transport", () => {
               return new Response("x".repeat(MAX_ERROR_DETAIL_BYTES + 1), { status: 400 })
             case "echo":
               return Response.json({ error: { message: `Invalid API key ${TOKEN} rejected` } }, { status: 400 })
+            case "cookie":
+              return Response.json(
+                { error: { message: "Cookie: session=worker-session-secret; csrf=worker-csrf-secret; theme=dark" } },
+                { status: 400 },
+              )
             case "short":
               return Response.json({ error: { message: "Invalid API key abc rejected" } }, { status: 400 })
             case "unavailable":
@@ -310,6 +315,12 @@ describe("Cloud Agent transport", () => {
       const echo = await failure("echo")
       expect(echo.message).toContain("Invalid API key [redacted] rejected")
       expect(echo.message).not.toContain(TOKEN)
+
+      const cookie = await failure("cookie")
+      expect(cookie.message).toBe("Cloud Agent rejected the request (HTTP 400): Cookie: [redacted]")
+      expect(cookie.message).not.toContain("worker-session-secret")
+      expect(cookie.message).not.toContain("worker-csrf-secret")
+      expect(cookie.message).not.toContain("theme=dark")
 
       const shortAgent = createCloudAgentClient({
         origin: parseServiceOrigin(server.url.origin, { allowHttpLoopback: true }),

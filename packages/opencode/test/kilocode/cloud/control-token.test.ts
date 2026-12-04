@@ -194,6 +194,29 @@ test("redacts a short source credential echoed in a rejection reason", async () 
   }
 })
 
+test("redacts a multi-pair cookie header echoed in a rejection reason", async () => {
+  const app = issuer(() =>
+    Response.json({ error: "Cookie: sid=issuer-secret-one; csrf=issuer-secret-two; theme=dark" }, { status: 400 }),
+  )
+  try {
+    const tokens = createControlTokenClient({ clock })
+    const error = await tokens
+      .exchange({ source: Redacted.make(SOURCE), issuer: app.url, worker: app.url })
+      .catch((value: unknown) => value)
+    expect(error).toBeInstanceOf(ControlTokenError)
+    expect(error).toHaveProperty(
+      "message",
+      "Kilo control token issuer rejected the request (HTTP 400): Cookie: [redacted]",
+    )
+    const message = error instanceof Error ? error.message : ""
+    expect(message).not.toContain("issuer-secret-one")
+    expect(message).not.toContain("issuer-secret-two")
+    expect(message).not.toContain("theme=dark")
+  } finally {
+    app.stop()
+  }
+})
+
 test("rejects an invalid or already-expired token response", async () => {
   for (const body of [
     { token: "" },
