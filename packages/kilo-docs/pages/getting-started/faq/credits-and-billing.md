@@ -40,6 +40,12 @@ Each environment maintains its own balance and usage tracking to ensure clear bi
 
 ## Billing
 
+### Which payment methods does Kilo accept?
+
+Kilo accepts cards, Apple Pay, Google Pay, Link, Klarna, stablecoins, and a range of regional methods such as iDEAL / Wero, Bancontact, Pix, and UPI. The checkout page shows the methods eligible for your location, currency, and purchase type. PayPal is not currently supported.
+
+See [Supported payment methods](/docs/getting-started/adding-credits#supported-payment-methods) for the full list.
+
 ### How do I add a VAT number to my invoices?
 
 You can add your VAT number during the credit purchase process.
