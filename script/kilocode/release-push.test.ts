@@ -172,7 +172,8 @@ async function keys(f: Fixture, shape: "plain" | "ci" = "plain") {
 /** The release-push job: the script in a fresh clone of origin at the dispatch commit. */
 async function run(f: Fixture, bundle: string, sha256: string) {
   const cwd = await keys(f)
-  const result = spawnSync("bun", [path.join(import.meta.dir, "release-push.ts"), bundle], {
+  // A spawned child, not spawnSync: the stand-in API runs in this process and must keep answering.
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "release-push.ts"), bundle], {
     cwd,
     env: {
       ...process.env,
@@ -182,9 +183,15 @@ async function run(f: Fixture, bundle: string, sha256: string) {
       GH_TOKEN: "test-token",
       GITHUB_REPOSITORY: "Kilo-Org/kilocode",
     },
-    encoding: "utf8",
+    stdout: "pipe",
+    stderr: "pipe",
   })
-  return { code: result.status, output: `${result.stdout}${result.stderr}` }
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  return { code, output: `${stdout}${stderr}` }
 }
 
 /** Moves origin's main by one commit that writes `files`. */
