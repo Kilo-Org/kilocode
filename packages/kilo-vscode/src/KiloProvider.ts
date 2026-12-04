@@ -147,6 +147,7 @@ import {
   type ReconnectHost,
 } from "./kilo-provider/handlers/reconnect"
 import {
+  BACKEND_STARTING_ERROR,
   handleLogin,
   handleLogout,
   handleSetOrganization,
@@ -5647,7 +5648,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.retireEnrollment()
     const client = this.client
     if (!client) {
-      this.postMessage({ type: "deviceAuthCancelled" })
+      // A cold-launch click can land before the backend connects. Answer with a
+      // retryable error so the card leaves the initiating state and can be retried.
+      this.postMessage({
+        type: "deviceAuthFailed",
+        error: BACKEND_STARTING_ERROR,
+      })
       return
     }
     const owner = { token: ++this.enrollmentSerial, client, directory: this.getWorkspaceDirectory() }
