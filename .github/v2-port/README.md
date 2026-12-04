@@ -57,6 +57,9 @@ contributor. So:
 - The agent step receives **no `GH_TOKEN`**. `KILO_CONFIG_CONTENT` denies `bash`, `webfetch`, `websearch`,
   `task`, `external_directory`, and the memory/recall tools, and scopes writes to `v2-port-out/**`. The PR
   metadata is pre-fetched and attached, so the agent needs no network and no shell.
+- The gateway key is minted per attempt: each `kilo run` gets a fresh 600 s key from GitHub OIDC (STS
+  `ci-kilocode-v2-port-tracker` -> UTS), the call is capped at 540 s, and the OIDC request
+  (`ACTIONS_ID_TOKEN_REQUEST_URL`/`_TOKEN`) is stripped from the CLI's environment.
 - Permissions are explicit **denies**, not `--auto`. An inherited `ask` default is auto-rejected headlessly,
   which aborts the whole run (`packages/opencode/src/cli/cmd/run.ts:1032-1039`); an explicit `deny` returns a
   tool error the agent can recover from. That is why the deny list is spelled out rather than relying on
@@ -72,10 +75,10 @@ silently widening access.
 
 ## Setup
 
-Both secrets already exist for `docs-sync`:
-
-- `KILO_API_KEY` — Kilo Gateway key.
-- `KILO_ORG_ID` — required; without it the gateway bills the key owner's personal balance.
+No repository secret is needed. The `track` job mints a short-lived Kilo Gateway
+key per `kilo run` from GitHub OIDC (STS workload `ci-kilocode-v2-port-tracker`),
+and sets `KILO_ORG_ID` to the Kilo payer organization
+(`9d278969-5453-4ae3-a51f-a8d2274a7b56`).
 
 Optional repository variables:
 
