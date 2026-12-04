@@ -65,4 +65,16 @@ describe("enrollment deep link readiness", () => {
       error: "The Kilo backend is still starting. Retry in a moment.",
     })
   })
+
+  it("answers a reconnect click while the backend is still connecting", async () => {
+    const { sent, receive } = attach({ connectionState: "connecting" })
+
+    const handle = await receive
+    await handle({ type: "reconnectKilo" })
+
+    expect(sent).toContainEqual({
+      type: "deviceAuthFailed",
+      error: "The Kilo backend is still starting. Retry in a moment.",
+    })
+  })
 })

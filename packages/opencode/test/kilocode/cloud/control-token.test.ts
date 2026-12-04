@@ -147,6 +147,76 @@ test("preserves issuer HTTP status without changing normalized reasons or retryi
   }
 })
 
+test("surfaces the issuer's rejection reason and HTTP status", async () => {
+  const bodies = [
+    { response: () => Response.json({ error: "Personal accounts cannot use this repository" }, { status: 400 }) },
+    { response: () => new Response("Upstream refused the login", { status: 400 }) },
+    { response: () => new Response(null, { status: 400 }) },
+    { response: () => Response.json({ error: `Invalid token ${SOURCE} for this account` }, { status: 400 }) },
+  ]
+  const expected = [
+    "Kilo control token issuer rejected the request (HTTP 400): Personal accounts cannot use this repository",
+    "Kilo control token issuer rejected the request (HTTP 400): Upstream refused the login",
+    "Kilo control token issuer rejected the request (HTTP 400)",
+    "Kilo control token issuer rejected the request (HTTP 400): Invalid token [redacted] for this account",
+  ]
+
+  for (const [index, item] of bodies.entries()) {
+    const app = issuer(item.response)
+    try {
+      const tokens = createControlTokenClient({ clock })
+      const error = await tokens
+        .exchange({ source: Redacted.make(SOURCE), issuer: app.url, worker: app.url })
+        .catch((value: unknown) => value)
+      expect(error).toBeInstanceOf(ControlTokenError)
+      expect(error).toHaveProperty("message", expected[index])
+      expect(error).toHaveProperty("status", 400)
+    } finally {
+      app.stop()
+    }
+  }
+})
+
+test("redacts a short source credential echoed in a rejection reason", async () => {
+  const app = issuer(() => Response.json({ error: "Invalid token abc for this account" }, { status: 400 }))
+  try {
+    const tokens = createControlTokenClient({ clock })
+    const error = await tokens
+      .exchange({ source: Redacted.make("abc"), issuer: app.url, worker: app.url })
+      .catch((value: unknown) => value)
+    expect(error).toBeInstanceOf(ControlTokenError)
+    expect(error).toHaveProperty(
+      "message",
+      "Kilo control token issuer rejected the request (HTTP 400): Invalid token [redacted] for this account",
+    )
+  } finally {
+    app.stop()
+  }
+})
+
+test("redacts a multi-pair cookie header echoed in a rejection reason", async () => {
+  const app = issuer(() =>
+    Response.json({ error: "Cookie: sid=issuer-secret-one; csrf=issuer-secret-two; theme=dark" }, { status: 400 }),
+  )
+  try {
+    const tokens = createControlTokenClient({ clock })
+    const error = await tokens
+      .exchange({ source: Redacted.make(SOURCE), issuer: app.url, worker: app.url })
+      .catch((value: unknown) => value)
+    expect(error).toBeInstanceOf(ControlTokenError)
+    expect(error).toHaveProperty(
+      "message",
+      "Kilo control token issuer rejected the request (HTTP 400): Cookie: [redacted]",
+    )
+    const message = error instanceof Error ? error.message : ""
+    expect(message).not.toContain("issuer-secret-one")
+    expect(message).not.toContain("issuer-secret-two")
+    expect(message).not.toContain("theme=dark")
+  } finally {
+    app.stop()
+  }
+})
+
 test("rejects an invalid or already-expired token response", async () => {
   for (const body of [
     { token: "" },
