@@ -158,22 +158,17 @@ jobs:
           kilo --version
 
       # No GH_TOKEN here on purpose: the agent analyzes untrusted PR text, so it
-      # must not hold a credential that can write to the repository.
+      # must not hold a credential that can write to the repository, and the
+      # OIDC request is stripped from the CLI's environment below.
       #
       # Permissions are explicit denies rather than --auto. An inherited "ask"
       # default is auto-rejected headlessly, which aborts the whole run
       # (run.ts:1032-1039); an explicit "deny" returns a tool error the agent can
       # recover from. Only the tools this task needs are reachable, and writes are
       # confined to v2-port-out/.
-      - name: Mint the gateway token
-        id: mint
-        if: steps.gate.outputs.qualifies == 'true'
-        run: bash .github/scripts/mint-ci-inference-token.sh
-
       - name: Draft the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
         env:
-          KILO_API_KEY: ${{ steps.mint.outputs.token }}
           KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           KILO_CONFIG_CONTENT: |
             {
@@ -195,7 +190,20 @@ jobs:
           prompt="$(cat .github/v2-port/prompt.md)"
           attempt=1
           while :; do
-            if kilo run "$prompt" \
+            # The UTS key lives 600 s, so each attempt mints its own and is
+            # capped at 540 s; a retry never reuses the previous key.
+            mint_output="$RUNNER_TEMP/v2-port-mint-$attempt"
+            rm -f "$mint_output"
+            GITHUB_OUTPUT="$mint_output" bash .github/scripts/mint-ci-inference-token.sh
+            token=$(sed -n 's/^token=//p' "$mint_output")
+            rm -f "$mint_output"
+            if [ -z "$token" ]; then
+              echo "::error::the gateway mint returned no token"
+              exit 1
+            fi
+            if timeout 540 env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+              KILO_API_KEY="$token" \
+              kilo run "$prompt" \
               -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
               --dir "$GITHUB_WORKSPACE" \
               -f v2-port-out/pr.json -f v2-port-out/pr.diff \

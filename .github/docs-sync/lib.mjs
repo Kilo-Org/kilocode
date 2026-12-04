@@ -8,7 +8,54 @@
 
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { env as policyEnv } from "./agent-policy.mjs"
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+
+/**
+ * The UTS CI gateway token of docs-sync and v2-port-tracker lives 600 s
+ * (packages/uts-contracts/src/ci.ts). A single `kilo run` must finish inside
+ * one token, so every call is capped at 9 minutes: a fresh mint covers the
+ * call with launch margin to spare.
+ */
+export const GATEWAY_TOKEN_LIFETIME_MS = 10 * 60 * 1000
+export const MAX_SINGLE_RUN_MS = 9 * 60 * 1000
+
+/** The mint script; selftests point KILO_MINT_SCRIPT at a stub. */
+const MINT_SCRIPT = () =>
+  process.env.KILO_MINT_SCRIPT || path.resolve(HERE, "..", "scripts", "mint-ci-inference-token.sh")
+
+/**
+ * Mint one gateway key from the step's GitHub OIDC token. The mint script
+ * writes the key only to GITHUB_OUTPUT, in a private temp dir outside the
+ * workspace, and masks it in the log; the caller passes it to one `kilo run`.
+ */
+export function mintGatewayKey() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-gateway-mint-"))
+  const output = path.join(dir, "output")
+  fs.writeFileSync(output, "")
+  try {
+    const result = spawnSync("bash", [MINT_SCRIPT()], {
+      encoding: "utf8",
+      timeout: 60_000,
+      // stdout carries the script's ::add-mask:: lines straight to the step log.
+      stdio: ["ignore", "inherit", "pipe"],
+      env: { ...process.env, GITHUB_OUTPUT: output },
+    })
+    if (result.error || result.status !== 0) {
+      const detail = String(result.stderr ?? result.error?.message ?? "").trim()
+      throw new Error(`gateway mint failed${detail ? `: ${detail}` : ""}`)
+    }
+    const match = /^token=(.+)$/m.exec(fs.readFileSync(output, "utf8"))
+    if (!match) throw new Error("gateway mint wrote no token")
+    return match[1]
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 // Test hook: DOCS_SYNC_API_BASE points the API at a local stub server. The workflow
 // never sets it — only selftests do.
@@ -243,6 +290,13 @@ export function redactEnvSecrets(text) {
   return out
 }
 
+/** Redact one known secret value, such as the per-call gateway key, from text. */
+export function redactValue(text, value) {
+  const s = String(text ?? "")
+  if (typeof value !== "string" || value.length < 8 || !s.includes(value)) return s
+  return s.split(value).join("***")
+}
+
 /** Max bytes of child stderr persisted to docs-sync-out/ (full buffer, not the console tail). */
 const STDERR_LOG_MAX_CHARS = 8 * 1024 * 1024
 
@@ -265,21 +319,32 @@ const STDERR_LOG_MAX_CHARS = 8 * 1024 * 1024
  */
 export function runKilo({ args, timeoutMs, streamStdout = false, label = "kilo", mode }) {
   if (!mode) throw new Error(`runKilo: mode is required (agent-policy MODE) for ${label}`)
+  // One mint per invocation: triage chunks, edit batches and learn attempts
+  // each outlive a single 600 s token, and a retry must never reuse one.
+  const childEnv = policyEnv(mode)
+  // The CLI is steered by untrusted repository text; the OIDC request (which
+  // can mint again) stays with this trusted parent.
+  delete childEnv.ACTIONS_ID_TOKEN_REQUEST_URL
+  delete childEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN
+  childEnv.KILO_API_KEY = mintGatewayKey()
+  const gatewayKey = childEnv.KILO_API_KEY
   const result = spawnSync("kilo", args, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
-    timeout: timeoutMs,
-    env: policyEnv(mode),
+    timeout: Math.min(timeoutMs, MAX_SINGLE_RUN_MS),
+    env: childEnv,
     stdio: ["ignore", streamStdout ? "inherit" : "pipe", "pipe"],
   })
 
   const timedOut = Boolean(result.error && result.error.code === "ETIMEDOUT")
   const exitCode =
     typeof result.status === "number" ? result.status : timedOut ? null : result.status === null ? null : result.status
-  const stderrRaw = String(result.stderr ?? "")
+  // The key is no longer in this process's env, so redact it by value: GitHub
+  // masks the log from the mint's ::add-mask::, but artifacts are raw.
+  const stderrRaw = redactValue(String(result.stderr ?? ""), gatewayKey)
   const stderrSafe = redactEnvSecrets(stderrRaw)
   const stderrTail = tailText(stderrSafe)
-  const stdoutSafe = streamStdout ? "" : redactEnvSecrets(String(result.stdout ?? ""))
+  const stdoutSafe = streamStdout ? "" : redactEnvSecrets(redactValue(String(result.stdout ?? ""), gatewayKey))
   // ok is "process finished without OS-level failure". Callers still treat a
   // missing summary / unparseable output as failure even when ok is true —
   // exit 0 is not success for the docs-sync bot.

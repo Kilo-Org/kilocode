@@ -2,8 +2,8 @@
 
 /**
  * Guards the declared scope of the headless Kilo CLI passes: the committed
- * policy exists and is what the scripts and the workflow pass, each CLI step
- * mints its own one-hour gateway key from STS and UTS, no checkout keeps a
+ * policy exists and is what the scripts and the workflow pass, every individual
+ * `kilo run` gets a 600 s gateway key minted for that call, no checkout keeps a
  * credential on disk, and the workflow keeps its job split: the agent job holds
  * a read-only repository token and no repository secret, and the publish job,
  * which mints its installation tokens only after the handoff check, holds no
@@ -187,6 +187,8 @@ check("env withholds credentials and the git credential helper", () => {
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "credential.helper",
     GIT_CONFIG_VALUE_0: "/tmp/helper.sh",
+    ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example.test/issuer?audience=sts",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-request-token-value",
     KILO_API_KEY: "kilo-key-value",
     KILO_ORG_ID: "org-value",
     PATH: "/usr/bin:/bin",
@@ -204,6 +206,8 @@ check("env withholds credentials and the git credential helper", () => {
     "GIT_CONFIG_COUNT",
     "GIT_CONFIG_KEY_0",
     "GIT_CONFIG_VALUE_0",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
   ]
   for (const name of withheld) assert.equal(child[name], undefined, `${name} must not reach the child`)
   assert.equal(child.KILO_API_KEY, "kilo-key-value", "the CLI authenticates with the gateway key")
@@ -333,10 +337,11 @@ check("the fix step requires a built policy before it runs", () => {
     guard >= 0 && kilo > guard,
     "`kilo run` must come after the check, so the pass always carries its policy",
   )
-  // The policy variable, not a second inline substitution, is what the CLI gets.
+  // The policy variable, not a second inline substitution, is what the CLI gets,
+  // behind the 540 s cap that keeps one mint inside its 600 s lifetime.
   assert.match(
     block,
-    /KILO_CONFIG_CONTENT="\$\w+" \\\n\s+kilo run/,
+    /KILO_CONFIG_CONTENT="\$\w+" \\\n\s+timeout 540 env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \\\n\s+kilo run/,
     "kilo run must read KILO_CONFIG_CONTENT from the guarded variable",
   )
   assert.ok(
@@ -367,49 +372,57 @@ check("the edit pass pipes the CLI stream through the redaction filter", () => {
   )
 })
 
-// 4. Gateway credentials live on the steps that call the CLI, nowhere else.
-//    Each pass mints its own one-hour key from GitHub OIDC through STS and UTS
-//    immediately before it runs, so no repository secret exists to leak.
-const agentSteps = {
-  "Learn from maintainer corrections": "mint-learn",
-  "Triage merged PRs": "mint-triage",
-  "Update docs": "mint-edit",
-  "Fix verify failures": "mint-fix",
-}
-const agentKeys = ["KILO_API_KEY", "KILO_ORG_ID"]
+// 4. Gateway credentials: the trusted Node runner mints one 600 s key per
+//    individual `kilo run` (lib.mjs, covered by lib.test.mjs), so multi-chunk
+//    walks never outlive a key. The fix step runs the CLI inline and gets the
+//    same treatment: a mint step immediately before it, a 540 s cap, and the
+//    OIDC request stripped from the child. No repository secret exists.
 const payerOrg = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
+const nodeSteps = ["Learn from maintainer corrections", "Triage merged PRs", "Update docs"]
+const gatewaySteps = [...nodeSteps, "Fix verify failures"]
 
 check("no gateway credential sits at job level", () => {
   for (const block of [syncJob(), publishJob()]) {
-    for (const key of agentKeys) assert.ok(!new RegExp(`^\\s+${key}:`, "m").test(header(block)), `${key} must not be job-level`)
+    for (const key of ["KILO_API_KEY", "KILO_ORG_ID"]) {
+      assert.ok(!new RegExp(`^\\s+${key}:`, "m").test(header(block)), `${key} must not be job-level`)
+    }
   }
 })
 
-check("each gateway credential is minted right before the step that uses it", () => {
+check("the Node-driven passes mint per invocation instead of carrying a static key", () => {
+  for (const name of nodeSteps) {
+    assert.ok(!/^\s+KILO_API_KEY:/m.test(step(name)), `${name} must let lib.mjs mint one key per kilo run`)
+  }
+})
+
+check("the inline fix pass mints right before it runs", () => {
   const blocks = steps(syncJob())
-  for (const [name, mint] of Object.entries(agentSteps)) {
-    const at = blocks.findIndex((b) => b.startsWith(name))
-    assert.ok(at > 0, `${name} step not found`)
-    const mintBlock = blocks[at - 1]
-    assert.ok(mintBlock.startsWith("Mint the gateway token for"), `${name} must follow its mint step`)
-    assert.match(mintBlock, new RegExp(`^ {8}id: ${mint}$`, "m"))
-    assert.match(mintBlock, /^ {8}run: bash \.github\/scripts\/mint-ci-inference-token\.sh$/m)
+  const at = blocks.findIndex((b) => b.startsWith("Fix verify failures"))
+  assert.ok(at > 0, "Fix verify failures step not found")
+  const mintBlock = blocks[at - 1]
+  assert.ok(mintBlock.startsWith("Mint the gateway token for the fix pass"), "the mint step must come immediately before")
+  assert.match(mintBlock, /^ {8}id: mint-fix$/m)
+  assert.match(mintBlock, /^ {8}run: bash \.github\/scripts\/mint-ci-inference-token\.sh$/m)
+  assert.ok(
+    step("Fix verify failures").includes("KILO_API_KEY: ${{ steps.mint-fix.outputs.token }}"),
+    "the fix step must use the fresh mint",
+  )
+})
+
+check("every CLI step pins the Kilo payer organization", () => {
+  for (const name of gatewaySteps) {
+    assert.ok(step(name).includes(`KILO_ORG_ID: ${payerOrg}`), `${name} must pin the Kilo payer organization`)
   }
 })
 
-for (const [name, mint] of Object.entries(agentSteps)) {
-  check(`step "${name}" takes its minted gateway key`, () => {
-    const block = step(name)
-    assert.ok(block.includes(`KILO_API_KEY: \${{ steps.${mint}.outputs.token }}`), `${name} must use its mint output`)
-    assert.ok(block.includes(`KILO_ORG_ID: ${payerOrg}`), `${name} must pin the Kilo payer organization`)
-  })
-}
-
-check("no non-agent step carries a gateway credential", () => {
+check("no non-CLI step carries a gateway credential", () => {
   for (const block of [...steps(syncJob()), ...steps(publishJob())]) {
     const name = block.split("\n")[0]
-    if (Object.keys(agentSteps).some((n) => name.startsWith(n))) continue
-    for (const key of agentKeys) assert.ok(!block.includes(key), `step "${name}" must not carry ${key}`)
+    if (gatewaySteps.some((n) => name.startsWith(n))) continue
+    assert.ok(
+      !/^\s+(?:KILO_API_KEY|KILO_ORG_ID):/m.test(block),
+      `step "${name}" must not carry a gateway credential`,
+    )
   }
 })
 

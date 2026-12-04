@@ -81,6 +81,25 @@ function writeExecutable(filePath, body) {
   fs.writeFileSync(filePath, body, { mode: 0o755 })
 }
 
+// Every `kilo run` mints a gateway key through this stub. runKilo calls the
+// real mint script with the step's GitHub OIDC request, which a selftest does
+// not have; the stub keeps the per-invocation call path intact. It lives
+// outside `temps`, because cleanup() runs after every case.
+const mintDir = fs.mkdtempSync(path.join(os.tmpdir(), "docs-sync-mint-"))
+const mintStub = path.join(mintDir, "mint.sh")
+process.on("exit", () => {
+  try {
+    fs.rmSync(mintDir, { recursive: true, force: true })
+  } catch {
+    // best-effort
+  }
+})
+writeExecutable(
+  mintStub,
+  '#!/usr/bin/env bash\nset -euo pipefail\nprintf "token=fixture-gateway-token\\n" >> "$GITHUB_OUTPUT"\n',
+)
+process.env.KILO_MINT_SCRIPT = mintStub
+
 function makeStubKiloDir({ mode, callLog, stderrText = "event stream disconnected" }) {
   const dir = mktemp("docs-sync-kilo-")
   const kiloPath = path.join(dir, "kilo")
