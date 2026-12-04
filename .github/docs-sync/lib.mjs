@@ -8,6 +8,8 @@
 
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { env as policyEnv } from "./agent-policy.mjs"
 
 // Test hook: DOCS_SYNC_API_BASE points the API at a local stub server. The workflow
@@ -203,7 +205,7 @@ const STDERR_TAIL_CHARS = 4_000
 // so an unstripped tail lands in the rolling PR's pending table as
 // "^[[0m→ ^[[0mRead packages/..." and the cause is unreadable. Stripped before
 // the line/char slice so escapes do not eat the budget. The persisted
-// docs-sync-out/kilo-stderr-*.log stays raw — that is the debugging record.
+// runner log stays raw — that is the debugging record.
 // eslint-disable-next-line no-control-regex
 const ANSI_CSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
 
@@ -243,7 +245,7 @@ export function redactEnvSecrets(text) {
   return out
 }
 
-/** Max bytes of child stderr persisted to docs-sync-out/ (full buffer, not the console tail). */
+/** Max bytes of child stderr persisted to the private diagnostics directory. */
 const STDERR_LOG_MAX_CHARS = 8 * 1024 * 1024
 
 /**
@@ -255,7 +257,7 @@ const STDERR_LOG_MAX_CHARS = 8 * 1024 * 1024
  * (triage parses it). stderr is always buffered.
  *
  * Always writes the full captured stderr to
- * docs-sync-out/kilo-stderr-<sanitized-label>.log (unconditional — success and
+ * kilo-stderr-<sanitized-label>.log (unconditional — success and
  * failure). The console return value still uses the short tailText.
  *
  * `mode` is the policy from agent-permissions.json, exported as
@@ -265,7 +267,12 @@ const STDERR_LOG_MAX_CHARS = 8 * 1024 * 1024
  */
 export function runKilo({ args, timeoutMs, streamStdout = false, label = "kilo", mode }) {
   if (!mode) throw new Error(`runKilo: mode is required (agent-policy MODE) for ${label}`)
-  const result = spawnSync("kilo", args, {
+  const isolated = process.env.CI_INFERENCE_ISOLATED === "1"
+  const logDir = process.env.CI_INFERENCE_LOG_DIR
+  if (isolated && !logDir) throw new Error("Missing private CI diagnostics directory")
+  const command = isolated ? process.execPath : "kilo"
+  const commandArgs = isolated ? [fileURLToPath(new URL("../ci-inference/container.mjs", import.meta.url)), ...args] : args
+  const result = spawnSync(command, commandArgs, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: timeoutMs,
@@ -289,10 +296,11 @@ export function runKilo({ args, timeoutMs, streamStdout = false, label = "kilo",
   // generous (megabytes) so long batch dumps keep auto-rejecting lines; console
   // still uses the short tail above.
   try {
-    fs.mkdirSync("docs-sync-out", { recursive: true })
+    const dir = logDir || "docs-sync-out"
+    if (!logDir) fs.mkdirSync(dir, { recursive: true })
     const safe = label.replace(/[^A-Za-z0-9._-]/g, "-")
     const body = stderrSafe.length > STDERR_LOG_MAX_CHARS ? stderrSafe.slice(-STDERR_LOG_MAX_CHARS) : stderrSafe
-    fs.writeFileSync(`docs-sync-out/kilo-stderr-${safe}.log`, body)
+    fs.writeFileSync(path.join(dir, `kilo-stderr-${safe}.log`), body)
   } catch (err) {
     console.warn(`${label}: failed to write kilo-stderr log: ${err.message}`)
   }

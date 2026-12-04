@@ -62,7 +62,7 @@ contributor. So:
   tool error the agent can recover from. That is why the deny list is spelled out rather than relying on
   defaults, and why the agent never gets `--auto`: a missing allow fails loudly instead of silently
   widening access.
-- Every GitHub mutation happens in `issue.mjs` afterwards, with the job token.
+- Every GitHub mutation happens in a separate trusted writer job, with a repository-scoped GitHub App token obtained through STS. The writer accepts draft text, not authoritative PR metadata.
 - Runs triggered by a `pull_request` (only when someone edits this directory or the workflow) execute in a
   read-only, secretless `selftest` job that never calls an LLM.
 
@@ -72,10 +72,7 @@ silently widening access.
 
 ## Setup
 
-Both secrets already exist for `docs-sync`:
-
-- `KILO_API_KEY` — Kilo Gateway key.
-- `KILO_ORG_ID` — required; without it the gateway bills the key owner's personal balance.
+After the Cloud CI bot authorities are deployed and the payer bot is enrolled, `CI_INFERENCE_SOURCE=org-bot` selects short-lived inference grants from the main-only `agent` environment. The broker renews them without passing GitHub OIDC or the inference token to the model process. The `automation` writer uses the scoped maintainer App grant and `KILO_MAINTAINER_APP_ID`. Unset leaves the existing credentials selected.
 
 Optional repository variables:
 
@@ -119,8 +116,8 @@ body, and the PR back-link is upserted rather than duplicated.
 | Draft fails validation (missing section, unresolved placeholder, bad title) | Red run, **nothing created** |
 | API error mid-way | Red run; re-run dedups and upserts |
 
-Artifacts (`pr.json`, `pr.diff`, the generated draft, and `draft-log-*.txt`) are uploaded on every run
-for 14 days, one `v2-port-out-<N>` artifact per PR.
+Only the validated draft or skip reason is handed to the issue writer. The writer reads the
+source PR metadata directly from GitHub; diffs and agent logs are not included in the handoff.
 
 ## Tests
 

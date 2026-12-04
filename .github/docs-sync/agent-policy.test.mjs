@@ -90,7 +90,7 @@ check("docs-write confines edits to markdown docs, nav files and the agent summa
   // because pages/ also holds the Next.js app modules and API routes.
   assert.deepEqual(
     allowed,
-    ["packages/kilo-docs/pages/*.md", "packages/kilo-docs/lib/nav/*", "docs-sync-out/edit-summary-*.json", "edit-summary-*.json"],
+    ["packages/kilo-docs/pages/*.md", "packages/kilo-docs/lib/nav/*", "docs-sync-out/agent/edit-summary-*.json"],
     "only markdown docs, navigation files and the agent's own summary file may be written",
   )
 })
@@ -313,7 +313,7 @@ for (const file of ["triage.mjs", "edit.mjs", "learn.mjs"]) {
 
 check("the fix step runs kilo without --auto and with the policy", () => {
   const block = step("Fix verify failures")
-  assert.ok(block.includes("agent-policy.mjs docs-write"), "fix step must export the docs-write policy")
+  assert.match(block, /agent-policy\.mjs"? docs-write/, "fix step must export the docs-write policy")
   assert.ok(!/\s--auto\b/.test(block), "fix step must not pass --auto")
 })
 
@@ -323,12 +323,12 @@ check("the fix step requires a built policy before it runs", () => {
   // before `kilo run` starts.
   assert.match(
     block,
-    /if ! \w+="\$\(node \.github\/docs-sync\/agent-policy\.mjs docs-write\)" \|\| \[ -z "\$\w+" \]; then/,
+    /if ! \w+="\$\([^)\n]*\/agent-policy\.mjs"? docs-write\)" \|\| \[ -z "\$\w+" \]; then/,
     "the fix step must assign the policy to a variable and check the assignment",
   )
   assert.match(block, /^\s+exit 1$/m, "the check must stop the step")
-  const guard = block.search(/if ! \w+="\$\(node \.github\/docs-sync\/agent-policy\.mjs docs-write\)"/)
-  const kilo = block.indexOf("kilo run")
+  const guard = block.indexOf("if ! KILO_POLICY=")
+  const kilo = block.search(/broker\.mjs"? kilo run/)
   assert.ok(
     guard >= 0 && kilo > guard,
     "`kilo run` must come after the check, so the pass always carries its policy",
@@ -336,18 +336,18 @@ check("the fix step requires a built policy before it runs", () => {
   // The policy variable, not a second inline substitution, is what the CLI gets.
   assert.match(
     block,
-    /KILO_CONFIG_CONTENT="\$\w+" \\\n\s+kilo run/,
+    /KILO_CONFIG_CONTENT="\$\w+" \\\n\s+node .*\/broker\.mjs"? kilo run/,
     "kilo run must read KILO_CONFIG_CONTENT from the guarded variable",
   )
   assert.ok(
     block.includes('--variant "$DOCS_SYNC_VARIANT"') && block.includes("-f docs-sync-out/verify.log"),
     "the step keeps --variant and the verify.log attachment",
   )
-  assert.match(block, /\| node \.github\/docs-sync\/redact-stream\.mjs/, "the step keeps the redaction filter")
+  assert.match(block, /\| env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .*\/redact-stream\.mjs/, "the step keeps the redaction filter without the OIDC capability")
   assert.match(
     block,
-    /tee -a docs-sync-out\/edit-log\.txt[\s\S]*\|\| echo "::warning::/,
-    "the redaction + tee pipeline keeps its || echo warning guard",
+    />> "\$CI_INFERENCE_LOG_DIR\/edit-log\.txt"[\s\S]*\|\| echo "::warning::/,
+    "the redacted private log pipeline keeps its || echo warning guard",
   )
 })
 
@@ -362,33 +362,17 @@ check("the re-verify step is bounded", () => {
 check("the edit pass pipes the CLI stream through the redaction filter", () => {
   assert.match(
     step("Update docs"),
-    /node \.github\/docs-sync\/edit\.mjs \| node \.github\/docs-sync\/redact-stream\.mjs/,
+    /broker\.mjs"? node .*\/edit\.mjs"? 2>&1 \\\n\s+\| env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN node .*\/redact-stream\.mjs/,
     "the streamed CLI output must pass the same filter the fix step uses",
   )
 })
 
-// 4. Gateway credentials live on the steps that call the CLI, nowhere else.
-const agentSteps = ["Learn from maintainer corrections", "Triage merged PRs", "Update docs", "Fix verify failures"]
-const agentKeys = ["KILO_API_KEY", "KILO_ORG_ID"]
-
-check("no gateway secret sits at job level", () => {
-  for (const block of [syncJob(), publishJob()]) {
-    for (const key of agentKeys) assert.ok(!new RegExp(`^\\s+${key}:`, "m").test(header(block)), `${key} must not be job-level`)
-  }
-})
-
-for (const name of agentSteps) {
-  check(`step "${name}" carries the gateway credentials it calls with`, () => {
-    const block = step(name)
-    for (const key of agentKeys) assert.ok(block.includes(key + ": ${{ secrets." + key + " }}"), `${name} must set ${key}`)
-  })
-}
-
-check("no non-agent step carries a gateway credential", () => {
-  for (const block of [...steps(syncJob()), ...steps(publishJob())]) {
-    const name = block.split("\n")[0]
-    if (agentSteps.some((n) => name.startsWith(n))) continue
-    for (const key of agentKeys) assert.ok(!block.includes(key), `step "${name}" must not carry ${key}`)
+check("the bot route withholds stored inference credentials", () => {
+  for (const block of steps(syncJob())) {
+    const references = [...block.matchAll(/secrets\.(KILO_API_KEY|KILO_ORG_ID)\b/g)]
+    for (const [reference] of references) {
+      assert.ok(block.includes(`vars.CI_INFERENCE_SOURCE != 'org-bot' && ${reference} || ''`))
+    }
   }
 })
 
@@ -429,11 +413,8 @@ check("setup-git-committer mints the write token for this repository only", () =
   assert.ok(!block.includes("permission-workflows"), "the token must not carry the workflows permission")
 })
 
-// 6. The agent job holds no write scope and no secret beyond the gateway
-//    credentials; the publish job mints its installation tokens after the
-//    handoff check and runs no step that executes the agent or anything the
-//    agent produced.
-const INFERENCE_SECRETS = new Set(agentKeys)
+// The agent job can authenticate to inference but has no repository write scope.
+// The publish job validates its handoff and never executes the agent or its output.
 const PUBLISH_SCRIPTS = [".github/docs-sync/handoff.mjs", ".github/docs-sync/upsert-pr.mjs"]
 
 /** `<scope>: <access>` pairs of a job's `permissions:` block. */
@@ -458,19 +439,12 @@ check("the agent job runs in environment agent", () => {
   assert.match(header(syncJob()), /^ {4}environment: agent$/m)
 })
 
-check("the agent job's token has no write scope", () => {
-  const perms = permissions(syncJob())
-  assert.equal(perms.contents, "read", "the agent job reads the repository")
-  for (const [scope, access] of Object.entries(perms)) {
-    assert.equal(access, "read", `the agent job must not hold ${scope}: ${access}`)
-  }
-  assert.ok(!("id-token" in perms), "the agent job must not mint OIDC tokens")
-})
-
-check("the agent job holds no secret beyond the gateway credentials", () => {
-  const used = [...syncJob().matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1])
-  assert.ok(used.length > 0, "the agent steps read the gateway credentials")
-  for (const name of used) assert.ok(INFERENCE_SECRETS.has(name), `the agent job must not read secrets.${name}`)
+check("the agent job has OIDC and read-only repository access", () => {
+  assert.deepEqual(permissions(syncJob()), { contents: "read", "pull-requests": "read", "id-token": "write" })
+  assert.match(header(syncJob()), /github\.ref == 'refs\/heads\/main'/)
+  assert.ok([...syncJob().matchAll(/secrets\.([A-Z_]+)/g)].every(([, name]) =>
+    name === "KILO_API_KEY" || name === "KILO_ORG_ID"
+  ))
 })
 
 check("the agent job has no git credential and makes no GitHub write", () => {

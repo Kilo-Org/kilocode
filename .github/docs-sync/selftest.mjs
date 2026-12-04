@@ -110,9 +110,7 @@ let chunk = [];
 if (fileArg && fs.existsSync(fileArg)) {
   try { chunk = JSON.parse(fs.readFileSync(fileArg, "utf8")); } catch { chunk = []; }
 }
-if (mode === "write-edit-summary") {
-  // Success path: write the batch summary so edit.mjs returns true, while still
-  // emitting stderr so selftest can assert runKilo persisted it unconditionally.
+if (mode === "write-edit-summary" || mode === "link-first-edit-summary") {
   process.stderr.write(stderrText + "\\n");
   const m = fileArg && String(fileArg).match(/edit-batch-(\\d+)\\.json/);
   const index = m ? m[1] : "0";
@@ -122,8 +120,15 @@ if (mode === "write-edit-summary") {
     action: "skipped",
     reason: "selftest stub",
   }));
-  fs.mkdirSync("docs-sync-out", { recursive: true });
-  fs.writeFileSync("docs-sync-out/edit-summary-" + index + ".json", JSON.stringify(summary));
+  fs.mkdirSync("docs-sync-out/agent", { recursive: true });
+  const summaryPath = "docs-sync-out/agent/edit-summary-" + index + ".json";
+  if (mode === "link-first-edit-summary" && index === "0") {
+    const target = path.resolve("docs-sync-out", "synthetic-summary.json");
+    fs.writeFileSync(target, JSON.stringify(summary));
+    fs.symlinkSync(target, summaryPath);
+  } else {
+    fs.writeFileSync(summaryPath, JSON.stringify(summary));
+  }
   process.exit(0);
 }
 if (mode === "partial-triage") {
@@ -518,14 +523,14 @@ function case2b_autoFlag() {
     assert.match(joined, /kilo run\b/, `expected kilo run in Fix verify block:\n${joined}`)
     const kiloCmd = joined.match(/kilo run\b[^|]*/)?.[0] ?? ""
     assert.ok(!/\s--auto\b/.test(kiloCmd), `Fix verify kilo run must not contain --auto; got: ${kiloCmd}`)
-    assert.match(joined, /agent-policy\.mjs docs-write/, "Fix verify must export the docs-write policy")
+    assert.match(joined, /agent-policy\.mjs"? docs-write/, "Fix verify must export the docs-write policy")
 
     // The step runs under `set -o pipefail` + the default `bash -e`, so an
     // unguarded kilo pipeline aborts the block once the CLI exits nonzero on a
     // mid-stream error. The agent's exit code must not decide the job.
-    const teeIdx = joined.indexOf("tee -a docs-sync-out/edit-log.txt")
-    assert.ok(teeIdx >= 0, `expected the kilo pipeline to tee edit-log.txt:\n${joined}`)
-    const kiloPipeline = joined.slice(teeIdx)
+    const logIdx = joined.indexOf('>> "$CI_INFERENCE_LOG_DIR/edit-log.txt"')
+    assert.ok(logIdx >= 0, `expected the kilo pipeline to append to the private edit log:\n${joined}`)
+    const kiloPipeline = joined.slice(logIdx)
     assert.match(
       kiloPipeline,
       /\|\|\s*(echo|true)\b/,
@@ -639,15 +644,30 @@ function case2c_stderrLogAlways() {
       },
     })
     assert.equal(result.status, 0, result.output)
-    assert.ok(
-      fs.existsSync(path.join(cwd, "docs-sync-out", "edit-summary-0.json")),
-      "stub must write summary (success path)",
-    )
+    const summary = JSON.parse(fs.readFileSync(path.join(cwd, ".docs-sync-summary.json"), "utf8"))
+    assert.deepEqual(summary.map((entry) => entry.action), worthy.map(() => "skipped"))
     const logName = kiloStderrLogName("edit batch 0 attempt 1")
     const logPath = path.join(cwd, "docs-sync-out", logName)
     assert.ok(fs.existsSync(logPath), `expected ${logPath} on success path`)
     assert.match(fs.readFileSync(logPath, "utf8"), /SUCCESSPATH-STDERR-MARKER/)
   }
+}
+
+function case2j_rejectedSummaryIsBatchLocal() {
+  const worthy = Array.from({ length: 6 }, (_, index) => samplePr(index + 1))
+  const cwd = setupEditCwd(worthy, [])
+  const kiloDir = makeStubKiloDir({ mode: "link-first-edit-summary" })
+  const result = runNodeScript(EDIT_SCRIPT, {
+    cwd,
+    kiloDir,
+    env: { EDIT_MODEL: "test/model", EDIT_BATCH_TIMEOUT_MINUTES: "1" },
+  })
+  assert.equal(result.status, 0, result.output)
+  const summary = JSON.parse(fs.readFileSync(path.join(cwd, ".docs-sync-summary.json"), "utf8"))
+  assert.deepEqual(
+    summary.map(({ pr, action }) => [pr, action]).sort(([a], [b]) => a - b),
+    [[1, "pending"], [2, "pending"], [3, "pending"], [4, "pending"], [5, "pending"], [6, "skipped"]],
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -4954,6 +4974,7 @@ async function main() {
     case2g_redactStream,
     case2h_pendingCauseIsReadable,
     case2i_budgetsFitWork,
+    case2j_rejectedSummaryIsBatchLocal,
     case3_watermark,
     case4_routing,
     case5_recollection,

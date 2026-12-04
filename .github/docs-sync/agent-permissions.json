@@ -21,8 +21,7 @@
           "*": "deny",
           "packages/kilo-docs/pages/*.md": "allow",
           "packages/kilo-docs/lib/nav/*": "allow",
-          "docs-sync-out/edit-summary-*.json": "allow",
-          "edit-summary-*.json": "allow"
+          "docs-sync-out/agent/edit-summary-*.json": "allow"
         },
         "bash": {
           "*": "deny",

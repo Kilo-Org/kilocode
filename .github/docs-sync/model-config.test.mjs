@@ -150,7 +150,7 @@ check("agent-policy.mjs exports both modes", () => {
 check("workflow fix step runs kilo under the committed policy without --auto", () => {
   const block = stepBlock("Fix verify failures")
   assert.ok(block, "Fix verify failures step not found")
-  assert.ok(block.includes("node .github/docs-sync/agent-policy.mjs docs-write"), "fix step must export the docs-write policy")
+  assert.match(block, /\/agent-policy\.mjs"? docs-write/, "fix step must export the docs-write policy")
   assert.ok(block.includes("KILO_CONFIG_CONTENT="), "fix step must pass KILO_CONFIG_CONTENT to kilo run")
   assert.ok(!/\s--auto\b/.test(block), "fix step must not pass --auto")
 })
@@ -159,7 +159,7 @@ check("workflow fix step runs kilo under the committed policy without --auto", (
 check('workflow fix step passes --variant "$DOCS_SYNC_VARIANT"', () => {
   const block = stepBlock("Fix verify failures")
   assert.ok(block, "Fix verify failures step not found")
-  assert.ok(block.includes("kilo run"), "fix step no longer runs `kilo run`")
+  assert.match(block, /ci-inference\/broker\.mjs"? kilo run/)
   assert.ok(block.includes('--variant "$DOCS_SYNC_VARIANT"'), 'fix step is missing --variant "$DOCS_SYNC_VARIANT"')
 })
 
