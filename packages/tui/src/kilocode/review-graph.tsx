@@ -311,6 +311,8 @@ function batchStatusColor(theme: ReturnType<typeof useTheme>, status: KiloReview
     case "pending":
       return theme.text.muted
   }
+  // Server-sent statuses are not type-checked at runtime: fall back instead of rendering blank.
+  return theme.text.muted
 }
 
 function statusGlyph(status: KiloReviewRpc.BatchStatus): string {
@@ -327,6 +329,7 @@ function statusGlyph(status: KiloReviewRpc.BatchStatus): string {
     case "pending":
       return "○"
   }
+  return "·"
 }
 
 export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen: () => void }) {

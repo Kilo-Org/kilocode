@@ -101,8 +101,11 @@ describe("Review graph Mermaid IR, serialization, and UI-only notice publishing"
     expect(diagram.direction).toBe("TD")
     expect(diagram.subgraphs).toHaveLength(batches.length)
 
-    // Echo batch has 3 hunks, capped at 2 visible + 1 overflow rounded node
+    // Echo batch has 3 hunks, capped at 2 visible + 1 overflow rounded node. The three `e1..e3` hunks form the
+    // echo-shape class, so `isPureEcho` must come from their collapsing, not from an active batch passing through.
     const echoBatch = batches.find((b) => b.isPureEcho)!
+    expect(echoBatch.hunkIds).toHaveLength(3)
+    expect(graph.components.find((c) => c.id === echoBatch.componentIds[0])?.isPureEcho).toBe(true)
     const echoSubgraph = diagram.subgraphs.find((s) => s.id === echoBatch.id)!
     expect(echoSubgraph.nodeIds).toHaveLength(3)
     expect(echoSubgraph.nodeIds[2]).toBe(`${echoBatch.id}_more`)

@@ -239,7 +239,7 @@ export function buildDeterministicGraph(input: {
 }
 
 /** Parses `FileDiff.Info.patch` strings via `diff` (`parsePatch`) into stably addressed hunks. */
-export function indexHunks(patches: readonly FileDiff.Info[]) {
+export function indexHunks(patches: readonly FileDiff.Info[]): IndexedHunkDraft[] {
   let seq = 0
   return patches.flatMap((fileDiff) => {
     const oldFile = fileDiff.patch.match(/^rename from (.+)$/m)?.[1]?.trim()
@@ -260,16 +260,20 @@ export function indexHunks(patches: readonly FileDiff.Info[]) {
           newLines: hunk.newLines,
           removed: hunk.lines.filter((line) => line.startsWith("-")).map((line) => line.slice(1)),
           added: hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1)),
+          // Symbol attribution is filled in by `attachSymbols`; indexing alone defines no symbols.
+          symbolsDefined: [],
+          exportedSymbols: [],
+          symbolsReferenced: [],
         }
       })
   })
 }
 
 function attachSymbols(
-  rawHunks: ReturnType<typeof indexHunks>,
+  rawHunks: readonly IndexedHunkDraft[],
   fileSymbols: Readonly<Record<string, FileSymbols>>,
   parsers?: ParserMap,
-): IndexedHunkDraft[] {
+): readonly IndexedHunkDraft[] {
   return rawHunks.map((hunk) => {
     const removedSymbols = extractRemovedSymbols(hunk, parsers)
     const removedDefs = removedSymbols.definitions.map((def) => def.name)
@@ -302,12 +306,25 @@ function attachSymbols(
     const matchedDefs = isPureDeletion
       ? []
       : symbols.definitions.filter((def) => def.nameLine >= start && def.nameLine <= end)
-    const matchedNames = matchedDefs.map((def) => def.name)
-    // A removed nested local is parsed from the hunk fragment as if it were top-level. Prefer the enclosing
-    // definition for attribution, and always keep an exported enclosing symbol in the caller-search set.
-    const definedOrEnclosing = matchedNames.length > 0 ? unique(matchedNames) : enclosing ? [enclosing.name] : unique(removedDefs)
+    // A name removed by this hunk does not exist in the post-change file, so a same-named definition matched against
+    // new-file coordinates is only real when the hunk re-adds that name.
+    const presentInNewFile = (def: FileSymbols["definitions"][number]) =>
+      !removedDefs.includes(def.name) || hunk.added.some((line) => line.includes(def.name))
+    const matchedNames = matchedDefs.filter(presentInNewFile).map((def) => def.name)
+    // A removed nested local is parsed from the hunk fragment as if it were top-level, so a hunk that only removes
+    // lines prefers its enclosing definition. Every removal still contributes its own definitions.
+    const definedOrEnclosing =
+      isPureDeletion && removedDefs.length > 0
+        ? unique(removedDefs)
+        : matchedNames.length > 0
+          ? unique([...matchedNames, ...removedDefs])
+          : removedDefs.length > 0
+            ? unique([...removedDefs, ...(enclosing ? [enclosing.name] : [])])
+            : enclosing
+              ? [enclosing.name]
+              : []
     const exported = unique([
-      ...matchedDefs.filter((def) => def.exported !== false).map((def) => def.name),
+      ...matchedDefs.filter((def) => def.exported !== false && presentInNewFile(def)).map((def) => def.name),
       ...(enclosing && enclosing.exported !== false ? [enclosing.name] : []),
       ...removedExported,
     ])
@@ -556,13 +573,17 @@ function addSameFileOrphanEdges(
   add: (edge: CausalEdge) => void,
 ) {
   const dsu = createDisjointSet(hunks.map((hunk) => hunk.id))
+  // Connectivity follows every hunk-to-hunk edge, while `degree` only counts edges that tie two changed hunks
+  // together (same-function, rename). A def-use/use-use edge may end on a reference-only hunk with no definition,
+  // which is a poor anchor for a whole file's orphans.
   const degree = new Map<string, number>()
   for (const edge of currentEdges) {
     if (edge.kind === "external-caller") continue
+    if (dsu.has(edge.fromId) && dsu.has(edge.toId)) dsu.union(edge.fromId, edge.toId)
+    if (edge.kind === "def-use" || edge.kind === "use-use") continue
     if (!dsu.has(edge.fromId) || !dsu.has(edge.toId)) continue
     degree.set(edge.fromId, (degree.get(edge.fromId) ?? 0) + 1)
     degree.set(edge.toId, (degree.get(edge.toId) ?? 0) + 1)
-    dsu.union(edge.fromId, edge.toId)
   }
 
   const byFile = new Map<string, IndexedHunk[]>()
@@ -573,22 +594,31 @@ function addSameFileOrphanEdges(
   }
 
   for (const fileHunks of byFile.values()) {
-    const orphans: IndexedHunk[] = []
-    const connected: IndexedHunk[] = []
-    for (const hunk of fileHunks) {
-      if ((degree.get(hunk.id) ?? 0) === 0 && hunk.symbolsDefined.length === 0 && !hunk.enclosingSymbol) {
-        orphans.push(hunk)
-        continue
-      }
-      connected.push(hunk)
-    }
+    const orphans = fileHunks.filter((hunk) => isOrphanHunk(hunk, degree))
     if (orphans.length === 0) continue
-    const connectedRoots = new Set(connected.map((h) => dsu.find(h.id)))
-    const anchor = connectedRoots.size === 1 ? connected[0]! : orphans[0]!
+    // Orphans coalesce into their own component. Anchoring them to one file-wide node would merge the file's distinct
+    // connected components, so only a file with a single connected component may adopt them; otherwise they stay a
+    // separate shared-file component.
+    const connected = fileHunks.filter((hunk) => !isOrphanHunk(hunk, degree))
+    const anchor = orphanAnchor(connected, orphans, dsu)
     for (const orphan of orphans) {
       if (orphan.id !== anchor.id) add({ fromId: anchor.id, toId: orphan.id, kind: "same-file" })
     }
   }
+}
+
+function isOrphanHunk(hunk: IndexedHunk, degree: ReadonlyMap<string, number>): boolean {
+  return (degree.get(hunk.id) ?? 0) === 0 && hunk.symbolsDefined.length === 0 && !hunk.enclosingSymbol
+}
+
+function orphanAnchor(
+  connected: readonly IndexedHunk[],
+  orphans: readonly IndexedHunk[],
+  dsu: ReturnType<typeof createDisjointSet>,
+): IndexedHunk {
+  if (connected.length === 0) return orphans[0]!
+  const roots = new Set(connected.map((hunk) => dsu.find(hunk.id)))
+  return roots.size === 1 ? connected[0]! : orphans[0]!
 }
 
 function addSameFunctionEdges(hunks: readonly IndexedHunk[], add: (edge: CausalEdge) => void) {

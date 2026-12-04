@@ -133,11 +133,10 @@ function findLatestTouchStartIndex(messages: readonly SessionMessage.Info[]): nu
 }
 
 function findTurnStartIndex(messages: readonly SessionMessage.Info[], latestHumanIdx: number): number {
-  if (!messages.some((msg) => msg.type === "idle")) return latestHumanIdx + 1
   for (let i = latestHumanIdx - 1; i >= 0; i--) {
     if (messages[i]!.type === "idle") return i + 1
   }
-  return 0
+  return latestHumanIdx + 1
 }
 
 function collectAssistantTouchedFiles(

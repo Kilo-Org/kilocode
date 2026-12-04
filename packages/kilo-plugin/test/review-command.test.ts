@@ -178,11 +178,20 @@ describe("review command registration", () => {
           .pipe(Effect.flip)
         expect(String(error)).toContain("`--effort` takes a number from 1 to 10.")
       }
-      for (const text of ["--effort", "staged", "focus on tests", "-q", "-b main", "base main"]) {
+      // A flag with no value is rejected by `parseArgs`, not by the schema: it reports a missing argument.
+      for (const text of ["--effort"]) {
         const error = yield* command
           .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
           .pipe(Effect.flip)
-        expect(String(error)).toBeTruthy()
+        expect(String(error)).toContain("argument missing")
+      }
+      // Bare words, free text, and single-dash flags are rejected as positionals or unknown options, never as a
+      // defect from a later step (which would still be truthy and hide a regression).
+      for (const text of ["staged", "focus on tests", "-q", "-b main", "base main"]) {
+        const error = yield* command
+          .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
+          .pipe(Effect.flip)
+        expect(String(error)).toMatch(/must use `--flag` syntax|Use `--help` to see supported `\/review` flags/)
       }
       void publicLocation
     }),

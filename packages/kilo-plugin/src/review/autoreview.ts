@@ -43,6 +43,8 @@ export { AUTOREVIEW_STORAGE_KEY, readAutoReviewEnabled, writeAutoReviewEnabled }
 export const AUTOREVIEW_COMMAND = "autoreview"
 export const AUTOREVIEW_DESCRIPTION = "toggle opt-in automatic code review after coding turns (--enable | --disable)"
 export const MAX_AUTOREVIEW_CYCLES = 2
+/** Attempts one `session.execution.succeeded` event may chain before it stops re-evaluating. */
+export const MAX_AUTOREVIEW_RETRIGGERS = MAX_AUTOREVIEW_CYCLES + 1
 
 /** A `CRITICAL`/`WARNING` below this confidence is surfaced to the operator but never auto-fixed. */
 export const MIN_BLOCKING_CONFIDENCE = 80
@@ -420,9 +422,14 @@ type AutoReviewTriggerInput = {
 
 const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(function* (input: AutoReviewTriggerInput) {
   // Re-evaluate immediately when a newer human turn completes during an out-of-band cycle that didn't queue a fix.
-  while (yield* runAutoReviewAttempt(input)) {
-    continue
+  // Bounded so a regression in prompt classification can never spin one event into back-to-back fan-outs.
+  for (let attempt = 0; attempt < MAX_AUTOREVIEW_RETRIGGERS; attempt++) {
+    if (!(yield* runAutoReviewAttempt(input))) return
   }
+  yield* Effect.logWarning("Auto-review stopped re-triggering at its per-event limit", {
+    sessionID: input.sessionID,
+    limit: MAX_AUTOREVIEW_RETRIGGERS,
+  })
 })
 
 const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(function* (input: AutoReviewTriggerInput) {
@@ -512,14 +519,16 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
               )
               if (!graph || graph.stats.totalHunks === 0) return false
 
-              tracker.beginCycle(sessionID, contentHash)
               return yield* Effect.gen(function* () {
                 const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
                 const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
                 const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
                 // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
                 const started = yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
+                // Bind the cycle only once this run owns the session: recording the hash before that would leave the
+                // content marked reviewed when another review won the handle, so the next trigger skips it as unchanged.
                 if (!started) return false
+                tracker.beginCycle(sessionID, contentHash)
                 yield* publishReviewGraphNotice({
                   bus,
                   graphStore,
@@ -559,7 +568,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   // submitted leaves findings unknown, so the cycle has to say so instead of ending on approval.
                   if (summary.missingBatches.length > 0) {
                     tracker.completeTurn(sessionID)
-                    const incomplete = `${description}: INCOMPLETE (${summary.submittedBatches.length}/${run.batches.length} batch(es) submitted; missing ${summary.missingBatches.join(", ")}). No approval issued — run \`/review\` to retry.`
+                    const incomplete = `${description}: INCOMPLETE (${summary.submittedBatches.length}/${run.batches.length} batch(es) submitted; missing ${summary.missingBatches.join(", ")}). No approval issued — auto-review will not retry this turn; run \`/review\` to inspect the changes.`
                     yield* publishNotice(bus, sessionID, incomplete, description)
                     return false
                   }
