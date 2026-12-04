@@ -22,6 +22,7 @@ import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
 import { KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
+import type { TenantRoster } from "@/kilocode/account/tenant-roster"
 import { Config } from "@/config/config"
 import { serveAccount } from "@/kilocode/account/serve"
 import { readIngestOwner } from "@/kilocode/session/ingest-owner"
@@ -435,6 +436,8 @@ export namespace KiloSessions {
   const remoteEnabled = process.env["KILO_REMOTE"] === "1"
   let remote: { conn: RemoteWS.Connection; sender: RemoteSender.Sender; register: (id: string) => Promise<void> } | undefined
   let enabling: Promise<void> | undefined
+  // The roster the running relay was enabled with: undefined is the account-wide relay.
+  let remoteTenant: TenantRoster["tenant"] | undefined
   let remoteSeq = 0
   // kilocode_change - K1 W1: module-level instance advertisement flag.
   // `enableRemote` can be triggered either by the explicit `kilo remote` command
@@ -1030,29 +1033,60 @@ export namespace KiloSessions {
     setInstanceAdvertisement(buildInstanceAdvertisement(Instance.directory))
   }
 
-  export async function enableRemote() {
+  export async function enableRemote(authorizeRoster?: () => Promise<TenantRoster>) {
     // ingestDisabled must not advertise. Every other successful entry — including
     // already-connected and coalescing early returns — must ensure advertisement
     // before returning, otherwise `/remote` after auto-enable never registers.
     if (ingestDisabled) return
     ensureDefaultInstanceAdvertisement()
-    if (remote) return
-    if (enabling) return enabling
+    if (remote || enabling) {
+      if ((authorizeRoster ? "personal" : undefined) !== remoteTenant)
+        throw new RemoteAccessError("reconnect_required", "Turn remote off before changing the selected roster.")
+      return enabling
+    }
+    remoteTenant = authorizeRoster ? "personal" : undefined
     const seq = ++remoteSeq
     void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: false })
     enabling = (async () => {
+      const roster = authorizeRoster && (await authorizeRoster())
+      if (seq !== remoteSeq) throw new RemoteAccessError("unavailable", "Remote enable was cancelled.")
       // kilocode_change - the relay socket sends a UTS token scoped to exactly this operation,
       // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
       const { serveAccount } = await import("@/kilocode/account/serve")
       const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
       const base = managedSessionIngestBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
       if (!base) throw new RemoteAccessError("reconnect_required", "Remote access is unavailable in staging.")
-      const credential = await serveAccount.liveConnectCredential().catch((error: unknown) => {
-        throw remoteAccessError(error)
-      })
-      if (!credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
-      const { binding, expiresAt } = credential
-      let first: string | undefined = credential.token
+      // The selected roster has its own grant: it never mints or holds the account-wide `live.connect`.
+      const relay = roster
+        ? {
+            owner: roster.owner,
+            checkBinding: () => roster.checkBinding(),
+            getToken: (signal: AbortSignal) => roster.getToken(signal),
+            register: (session: { sessionId: string; parentSessionId?: string }) => roster.register(session),
+          }
+        : await (async () => {
+            const credential = await serveAccount.liveConnectCredential().catch((error: unknown) => {
+              throw remoteAccessError(error)
+            })
+            if (!credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
+            const { binding, expiresAt } = credential
+            let first: string | undefined = credential.token
+            return {
+              owner: binding.owner,
+              checkBinding: () => serveAccount.checkLiveConnectBinding(binding),
+              getToken: async (signal: AbortSignal) => {
+                serveAccount.checkLiveConnectBinding(binding)
+                if (first !== undefined) {
+                  const token = first
+                  first = undefined
+                  if (expiresAt > Date.now() + 1_000) return token
+                }
+                return (await serveAccount.liveConnectCredential(binding, signal))?.token
+              },
+              register: (session: { sessionId: string; parentSessionId?: string }) =>
+                serveAccount.registerRelaySession(binding, session),
+            }
+          })()
       const url = base.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://")
 
       const [{ RemoteWS }, { RemoteSender }] = await Promise.all([
@@ -1075,15 +1109,15 @@ export namespace KiloSessions {
           const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
           if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
           // One owner rule with session sync: a session stays with the account that created it.
-          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== binding.owner)
+          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== relay.owner)
             throw new Error("Session belongs to another Kilo account")
           if (session.parentID) await register(session.parentID)
           if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
           if (keepForReconnect) {
-            serveAccount.checkLiveConnectBinding(binding)
+            relay.checkBinding()
             attachedState.remember(id)
           }
-          await serveAccount.registerRelaySession(binding, { sessionId: id, parentSessionId: session.parentID })
+          await relay.register({ sessionId: id, parentSessionId: session.parentID })
         })()
         registrations.set(id, registration)
         void registration.catch(() => registrations.delete(id))
@@ -1190,7 +1224,7 @@ export namespace KiloSessions {
             gitPairs.set(directory, { gitUrl, gitBranch: sessionGitBranch })
           }),
         )
-        const registered = await Promise.all(results.map(async row => {
+        async function registerRow(row: (typeof results)[number]) {
           if (!row) return undefined
           try {
             await register(row.id)
@@ -1199,7 +1233,9 @@ export namespace KiloSessions {
             log.warn("Could not register a remote session", { sessionId: row.id, error: String(error) })
             return undefined
           }
-        }))
+        }
+        const registered = roster ? [] : await Promise.all(results.map(registerRow))
+        if (roster) for (const row of results) registered.push(await registerRow(row))
         const sessions = registered
           .filter((r): r is NonNullable<typeof r> => !!r)
           .map((r) => ({
@@ -1254,16 +1290,9 @@ export namespace KiloSessions {
 
       const conn = RemoteWS.connect({
         url,
-        checkBinding: () => serveAccount.checkLiveConnectBinding(binding),
-        getToken: async (signal) => {
-          serveAccount.checkLiveConnectBinding(binding)
-          if (first !== undefined) {
-            const token = first
-            first = undefined
-            if (expiresAt > Date.now() + 1_000) return token
-          }
-          return (await serveAccount.liveConnectCredential(binding, signal))?.token
-        },
+        ...(roster ? { tenant: roster.tenant } : {}),
+        checkBinding: relay.checkBinding,
+        getToken: relay.getToken,
         withContext: (fn) => provide({ directory, fn }),
         getSessions,
         log,
@@ -1286,9 +1315,9 @@ export namespace KiloSessions {
         onDisconnect: () => {
           void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: !!remote, connected: false })
         },
-        onMessage: (msg) => {
+        onMessage: (msg, interruptCurrent) => {
           // Restore the directory context before dispatching an async remote message.
-          void provide({ directory, fn: () => sender.handle(msg) })
+          void provide({ directory, fn: () => sender.handle(msg, interruptCurrent) })
         },
         onClose: (_code, _reason, failure) => {
           if (remoteSeq === seq) disableRemote("disconnected", failure?.message)
@@ -1297,7 +1326,7 @@ export namespace KiloSessions {
 
       const checkHost = () => {
         if (remote?.conn !== conn) throw new Error("Remote relay has changed")
-        serveAccount.checkLiveConnectBinding(binding)
+        relay.checkBinding()
       }
 
       const sender = RemoteSender.create({
@@ -1308,7 +1337,7 @@ export namespace KiloSessions {
         // back to KiloSessions. The sender does NOT spawn a process per
         // session — concurrent remote sessions share this CLI process with
         // per-directory InstanceRef isolation.
-        ingestOwner: binding.owner,
+        ingestOwner: relay.owner,
         attachSession: async (id, keepForReconnect) => {
           checkHost()
           await register(id, keepForReconnect)
@@ -1357,6 +1386,8 @@ export namespace KiloSessions {
       }
 
       remote = { conn, sender, register }
+      if (conn.initialUpgrade) await conn.initialUpgrade
+      if (roster && (seq !== remoteSeq || !conn.connected)) throw remoteAccessError(undefined)
       log.info("remote connection enabled", { connected: conn.connected })
       Telemetry.trackRemoteConnectionOpened()
       void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: conn.connected })

@@ -27,7 +27,7 @@ internal class AgentManagerLayout(private val properties: PropertiesComponent? =
     data class Header(val section: Section, val count: Int) : ActiveItem {
         override val key get() = section.key
         override val title get() = section.title
-        override val badges get() = listOf(ActiveBadge(count.toString(), style = UiStyle.Badge.ListCount))
+        override val badges get() = if (count > 0) listOf(ActiveBadge(count.toString(), style = UiStyle.Badge.ListCount)) else emptyList()
         override val inlineBadges get() = true
         override val fixedBackdrop get() = true
     }
