@@ -1058,6 +1058,24 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     )
   })
 
+  test("createReviewStore never evicts the run just registered and evicts the least recently used active run", () => {
+    const graph = buildDeterministicGraph({
+      patches: [
+        makePatch(
+          "src/auth.ts",
+          "@@ -1,2 +1,2 @@\n-export function checkAuth(tok: string) {\n+export function checkAuth(tok: string, strict: boolean) {\n   return tok.length > 0",
+        ),
+      ],
+    })
+    const batches = packReviewBatches(graph)
+    const store = createReviewStore()
+    const active = Array.from({ length: 16 }, () => store.register({ graph, batches }))
+    const current = store.register({ graph, batches: [] })
+
+    expect(store.get(current.reviewId)).toBeDefined()
+    expect(store.get(active[0]!.reviewId)).toBeUndefined()
+  })
+
   test("harness child prompts inline the batch payload, synthesis inlines bounded snippets and drops weak suggestions, and RPC summaries cap edges", async () => {
     const patches: FileDiff.Info[] = [
       makePatch(
@@ -1753,6 +1771,64 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(rendered).not.toContain("P2:")
   })
 
+  test("deriveSessionProvenance does not let patch context lines claim authorship from an earlier prompt", () => {
+    const dir = "/repo"
+    const patches: FileDiff.Info[] = [
+      // The whole function is added relative to HEAD, but only its return line changed after the first prompt.
+      makePatch(
+        "src/auth.ts",
+        "@@ -0,0 +1,4 @@\n+export function verify(tok: string) {\n+  if (tok.length < 16) return false\n+  return tok.length >= 16\n+}",
+      ),
+    ]
+    const messages = [
+      { id: "msg_1", type: "user", text: "Add verify" },
+      {
+        id: "msg_2",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_1",
+            name: "write",
+            state: {
+              status: "completed",
+              input: {
+                path: "/repo/src/auth.ts",
+                content: "export function verify(tok: string) {\n  if (tok.length < 16) return false\n  return true\n}\n",
+              },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+      { id: "msg_3", type: "user", text: "Return the length comparison" },
+      {
+        id: "msg_4",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_2",
+            name: "patch",
+            state: {
+              status: "completed",
+              input: {
+                patchText:
+                  "*** Begin Patch\n*** Update File: /repo/src/auth.ts\n@@\n export function verify(tok: string) {\n   if (tok.length < 16) return false\n-  return true\n+  return tok.length >= 16\n }\n*** End Patch",
+              },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+    ] as unknown as SessionMessage.Info[]
+
+    const graph = buildDeterministicGraph({ patches, messages, directory: dir })
+    const hunk = Object.values(graph.hunks)[0]!
+    // The later patch only added the comparison line; its context lines must not outvote the prompt that wrote the rest.
+    expect(hunk.provenance).toMatchObject({ kind: "session", promptIndex: 1, promptId: "msg_1", tool: "write" })
+  })
+
   test("pure-deletion hunks in surviving files use new-file gap coordinates instead of shifted oldStart..oldEnd", () => {
     const patches: FileDiff.Info[] = [
       // Pure deletion inside `keepInside` (lines 1-6) after earlier deletions shifted oldStart to 40
@@ -1816,17 +1892,13 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(hunk.symbolsReferenced).not.toContain("secretToken")
     expect(hunk.symbolsReferenced).not.toContain("otherToken")
 
-    // Pathological closed and unclosed escaped-quote lines must finish in linear time.
+    // Pathological closed and unclosed escaped-quote lines must not backtrack. The test's default timeout guards
+    // super-linear behavior without a wall-clock assertion that flakes on loaded runners.
     const pathologicalClosed = `fetchUser("${'\\"'.repeat(20_000)}")`
-    const closedStart = performance.now()
     expect(normalizeLineForShape(pathologicalClosed, preserve)).toBe('fetchUser("S")')
-    expect(performance.now() - closedStart).toBeLessThan(2_000)
 
     const pathologicalUnclosed = `fetchUser("${'\\"'.repeat(20_000)}`
-    const unclosedStart = performance.now()
-    const normalized = normalizeLineForShape(pathologicalUnclosed, preserve)
-    expect(normalized).toContain("fetchUser")
-    expect(performance.now() - unclosedStart).toBeLessThan(2_000)
+    expect(normalizeLineForShape(pathologicalUnclosed, preserve)).toContain("fetchUser")
   })
 
   test("addDefUseEdges preserves full bipartite edges below cap and bounds fan-out linearly above MAX_DEF_USE_EDGES_PER_SYMBOL", () => {

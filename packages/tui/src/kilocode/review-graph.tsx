@@ -11,7 +11,7 @@ import { Spinner } from "../component/spinner"
 import { useTheme, useThemes } from "../context/theme"
 import { usePlugin } from "../plugin/context"
 import { getScrollAcceleration } from "../util/scroll"
-import { kiloCopy, type KiloCopyKey } from "./copy"
+import { kiloCopy, kiloPlural } from "./copy"
 import { openReviewParallelismPicker, openReviewSettingsPicker } from "./review-settings"
 
 export const REVIEW_GRAPH_PANEL = "review-graph"
@@ -32,10 +32,6 @@ const IDLE_STATUS: Status = {
   reviewId: null,
   completedBatches: 0,
   totalBatches: 0,
-}
-
-function countLabel(one: KiloCopyKey, other: KiloCopyKey, count: number): string {
-  return kiloCopy(count === 1 ? one : other, { count })
 }
 
 /** Per-session review graph store with version guards and LRU eviction so stale RPC reads cannot overwrite newer SSE updates. */
@@ -417,6 +413,21 @@ export function reviewGraph(context: Plugin.Context) {
   }
 }
 
+function batchStatusColor(theme: ReturnType<typeof useTheme>, status: KiloReviewRpc.BatchStatus) {
+  switch (status) {
+    case "done":
+      return theme.text.feedback.success.base
+    case "running":
+      return theme.text.feedback.info.base
+    case "timeout":
+    case "error":
+      return theme.text.feedback.warning.base
+    case "cancelled":
+    case "pending":
+      return theme.text.muted
+  }
+}
+
 function statusGlyph(status: KiloReviewRpc.BatchStatus): string {
   switch (status) {
     case "done":
@@ -439,21 +450,6 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
   const visibleBatches = createMemo(() => batches().slice(0, MAX_SIDEBAR_BATCHES))
   const overflowCount = createMemo(() => Math.max(0, batches().length - MAX_SIDEBAR_BATCHES))
   const completed = createMemo(() => batches().filter((b) => b.status === "done").length)
-
-  const glyphColor = (status: KiloReviewRpc.BatchStatus) => {
-    switch (status) {
-      case "done":
-        return theme.text.feedback.success.base
-      case "running":
-        return theme.text.feedback.info.base
-      case "timeout":
-      case "error":
-        return theme.text.feedback.warning.base
-      case "cancelled":
-      case "pending":
-        return theme.text.muted
-    }
-  }
 
   return (
     <Show when={batches().length > 0}>
@@ -481,7 +477,7 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
                 if (event.button === MouseButton.LEFT) props.onOpen()
               }}
             >
-              <text fg={glyphColor(batch.status)} wrapMode="none">
+              <text fg={batchStatusColor(theme, batch.status)} wrapMode="none">
                 {statusGlyph(batch.status)}
               </text>
               <text fg={theme.text.base} wrapMode="none">
@@ -552,21 +548,7 @@ function BatchTreeNode(props: {
   onSelect: () => void
 }) {
   const theme = useTheme()
-  const glyphColor = () => {
-    const status = props.batch()?.status ?? "pending"
-    switch (status) {
-      case "done":
-        return theme.text.feedback.success.base
-      case "running":
-        return theme.text.feedback.info.base
-      case "timeout":
-      case "error":
-        return theme.text.feedback.warning.base
-      case "cancelled":
-      case "pending":
-        return theme.text.muted
-    }
-  }
+  const glyphColor = () => batchStatusColor(theme, props.batch()?.status ?? "pending")
   // Keep inner lists stable while `status` and `findingsCount` stream live updates, while still updating
   // whenever a new review reuses the same batch/hunk IDs or array lengths.
   const hunks = createMemo(() => props.batch()?.hunks ?? [], undefined, {
@@ -622,13 +604,13 @@ function BatchTreeNode(props: {
             {props.batch()!.id}
           </text>
           <text fg={theme.text.muted} flexGrow={1} minWidth={0} wrapMode="none" truncate>
-            {countLabel("review.graph.batch.files.one", "review.graph.batch.files.other", props.batch()!.files.length)} ·{" "}
-            {countLabel("review.graph.batch.hunks.one", "review.graph.batch.hunks.other", props.batch()!.hunks.length)}
+            {kiloPlural("review.graph.batch.files", props.batch()!.files.length)} ·{" "}
+            {kiloPlural("review.graph.batch.hunks", props.batch()!.hunks.length)}
             {props.batch()!.totalCallers > 0
-              ? ` · ${countLabel("review.graph.batch.callers.one", "review.graph.batch.callers.other", props.batch()!.totalCallers)}`
+              ? ` · ${kiloPlural("review.graph.batch.callers", props.batch()!.totalCallers)}`
               : ""}
             {props.batch()!.findingsCount > 0
-              ? ` · ${countLabel("review.graph.batch.findings.one", "review.graph.batch.findings.other", props.batch()!.findingsCount)}`
+              ? ` · ${kiloPlural("review.graph.batch.findings", props.batch()!.findingsCount)}`
               : ""}
             {props.batch()!.isPureEcho ? ` ${kiloCopy("review.graph.batch.pureEcho")}` : ""}
           </text>

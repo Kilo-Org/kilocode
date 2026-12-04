@@ -361,27 +361,55 @@ async function searchChunkWithRg(input: {
     }
   }
   input.signal?.addEventListener("abort", onAbort, { once: true })
-  const stdout = proc.stdout && typeof proc.stdout !== "number" ? await new Response(proc.stdout).text().catch(() => "") : ""
-  await proc.exited.catch(() => undefined)
-  input.signal?.removeEventListener("abort", onAbort)
-  if (!stdout || input.signal?.aborted) return []
-
   const matches: Omit<ExternalCaller, "id">[] = []
-  for (const rawLine of stdout.split("\n")) {
-    if (!rawLine.trim()) continue
-    const decoded = decodeRgMatch(rawLine)
-    if (Option.isNone(decoded)) continue
-    const file = decoded.value.data.path.text.replace(/^\.\//, "")
-    const ext = path.extname(file).toLowerCase().slice(1)
-    if (!isSupportedGrammarExtension(ext)) continue
-    const line = decoded.value.data.line_number
-    if (isInsideChangedHunk(file, line, input.hunks)) continue
-    const text = decoded.value.data.lines.text
-    const snippet = text.trim()
-    for (const { symbol, re } of symbolRegexes) {
-      if (re.test(text)) matches.push({ file, line, symbol, snippet })
+  if (proc.stdout && typeof proc.stdout !== "number") {
+    const reader = proc.stdout.getReader()
+    const decoder = new TextDecoder()
+    let pending = ""
+    const collect = (rawLine: string) => {
+      if (!rawLine.trim()) return
+      const decoded = decodeRgMatch(rawLine)
+      if (Option.isNone(decoded)) return
+      const file = decoded.value.data.path.text.replace(/^\.\//, "")
+      const ext = path.extname(file).toLowerCase().slice(1)
+      if (!isSupportedGrammarExtension(ext)) return
+      const line = decoded.value.data.line_number
+      if (isInsideChangedHunk(file, line, input.hunks)) return
+      const text = decoded.value.data.lines.text
+      const snippet = text.trim()
+      for (const { symbol, re } of symbolRegexes) {
+        if (re.test(text)) matches.push({ file, line, symbol, snippet })
+      }
+    }
+    try {
+      // Stream instead of buffering the whole rg output: a broad symbol over a large tree can exceed memory before
+      // the per-chunk cap is applied.
+      while (matches.length < MAX_MATCHES_PER_CHUNK) {
+        const { done, value } = await reader.read()
+        if (done) break
+        pending += decoder.decode(value, { stream: true })
+        let newline = pending.indexOf("\n")
+        while (newline !== -1 && matches.length < MAX_MATCHES_PER_CHUNK) {
+          collect(pending.slice(0, newline))
+          pending = pending.slice(newline + 1)
+          newline = pending.indexOf("\n")
+        }
+      }
+      pending += decoder.decode()
+      collect(pending)
+      if (matches.length >= MAX_MATCHES_PER_CHUNK) {
+        await reader.cancel().catch(() => undefined)
+        onAbort()
+      }
+    } catch {
+      // The process was killed or the pipe closed mid-read (timeout/abort); keep the matches decoded so far.
+    } finally {
+      reader.releaseLock()
     }
   }
+  await proc.exited.catch(() => undefined)
+  input.signal?.removeEventListener("abort", onAbort)
+  if (input.signal?.aborted) return []
   return matches
 }
 

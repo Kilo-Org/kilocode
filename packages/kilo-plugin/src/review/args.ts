@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { MAX_REVIEW_PARALLELISM, MIN_REVIEW_PARALLELISM } from "./settings"
+import { MAX_REVIEW_PARALLELISM, MIN_REVIEW_PARALLELISM, parseParallelismFlag } from "./settings"
 
 /** The review target a user can name. Absent means the harness infers it from the repository. */
 export const Target = Schema.Union([
@@ -242,11 +242,11 @@ function effort(value: string | undefined, tokens: readonly number[]): Token | {
 }
 
 function parallelism(value: string | undefined, tokens: readonly number[]): Token | { readonly reason: string } {
-  const parsed = value !== undefined && /^\d+$/.test(value) ? Number(value) : Number.NaN
-  if (!Number.isInteger(parsed) || parsed < MIN_REVIEW_PARALLELISM || parsed > MAX_REVIEW_PARALLELISM) {
+  const parsed = value === undefined ? { kind: "invalid" as const } : parseParallelismFlag(value)
+  if (parsed.kind !== "set") {
     return { reason: `\`--parallelism\` takes a whole number from ${MIN_REVIEW_PARALLELISM} to ${MAX_REVIEW_PARALLELISM}.` }
   }
-  return { kind: "parallelism", value: parsed, tokens }
+  return { kind: "parallelism", value: parsed.value, tokens }
 }
 
 const PARALLELISM_ASSIGNMENT = /^--parallelism=(.*)$/i

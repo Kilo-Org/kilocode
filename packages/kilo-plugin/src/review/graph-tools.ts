@@ -151,10 +151,13 @@ export function createReviewStore(): ReviewStore {
       runs.delete(reviewId)
       runs.set(reviewId, run)
       if (runs.size > MAX_STORED_RUNS) {
-        const completed = [...runs.entries()]
-          .filter(([, r]) => r.submissions.size >= r.batches.length)
-          .sort((a, b) => a[1].lastAccessed - b[1].lastAccessed)
-        const evictId = completed[0]?.[0] ?? runs.keys().next().value
+        // Never evict the run just registered: its children are about to fetch and submit against it. Prefer the
+        // least recently used completed run, then the least recently used run overall.
+        const candidates = [...runs.entries()].filter(([id]) => id !== reviewId)
+        const completed = candidates.filter(([, r]) => r.submissions.size >= r.batches.length)
+        const evictId = (completed.length > 0 ? completed : candidates).sort(
+          (a, b) => a[1].lastAccessed - b[1].lastAccessed,
+        )[0]?.[0]
         if (evictId) runs.delete(evictId)
       }
       return run

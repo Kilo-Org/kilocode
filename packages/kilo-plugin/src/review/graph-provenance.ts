@@ -277,7 +277,9 @@ function parsePatchTouches(patchText: string, directory: string) {
       case "delete":
         return [{ file: normalizeRelative(hunk.path, directory), lines: [] }]
       case "update": {
-        const lines = hunk.chunks.flatMap((chunk) => [...chunk.newLines])
+        // `newLines` mixes context with additions; index only the lines this hunk actually added, or a later patch
+        // that merely carries a line as context would take authorship of a line another prompt wrote.
+        const lines = hunk.chunks.flatMap(addedLines)
         if (hunk.movePath) {
           return [
             { file: normalizeRelative(hunk.path, directory), lines: [] },
@@ -292,6 +294,25 @@ function parsePatchTouches(patchText: string, directory: string) {
       }
     }
   })
+}
+
+/**
+ * Lines present only in the new file: the multiset difference of `newLines` and `oldLines`. Context lines appear in
+ * both arrays, so only genuine additions remain.
+ */
+function addedLines(chunk: Patch.UpdateFileChunk) {
+  const remaining = new Map<string, number>()
+  for (const line of chunk.oldLines) remaining.set(line, (remaining.get(line) ?? 0) + 1)
+  const added: string[] = []
+  for (const line of chunk.newLines) {
+    const count = remaining.get(line) ?? 0
+    if (count > 0) {
+      remaining.set(line, count - 1)
+      continue
+    }
+    added.push(line)
+  }
+  return added
 }
 
 function matchHunkProvenance(

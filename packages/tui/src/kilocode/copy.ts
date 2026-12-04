@@ -10,3 +10,11 @@ export function kiloCopy(key: KiloCopyKey, params: Record<string, string | numbe
     dict[key] ?? key,
   )
 }
+
+const pluralRules = new Intl.PluralRules("en")
+
+/** Count-sensitive copy: resolves `<base>.<CLDR category>`, falling back to `<base>.other`. */
+export function kiloPlural(base: string, count: number): string {
+  const resolved = `${base}.${pluralRules.select(count)}`
+  return kiloCopy((resolved in dict ? resolved : `${base}.other`) as KiloCopyKey, { count })
+}

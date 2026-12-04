@@ -166,7 +166,7 @@ describe("TUI review graph store and session panel", () => {
           return json({ data: [] })
         }
         if (url.pathname === "/api/rpc/kilocode.review/getGraph") {
-          return json({ data: currentGraph })
+          return json({ output: currentGraph })
         }
         return undefined
       },
