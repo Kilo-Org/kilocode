@@ -202,19 +202,50 @@ jobs:
 
       - name: Commit changes
         if: steps.update.outputs.changed == 'true'
+        env:
+          # The installation token of the Kilo Maintainer app. GitHub creates the commit, so it
+          # carries GitHub's signature, which main requires of every commit.
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
 
           HASH_FILE="nix/hashes.json"
+          MESSAGE="chore: update nix node_modules hashes"
 
-          git add "$HASH_FILE"
-          git commit -m "chore: update nix node_modules hashes"
+          for attempt in 1 2 3; do
+            git fetch --quiet --no-tags origin "$GITHUB_REF_NAME"
+            head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+            request="$(jq -n \
+              --arg repo "$REPOSITORY" \
+              --arg branch "refs/heads/$GITHUB_REF_NAME" \
+              --arg head "$head" \
+              --arg path "$HASH_FILE" \
+              --arg contents "$(base64 -w0 "$HASH_FILE")" \
+              --arg message "$MESSAGE" \
+              '{
+                query: "mutation ($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+                variables: {
+                  input: {
+                    branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                    expectedHeadOid: $head,
+                    message: {headline: $message},
+                    fileChanges: {additions: [{path: $path, contents: $contents}]}
+                  }
+                }
+              }')"
+            if reply="$(printf '%s' "$request" | gh api graphql --input -)"; then
+              oid="$(printf '%s' "$reply" | jq -r '.data.createCommitOnBranch.commit.oid')"
+              echo "### Nix hashes" >> "$GITHUB_STEP_SUMMARY"
+              echo "Status: committed ${oid:0:7}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::the commit was not created (attempt ${attempt}/3); main may have moved" >&2
+            sleep 3
+          done
 
-          git pull --rebase --autostash origin "$GITHUB_REF_NAME"
-          git push origin HEAD:"$GITHUB_REF_NAME"
-
-          echo "### Nix hashes" >> "$GITHUB_STEP_SUMMARY"
-          echo "Status: committed $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Could not create the nix hashes commit on $GITHUB_REF_NAME"
+          exit 1
       # kilocode_change end
 
   # kilocode_change start
