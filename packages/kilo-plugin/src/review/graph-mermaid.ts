@@ -59,7 +59,7 @@ export function buildChangeGraphMermaid(
 
   const nodes: MermaidNode[] = []
   const subgraphs: MermaidSubgraph[] = []
-  const renderedHunks = new Set<string>()
+  const hunkNodeIds = new Map<string, string>()
 
   for (const batch of batches) {
     const batchNodeIds: string[] = []
@@ -76,18 +76,21 @@ export function buildChangeGraphMermaid(
         shape: cls?.isEcho ? "rounded" : "box",
       })
       batchNodeIds.push(id)
-      renderedHunks.add(hunk.id)
+      hunkNodeIds.set(hunk.id, id)
     }
 
-    const overflow = batch.hunkIds.length - visibleHunkIds.length
-    if (overflow > 0) {
+    const overflowHunkIds = batch.hunkIds.slice(maxNodesPerBatch)
+    if (overflowHunkIds.length > 0) {
       const overflowId = sanitizeNodeId(`${batch.id}_more`)
       nodes.push({
         id: overflowId,
-        label: `+${overflow} more ${overflow === 1 ? "hunk" : "hunks"}`,
+        label: `+${overflowHunkIds.length} more ${overflowHunkIds.length === 1 ? "hunk" : "hunks"}`,
         shape: "rounded",
       })
       batchNodeIds.push(overflowId)
+      for (const hunkId of overflowHunkIds) {
+        if (graph.hunks[hunkId]) hunkNodeIds.set(hunkId, overflowId)
+      }
     }
 
     if (batchNodeIds.length > 0) {
@@ -99,7 +102,7 @@ export function buildChangeGraphMermaid(
     }
   }
 
-  const edges = buildMermaidEdges(graph, renderedHunks, maxEdges)
+  const edges = buildMermaidEdges(graph, hunkNodeIds, maxEdges)
 
   return { direction, nodes, edges, subgraphs }
 }
@@ -161,7 +164,11 @@ export function formatReviewGraphMarkdown(
   return sections.join("\n\n")
 }
 
-function buildMermaidEdges(graph: ChangeGraph, renderedHunks: ReadonlySet<string>, maxEdges: number): MermaidEdge[] {
+function buildMermaidEdges(
+  graph: ChangeGraph,
+  hunkNodeIds: ReadonlyMap<string, string>,
+  maxEdges: number,
+): MermaidEdge[] {
   if (maxEdges === 0) return []
   const edges: MermaidEdge[] = []
   const seen = new Set<string>()
@@ -169,9 +176,9 @@ function buildMermaidEdges(graph: ChangeGraph, renderedHunks: ReadonlySet<string
   for (const edge of graph.edges) {
     if (edges.length >= maxEdges) break
     if (!KiloReviewRpc.isSummaryEdgeKind(edge.kind)) continue
-    if (!renderedHunks.has(edge.fromId) || !renderedHunks.has(edge.toId)) continue
-    const from = sanitizeNodeId(edge.fromId)
-    const to = sanitizeNodeId(edge.toId)
+    const from = hunkNodeIds.get(edge.fromId)
+    const to = hunkNodeIds.get(edge.toId)
+    if (!from || !to || from === to) continue
     const label = formatEdgeLabel(edge)
     const key = `${from}|${to}|${edge.kind}|${label}`
     if (seen.has(key)) continue

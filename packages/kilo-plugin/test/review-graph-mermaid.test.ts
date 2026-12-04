@@ -109,6 +109,11 @@ describe("Review graph Mermaid IR, serialization, and UI-only notice publishing"
     expect(diagram.nodes.find((n) => n.id === `${echoBatch.id}_more`)?.label).toBe("+1 more hunk")
     expect(diagram.nodes.find((n) => n.id === echoSubgraph.nodeIds[0])?.shape).toBe("rounded")
 
+    // Causal edges targeting overflowed hunks redirect to the batch's `_more` placeholder node
+    const capped = buildChangeGraphMermaid(graph, batches, { maxNodesPerBatch: 1 })
+    const authBatch = batches.find((b) => b.hunkIds.includes("H1") && b.hunkIds.includes("H2"))!
+    expect(capped.edges.some((e) => e.from === "H1" && e.to === `${authBatch.id}_more` && e.style === "dashed")).toBe(true)
+
     // Deletion-only hunk renders `del` line range
     expect(diagram.nodes.some((n) => n.label.includes("legacy.ts:del 1-3"))).toBe(true)
 

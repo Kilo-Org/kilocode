@@ -567,16 +567,38 @@ function BatchTreeNode(props: {
         return theme.text.muted
     }
   }
-  // Hunks, edges, and callers are immutable per reviewId; reading them once via untrack/memo keeps inner lists
-  // completely stable while `status` and `findingsCount` stream live updates.
+  // Keep inner lists stable while `status` and `findingsCount` stream live updates, while still updating
+  // whenever a new review reuses the same batch/hunk IDs or array lengths.
   const hunks = createMemo(() => props.batch()?.hunks ?? [], undefined, {
-    equals: (a, b) => a.length === b.length && a.every((item, i) => item.id === b[i]?.id),
+    equals: (a, b) =>
+      a.length === b.length &&
+      a.every(
+        (item, i) =>
+          item.id === b[i]?.id &&
+          item.file === b[i]?.file &&
+          item.range === b[i]?.range &&
+          item.symbol === b[i]?.symbol &&
+          item.provenance === b[i]?.provenance &&
+          item.echoCount === b[i]?.echoCount,
+      ),
   })
   const edges = createMemo(() => props.batch()?.edges ?? [], undefined, {
-    equals: (a, b) => a.length === b.length,
+    equals: (a, b) =>
+      a.length === b.length &&
+      a.every(
+        (item, i) =>
+          item.from === b[i]?.from &&
+          item.to === b[i]?.to &&
+          item.kind === b[i]?.kind &&
+          item.symbol === b[i]?.symbol &&
+          item.targetBatch === b[i]?.targetBatch &&
+          item.targetFile === b[i]?.targetFile,
+      ),
   })
   const callers = createMemo(() => props.batch()?.callers ?? [], undefined, {
-    equals: (a, b) => a.length === b.length,
+    equals: (a, b) =>
+      a.length === b.length &&
+      a.every((item, i) => item.file === b[i]?.file && item.line === b[i]?.line && item.symbol === b[i]?.symbol),
   })
 
   return (

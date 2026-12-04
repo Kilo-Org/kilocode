@@ -235,6 +235,61 @@ describe("TUI review graph store and session panel", () => {
     )
     expect(updatedFrame).toContain("H2 src/session.ts:1-4 (createSession) [manual]")
 
+    // A subsequent review with a new reviewId reusing batch/hunk IDs ("B1"/"H1") replaces stale tree details.
+    const nextSummary = makeSummary(sessionID, {
+      reviewId: "rev_tui_test_r2",
+      title: "Running /review: 2 file(s), 2 hunk(s) across 2 batch(es) [cycle 2]",
+      batches: [
+        {
+          id: "B1",
+          files: ["src/billing.ts"],
+          isPureEcho: false,
+          status: "done",
+          findingsCount: 1,
+          hunks: [{ id: "H1", file: "src/billing.ts", range: "10-18", symbol: "chargeCard", provenance: "P2" }],
+          edges: [
+            {
+              from: "H1",
+              to: "H2",
+              kind: "def-use",
+              symbol: "chargeCard",
+              targetBatch: "B2",
+              targetFile: "src/checkout.ts",
+            },
+          ],
+          callers: [{ file: "src/webhook.ts", line: 88, symbol: "chargeCard" }],
+          totalCallers: 1,
+        },
+        {
+          id: "B2",
+          files: ["src/checkout.ts"],
+          isPureEcho: false,
+          status: "pending",
+          findingsCount: 0,
+          hunks: [{ id: "H2", file: "src/checkout.ts", range: "5-12", symbol: "submitOrder", provenance: "P2" }],
+          edges: [],
+          callers: [],
+          totalCallers: 0,
+        },
+      ],
+    })
+    setup.events.emit({
+      id: "evt_review_graph_3",
+      type: "rpc.kilocode.review.graphUpdated",
+      created: Date.now(),
+      data: {
+        sessionID,
+        graph: nextSummary,
+      },
+    } as unknown as OpenCodeEvent)
+    const nextReviewFrame = await setup.waitForFrame(
+      (text) =>
+        text.includes("H1 src/billing.ts:10-18 (chargeCard) [P2]") &&
+        text.includes("def-use:chargeCard") &&
+        text.includes("caller src/webhook.ts:88 [chargeCard]"),
+    )
+    expect(nextReviewFrame).not.toContain("src/auth.ts")
+
     // Pressing Escape closes the focused review-graph panel.
     setup.mockInput.pressEscape()
     await setup.waitFor(() => setup.renderer.root.findDescendantById("review-graph-panel") === undefined)

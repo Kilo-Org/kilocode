@@ -7,6 +7,8 @@ import type { ExternalCaller, IndexedHunk } from "./graph"
 const MAX_MATCHES_PER_CHUNK = 1_000
 const SYMBOLS_PER_SCAN = 20
 const SCAN_CONCURRENCY = 4
+const VERIFY_CONCURRENCY = 8
+export const MAX_CANDIDATE_FILES = 200
 const EXTERNAL_CALLER_TIMEOUT = "5 seconds"
 
 const isImportNodeType = Schema.is(
@@ -62,8 +64,8 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
       (symbols) =>
         input.ripgrep
           ? searchChunkWithService({ ripgrep: input.ripgrep, symbols, directory: input.directory, hunks: input.hunks })
-          : Effect.promise(() =>
-              searchChunkWithRg({ symbols, directory: input.directory, path: input.path, hunks: input.hunks }),
+          : Effect.promise((signal) =>
+              searchChunkWithRg({ symbols, directory: input.directory, path: input.path, hunks: input.hunks, signal }),
             ),
       { concurrency: SCAN_CONCURRENCY },
     )
@@ -71,15 +73,13 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
     const rawMatches = perChunk.flat()
     if (rawMatches.length === 0) return [] as ExternalCaller[]
 
-    const verified = yield* Effect.promise(() =>
-      verifyCallersWithTreeSitter({
-        matches: rawMatches,
-        hunks: input.hunks,
-        directory: input.directory,
-        existingParsers: input.parsers,
-        collectReferences: input.collectReferences,
-      }),
-    )
+    const verified = yield* verifyCallersWithTreeSitter({
+      matches: rawMatches,
+      hunks: input.hunks,
+      directory: input.directory,
+      existingParsers: input.parsers,
+      collectReferences: input.collectReferences,
+    })
 
     const callers: ExternalCaller[] = []
     const seen = new Set<string>()
@@ -132,13 +132,13 @@ function searchChunkWithService(input: {
     )
 }
 
-async function verifyCallersWithTreeSitter(input: {
+const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeSitter")(function* (input: {
   readonly matches: readonly Omit<ExternalCaller, "id">[]
   readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
   readonly directory: string
   readonly existingParsers?: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
-}): Promise<Omit<ExternalCaller, "id">[]> {
+}) {
   const defFilesBySymbol = new Map<string, Set<string>>()
   for (const hunk of input.hunks) {
     for (const sym of hunk.exportedSymbols) {
@@ -155,51 +155,78 @@ async function verifyCallersWithTreeSitter(input: {
     byFile.set(match.file, list)
   }
 
-  const candidateFiles = [...byFile.keys()]
+  const candidateFiles = [...byFile.keys()].sort().slice(0, MAX_CANDIDATE_FILES)
   const missingExtFiles = candidateFiles.filter((file) => {
     const ext = path.extname(file).toLowerCase().slice(1)
     return isSupportedGrammarExtension(ext) && !input.existingParsers?.[ext]
   })
   const extraParsers =
-    missingExtFiles.length > 0 ? await loadRequiredLanguageParsers(missingExtFiles).catch(() => undefined) : undefined
+    missingExtFiles.length > 0
+      ? yield* Effect.promise((signal) =>
+          signal.aborted ? Promise.resolve(undefined) : loadRequiredLanguageParsers(missingExtFiles).catch(() => undefined),
+        )
+      : undefined
   const parsers: ParserMap = { ...input.existingParsers, ...extraParsers }
 
-  const verifiedGroups = await Promise.all(
-    candidateFiles.map(async (file) => {
-      const fileMatches = byFile.get(file)!
-      const ext = path.extname(file).toLowerCase().slice(1)
-      const entry = parsers[ext]
-      if (!entry) return []
-      const content = await Bun.file(path.join(input.directory, file))
-        .text()
-        .catch(() => undefined)
-      if (!content) return []
-
-      // Cheap pre-parse filter: skip Tree-sitter parsing entirely for unrelated files that don't even mention
-      // a defining module's stem (or symbol for `index.*` barrels). Cuts 1,500+ unnecessary WASM parses to ~15.
-      const plausible = fileMatches.filter((match) => {
-        const defFiles = defFilesBySymbol.get(match.symbol)
-        if (!defFiles || defFiles.has(file)) return true
-        return textCouldReferenceDefinition(content, match.symbol, defFiles)
-      })
-      if (plausible.length === 0) return []
-
-      const tree = entry.parser.parse(content)
-      if (!tree) return []
-      const refs = new Set(input.collectReferences(tree.rootNode).map((ref) => `${ref.line}:${ref.name}`))
-      const importTexts = collectImportTexts(tree.rootNode)
-      tree.delete()
-
-      return plausible.filter((match) => {
-        if (!refs.has(`${match.line}:${match.symbol}`)) return false
-        const defFiles = defFilesBySymbol.get(match.symbol)
-        if (!defFiles || defFiles.has(file)) return true
-        return importsLinkToDefinition(importTexts, match.symbol, defFiles)
-      })
-    }),
+  const verifiedGroups = yield* Effect.forEach(
+    candidateFiles,
+    (file) =>
+      Effect.promise((signal) =>
+        verifyCandidateFile({
+          file,
+          fileMatches: byFile.get(file)!,
+          defFilesBySymbol,
+          directory: input.directory,
+          parsers,
+          collectReferences: input.collectReferences,
+          signal,
+        }),
+      ),
+    { concurrency: VERIFY_CONCURRENCY },
   )
 
   return verifiedGroups.flat()
+})
+
+async function verifyCandidateFile(input: {
+  readonly file: string
+  readonly fileMatches: readonly Omit<ExternalCaller, "id">[]
+  readonly defFilesBySymbol: ReadonlyMap<string, ReadonlySet<string>>
+  readonly directory: string
+  readonly parsers: ParserMap
+  readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
+  readonly signal: AbortSignal
+}): Promise<Omit<ExternalCaller, "id">[]> {
+  if (input.signal.aborted) return []
+  const ext = path.extname(input.file).toLowerCase().slice(1)
+  const entry = input.parsers[ext]
+  if (!entry) return []
+  const content = await Bun.file(path.join(input.directory, input.file))
+    .text()
+    .catch(() => undefined)
+  if (!content || input.signal.aborted) return []
+
+  // Cheap pre-parse filter: skip Tree-sitter parsing entirely for unrelated files that don't even mention
+  // a defining module's stem (or symbol for `index.*` barrels). Cuts 1,500+ unnecessary WASM parses to ~15.
+  const plausible = input.fileMatches.filter((match) => {
+    const defFiles = input.defFilesBySymbol.get(match.symbol)
+    if (!defFiles || defFiles.has(input.file)) return true
+    return textCouldReferenceDefinition(content, match.symbol, defFiles)
+  })
+  if (plausible.length === 0 || input.signal.aborted) return []
+
+  const tree = entry.parser.parse(content)
+  if (!tree) return []
+  const refs = new Set(input.collectReferences(tree.rootNode).map((ref) => `${ref.line}:${ref.name}`))
+  const importTexts = collectImportTexts(tree.rootNode)
+  tree.delete()
+
+  return plausible.filter((match) => {
+    if (!refs.has(`${match.line}:${match.symbol}`)) return false
+    const defFiles = input.defFilesBySymbol.get(match.symbol)
+    if (!defFiles || defFiles.has(input.file)) return true
+    return importsLinkToDefinition(importTexts, match.symbol, defFiles)
+  })
 }
 
 function collectImportTexts(root: SyntaxNode): string[] {
@@ -253,7 +280,9 @@ async function searchChunkWithRg(input: {
   readonly directory: string
   readonly path: string | undefined
   readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly signal?: AbortSignal
 }) {
+  if (input.signal?.aborted) return []
   const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
   const symbolRegexes = input.symbols.map((symbol) => ({ symbol, re: new RegExp(`\\b${escapeRegex(symbol)}\\b`) }))
   let proc: ReturnType<typeof Bun.spawn>
@@ -289,9 +318,18 @@ async function searchChunkWithRg(input: {
   } catch {
     return []
   }
+  const onAbort = () => {
+    try {
+      proc.kill()
+    } catch {
+      // Process may have already exited.
+    }
+  }
+  input.signal?.addEventListener("abort", onAbort, { once: true })
   const stdout = proc.stdout && typeof proc.stdout !== "number" ? await new Response(proc.stdout).text().catch(() => "") : ""
   await proc.exited.catch(() => undefined)
-  if (!stdout) return []
+  input.signal?.removeEventListener("abort", onAbort)
+  if (!stdout || input.signal?.aborted) return []
 
   const matches: Omit<ExternalCaller, "id">[] = []
   for (const rawLine of stdout.split("\n")) {

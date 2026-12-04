@@ -13,6 +13,8 @@ import { deriveSessionProvenance, HunkProvenance } from "./graph-provenance"
 const ECHO_THRESHOLD = 3
 /** Cap full bipartite def-use expansion per symbol before falling back to linear anchor wiring ($O(D + R)$). */
 export const MAX_DEF_USE_EDGES_PER_SYMBOL = 64
+/** Fall back to linear lexical shape normalization above this changed-line count to avoid event-loop stalls. */
+export const MAX_AST_SHAPE_LINES = 2_000
 
 const isExportNodeType = Schema.is(Schema.Literals(["export_statement", "export_declaration"]))
 
@@ -373,38 +375,44 @@ export function normalizeLineForShape(
 ): string {
   const trimmed = line.trim()
   if (!trimmed) return ""
-  if (parser) return normalizeLineWithAst(trimmed, preserveSymbols, parser)
+  if (parser) return normalizeLinesWithAst([trimmed], preserveSymbols, parser)[0] ?? trimmed
+  return normalizeLineLexical(trimmed, preserveSymbols)
+}
+
+function normalizeLineLexical(trimmed: string, preserveSymbols: ReadonlySet<string>): string {
   return replaceQuotedStrings(trimmed, '"S"')
     .replace(/\b\d+(?:\.\d+)?\b/g, "N")
     .replace(/\b[A-Za-z_][A-Za-z0-9_]{3,}\b/g, (ident) => (preserveSymbols.has(ident) ? ident : "I"))
     .replace(/\s+/g, " ")
 }
 
-function normalizeLineWithAst(
-  line: string,
+function normalizeLinesWithAst(
+  trimmedLines: readonly string[],
   preserveSymbols: ReadonlySet<string>,
   parser: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
-): string {
-  const tree = parser.parse(line)
-  if (!tree) return line
-  const tokens: string[] = []
+): string[] {
+  if (trimmedLines.length === 0) return []
+  const tree = parser.parse(trimmedLines.join("\n"))
+  if (!tree) return trimmedLines.map((line) => normalizeLineLexical(line, preserveSymbols))
+  const rows: string[][] = Array.from({ length: trimmedLines.length }, () => [])
   const stack = [tree.rootNode]
   while (stack.length > 0) {
     const node = stack.pop()!
+    const bucket = rows[node.startPosition.row]
     if (isStringNodeType(node.type)) {
-      tokens.push('"S"')
+      bucket?.push('"S"')
       continue
     }
     if (isNumberNodeType(node.type)) {
-      tokens.push("N")
+      bucket?.push("N")
       continue
     }
     if (isIdentifierNodeType(node.type)) {
-      tokens.push(preserveSymbols.has(node.text) ? node.text : "I")
+      bucket?.push(preserveSymbols.has(node.text) ? node.text : "I")
       continue
     }
     if (node.childCount === 0) {
-      if (node.text.trim()) tokens.push(node.text)
+      if (node.text.trim()) bucket?.push(node.text)
       continue
     }
     for (let i = node.childCount - 1; i >= 0; i--) {
@@ -413,7 +421,20 @@ function normalizeLineWithAst(
     }
   }
   tree.delete()
-  return tokens.join(" ")
+  return rows.map((tokens) => tokens.join(" "))
+}
+
+function normalizeBlockForShape(
+  lines: readonly string[],
+  preserveSymbols: ReadonlySet<string>,
+  parser?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
+): string {
+  const trimmed = lines.map((line) => line.trim()).filter(Boolean)
+  if (trimmed.length === 0) return ""
+  const normalized = parser
+    ? normalizeLinesWithAst(trimmed, preserveSymbols, parser)
+    : trimmed.map((line) => normalizeLineLexical(line, preserveSymbols))
+  return normalized.filter(Boolean).sort().join("\n")
 }
 
 function computeShapeKey(
@@ -423,16 +444,8 @@ function computeShapeKey(
 ) {
   const ext = path.extname(hunk.file).toLowerCase().slice(1)
   const parser = parsers?.[ext]?.parser
-  const del = hunk.removed
-    .map((line) => normalizeLineForShape(line, preserveSymbols, parser))
-    .filter(Boolean)
-    .sort()
-    .join("\n")
-  const add = hunk.added
-    .map((line) => normalizeLineForShape(line, preserveSymbols, parser))
-    .filter(Boolean)
-    .sort()
-    .join("\n")
+  const del = normalizeBlockForShape(hunk.removed, preserveSymbols, parser)
+  const add = normalizeBlockForShape(hunk.added, preserveSymbols, parser)
   return Bun.hash(`${del}\0${add}`).toString(16)
 }
 
@@ -444,9 +457,11 @@ function classifyShapes(
   const buckets = new Map<string, string[]>()
   const keyToClassId = new Map<string, string>()
   const hunks: IndexedHunk[] = []
+  const totalLines = raw.reduce((sum, item) => sum + item.removed.length + item.added.length, 0)
+  const shapeParsers = totalLines <= MAX_AST_SHAPE_LINES ? parsers : undefined
 
   for (const item of raw) {
-    const key = computeShapeKey(item, changedSymbols, parsers)
+    const key = computeShapeKey(item, changedSymbols, shapeParsers)
     const existingId = keyToClassId.get(key)
     const shapeClassId = existingId ?? `C${keyToClassId.size + 1}`
     if (!existingId) keyToClassId.set(key, shapeClassId)
