@@ -414,7 +414,10 @@ export const kiloScenarios: Scenario[] = [
       check(body.state.enabled === false, "disable should turn memory off")
     }),
   http.protected.get("/kilo/profile", "kilo.profile").probe({ path: "/path" }).status(401),
-  http.protected.get("/kilo/auth-status", "kilo.authStatus").status(401),
+  http.protected
+    .get("/kilo/auth-status", "kilo.authStatus")
+    .at((ctx) => ({ path: "/kilo/auth-status?refresh=true", headers: ctx.headers() }))
+    .status(401),
   http.protected.get("/kilo/modes", "kilo.modes").status(401),
   http.protected
     .post("/kilo/audio/transcriptions", "kilo.audio.transcriptions")

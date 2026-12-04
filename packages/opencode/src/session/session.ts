@@ -43,6 +43,9 @@ import { kiloSessionFork } from "@/kilocode/session/fork-command"
 import { KiloSessionEvent } from "@/kilocode/session/event"
 import { SessionExport } from "@/kilocode/session-export"
 import * as SessionVisibility from "@/kilocode/session/visibility"
+import * as SessionBilling from "@/kilocode/session/execution"
+import type { AccountContextError } from "@/kilocode/permission/account-context-wire"
+import type { WorkBinding } from "@/kilocode/permission/managed-context"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { Storage } from "@/storage/storage"
@@ -516,6 +519,7 @@ export type NotFound = NotFoundError
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<Info[]>
   readonly observeUsageScope: (id: SessionID) => Effect.Effect<void> // kilocode_change
+  readonly admit: (id: SessionID) => Effect.Effect<WorkBinding | null, AccountContextError> // kilocode_change
   // kilocode_change start - session create metadata and sandbox inheritance extensions
   readonly listGlobal: (input?: GlobalListInput) => Effect.Effect<GlobalInfo[]>
   readonly create: (input?: {
@@ -609,6 +613,7 @@ export const layer: Layer.Layer<
     const auth = yield* Auth.Service // kilocode_change
     const config = yield* Config.Service // kilocode_change
     const storage = yield* Storage.Service // kilocode_change
+    const billing = yield* SessionBilling.make(db, storage, auth, config) // kilocode_change
 
     // kilocode_change start - inherited sandbox policy source
     const createNext = Effect.fn("Session.createNext")(function* (input: {
@@ -676,6 +681,7 @@ export const layer: Layer.Layer<
         ? SessionVisibility.organization(storage, source)
         : SessionVisibility.capture(auth, config)
       yield* SessionVisibility.remember(storage, result.id, org)
+      yield* billing.create(result.id, source)
       if (org === null && input.captureOwner) {
         yield* bindIngestOwner(storage, result.id, source, input.captureOwner)
       }
@@ -692,6 +698,7 @@ export const layer: Layer.Layer<
       if (!row) return yield* Effect.fail(new NotFoundError({ message: `Session not found: ${id}` }))
       return fromRow(row)
     })
+    const admit = (id: SessionID) => get(id).pipe(Effect.orDie, Effect.andThen(billing.check(id))) // kilocode_change
 
     const list = Effect.fn("Session.list")(function* (input?: ListInput) {
       const ctx = yield* InstanceState.context
@@ -1141,6 +1148,7 @@ export const layer: Layer.Layer<
 
     return Service.of({
       observeUsageScope: (id) => SessionVisibility.observe(id, storage, auth, config), // kilocode_change
+      admit, // kilocode_change
       list,
       listGlobal,
       create,
