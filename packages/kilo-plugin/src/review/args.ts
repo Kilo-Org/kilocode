@@ -6,7 +6,6 @@ import { MAX_REVIEW_PARALLELISM, MIN_REVIEW_PARALLELISM, parseModelRef, parsePar
 const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i
 const GITHUB_PR_PATTERN = /^(?:#?[1-9]\d*|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/
 const OTHER_HOST_PR_PATTERN = /^https?:\/\/[^/\s]+\/.+?\/(?:pull|pulls|pull-requests|merge_requests)\/\d+/i
-const EFFORT_PATTERN = /^\d+$/
 
 /** The review target a user can name. Absent means the harness infers it from the repository. */
 export const Target = Schema.Union([
@@ -38,16 +37,9 @@ export const Target = Schema.Union([
 })
 export type Target = typeof Target.Type
 
-export const Effort = Schema.Literals(["quick", "normal", "deep"]).annotate({
-  identifier: "KiloReview.Effort",
-  description: '"quick" for a fast or light review, "deep" for a thorough one, otherwise "normal".',
-})
-export type Effort = typeof Effort.Type
-
 /** Validated arguments for a single `/review` execution. */
 export const Args = Schema.Struct({
   target: Schema.optional(Target),
-  effort: Effort,
   parallelism: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: MIN_REVIEW_PARALLELISM, maximum: MAX_REVIEW_PARALLELISM })).annotate({
       description: `Maximum review sub-agents to run in parallel (${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}) for this run.`,
@@ -93,16 +85,6 @@ const PullRequestFlag = Schema.String.check(
   }),
 )
 
-const EffortFlag = Schema.String.check(
-  Schema.makeFilter((value: string) => {
-    const trimmed = value.trim()
-    const level = EFFORT_PATTERN.test(trimmed) ? Number(trimmed) : Number.NaN
-    return Number.isInteger(level) && level >= 1 && level <= 10
-      ? undefined
-      : "`--effort` takes a number from 1 to 10."
-  }),
-)
-
 const ParallelismFlag = Schema.String.check(
   Schema.makeFilter((value: string) => {
     const parsed = parseParallelismFlag(value)
@@ -144,9 +126,6 @@ export const CliFlags = Schema.Struct({
   base: Schema.optional(BaseFlag),
   commit: Schema.optional(CommitFlag),
   pr: Schema.optional(PullRequestFlag),
-  quick: Schema.optional(Schema.Boolean),
-  deep: Schema.optional(Schema.Boolean),
-  effort: Schema.optional(EffortFlag),
   model: Schema.optional(ModelOptionFlag),
   variant: Schema.optional(VariantOptionFlag),
   "inherit-model": Schema.optional(Schema.Boolean),
@@ -168,9 +147,6 @@ const PARSE_OPTIONS = {
   base: { type: "string" },
   commit: { type: "string" },
   pr: { type: "string" },
-  quick: { type: "boolean" },
-  deep: { type: "boolean" },
-  effort: { type: "string" },
   model: { type: "string" },
   variant: { type: "string" },
   "inherit-model": { type: "boolean" },
@@ -198,10 +174,8 @@ Targets (at most one):
   --commit <hash>                  a single commit (7-40 hex characters)
   --pr <number | #number | url>    a GitHub pull request by number or URL
 
-Effort (at most one):
-  --quick                          fast, lighter review (no sub-agents)
-  --deep                           thorough review (one sub-agent per track)
-  --effort <1-10>                  1-3 quick, 4-7 normal, 8-10 deep (default: normal)
+Delegation is automatic: the change graph is split into batches sized to the reviewing model's
+context window, one sub-agent per batch, all running concurrently up to the parallelism limit.
 
 Execution overrides (for this run only):
   --model <provider/model[#var]>   override sub-agent model (and optional #variant)
@@ -218,9 +192,9 @@ Actions:
 
 Examples:
   /review
-  /review --staged --quick
+  /review --staged
   /review --base main --parallelism 4 --attn "focus on error handling"
-  /review --pr 1234 --deep --inherit-model
+  /review --pr 1234 --inherit-model
   /review --branch --model anthropic/claude-sonnet-4#high
   /review --cancel
   /review --help`
@@ -365,9 +339,6 @@ function validateFlagCombinations(flags: {
   readonly base?: string
   readonly commit?: string
   readonly pr?: string
-  readonly quick?: boolean
-  readonly deep?: boolean
-  readonly effort?: string
   readonly model?: string
   readonly variant?: string
   readonly "inherit-model"?: boolean
@@ -381,12 +352,6 @@ function validateFlagCombinations(flags: {
   }
   const targetError = checkTargetConflict(flags)
   if (targetError) return targetError
-  const efforts = [
-    flags.quick === true && "--quick",
-    flags.deep === true && "--deep",
-    flags.effort !== undefined && "--effort",
-  ].filter((name): name is string => typeof name === "string")
-  if (efforts.length > 1) return "Specify only one effort option (`--quick`, `--deep`, or `--effort`)."
   if (flags.model !== undefined && flags["inherit-model"]) {
     return "`--model` and `--inherit-model` cannot be used together."
   }
@@ -425,8 +390,9 @@ function toReviewCommand(flags: CliFlags): ReviewCommand {
   if (flags.help) return { kind: "help" }
   if (flags.cancel) return { kind: "cancel" }
   const target = resolveTarget(flags)
-  const effort = resolveEffort(flags)
-  const parallelism = flags.parallelism !== undefined ? Number(flags.parallelism.trim()) : undefined
+  // Consume the filter's parsed value instead of re-parsing the raw string, so validation and use cannot drift.
+  const parsedParallelism = flags.parallelism !== undefined ? parseParallelismFlag(flags.parallelism) : undefined
+  const parallelism = parsedParallelism?.kind === "set" ? parsedParallelism.value : undefined
   const model = resolveModelFlag(flags)
   const variant =
     flags.model === undefined && flags.variant !== undefined
@@ -437,7 +403,6 @@ function toReviewCommand(flags: CliFlags): ReviewCommand {
     kind: "run",
     args: {
       ...(target !== undefined ? { target } : {}),
-      effort,
       ...(parallelism !== undefined ? { parallelism } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(variant !== undefined ? { variant } : {}),
@@ -458,16 +423,6 @@ function resolveTarget(flags: CliFlags): Target | undefined {
   if (flags.commit !== undefined) return { kind: "commit", ref: flags.commit.trim() }
   if (flags.pr !== undefined) return { kind: "pull-request", ref: flags.pr.trim().replace(/^#/, "") }
   return undefined
-}
-
-function resolveEffort(flags: CliFlags): Effort {
-  if (flags.quick) return "quick"
-  if (flags.deep) return "deep"
-  if (flags.effort === undefined) return "normal"
-  const level = Number(flags.effort.trim())
-  if (level <= 3) return "quick"
-  if (level >= 8) return "deep"
-  return "normal"
 }
 
 function resolveModelFlag(flags: CliFlags): Model.Ref | undefined {

@@ -562,7 +562,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       size: { lines: 120, files: 4, tier: "medium" },
       patches,
     }
-    const args = { target: { kind: "uncommitted" as const }, effort: "normal" as const, guidance: "" }
+    const args = { target: { kind: "uncommitted" as const }, guidance: "" }
 
     const withGraph = generatePrompt(args, scope, graph)
     expect(withGraph).toContain("## Semantic Change Graph")
@@ -571,11 +571,10 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(withGraph).toContain("2. Spawn one sub-agent per review batch in the Semantic Change Graph")
     expect(withGraph).not.toContain("sub-agent per track")
     expect(withGraph).toContain("tag each finding with its `track`")
-    expect(generatePrompt({ ...args, effort: "quick" }, scope, graph)).toContain("do NOT spawn sub-agents")
 
     const withoutGraph = generatePrompt(args, scope)
     expect(withoutGraph).not.toContain("## Semantic Change Graph")
-    expect(withoutGraph).toContain("spawn 3-4 sub-agents in parallel")
+    expect(withoutGraph).toContain("Spawn one sub-agent per track")
   })
 
   test("packReviewBatches respects targetChars without forced merges, isolates pure-echo batches, and prompts waves past concurrency cap", () => {
@@ -606,7 +605,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       size: { lines: 300, files: bigPatches.length, tier: "large" },
       patches: bigPatches,
     }
-    const prompt = generatePrompt({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, scope, bigGraph)
+    const prompt = generatePrompt({ target: { kind: "uncommitted" }, guidance: "" }, scope, bigGraph)
     expect(prompt).toContain(`in parallel waves of at most ${MAX_CONCURRENT_BATCHES} at a time`)
   })
 
@@ -980,7 +979,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       patches,
     }
     const prompt = generatePrompt(
-      { target: { kind: "uncommitted" }, effort: "normal", guidance: "" },
+      { target: { kind: "uncommitted" }, guidance: "" },
       scope,
       graph,
       run.reviewId,
@@ -1269,7 +1268,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(batchSummary!.edges).toHaveLength(MAX_EDGES_PER_BATCH)
   })
 
-  test("generatePrompt keeps the small-tier rule for one batch, fans out per track on deep, and lists unindexed files", () => {
+  test("generatePrompt always delegates the graph by batch and lists unindexed files", () => {
     const patches: FileDiff.Info[] = [
       makePatch("src/one.ts", "@@ -1,1 +1,1 @@\n-const limit = 10\n+const limit = 20"),
     ]
@@ -1281,21 +1280,15 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       { file: "src/huge.ts", additions: 9000, deletions: 0, status: "modified" as const },
     ]
     const scope: Scope = { target: "uncommitted", files, size: { lines: 2, files: 2, tier: "small" }, patches }
-    const args = { target: { kind: "uncommitted" as const }, effort: "normal" as const, guidance: "" }
+    const args = { target: { kind: "uncommitted" as const }, guidance: "" }
 
-    const small = generatePrompt(args, scope, graph)
-    expect(small).toContain("Small change: review the relevant tracks yourself without sub-agents")
-    expect(small).not.toContain("sub-agent per review batch")
-    expect(small).toContain('unindexed-files (changed, but without parsed hunks, so in no batch): "src/huge.ts"')
-
-    const medium = generatePrompt(args, { ...scope, size: { lines: 120, files: 2, tier: "medium" } }, graph)
-    expect(medium).toContain("2. Spawn one sub-agent per review batch in the Semantic Change Graph")
-    expect(medium).toContain("The files under `unindexed-files` in the Semantic Change Graph belong to no batch")
-
-    const deep = generatePrompt({ ...args, effort: "deep" }, scope, graph)
-    expect(deep).toContain("2. Deep review: for each review batch in the Semantic Change Graph, spawn one sub-agent per track")
-    expect(deep).toContain("in parallel when there is more than one")
-    expect(deep).toContain("evaluate its batch for its assigned track only")
+    // Review depth follows the input: even a single-batch change is delegated, because the batch is already sized to
+    // the reviewing model's context and reviewing it in a sub-agent uses the available parallelism.
+    const single = generatePrompt(args, scope, graph)
+    expect(single).toContain("2. Spawn one sub-agent per review batch in the Semantic Change Graph")
+    expect(single).not.toContain("sub-agent per track")
+    expect(single).toContain('unindexed-files (changed, but without parsed hunks, so in no batch): "src/huge.ts"')
+    expect(single).toContain("The files under `unindexed-files` in the Semantic Change Graph belong to no batch")
   })
 
   test("packReviewBatches splits an oversized connected component via topological foundation/sink/echo peeling under targetChars with 100% hunk coverage", () => {

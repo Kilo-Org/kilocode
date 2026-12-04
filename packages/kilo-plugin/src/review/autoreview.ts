@@ -15,6 +15,8 @@ import { extractCurrentTurnTouchedFiles, isManualReviewPrompt, isReviewPrompt } 
 import {
   formatBlockingFixDirective,
   isHarnessReviewSession,
+  resolveReviewContextTokens,
+  resolveReviewModel,
   resolveReviewParallelism,
   runHarnessBatchFanOut,
 } from "./graph-runner"
@@ -210,14 +212,15 @@ export function generateAutoReviewPrompt(input: {
   readonly reviewId: string
   readonly cycle: number
   readonly maxCycles?: number
+  readonly contextTokens?: number
 }) {
   const max = input.maxCycles ?? MAX_AUTOREVIEW_CYCLES
   return generatePrompt(
-    { target: { kind: "uncommitted" }, effort: "normal", guidance: "" },
+    { target: { kind: "uncommitted" }, guidance: "" },
     input.scope,
     input.graph,
     input.reviewId,
-    { autonomous: { cycle: input.cycle, maxCycles: max } },
+    { autonomous: { cycle: input.cycle, maxCycles: max }, contextTokens: input.contextTokens },
   )
 }
 
@@ -457,7 +460,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
     return false
   }
 
-  const scope = yield* initScope({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, env).pipe(
+  const scope = yield* initScope({ target: { kind: "uncommitted" }, guidance: "" }, env).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
@@ -520,7 +523,9 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
               if (!graph || graph.stats.totalHunks === 0) return false
 
               return yield* Effect.gen(function* () {
-                const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
+                const reviewModel = yield* resolveReviewModel(ctx, sessionID, true)
+                const contextTokens = yield* resolveReviewContextTokens(ctx, sessionID, reviewModel)
+                const run = reviewStore.register({ graph, batches: packReviewBatches(graph, { contextTokens }) })
                 const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
                 const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
                 // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
@@ -602,6 +607,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   graph,
                   reviewId: run.reviewId,
                   cycle: decision.cycle,
+                  contextTokens,
                 })
                 yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
                 return true

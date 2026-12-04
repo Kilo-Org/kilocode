@@ -13,7 +13,7 @@ const patch = (text: string): FileDiff.Info => ({ ...status, patch: text })
 const hunk = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n"
 const base: Vcs.Base = { name: "v2", ref: "origin/v2", source: "reflog" }
 const size = { lines: 2, files: 1, tier: "small" } as const
-const args: Args = { effort: "normal", guidance: "" }
+const args: Args = { guidance: "" }
 
 describe("generatePrompt inline diff", () => {
   test("a resolved diff is inlined so the model needs no shell to read it", () => {
@@ -218,31 +218,14 @@ describe("generatePrompt contract", () => {
     expect(all[6]).toContain("cannot be loaded, stop and report the error")
   })
 
-  test("effort and size choose the delegation", () => {
-    const sized = (tier: "small" | "medium" | "large") =>
-      prompt({ target: "uncommitted", files: [status], size: { ...size, tier } })
-    const quick = [
-      prompt({ target: "uncommitted", ...resolved }, { effort: "quick" }),
-      prompt({ target: "uncommitted", files: [status], size: { ...size, tier: "large" } }, { effort: "quick" }),
-      prompt({ target: "staged" }, { effort: "quick" }),
-    ]
-    const deep = prompt({ target: "uncommitted", ...resolved }, { effort: "deep" })
-    for (const text of quick) expect(text).toContain("do NOT spawn sub-agents")
-    expect(deep).toContain("spawn one sub-agent per track")
-    expect(sized("small")).toContain(
-      "Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent",
-    )
-    expect(sized("medium")).toContain("spawn 3-4 sub-agents")
-    expect(sized("large")).toContain("spawn one sub-agent per track")
-    expect(all[3]).toContain("Size the change from the `--stat` command above first")
-    // The unsized fallback keeps the small-change security exception too.
-    expect(all[3]).toContain(
-      "Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent",
-    )
-
-    for (const text of [...quick, deep, sized("small"), sized("medium"), sized("large"), all[3]]) {
-      expect(text).toContain("3. If step 2 calls for sub-agents, spawn only those selected with the `subagent` tool")
-      expect(text).not.toContain("3. Spawn sub-agents")
+  test("delegation follows the change, not an effort flag", () => {
+    for (const text of all) {
+      expect(text).not.toContain("do NOT spawn sub-agents")
+      expect(text).not.toContain("Quick review")
+      expect(text).not.toContain("Deep review")
+      // Without a change graph the review splits by track instead of by batch.
+      expect(text).toContain("Spawn one sub-agent per track")
+      expect(text).toContain("in parallel when there is more than one")
     }
   })
 
@@ -270,7 +253,7 @@ describe("generatePrompt contract", () => {
 
   test("renders subagent model, inheritModel, and parallelism overrides", () => {
     const withModel = generatePrompt(
-      { effort: "deep", guidance: "", parallelism: 2 },
+      { guidance: "", parallelism: 2 },
       { target: "staged" },
       undefined,
       undefined,
@@ -286,7 +269,7 @@ describe("generatePrompt contract", () => {
     expect(withModel).toContain("in parallel waves of at most 2 at a time")
 
     const withDefaultVariant = generatePrompt(
-      { effort: "normal", guidance: "" },
+      { guidance: "" },
       { target: "staged" },
       undefined,
       undefined,
@@ -302,7 +285,7 @@ describe("generatePrompt contract", () => {
     expect(withDefaultVariant).not.toContain("#default")
 
     const inheritFallback = generatePrompt(
-      { effort: "normal", guidance: "", inheritModel: true },
+      { guidance: "", inheritModel: true },
       { target: "staged" },
     )
     expect(inheritFallback).toContain("Omit `model` on every `subagent` call")

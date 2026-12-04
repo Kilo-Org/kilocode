@@ -9,7 +9,7 @@ import { generatePrompt } from "../src/review/prompt"
 import { loadLocal, loadPullRequest, loadSplit } from "../src/review/snapshot"
 import type { Args } from "../src/review/args"
 
-const args: Args = { effort: "normal", guidance: "" }
+const args: Args = { guidance: "" }
 
 // The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
 test.skipIf(process.platform === "win32")("gh auth preflight classifies missing and usable independently of the repository remote", async () => {

@@ -43,9 +43,12 @@ const decodeRgMatch = Schema.decodeUnknownOption(RgMatchEvent)
 const rgText = (data: typeof RgData.Type) =>
   "text" in data ? data.text : Buffer.from(data.bytes, "base64").toString("utf8")
 
-type SymbolRegex = { readonly symbol: string; readonly re: RegExp }
+type SymbolRegex = { readonly symbols: readonly string[]; readonly re: RegExp }
 
-/** The one row-classification rule shared by the service and fallback rg scans. */
+/**
+ * The one row-classification rule shared by the service and fallback rg scans. One alternation regex with a capture
+ * group identifies every matched symbol in a single pass instead of compiling and running one regex per symbol.
+ */
 function collectSymbolMatches(input: {
   readonly file: string
   readonly line: number
@@ -56,9 +59,15 @@ function collectSymbolMatches(input: {
   if (!isSupportedGrammarExtension(path.extname(input.file).toLowerCase().slice(1))) return []
   if (isInsideChangedHunk(input.file, input.line, input.hunks)) return []
   const snippet = input.text.trim().slice(0, MAX_SNIPPET_CHARS)
-  return input.symbolRegexes
-    .filter(({ re }) => re.test(input.text))
-    .map(({ symbol }) => ({ file: input.file, line: input.line, symbol, snippet }))
+  return input.symbolRegexes.flatMap(({ symbols, re }) => {
+    const names = [...input.text.matchAll(re)].map((match) => match[1]!).filter((name) => symbols.includes(name))
+    return [...new Set(names)].map((symbol) => ({ file: input.file, line: input.line, symbol, snippet }))
+  })
+}
+
+function symbolRegexes(symbols: readonly string[]): SymbolRegex[] {
+  const sorted = [...symbols].sort((a, b) => b.length - a.length || a.localeCompare(b))
+  return [{ symbols: sorted, re: new RegExp(`\\b(${sorted.map(escapeRegex).join("|")})\\b`, "g") }]
 }
 
 export type ParserMap = Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
@@ -82,6 +91,7 @@ export async function loadCachedLanguageParsers(
   if (exts.length === 0) return {}
   const missing = exts.filter((ext) => !cachedParsers[ext])
   if (missing.length > 0) {
+    // Chain off a resolved predecessor so one failed or interrupted load cannot poison later reviews.
     const load = pendingParserLoad.then(async () => {
       for (const ext of missing) {
         if (cachedParsers[ext]) continue
@@ -89,7 +99,7 @@ export async function loadCachedLanguageParsers(
         if (loaded?.[ext]) cachedParsers[ext] = loaded[ext]
       }
     })
-    pendingParserLoad = load
+    pendingParserLoad = load.catch(() => undefined)
     await load
   }
   if (signal?.aborted) return undefined
@@ -168,7 +178,7 @@ function searchChunkWithService(input: {
   readonly hunks: readonly IndexedHunkDraft[]
 }) {
   const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
-  const symbolRegexes = input.symbols.map((symbol) => ({ symbol, re: new RegExp(`\\b${escapeRegex(symbol)}\\b`) }))
+  const regexes = symbolRegexes(input.symbols)
   return input.ripgrep
     .grep({
       cwd: input.directory,
@@ -186,7 +196,7 @@ function searchChunkWithService(input: {
               line: row.line,
               text: row.text,
               hunks: input.hunks,
-              symbolRegexes,
+              symbolRegexes: regexes,
             }),
           )
         }
@@ -346,7 +356,7 @@ async function searchChunkWithRg(input: {
 }) {
   if (input.signal?.aborted) return []
   const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
-  const symbolRegexes = input.symbols.map((symbol) => ({ symbol, re: new RegExp(`\\b${escapeRegex(symbol)}\\b`) }))
+  const regexes = symbolRegexes(input.symbols)
   let proc: ReturnType<typeof Bun.spawn>
   try {
     proc = Bun.spawn(
@@ -403,7 +413,7 @@ async function searchChunkWithRg(input: {
           line: decoded.value.data.line_number,
           text: rgText(decoded.value.data.lines),
           hunks: input.hunks,
-          symbolRegexes,
+          symbolRegexes: regexes,
         }),
       )
     }

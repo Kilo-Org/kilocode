@@ -3,6 +3,7 @@ import type { Model } from "@opencode/schema/model"
 import type { Args } from "./args"
 import type { ChangeGraph } from "./graph"
 import {
+  computeBatchTargetChars,
   formatGraphForReview,
   MAX_CONCURRENT_BATCHES,
   packReviewBatches,
@@ -28,7 +29,7 @@ export type AutonomousReviewOptions = {
 
 /**
  * The `/review` prompt for one resolved review. Everything the harness already knows (the target, refs, files,
- * size, effort and report header) is stated as fact, so the model spends its turn reviewing, not rediscovering.
+ * size and report header) is stated as fact, so the model spends its turn reviewing, not rediscovering.
  */
 export function generatePrompt(
   args: Args,
@@ -40,9 +41,11 @@ export function generatePrompt(
     readonly parallelism?: number
     readonly subagentModel?: Model.Ref
     readonly inheritModel?: boolean
+    /** Context window of the model that performs the review; batching is sized to it. */
+    readonly contextTokens?: number
   },
 ) {
-  const { activeGraph, packed, batches, unindexed } = resolveGraphContext(args.effort, scope, graph)
+  const { activeGraph, packed, batches, unindexed } = resolveGraphContext(scope, graph, options?.contextTokens)
   const autonomous = options?.autonomous
   const parallelism = options?.parallelism ?? args.parallelism
   const subagentModel = options?.subagentModel ?? args.model
@@ -57,7 +60,7 @@ export function generatePrompt(
       ? [changeGraphSection({ graph: activeGraph, batches: packed, unindexed, reviewId })]
       : []),
     focus(),
-    workflow({ scope, effort: args.effort, batches, unindexed, reviewId, parallelism, subagentModel, inheritModel }),
+    workflow({ scope, batches, unindexed, reviewId, parallelism, subagentModel, inheritModel }),
     howToReview(),
     ...(autonomous ? [] : [output({ header: header(scope) })]),
     postReview(autonomous, batches !== undefined && reviewId !== undefined),
@@ -66,19 +69,16 @@ export function generatePrompt(
     .join("\n\n---\n\n")
 }
 
-function resolveGraphContext(effort: Args["effort"], scope: Scope, graph?: ChangeGraph) {
+/**
+ * Batches are sized to the reviewing model's context window, so the only limit on review depth is how much input the
+ * model can hold per pass: every batch is delegated, and the whole set runs concurrently up to the parallelism limit.
+ */
+function resolveGraphContext(scope: Scope, graph: ChangeGraph | undefined, contextTokens?: number) {
   if (!graph || graph.stats.totalHunks <= 0) {
     return { activeGraph: undefined, packed: undefined, batches: undefined, unindexed: [] as string[] }
   }
-  const packed = packReviewBatches(graph)
-  // A small change in a single batch keeps the size-tier rule: a sub-agent would only repeat the main agent's read.
-  const batches = effort === "deep" || packed.length > 1 || !isSmallScope(scope) ? packed : undefined
-  return { activeGraph: graph, packed, batches, unindexed: unindexedFiles(scope, graph) }
-}
-
-/** The one delegation rule shared by the prompt and the harness fan-out path. */
-export function isSmallScope(scope: Scope) {
-  return sizeTier(scope) === "small"
+  const packed = packReviewBatches(graph, { targetChars: computeBatchTargetChars(contextTokens) })
+  return { activeGraph: graph, packed, batches: packed, unindexed: unindexedFiles(scope, graph) }
 }
 
 function role(autonomous?: AutonomousReviewOptions) {
@@ -385,7 +385,6 @@ Always out of scope, never flag: code style, clean code, naming, formatting, lin
 
 function workflow(input: {
   scope: Scope
-  effort: Args["effort"]
   batches?: readonly ReviewBatch[]
   unindexed?: readonly string[]
   reviewId?: string
@@ -393,10 +392,7 @@ function workflow(input: {
   subagentModel?: Model.Ref
   inheritModel?: boolean
 }) {
-  const lens =
-    input.effort === "deep"
-      ? "Tell each sub-agent to evaluate its batch for its assigned track only"
-      : `Tell each sub-agent to evaluate its batch across all applicable tracks (${TRACKS.join(", ")}) as lenses`
+  const lens = `Tell each sub-agent to evaluate its batch across all applicable tracks (${TRACKS.join(", ")}) as lenses`
   const uncovered = input.unindexed?.length
     ? " The files under `unindexed-files` in the Semantic Change Graph belong to no batch: review them yourself with the commands above, and do not skip them."
     : ""
@@ -433,78 +429,28 @@ function workflow(input: {
 
 function delegation(input: {
   scope: Scope
-  effort: Args["effort"]
   batches?: readonly ReviewBatch[]
   parallelism?: number
 }) {
-  if (input.effort === "quick") {
-    return "Quick review: do NOT spawn sub-agents. Do one concise pass over the relevant tracks yourself."
-  }
   const maxParallel = input.parallelism ?? MAX_CONCURRENT_BATCHES
-  // TODO: rethink how the size tier feeds delegation. With a graph it only decides whether a single small batch is
-  // delegated at all (see `generatePrompt`); batch count replaces it otherwise, so it may need a different role.
   if (input.batches) {
     const names = input.batches.map((b) => (b.isPureEcho ? `${b.id} [PURE-ECHO]` : b.id)).join(", ")
-    const deep = input.effort === "deep"
-    const agents = input.batches.length * (deep ? TRACKS.length : 1)
     const pace =
-      agents > maxParallel
+      input.batches.length > maxParallel
         ? `in parallel waves of at most ${maxParallel} at a time (starting the next wave as previous ones return)`
         : "in parallel when there is more than one"
-    if (deep) {
-      return `Deep review: for each review batch in the Semantic Change Graph, spawn one sub-agent per track (${TRACKS.join(", ")}), ${pace}: ${names}.`
-    }
     return `Spawn one sub-agent per review batch in the Semantic Change Graph, ${pace}: ${names}.`
   }
-  if (input.effort === "deep") {
-    const pace =
-      TRACKS.length > maxParallel
-        ? `in parallel waves of at most ${maxParallel} at a time`
-        : "in parallel"
-    return `Deep review: spawn one sub-agent per track, ${pace}: ${TRACKS.join(", ")}.`
-  }
-  const cap =
-    input.parallelism !== undefined && input.parallelism < TRACKS.length
-      ? ` Cap concurrent sub-agents at ${input.parallelism} at a time.`
+  // No change graph (for example a target with no patch text): split the review by track instead of by batch.
+  const pace =
+    TRACKS.length > maxParallel
+      ? `in parallel waves of at most ${maxParallel} at a time (starting the next wave as previous ones return)`
+      : "in parallel when there is more than one"
+  const sized =
+    "visible" in input.scope && input.scope.visible !== undefined
+      ? "Size the change from the `--stat` command above first. "
       : ""
-  const tier = sizeTier(input.scope)
-  if (tier) return `${TIER_LABEL[tier]} change: ${TIER_ACTION[tier]}${tier === "small" ? "" : cap}`
-  return `Size the change from the \`--stat\` command above first. ${TIER_RULE.small}: ${TIER_ACTION.small} ${TIER_RULE.large}: ${TIER_ACTION.large} Otherwise: ${TIER_ACTION.medium}${cap}`
-}
-
-// One definition of each tier, shared by pre-sized reviews and the fallback, so both get the same instructions.
-// The thresholds match `size()` in scope.ts.
-const TIER_LABEL = { small: "Small", medium: "Medium", large: "Large" } as const
-const TIER_RULE = {
-  small: "Under 100 changed lines in at most 3 files",
-  large: "Over 300 changed lines or more than 10 files",
-} as const
-const TIER_ACTION = {
-  small:
-    "review the relevant tracks yourself without sub-agents. Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent.",
-  medium:
-    "spawn 3-4 sub-agents in parallel. Always include security and business logic, then the next most relevant tracks.",
-  large: `spawn one sub-agent per track, in parallel: ${TRACKS.join(", ")}.`,
-} as const
-
-function sizeTier(scope: Scope) {
-  switch (scope.target) {
-    case "uncommitted":
-    case "branch":
-    case "worktree":
-      // A partial view cannot size the change; the model sizes it from the root.
-      return scope.visible === undefined ? scope.size.tier : undefined
-    case "commit":
-    case "staged":
-    case "unpushed":
-    case "pull-request":
-    case "pull-request-local":
-      return undefined
-    default: {
-      const _: never = scope
-      throw new Error(`Unhandled review target: ${JSON.stringify(_)}`)
-    }
-  }
+  return `${sized}Spawn one sub-agent per track, ${pace}: ${TRACKS.join(", ")}. Give each the review target, its track, and only the diff area it needs.`
 }
 
 function howToReview() {

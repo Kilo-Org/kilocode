@@ -56,7 +56,7 @@ describe("review command registration", () => {
       expect(notices).toHaveLength(1)
       expect(notices[0]).toContain("Usage: /review")
       expect(notices[0]).toContain("--worktree")
-      expect(notices[0]).toContain("--effort <1-10>")
+      expect(notices[0]).toContain("Delegation is automatic")
       expect(notices[0]).toContain("--attn")
       expect(notices[0]).toContain("--inherit-model")
     }),
@@ -117,13 +117,13 @@ describe("review command registration", () => {
       expect((yield* command.get("review"))?.description).not.toContain("worktree")
 
       const sessionID = Session.ID.make("ses_review_test")
-      for (const text of [`  --staged --attn "focus on auth $& $$"  `, "", "--quick"])
+      for (const text of [`  --staged --attn "focus on auth $& $$"  `, ""])
         yield* command.execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
       expect(prompts).toEqual([
         {
           sessionID,
           text: generatePrompt(
-            { effort: "normal", guidance: "focus on auth $& $$" },
+            { guidance: "focus on auth $& $$" },
             { target: "staged", context: { upstream: undefined } },
           ),
           delivery: "steer",
@@ -132,27 +132,18 @@ describe("review command registration", () => {
         {
           sessionID,
           text: generatePrompt(
-            { effort: "normal", guidance: "" },
+            { guidance: "" },
             { target: "commit", ref: "HEAD", context: { upstream: undefined } },
           ),
           delivery: "steer",
           metadata: { kilo: { injected: { title: "/review" } } },
-        },
-        {
-          sessionID,
-          text: generatePrompt(
-            { effort: "quick", guidance: "" },
-            { target: "commit", ref: "HEAD", context: { upstream: undefined } },
-          ),
-          delivery: "steer",
-          metadata: { kilo: { injected: { title: "/review --quick" } } },
         },
       ])
       expect(prompts[0].text).toContain("## User Guidance\n\n<user-guidance>\nfocus on auth $&amp; $$\n</user-guidance>")
     }),
   )
 
-  it.effect("fails without prompting when the effort or flags are invalid", () =>
+  it.effect("fails without prompting when a flag is invalid or removed", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
       const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
@@ -171,19 +162,13 @@ describe("review command registration", () => {
       })
       yield* KiloReview.Plugin.effect(context)
 
-      const sessionID = Session.ID.make("ses_review_invalid_effort")
-      for (const text of ["--effort 11", "--effort 1234567", "--staged --effort 0"]) {
+      const sessionID = Session.ID.make("ses_review_invalid_flags")
+      // Review depth follows input size and model context, so the removed effort flags are unknown options now.
+      for (const text of ["--quick", "--deep", "--effort 5", "--staged --effort 0"]) {
         const error = yield* command
           .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
           .pipe(Effect.flip)
-        expect(String(error)).toContain("`--effort` takes a number from 1 to 10.")
-      }
-      // A flag with no value is rejected by `parseArgs`, not by the schema: it reports a missing argument.
-      for (const text of ["--effort"]) {
-        const error = yield* command
-          .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
-          .pipe(Effect.flip)
-        expect(String(error)).toContain("argument missing")
+        expect(String(error)).toContain("Use `--help` to see supported `/review` flags.")
       }
       // Bare words, free text, and single-dash flags are rejected as positionals or unknown options, never as a
       // defect from a later step (which would still be truthy and hide a regression).
@@ -233,7 +218,7 @@ describe("review command registration", () => {
         "--branch --base nonexistent",
         "--branch --base=nonexistent",
         `--branch --attn "focus on auth" --base=nonexistent`,
-        "--branch --quick --base=nonexistent",
+        "--branch --parallelism 4 --base=nonexistent",
       ]
       for (const text of forms) {
         const error = yield* command
@@ -1176,7 +1161,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       })
       expect(parentPrompts).toHaveLength(1)
       expect(parentPrompts[0]).toContain('Pass `model: "anthropic/claude-opus-4#high"` to every `subagent` call.')
-      expect(parentPrompts[0]).toContain("Cap concurrent sub-agents at 2 at a time.")
+      expect(parentPrompts[0]).toContain("in parallel waves of at most 2 at a time")
     }),
   )
 

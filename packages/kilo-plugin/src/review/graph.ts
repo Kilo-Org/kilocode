@@ -242,6 +242,8 @@ export function buildDeterministicGraph(input: {
 export function indexHunks(patches: readonly FileDiff.Info[]): IndexedHunkDraft[] {
   let seq = 0
   return patches.flatMap((fileDiff) => {
+    // Only git-style `rename from` patches carry the previous path. The patch tool reports a rename as `moved` with a
+    // plain update diff, which has no old path to link, so that hunk is indexed without `oldFile` and no rename edge.
     const oldFile = fileDiff.patch.match(/^rename from (.+)$/m)?.[1]?.trim()
     const parsed = fileDiff.patch.trim() ? parsePatch(fileDiff.patch) : []
     return parsed
@@ -704,12 +706,15 @@ function addSymbolDefUseEdges(
 }
 
 function addRenameEdges(hunks: readonly IndexedHunk[], add: (edge: CausalEdge) => void) {
+  // Index removed text once per hunk so rename matching is O(hunks x removed lines) instead of
+  // O(renamed hunks x hunks x removed lines) on large generated patch sets.
+  const removedByHunk = hunks.map((hunk) => ({ id: hunk.id, text: hunk.removed.join("\n") }))
   for (const src of hunks.filter((hunk) => hunk.oldFile)) {
     const oldStem = path.basename(src.oldFile!, path.extname(src.oldFile!))
     if (oldStem.length < 3) continue
-    for (const other of hunks) {
+    for (const other of removedByHunk) {
       if (other.id === src.id) continue
-      if (other.removed.some((line) => line.includes(oldStem))) {
+      if (other.text.includes(oldStem)) {
         add({ fromId: src.id, toId: other.id, kind: "rename", symbol: oldStem })
       }
     }

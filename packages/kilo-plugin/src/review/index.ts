@@ -20,6 +20,7 @@ import {
   formatCleanApprovalReport,
   formatManualReviewSynthesisPrompt,
   hasConfiguredReviewModel,
+  resolveReviewContextTokens,
   resolveReviewModel,
   resolveReviewParallelism,
   runHarnessBatchFanOut,
@@ -34,11 +35,11 @@ import {
 } from "./graph-summary"
 import { createReviewStore, makeReviewTools, type ReviewRun } from "./graph-tools"
 import { initScope, type Scope } from "./scope"
-import { generatePrompt, isSmallScope } from "./prompt"
+import { generatePrompt } from "./prompt"
 import { readReviewSettings, writeReviewSettings } from "./settings"
 
 export const name = "review"
-export const description = "review changes; use --help for targets, effort, and guidance"
+export const description = "review changes; use --help for targets, options, and guidance"
 
 export const Plugin = define({
   id: "kilocode.review",
@@ -154,7 +155,7 @@ export const Plugin = define({
 
                   const scope = yield* initScope(args, env)
                   const patches = "patches" in scope ? scope.patches : undefined
-                  const shouldBuildGraph = args.effort !== "quick" && Boolean(patches && patches.length > 0)
+                  const shouldBuildGraph = Boolean(patches && patches.length > 0)
                   const messages = shouldBuildGraph
                     ? yield* ctx.session.context({ sessionID: input.sessionID }).pipe(
                         Effect.catchCause((cause) => {
@@ -178,9 +179,11 @@ export const Plugin = define({
                           }),
                         )
                       : undefined
+                  const subagentModel = yield* resolvePromptSubagentModel(ctx, input.sessionID, args)
+                  const contextTokens = yield* resolveReviewContextTokens(ctx, input.sessionID, subagentModel)
                   const run =
                     graph && graph.stats.totalHunks > 0
-                      ? reviewStore.register({ graph, batches: packReviewBatches(graph) })
+                      ? reviewStore.register({ graph, batches: packReviewBatches(graph, { contextTokens }) })
                       : undefined
 
                   const handledByHarness = yield* tryManualHarnessFanOut({
@@ -217,11 +220,11 @@ export const Plugin = define({
                     args.parallelism !== undefined || resolvedParallelism !== MAX_CONCURRENT_BATCHES
                       ? resolvedParallelism
                       : undefined
-                  const subagentModel = yield* resolvePromptSubagentModel(ctx, input.sessionID, args)
                   const text = generatePrompt(args, scope, graph, run?.reviewId, {
                     parallelism: promptParallelism,
                     subagentModel,
                     inheritModel: args.inheritModel,
+                    contextTokens,
                   })
 
                   yield* ctx.session
@@ -280,9 +283,7 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
   readonly input: CommandInvocation
 }) {
   const { ctx, bus, scope, args, graph, run, graphStore, handle, input } = params
-  if (!run || !graph || args.effort === "deep") return false
-  const isSmallSingleBatch = run.batches.length <= 1 && isSmallScope(scope)
-  if (isSmallSingleBatch) return false
+  if (!run || !graph) return false
   if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") return false
 
   const statusText = `Running /review: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`

@@ -96,6 +96,26 @@ function stripHeavyInheritedVariant(ref: Model.Ref | undefined): Model.Ref | und
   return Model.Ref.make({ providerID: ref.providerID, id: ref.id })
 }
 
+/**
+ * Context window of the model that actually performs the review, so the change graph is batched to fit one context
+ * pass per sub-agent instead of an arbitrary effort level.
+ */
+export const resolveReviewContextTokens = Effect.fn("KiloReview.resolveReviewContextTokens")(function* (
+  ctx: Context,
+  parentSessionID: SessionID,
+  reviewModel?: Model.Ref,
+): Effect.fn.Return<number | undefined> {
+  // Sub-agents inherit the top-level session model when no review model is configured, so that is what we size for.
+  const ref = reviewModel ?? (yield* resolveTopLevelSessionModel(ctx, parentSessionID))
+  if (!ref) return undefined
+  const modelService = yield* Effect.serviceOption(Model.Service)
+  if (Option.isNone(modelService)) return undefined
+  const info = yield* modelService.value.get(ref.providerID, ref.id).pipe(
+    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+  )
+  return info?.limit.context
+})
+
 /** Validates an explicit `--model` or `--variant` flag against the live model catalog before starting a review. */
 export const validateReviewModelOverride = Effect.fn("KiloReview.validateReviewModelOverride")(function* (
   ctx: Context,

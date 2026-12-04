@@ -31,61 +31,60 @@ describe("tokenizeArgs", () => {
 })
 
 describe("parseCommand", () => {
-  test("empty input infers the target with normal effort and no guidance", () => {
-    expect(parseCommand("")).toEqual({ kind: "run", args: { effort: "normal", guidance: "" } })
-    expect(parseCommand("   ")).toEqual({ kind: "run", args: { effort: "normal", guidance: "" } })
+  test("empty input infers the target with no guidance", () => {
+    expect(parseCommand("")).toEqual({ kind: "run", args: { guidance: "" } })
+    expect(parseCommand("   ")).toEqual({ kind: "run", args: { guidance: "" } })
   })
 
   test("parses explicit double-dash target flags", () => {
     expect(parseCommand("--uncommitted")).toEqual({
       kind: "run",
-      args: { target: { kind: "uncommitted" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "uncommitted" }, guidance: "" },
     })
     expect(parseCommand("--staged")).toEqual({
       kind: "run",
-      args: { target: { kind: "staged" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "staged" }, guidance: "" },
     })
     expect(parseCommand("--unpushed")).toEqual({
       kind: "run",
-      args: { target: { kind: "unpushed" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "unpushed" }, guidance: "" },
     })
     expect(parseCommand("--worktree")).toEqual({
       kind: "run",
-      args: { target: { kind: "worktree" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "worktree" }, guidance: "" },
     })
     expect(parseCommand("--branch")).toEqual({
       kind: "run",
-      args: { target: { kind: "branch" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "branch" }, guidance: "" },
     })
     expect(parseCommand("--base origin/dev")).toEqual({
       kind: "run",
-      args: { target: { kind: "branch", base: "origin/dev" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "branch", base: "origin/dev" }, guidance: "" },
     })
     expect(parseCommand("--branch --base=release/next")).toEqual({
       kind: "run",
-      args: { target: { kind: "branch", base: "release/next" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "branch", base: "release/next" }, guidance: "" },
     })
     expect(parseCommand("--base HEAD~2")).toEqual({
       kind: "run",
-      args: { target: { kind: "branch", base: "HEAD~2" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "branch", base: "HEAD~2" }, guidance: "" },
     })
     expect(parseCommand("--commit abc1234")).toEqual({
       kind: "run",
-      args: { target: { kind: "commit", ref: "abc1234" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "commit", ref: "abc1234" }, guidance: "" },
     })
     expect(parseCommand("--pr 123")).toEqual({
       kind: "run",
-      args: { target: { kind: "pull-request", ref: "123" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "pull-request", ref: "123" }, guidance: "" },
     })
     expect(parseCommand("--pr #456")).toEqual({
       kind: "run",
-      args: { target: { kind: "pull-request", ref: "456" }, effort: "normal", guidance: "" },
+      args: { target: { kind: "pull-request", ref: "456" }, guidance: "" },
     })
     expect(parseCommand("--pr https://github.com/Kilo-Org/kilocode/pull/42")).toEqual({
       kind: "run",
       args: {
         target: { kind: "pull-request", ref: "https://github.com/Kilo-Org/kilocode/pull/42" },
-        effort: "normal",
         guidance: "",
       },
     })
@@ -94,11 +93,11 @@ describe("parseCommand", () => {
   test("parses guidance via --attn and supports multiple --attn flags", () => {
     expect(parseCommand(`--staged --attn "focus on auth $& $$"`)).toEqual({
       kind: "run",
-      args: { target: { kind: "staged" }, effort: "normal", guidance: "focus on auth $& $$" },
+      args: { target: { kind: "staged" }, guidance: "focus on auth $& $$" },
     })
     expect(parseCommand(`--attn="check migrations" --attn 'watch for lock contention'`)).toEqual({
       kind: "run",
-      args: { effort: "normal", guidance: "check migrations\nwatch for lock contention" },
+      args: { guidance: "check migrations\nwatch for lock contention" },
     })
     expect(parseCommand(`--attn ""`)).toEqual({ reason: "`--attn` requires a non-empty prompt." })
     expect(parseCommand(`--attn "   "`)).toEqual({ reason: "`--attn` requires a non-empty prompt." })
@@ -181,38 +180,20 @@ describe("parseCommand", () => {
     }
   })
 
-  test("parses effort flags and rejects invalid or conflicting effort flags", () => {
-    expect(parseCommand("--quick")).toEqual({ kind: "run", args: { effort: "quick", guidance: "" } })
-    expect(parseCommand("--deep")).toEqual({ kind: "run", args: { effort: "deep", guidance: "" } })
-    expect(parseCommand("--effort 1")).toEqual({ kind: "run", args: { effort: "quick", guidance: "" } })
-    expect(parseCommand("--effort 3")).toEqual({ kind: "run", args: { effort: "quick", guidance: "" } })
-    expect(parseCommand("--effort 5")).toEqual({ kind: "run", args: { effort: "normal", guidance: "" } })
-    expect(parseCommand("--effort 8")).toEqual({ kind: "run", args: { effort: "deep", guidance: "" } })
-    expect(parseCommand("--effort=10 --staged")).toEqual({
-      kind: "run",
-      args: { target: { kind: "staged" }, effort: "deep", guidance: "" },
-    })
-
-    for (const text of ["--effort 0", "--effort 11", "--effort 1.5", "--effort deep", "--effort abc"]) {
-      expect(parseCommand(text)).toEqual({ reason: "`--effort` takes a number from 1 to 10." })
+  test("rejects the removed effort flags: review depth follows input size and model context", () => {
+    for (const text of ["--quick", "--deep", "--effort 5", "--effort=10 --staged"]) {
+      expect("reason" in parseCommand(text)).toBe(true)
     }
-    expect("reason" in parseCommand("--effort")).toBe(true)
-    expect(parseCommand("--quick --deep")).toEqual({
-      reason: "Specify only one effort option (`--quick`, `--deep`, or `--effort`).",
-    })
-    expect(parseCommand("--quick --effort 5")).toEqual({
-      reason: "Specify only one effort option (`--quick`, `--deep`, or `--effort`).",
-    })
   })
 
   test("parses execution overrides: --parallelism, --model, --variant, and --inherit-model", () => {
     expect(parseCommand("--parallelism 4")).toEqual({
       kind: "run",
-      args: { effort: "normal", parallelism: 4, guidance: "" },
+      args: { parallelism: 4, guidance: "" },
     })
     expect(parseCommand("--staged --parallelism=8")).toEqual({
       kind: "run",
-      args: { target: { kind: "staged" }, effort: "normal", parallelism: 8, guidance: "" },
+      args: { target: { kind: "staged" }, parallelism: 8, guidance: "" },
     })
     for (const text of ["--parallelism 0", "--parallelism 65", "--parallelism 1.5", "--parallelism=abc"]) {
       expect(parseCommand(text)).toEqual({ reason: "`--parallelism` takes a whole number from 1 to 64." })
@@ -221,7 +202,6 @@ describe("parseCommand", () => {
     expect(parseCommand("--model anthropic/claude-sonnet-4")).toEqual({
       kind: "run",
       args: {
-        effort: "normal",
         model: Model.Ref.make({
           providerID: Provider.ID.make("anthropic"),
           id: Model.ID.make("claude-sonnet-4"),
@@ -232,7 +212,6 @@ describe("parseCommand", () => {
     expect(parseCommand("--model anthropic/claude-sonnet-4#high")).toEqual({
       kind: "run",
       args: {
-        effort: "normal",
         model: Model.Ref.make({
           providerID: Provider.ID.make("anthropic"),
           id: Model.ID.make("claude-sonnet-4"),
@@ -244,7 +223,6 @@ describe("parseCommand", () => {
     expect(parseCommand("--model anthropic/claude-sonnet-4 --variant high")).toEqual({
       kind: "run",
       args: {
-        effort: "normal",
         model: Model.Ref.make({
           providerID: Provider.ID.make("anthropic"),
           id: Model.ID.make("claude-sonnet-4"),
@@ -256,19 +234,17 @@ describe("parseCommand", () => {
     expect(parseCommand("--variant medium")).toEqual({
       kind: "run",
       args: {
-        effort: "normal",
         variant: Model.VariantID.make("medium"),
         guidance: "",
       },
     })
     expect(parseCommand("--inherit-model")).toEqual({
       kind: "run",
-      args: { effort: "normal", inheritModel: true, guidance: "" },
+      args: { inheritModel: true, guidance: "" },
     })
     expect(parseCommand("--inherit-model --variant high")).toEqual({
       kind: "run",
       args: {
-        effort: "normal",
         inheritModel: true,
         variant: Model.VariantID.make("high"),
         guidance: "",
