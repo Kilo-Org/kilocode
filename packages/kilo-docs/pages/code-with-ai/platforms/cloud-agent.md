@@ -66,7 +66,7 @@ In the Cloud Agent model pickers — the new-session panel and the session compo
 
 ## Choosing where sessions run
 
-A Cloud Agent session runs in a sandbox, the environment that provides its compute. Sandbox selection is enabled for accounts enrolled in paid Cloud Agent billing, for Vercel BYOC enrollments, and for accounts Kilo enables directly; a paid enrollment covers the sizes it includes, so a size that is not enrolled stays unavailable. Personal and organization enrollment are separate: personal billing does not enable an organization's members. When your account can select a sandbox, the new-session page shows a **Sandbox** field. You can set a default sandbox for your owner account (personal or organization) and override it per repository so you do not have to pick each time. If Kilo cannot check your eligibility, the settings stay readable with your saved values and offer a retry instead of clearing the choice.
+A Cloud Agent session runs in a sandbox, the environment that provides its compute. Sandbox selection is enabled for accounts enrolled in paid Cloud Agent billing, for Vercel or AWS EC2 BYOC enrollments, and for accounts Kilo enables directly; a paid enrollment covers the sizes it includes, so a size that is not enrolled stays unavailable. Personal and organization enrollment are separate: personal billing does not enable an organization's members. When your account can select a sandbox, the new-session page shows a **Sandbox** field. You can set a default sandbox for your owner account (personal or organization) and override it per repository so you do not have to pick each time. If Kilo cannot check your eligibility, the settings stay readable with your saved values and offer a retry instead of clearing the choice.
 
 Open the Cloud Agent settings dialog from the gear at the right of the top bar. It has a **General** tab for where sessions run and a **Profiles** tab for agent environment profiles.
 
@@ -83,6 +83,10 @@ Each change saves as you make it. In an organization, members see the organizati
 When you start a session, the sandbox is resolved in this order: the sandbox you pick in the new-session field, then the repository override, then the owner default, then the platform default. A saved choice that is no longer offered, or that is not available for the repository, falls through to the next level. The new-session picker preselects the sandbox that applies and tags it **Default**.
 
 Vercel sandboxes are offered for GitHub repositories only. If your account cannot select a sandbox, the settings show where sessions run as plain text and the new-session page hides the picker.
+
+### AWS EC2 compute
+
+Eligible owners can enroll a private AWS EC2 connection for Cloud Agent sessions. Sessions run on private EC2 instances, and workspace data and environment snapshots are stored on encrypted EBS volumes. In the Cloud Agent **Compute** settings, Kilo provides a CloudFormation launch link that creates the AWS resources, then validates the installed release before enabling allocation. Setup credentials stay on the server, and the settings show only the enrollment and connection status. Accounts without access see that AWS compute is not enabled and are asked to contact Kilo.
 
 ### Personal preferences
 
@@ -280,6 +284,10 @@ Files an agent saves in `/artifacts` belong to the workspace, not only to the ch
 
 A replacement sandbox restores `/artifacts` only when the workspace starts from a tail snapshot. Outside that coverage, saved files remain available to download, but the sandbox's `/artifacts` folder may be empty.
 
+## Terminal
+
+Cloud Agent workspaces include terminal tabs for running commands in the sandbox. The terminal keeps its running shell: reloading the page reattaches to the same shell and restores its screen instead of starting a new one while the sandbox is still running. If the stored terminal does not answer before it produces any output — for example, after a sandbox restart — the tab starts a new terminal.
+
 ## Reviewing changes
 
 Select **Changes** in the chat header to open the worktree's saved change summary. It compares your work two ways: **Uncommitted** first, which shows changes in the working tree since the last commit, and **Against base branch** second, which shows the commits on the worktree branch since it diverged from the base branch. A file you committed and then edited further appears under both. Each file tab is labelled with its comparison, so you can open the same path in either one.
@@ -341,9 +349,9 @@ Profiles are owned by either a user or an organization. Names are unique per own
 
 Each owner can hold up to **100 profiles**. When an owner is at the limit, creating another profile is refused; the profiles the owner already has stay readable, editable, deletable, and selectable as the default.
 
-In the web app, manage profiles from the **Profiles** tab of the [Cloud Agent settings dialog](#choosing-where-sessions-run).
+In the web app, manage profiles from the [Cloud Agent settings dialog](#choosing-where-sessions-run). In an organization workspace, shared profiles appear under **Organization → Profiles** and your own under **You → Personal profiles**; in a personal workspace, the dialog lists your personal profiles.
 
-Only organization owners and admins can create, edit, or delete an organization-owned profile. Other members can open the profile and use it for a session, but they see its settings read-only. Personal profiles are unaffected — every account can create and manage its own.
+Only organization owners and admins can create, edit, or delete an organization-owned profile. Other members can open the profile and use it for a session, but they see its settings read-only. Personal profiles are unaffected — every account can create and manage its own. Selecting a profile chip opens the profile in the scope of its owner, organization or personal.
 
 A profile holds up to **50 variables**. Variable keys must start with a letter or underscore, then contain only letters, digits, and underscores, up to 128 characters. Names the sandbox runtime owns are reserved, such as `HOME`, `SESSION_ID`, `SESSION_HOME`, `pnpm_config_store_dir`, and any name beginning with `XDG_`, `KILO`, or `OPENCODE`. The web and mobile editors keep keys in this shape, prefixing `_` when a key would start with a digit. These rules apply when you add a variable; keys stored earlier stay editable.
 
@@ -489,6 +497,18 @@ Webhook and scheduled triggers can run a specific [agent](/docs/code-with-ai/age
 For models that support it, webhook and scheduled triggers can set a **reasoning effort** next to the model selector. **Default** leaves the model's behavior unchanged; a specific effort applies to each session the trigger starts.
 
 Triggers do not support manual env var or setup command overrides at this time.
+
+### Skipping a run while one is in progress
+
+By default, a trigger starts a new session even when an earlier session it started is still running. Turn on **Skip if a previous run is still in progress** under **Options** in the trigger form (off by default) to run only one session per trigger at a time. This suits a schedule that fires more often than a run takes to finish, so skipped ticks do not pile up duplicate sessions.
+
+A run counts as in progress from when its request is captured until the session finishes. What a skipped run does depends on how the trigger fired:
+
+- **Scheduled** — the tick is skipped, no request is recorded, and the next occurrence is still scheduled.
+- **Webhook** — the request is not captured. The trigger responds with a success result that marks the request as skipped, so the sender does not retry a delivery that was skipped on purpose.
+- **Run now** — the request returns `409 RUN_IN_PROGRESS` with the message "A previous run is still in progress", which is distinct from the "Trigger is inactive" response.
+
+If a completion callback is lost, the unfinished run is ignored after 3 hours so it cannot block the trigger indefinitely.
 
 ### Targeting an existing chat
 
