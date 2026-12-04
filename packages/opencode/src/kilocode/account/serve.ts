@@ -115,7 +115,7 @@ function project(profile: PersonalProfile, stamp: string | null): Snapshot["proj
   return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
 }
 
-function ingestOwnerId(env: Environment, subject: string) {
+export function ingestOwnerId(env: Environment, subject: string) {
   return createHash("sha256")
     .update(JSON.stringify(["session-ingest", env, subject]))
     .digest("hex")

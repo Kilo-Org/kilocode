@@ -1267,7 +1267,7 @@ export interface Interface {
 
 interface State {
   member: ModelsDev.Member // kilocode_change - provenance of the mounted Kilo catalog
-  models: Map<string, LanguageModelV3>
+  models: Map<string, { language: LanguageModelV3; credential: ManagedInference.Credential }> // kilocode_change
   providers: Record<ProviderV2.ID, Info>
   catalog: Record<ProviderV2.ID, Info>
   sdk: Map<string, { sdk: BundledSDK; credential: ReturnType<typeof ManagedInference.sdk> }> // kilocode_change
@@ -1470,7 +1470,7 @@ const layer = Layer.effect(
         const database = mapValues(catalog, toPublicInfo)
 
         const providers: Record<ProviderV2.ID, Info> = {} as Record<ProviderV2.ID, Info>
-        const languages = new Map<string, LanguageModelV3>()
+        const languages: State["models"] = new Map() // kilocode_change
         const modelLoaders: {
           [providerID: string]: CustomModelLoader
         } = {}
@@ -2105,48 +2105,55 @@ const layer = Layer.effect(
       const envs = yield* env.all()
       const key = `${model.providerID}/${model.id}`
       const route = ManagedInference.routed.get(model) // kilocode_change
-      if (!route && s.models.has(key)) return s.models.get(key)! // kilocode_change
 
       const provider = s.providers[model.providerID]
-      const bridge = yield* EffectBridge.make() // kilocode_change
-      return yield* EffectPromise.refineRejection(
-        async () => {
-          const { sdk, credential } = await resolveSDK(model, s, envs) // kilocode_change
-          const language = s.modelLoaders[model.providerID]
-            ? await s.modelLoaders[model.providerID](
-                sdk,
-                model.api.id,
-                {
-                  ...provider.options,
-                  ...model.options,
-                },
-                model,
-              )
-            : sdk.languageModel(model.api.id)
-          // kilocode_change start - a cached handle has no authority to start a new request
-          const wrapped = ManagedInference.wrap(language, (args) =>
-            bridge.promise(
-              checkInference({
-                credential,
-                headers: args.headers,
-                options: args.providerOptions,
-                scope: route?.scope ?? ManagedInference.selected.get(model),
-                verify:
-                  route || model.providerID === "kilo"
-                    ? ManagedInference.verify(modelsDevSvc, route?.choice ?? model.api.id)
-                    : undefined,
-              }),
-            ),
-          )
-          if (!route) s.models.set(key, wrapped)
-          return wrapped
+      // kilocode_change start - cache only the raw model; capture the session context per caller
+      const cached = !route ? s.models.get(key) : undefined
+      const { language, credential } =
+        cached ??
+        (yield* EffectPromise.refineRejection(
           // kilocode_change end
-        },
-        (cause) =>
-          cause instanceof NoSuchModelError
-            ? new ModelNotFoundError({ modelID: model.id, providerID: model.providerID, cause })
-            : undefined,
+          async () => {
+            const { sdk, credential } = await resolveSDK(model, s, envs) // kilocode_change
+            const language = s.modelLoaders[model.providerID]
+              ? await s.modelLoaders[model.providerID](
+                  sdk,
+                  model.api.id,
+                  {
+                    ...provider.options,
+                    ...model.options,
+                  },
+                  model,
+                )
+              : sdk.languageModel(model.api.id)
+            // kilocode_change start
+            const resolved = { language, credential }
+            if (!route) s.models.set(key, resolved)
+            return resolved
+            // kilocode_change end
+          },
+          (cause) =>
+            cause instanceof NoSuchModelError
+              ? new ModelNotFoundError({ modelID: model.id, providerID: model.providerID, cause })
+              : undefined,
+        )) // kilocode_change
+      // kilocode_change start - check freshly on every request with this caller's pin, not the warming caller's
+      const bridge = yield* EffectBridge.make()
+      return ManagedInference.wrap(language, (args) =>
+        bridge.promise(
+          checkInference({
+            credential,
+            headers: args.headers,
+            options: args.providerOptions,
+            scope: route?.scope ?? ManagedInference.selected.get(model),
+            verify:
+              route || model.providerID === "kilo"
+                ? ManagedInference.verify(modelsDevSvc, route?.choice ?? model.api.id)
+                : undefined,
+          }),
+        ),
       )
+      // kilocode_change end
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderV2.ID, query: string[]) {

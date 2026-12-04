@@ -3,6 +3,38 @@ import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
 import { RemoteAccessError } from "../../../src/kilo-sessions/remote-access"
 import type { ServerWebSocket } from "bun"
 
+describe("personal roster upgrade", () => {
+  test.each([
+    [401, "reconnect_required"],
+    [429, "rate_limited"],
+    [503, "unavailable"],
+  ])("reports an HTTP %i refusal before saying it is enabled", async (status, outcome) => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response(null, { status, headers: { "Retry-After": "5" } }),
+    })
+    const conn = RemoteWS.connect({
+      url: `ws://127.0.0.1:${server.port}`,
+      tenant: "personal",
+      log: nolog(),
+      getToken: async () => "test-token",
+      getSessions: async () => ({ sessions: [] }),
+    })
+    try {
+      expect(conn.initialUpgrade).toBeDefined()
+      await expect(conn.initialUpgrade).rejects.toMatchObject({
+        outcome,
+        ...(status === 429 ? { retryAfterSeconds: 5 } : {}),
+      })
+      expect(conn.connected).toBe(false)
+    } finally {
+      conn.close()
+      await server.stop(true)
+    }
+  })
+})
+
 function nolog() {
   return {
     info: () => {},
@@ -184,6 +216,71 @@ function createServer() {
       }),
   }
 }
+
+test("rejects an old interrupt after release and reclaim on the same roster socket", async () => {
+  const server = createServer()
+  const sessionId = `ses_${"a".repeat(26)}`
+  const firstFence = crypto.randomUUID()
+  const replacementFence = crypto.randomUUID()
+  let advertised = true
+  const seen: { id: string; current?: () => boolean }[] = []
+  const delivered = Promise.withResolvers<void>()
+  const conn = RemoteWS.connect({
+    url: server.url,
+    tenant: "personal",
+    log: nolog(),
+    getToken: async () => "test-token",
+    getSessions: async () => ({ sessions: advertised ? [{ id: sessionId, status: "busy", title: "Local turn" }] : [] }),
+    onMessage: (msg, current) => {
+      if (msg.type !== "command") return
+      seen.push({ id: msg.id, current })
+      delivered.resolve()
+    },
+  })
+
+  try {
+    await conn.initialUpgrade
+    const [socket] = server.clients
+    async function confirm(fence?: string) {
+      const frame = server.waitForMessage()
+      const heartbeat = conn.heartbeat()
+      const { confirmationId } = JSON.parse(await frame)
+      socket.send(JSON.stringify({
+        type: "heartbeat_ack",
+        confirmationId,
+        confirmedClaims: fence ? [{ sessionId, fence }] : [],
+      }))
+      await heartbeat
+    }
+    function interrupt(id: string, fence: string) {
+      socket.send(JSON.stringify({
+        type: "command",
+        id,
+        command: "interrupt",
+        sessionId,
+        data: { fence, expiresAt: Date.now() + 3_000 },
+      }))
+    }
+
+    await confirm(firstFence)
+    interrupt("original", firstFence)
+    await delivered.promise
+    expect(seen[0]?.current?.()).toBe(true)
+    advertised = false
+    await confirm()
+    advertised = true
+    await confirm(replacementFence)
+    expect(seen[0]?.current?.()).toBe(false)
+
+    interrupt("stale", firstFence)
+    interrupt("replacement", replacementFence)
+    await until(() => seen.some(item => item.id === "replacement"))
+    expect(seen.map(item => item.id)).toEqual(["original", "replacement"])
+  } finally {
+    conn.close()
+    await server.stop()
+  }
+})
 
 async function until(predicate: () => boolean, timeout = 5000) {
   const start = Date.now()
