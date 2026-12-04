@@ -59,6 +59,8 @@ export function packReviewBatches(
 ): ReviewBatch[] {
   const targetChars = options?.targetChars ?? computeBatchTargetChars(options?.contextTokens)
   const callersByHunk = indexCallersByHunk(graph.edges)
+  const hunkChars = buildHunkCharMap(graph)
+  const foundationIds = buildFoundationIds(graph.edges)
   const pureEcho = [...graph.components.filter((c) => c.isPureEcho)].sort((a, b) =>
     componentLocalityKey(graph, a).localeCompare(componentLocalityKey(graph, b)),
   )
@@ -70,12 +72,12 @@ export function packReviewBatches(
   const echoGroups: PackedGroup[] = []
 
   for (const comp of active) {
-    const chars = estimateHunksChars(graph, comp.hunkIds)
+    const chars = sumHunkChars(hunkChars, comp.hunkIds)
     if (chars <= targetChars) {
       appendToPackedGroups(activeGroups, comp.id, comp.hunkIds, chars, targetChars)
       continue
     }
-    for (const slice of splitOversizedComponent(graph, comp, targetChars)) {
+    for (const slice of splitOversizedComponent(graph, comp, targetChars, hunkChars, foundationIds)) {
       if (slice.isPureEcho) {
         appendToPackedGroups(echoGroups, comp.id, slice.hunkIds, slice.chars, targetChars)
         continue
@@ -90,16 +92,16 @@ export function packReviewBatches(
   }
 
   for (const comp of pureEcho) {
-    const chars = estimateHunksChars(graph, comp.hunkIds)
+    const chars = sumHunkChars(hunkChars, comp.hunkIds)
     if (chars <= targetChars) {
       appendToPackedGroups(echoGroups, comp.id, comp.hunkIds, chars, targetChars)
       continue
     }
-    for (const ids of splitHunksByFileLocality(graph, comp.hunkIds, targetChars)) {
+    for (const ids of splitHunksByFileLocality(graph, comp.hunkIds, targetChars, hunkChars)) {
       echoGroups.push({
         componentIds: [comp.id],
         hunkIds: ids,
-        chars: estimateHunksChars(graph, ids),
+        chars: sumHunkChars(hunkChars, ids),
         locked: true,
       })
     }
@@ -139,25 +141,38 @@ function appendToPackedGroups(
   groups.push({ componentIds: [componentId], hunkIds: [...hunkIds], chars, locked: false })
 }
 
-function splitOversizedComponent(graph: ChangeGraph, comp: GraphComponent, targetChars: number): SplitSlice[] {
-  const buckets = partitionComponentHunks(graph, comp.hunkIds)
+function splitOversizedComponent(
+  graph: ChangeGraph,
+  comp: GraphComponent,
+  targetChars: number,
+  hunkChars: ReadonlyMap<string, number>,
+  foundationIds: ReadonlySet<string>,
+): SplitSlice[] {
+  const buckets = partitionComponentHunks(graph, comp.hunkIds, foundationIds)
   return buckets.flatMap((hunkIds) => {
-    const chars = estimateHunksChars(graph, hunkIds)
-    const slices = chars > targetChars ? splitHunksByFileLocality(graph, hunkIds, targetChars) : [hunkIds]
+    const chars = sumHunkChars(hunkChars, hunkIds)
+    const slices = chars > targetChars ? splitHunksByFileLocality(graph, hunkIds, targetChars, hunkChars) : [hunkIds]
     return slices.map((ids) => ({
       hunkIds: ids,
-      chars: estimateHunksChars(graph, ids),
+      chars: sumHunkChars(hunkChars, ids),
       isPureEcho: ids.length > 0 && ids.every((id) => isEchoHunk(graph, id)),
     }))
   })
 }
 
-function partitionComponentHunks(graph: ChangeGraph, hunkIds: readonly string[]): readonly (readonly string[])[] {
-  const foundationIds = new Set(
-    graph.edges
+function buildFoundationIds(edges: readonly CausalEdge[]): Set<string> {
+  return new Set(
+    edges
       .filter((edge) => edge.kind === "def-use" || edge.kind === "rename" || edge.kind === "external-caller")
       .map((edge) => edge.fromId),
   )
+}
+
+function partitionComponentHunks(
+  graph: ChangeGraph,
+  hunkIds: readonly string[],
+  foundationIds: ReadonlySet<string>,
+): readonly (readonly string[])[] {
   const echoHunks = hunkIds.filter((id) => isEchoHunk(graph, id))
   const nonEcho = hunkIds.filter((id) => !isEchoHunk(graph, id))
   const foundationHunks = nonEcho.filter((id) => foundationIds.has(id))
@@ -165,7 +180,12 @@ function partitionComponentHunks(graph: ChangeGraph, hunkIds: readonly string[])
   return [foundationHunks, sinkHunks, echoHunks].filter((bucket) => bucket.length > 0)
 }
 
-function splitHunksByFileLocality(graph: ChangeGraph, hunkIds: readonly string[], targetChars: number): string[][] {
+function splitHunksByFileLocality(
+  graph: ChangeGraph,
+  hunkIds: readonly string[],
+  targetChars: number,
+  hunkChars: ReadonlyMap<string, number>,
+): string[][] {
   const byFile = new Map<string, string[]>()
   for (const hunkId of hunkIds) {
     const file = graph.hunks[hunkId]!.file
@@ -176,7 +196,7 @@ function splitHunksByFileLocality(graph: ChangeGraph, hunkIds: readonly string[]
 
   const fileGroups = [...byFile.entries()]
     .sort(([fileA], [fileB]) => fileLocalityKey(fileA).localeCompare(fileLocalityKey(fileB)))
-    .map(([, ids]) => ({ item: ids, chars: estimateHunksChars(graph, ids) }))
+    .map(([, ids]) => ({ item: ids, chars: sumHunkChars(hunkChars, ids) }))
 
   const slices: string[][] = []
   let pending: { readonly item: string[]; readonly chars: number }[] = []
@@ -191,7 +211,7 @@ function splitHunksByFileLocality(graph: ChangeGraph, hunkIds: readonly string[]
       flushPending()
       slices.push(
         ...packByBudget(
-          group.item.map((id) => ({ item: id, chars: estimateHunkChars(graph, id) })),
+          group.item.map((id) => ({ item: id, chars: hunkChars.get(id) ?? 0 })),
           targetChars,
         ),
       )
@@ -257,17 +277,19 @@ function componentLocalityKey(graph: ChangeGraph, comp: GraphComponent) {
   return fileLocalityKey(graph.hunks[comp.hunkIds[0]!]?.file ?? "")
 }
 
-function estimateHunkChars(graph: ChangeGraph, hunkId: string) {
-  const hunk = graph.hunks[hunkId]
-  if (!hunk) return 0
-  let chars = 0
-  for (const line of hunk.removed) chars += line.length + 2
-  for (const line of hunk.added) chars += line.length + 2
-  return chars
+function buildHunkCharMap(graph: ChangeGraph): Map<string, number> {
+  const map = new Map<string, number>()
+  for (const hunk of Object.values(graph.hunks)) {
+    let chars = 0
+    for (const line of hunk.removed) chars += line.length + 2
+    for (const line of hunk.added) chars += line.length + 2
+    map.set(hunk.id, chars)
+  }
+  return map
 }
 
-function estimateHunksChars(graph: ChangeGraph, hunkIds: readonly string[]) {
-  return hunkIds.reduce((sum, hunkId) => sum + estimateHunkChars(graph, hunkId), 0)
+function sumHunkChars(hunkChars: ReadonlyMap<string, number>, hunkIds: readonly string[]) {
+  return hunkIds.reduce((sum, hunkId) => sum + (hunkChars.get(hunkId) ?? 0), 0)
 }
 
 /**

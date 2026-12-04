@@ -602,7 +602,7 @@ export function SessionView(props: {
     if (!id) return
     if (review.active()) {
       review.cancel()
-      if (!running()) return
+      if (!running() && !working.submitting()) return
     }
     if (!running() && !working.submitting() && goal.active()) return goal.control("pause")
     void v2.api.session.interrupt({ sessionID: id }).catch(v2.report)

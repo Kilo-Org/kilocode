@@ -5,7 +5,7 @@ import type { SessionID } from "@opencode/schema/session-id"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
-import { Cause, Effect, Exit, Option, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Schema, Stream } from "effect"
 import { createReviewController, type ReviewRunController, type ReviewRunOutcome } from "./controller"
 import type { Env } from "./env"
 import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
@@ -23,30 +23,28 @@ import { generatePrompt } from "./prompt"
 import { initScope, size, type Scope } from "./scope"
 import {
   AUTOREVIEW_MODEL_STORAGE_KEY,
+  AUTOREVIEW_STORAGE_KEY,
   formatModelRef,
   formatParallelism,
   MAX_REVIEW_PARALLELISM,
   MIN_REVIEW_PARALLELISM,
   parseModelFlag,
   parseParallelismFlag,
+  readAutoReviewEnabled,
   readReviewSettings,
+  writeAutoReviewEnabled,
   writeStoredModel,
   writeStoredParallelism,
 } from "./settings"
 
+export { AUTOREVIEW_STORAGE_KEY, readAutoReviewEnabled, writeAutoReviewEnabled }
+
 export const AUTOREVIEW_COMMAND = "autoreview"
 export const AUTOREVIEW_DESCRIPTION = "toggle opt-in automatic code review after coding turns (--enable | --disable)"
-export const AUTOREVIEW_STORAGE_KEY = "autoreview/enabled"
 export const MAX_AUTOREVIEW_CYCLES = 2
 
 /** A `CRITICAL`/`WARNING` below this confidence is surfaced to the operator but never auto-fixed. */
 export const MIN_BLOCKING_CONFIDENCE = 80
-
-const AutoReviewConfig = Schema.Struct({
-  enabled: Schema.Boolean,
-}).annotate({ identifier: "KiloReview.AutoReviewConfig" })
-
-const decodeAutoReviewConfig = Schema.decodeUnknownOption(AutoReviewConfig)
 
 const AutoReviewAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("enable") }),
@@ -83,20 +81,6 @@ export function autoReviewHelp(error?: string) {
 - \`--cancel\`      Cancel an in-progress review for this session.
 - \`--model\`       Set the auto-review model (\`<provider>/<model>\`) or \`default\` to use the harness fast/small model.
 - \`--parallelism\` Set max parallel review sub-agents (\`${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}\`) or \`default\` to use config/default.`
-}
-
-export function readAutoReviewEnabled(storage: Context["storage"]) {
-  return storage.get(AUTOREVIEW_STORAGE_KEY).pipe(
-    Effect.map((raw) => {
-      const decoded = decodeAutoReviewConfig(raw)
-      return Option.isSome(decoded) ? decoded.value.enabled : false
-    }),
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false))),
-  )
-}
-
-export function writeAutoReviewEnabled(storage: Context["storage"], enabled: boolean) {
-  return storage.set(AUTOREVIEW_STORAGE_KEY, { enabled })
 }
 
 type SessionCycleState = {

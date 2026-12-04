@@ -21,6 +21,20 @@ const decodeEnabled = Schema.decodeUnknownOption(EnabledConfig)
 const decodeModelRef = Schema.decodeUnknownOption(Schema.NullOr(Model.Ref))
 const decodeParallelism = Schema.decodeUnknownOption(Schema.NullOr(KiloReviewRpc.Parallelism))
 
+export function readAutoReviewEnabled(storage: Context["storage"]): Effect.Effect<boolean> {
+  return storage.get(AUTOREVIEW_STORAGE_KEY).pipe(
+    Effect.map((raw) => {
+      const decoded = decodeEnabled(raw)
+      return Option.isSome(decoded) ? decoded.value.enabled : false
+    }),
+    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false))),
+  )
+}
+
+export function writeAutoReviewEnabled(storage: Context["storage"], enabled: boolean) {
+  return storage.set(AUTOREVIEW_STORAGE_KEY, { enabled })
+}
+
 export function readStoredModel(storage: Context["storage"], key: string): Effect.Effect<Model.Ref | null> {
   return storage.get(key).pipe(
     Effect.map((raw) => {
@@ -53,11 +67,7 @@ export function writeStoredParallelism(storage: Context["storage"], value: numbe
 
 export function readReviewSettings(storage: Context["storage"]): Effect.Effect<KiloReviewRpc.ReviewSettings> {
   return Effect.gen(function* () {
-    const enabledRaw = yield* storage.get(AUTOREVIEW_STORAGE_KEY).pipe(
-      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-    )
-    const decodedEnabled = decodeEnabled(enabledRaw)
-    const autoReviewEnabled = Option.isSome(decodedEnabled) ? decodedEnabled.value.enabled : false
+    const autoReviewEnabled = yield* readAutoReviewEnabled(storage)
     const reviewModel = yield* readStoredModel(storage, REVIEW_MODEL_STORAGE_KEY)
     const autoReviewModel = yield* readStoredModel(storage, AUTOREVIEW_MODEL_STORAGE_KEY)
     const reviewParallelism = yield* readStoredParallelism(storage)
@@ -71,7 +81,7 @@ export function writeReviewSettings(
 ): Effect.Effect<KiloReviewRpc.ReviewSettings> {
   return Effect.gen(function* () {
     if (patch.autoReviewEnabled !== undefined) {
-      yield* storage.set(AUTOREVIEW_STORAGE_KEY, { enabled: patch.autoReviewEnabled })
+      yield* writeAutoReviewEnabled(storage, patch.autoReviewEnabled)
     }
     if (patch.reviewModel !== undefined) {
       yield* writeStoredModel(storage, REVIEW_MODEL_STORAGE_KEY, patch.reviewModel)

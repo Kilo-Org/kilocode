@@ -135,12 +135,16 @@ export function createReviewController(): ReviewRunController {
 
         return yield* Effect.gen(function* () {
           yield* publish(sessionID, entry.status)
-          return yield* Effect.raceFirst(
+          const outcome = yield* Effect.raceFirst(
             work(handle).pipe(Effect.map((value) => ({ kind: "completed" as const, value }))),
             Deferred.await(cancelSignal).pipe(
               Effect.map(() => ({ kind: "cancelled" as const, reviewId: entry.status.reviewId })),
             ),
           )
+          // If work observed `entry.cancelled` (e.g. `setRunning`/`bindReview` returned false) and exited before the
+          // `cancelSignal` fiber won `raceFirst`, still report cancellation so callers emit the cancelled notice.
+          if (entry.cancelled) return { kind: "cancelled" as const, reviewId: entry.status.reviewId }
+          return outcome
         }).pipe(
           Effect.ensuring(
             Effect.gen(function* () {

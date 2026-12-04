@@ -2,11 +2,11 @@ import { Ripgrep } from "@opencode/core/ripgrep"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import type { SessionMessage } from "@opencode/schema/session-message"
-import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
+import { isSupportedGrammarExtension } from "@kilocode/kilo-indexing/tree-sitter"
 import { parsePatch } from "diff"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
-import { findExternalCallers } from "./graph-callers"
+import { findExternalCallers, loadCachedLanguageParsers, type ParserMap } from "./graph-callers"
 import { deriveSessionProvenance, HunkProvenance } from "./graph-provenance"
 
 /** Minimum identical-shape hunks required before collapsing into an echo class (precision over recall). */
@@ -241,7 +241,7 @@ export function indexHunks(patches: readonly FileDiff.Info[]) {
 function attachSymbols(
   rawHunks: ReturnType<typeof indexHunks>,
   fileSymbols: Readonly<Record<string, FileSymbols>>,
-  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+  parsers?: ParserMap,
 ): Omit<IndexedHunk, "shapeClassId">[] {
   return rawHunks.map((hunk) => {
     const removedSymbols = extractRemovedSymbols(hunk, parsers)
@@ -304,7 +304,7 @@ function attachSymbols(
 
 function extractRemovedSymbols(
   hunk: { readonly file: string; readonly removed: readonly string[] },
-  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+  parsers?: ParserMap,
 ): FileSymbols {
   if (hunk.removed.length === 0 || !parsers) return { definitions: [], references: [] }
   const ext = path.extname(hunk.file).toLowerCase().slice(1)
@@ -371,7 +371,7 @@ function collectChangedSymbols(hunks: readonly Omit<IndexedHunk, "shapeClassId">
 export function normalizeLineForShape(
   line: string,
   preserveSymbols: ReadonlySet<string>,
-  parser?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
+  parser?: ParserMap[string]["parser"],
 ): string {
   const trimmed = line.trim()
   if (!trimmed) return ""
@@ -389,7 +389,7 @@ function normalizeLineLexical(trimmed: string, preserveSymbols: ReadonlySet<stri
 function normalizeLinesWithAst(
   trimmedLines: readonly string[],
   preserveSymbols: ReadonlySet<string>,
-  parser: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
+  parser: ParserMap[string]["parser"],
 ): string[] {
   if (trimmedLines.length === 0) return []
   const tree = parser.parse(trimmedLines.join("\n"))
@@ -427,7 +427,7 @@ function normalizeLinesWithAst(
 function normalizeBlockForShape(
   lines: readonly string[],
   preserveSymbols: ReadonlySet<string>,
-  parser?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"],
+  parser?: ParserMap[string]["parser"],
 ): string {
   const trimmed = lines.map((line) => line.trim()).filter(Boolean)
   if (trimmed.length === 0) return ""
@@ -440,7 +440,7 @@ function normalizeBlockForShape(
 function computeShapeKey(
   hunk: { readonly file: string; readonly removed: readonly string[]; readonly added: readonly string[] },
   preserveSymbols: ReadonlySet<string>,
-  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+  parsers?: ParserMap,
 ) {
   const ext = path.extname(hunk.file).toLowerCase().slice(1)
   const parser = parsers?.[ext]?.parser
@@ -452,7 +452,7 @@ function computeShapeKey(
 function classifyShapes(
   raw: readonly Omit<IndexedHunk, "shapeClassId">[],
   changedSymbols: ReadonlySet<string>,
-  parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>,
+  parsers?: ParserMap,
 ) {
   const buckets = new Map<string, string[]>()
   const keyToClassId = new Map<string, string>()
@@ -525,23 +525,14 @@ function addSameFileOrphanEdges(
   currentEdges: readonly CausalEdge[],
   add: (edge: CausalEdge) => void,
 ) {
-  const parent = new Map<string, string>(hunks.map((hunk) => [hunk.id, hunk.id]))
-  const find = (id: string): string => {
-    const p = parent.get(id)!
-    if (p === id) return id
-    const root = find(p)
-    parent.set(id, root)
-    return root
-  }
+  const dsu = createDisjointSet(hunks.map((hunk) => hunk.id))
   const degree = new Map<string, number>()
   for (const edge of currentEdges) {
     if (edge.kind === "external-caller") continue
-    if (!parent.has(edge.fromId) || !parent.has(edge.toId)) continue
+    if (!dsu.has(edge.fromId) || !dsu.has(edge.toId)) continue
     degree.set(edge.fromId, (degree.get(edge.fromId) ?? 0) + 1)
     degree.set(edge.toId, (degree.get(edge.toId) ?? 0) + 1)
-    const ra = find(edge.fromId)
-    const rb = find(edge.toId)
-    if (ra !== rb) parent.set(rb, ra)
+    dsu.union(edge.fromId, edge.toId)
   }
 
   const byFile = new Map<string, IndexedHunk[]>()
@@ -552,12 +543,17 @@ function addSameFileOrphanEdges(
   }
 
   for (const fileHunks of byFile.values()) {
-    const orphans = fileHunks.filter(
-      (h) => (degree.get(h.id) ?? 0) === 0 && h.symbolsDefined.length === 0 && !h.enclosingSymbol,
-    )
+    const orphans: IndexedHunk[] = []
+    const connected: IndexedHunk[] = []
+    for (const hunk of fileHunks) {
+      if ((degree.get(hunk.id) ?? 0) === 0 && hunk.symbolsDefined.length === 0 && !hunk.enclosingSymbol) {
+        orphans.push(hunk)
+        continue
+      }
+      connected.push(hunk)
+    }
     if (orphans.length === 0) continue
-    const connected = fileHunks.filter((h) => !orphans.includes(h))
-    const connectedRoots = new Set(connected.map((h) => find(h.id)))
+    const connectedRoots = new Set(connected.map((h) => dsu.find(h.id)))
     const anchor = connectedRoots.size === 1 ? connected[0]! : orphans[0]!
     for (const orphan of orphans) {
       if (orphan.id !== anchor.id) add({ fromId: anchor.id, toId: orphan.id, kind: "same-file" })
@@ -686,30 +682,18 @@ function partitionComponents(
   shapeClasses: Readonly<Record<string, ShapeClass>>,
   edges: readonly CausalEdge[],
 ): GraphComponent[] {
-  const parent = new Map<string, string>(hunks.map((hunk) => [hunk.id, hunk.id]))
-  const find = (id: string): string => {
-    const p = parent.get(id)!
-    if (p === id) return id
-    const root = find(p)
-    parent.set(id, root)
-    return root
-  }
-  const union = (a: string, b: string) => {
-    const ra = find(a)
-    const rb = find(b)
-    if (ra !== rb) parent.set(rb, ra)
-  }
+  const dsu = createDisjointSet(hunks.map((hunk) => hunk.id))
 
   for (const edge of edges) {
     if (edge.kind === "external-caller") continue
-    if (parent.has(edge.fromId) && parent.has(edge.toId)) union(edge.fromId, edge.toId)
+    if (dsu.has(edge.fromId) && dsu.has(edge.toId)) dsu.union(edge.fromId, edge.toId)
   }
 
   const callersByHunk = indexCallersByHunk(edges)
 
   const groups = new Map<string, IndexedHunk[]>()
   for (const hunk of hunks) {
-    const root = find(hunk.id)
+    const root = dsu.find(hunk.id)
     const list = groups.get(root) ?? []
     list.push(hunk)
     groups.set(root, list)
@@ -740,7 +724,7 @@ function assembleGraph(input: {
   readonly changedSymbols: ReadonlySet<string>
   readonly externalCallers: readonly ExternalCaller[]
   readonly provenance?: Readonly<Record<string, HunkProvenance>>
-  readonly parsers?: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
+  readonly parsers?: ParserMap
 }): ChangeGraph {
   const { hunks, shapeClasses } = classifyShapes(input.hunks, input.changedSymbols, input.parsers)
   const withProvenance = hunks.map((hunk) => {
@@ -785,7 +769,7 @@ async function parseFileSymbols(files: readonly string[], directory: string, sig
   const supported = files.filter((file) => isSupportedGrammarExtension(path.extname(file).toLowerCase().slice(1)))
   if (supported.length === 0) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
 
-  const parsers = await loadRequiredLanguageParsers(supported).catch(() => undefined)
+  const parsers = await loadCachedLanguageParsers(supported, signal)
   if (!parsers || signal?.aborted) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
 
   const fileSymbols: Record<string, FileSymbols> = {}
@@ -807,7 +791,7 @@ async function parseFileSymbols(files: readonly string[], directory: string, sig
 
 function extractSymbolsWithParser(
   content: string,
-  entry: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string],
+  entry: ParserMap[string],
   ext: string,
 ): FileSymbols {
   const tree = entry.parser.parse(content)
@@ -820,7 +804,7 @@ function extractSymbolsWithParser(
 }
 
 function buildSymbolSpans(
-  captures: ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["query"]["captures"]>,
+  captures: ReturnType<ParserMap[string]["query"]["captures"]>,
   ext: string,
 ) {
   const defNodes: { startLine: number; endLine: number }[] = []
@@ -857,7 +841,7 @@ function buildSymbolSpans(
 }
 
 function hasExportAncestor(
-  node: NonNullable<ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"]["parse"]>>["rootNode"],
+  node: NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"],
 ): boolean {
   let cursor = node.parent
   while (cursor) {
@@ -869,7 +853,7 @@ function hasExportAncestor(
 
 /** Excludes local declarations/arrows nested inside a function or test callback body (e.g. `const fetch = () => ...`). */
 function isNestedInsideFunctionBody(
-  node: NonNullable<ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"]["parse"]>>["rootNode"],
+  node: NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"],
 ): boolean {
   let cursor = node.parent?.parent
   while (cursor) {
@@ -880,7 +864,7 @@ function isNestedInsideFunctionBody(
 }
 
 function collectIdentifierReferences(
-  root: NonNullable<ReturnType<Awaited<ReturnType<typeof loadRequiredLanguageParsers>>[string]["parser"]["parse"]>>["rootNode"],
+  root: NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"],
 ) {
   const refs: { name: string; line: number }[] = []
   const stack = [root]
@@ -908,6 +892,23 @@ export function indexCallersByHunk(edges: readonly CausalEdge[]): Map<string, st
     callersByHunk.set(edge.fromId, list)
   }
   return callersByHunk
+}
+
+function createDisjointSet(ids: readonly string[]) {
+  const parent = new Map<string, string>(ids.map((id) => [id, id]))
+  const find = (id: string): string => {
+    const p = parent.get(id)!
+    if (p === id) return id
+    const root = find(p)
+    parent.set(id, root)
+    return root
+  }
+  const union = (a: string, b: string) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent.set(rb, ra)
+  }
+  return { has: (id: string) => parent.has(id), find, union }
 }
 
 function unique<T>(items: readonly T[]) {

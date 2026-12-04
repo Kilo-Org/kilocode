@@ -1353,6 +1353,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n"
       let childCount = 0
       const cycle1Started = await Effect.runPromise(Deferred.make<void>())
+      const turn2Evaluated = await Effect.runPromise(Deferred.make<void>())
       const releaseCycle1 = await Effect.runPromise(Deferred.make<void>())
       const reviewStore = createReviewStore()
       const [, , submitBatch] = makeReviewTools(reviewStore)
@@ -1364,25 +1365,28 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         session: {
           get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
           context: () =>
-            Effect.succeed([
-              { id: promptId, type: "user", text: `Update auth (${promptId})` },
-              {
-                id: `msg_a_${promptId}`,
-                type: "assistant",
-                content: [
-                  {
-                    type: "tool",
-                    id: "call_1",
-                    name: "edit",
-                    state: {
-                      status: "completed",
-                      input: { path: path.join(dir, "src/auth.ts"), oldString: "false", newString: "true" },
-                      content: [{ type: "text", text: "ok" }],
+            Effect.gen(function* () {
+              if (promptId === "msg_u2") yield* Deferred.succeed(turn2Evaluated, undefined).pipe(Effect.ignore)
+              return [
+                { id: promptId, type: "user", text: `Update auth (${promptId})` },
+                {
+                  id: `msg_a_${promptId}`,
+                  type: "assistant",
+                  content: [
+                    {
+                      type: "tool",
+                      id: "call_1",
+                      name: "edit",
+                      state: {
+                        status: "completed",
+                        input: { path: path.join(dir, "src/auth.ts"), oldString: "false", newString: "true" },
+                        content: [{ type: "text", text: "ok" }],
+                      },
                     },
-                  },
-                ],
-              },
-            ]),
+                  ],
+                },
+              ]
+            }),
           create: () =>
             Effect.sync(() => {
               childCount += 1
@@ -1447,8 +1451,9 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             patchText =
               "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = Boolean(1)\n"
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
-            // Give the forked watcher fiber a moment to hit the in-flight skip and record pendingRerun.
-            yield* Effect.sleep("50 millis")
+            // Wait until the forked watcher reads Turn 2's context and synchronously records pendingRerun in evaluate().
+            yield* Deferred.await(turn2Evaluated)
+            yield* Effect.yieldNow
             expect(childCount).toBe(1)
 
             // 3. Releasing Cycle 1 must finish Turn 1 AND automatically run Cycle 1 for Turn 2.
@@ -1585,5 +1590,26 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test("controller reports cancelled even when work exits immediately after setRunning returns false", async () => {
+    const controller = createReviewController()
+    const sessionID = SessionID.make("ses_cancel_race")
+
+    const outcome = await Effect.runPromise(
+      controller.run({
+        sessionID,
+        kind: "manual",
+        work: (handle) =>
+          Effect.gen(function* () {
+            yield* controller.cancel(sessionID)
+            const started = yield* handle.setRunning({ reviewId: "rev_race_1", totalBatches: 2 })
+            expect(started).toBe(false)
+            return true
+          }),
+      }),
+    )
+
+    expect(outcome).toEqual({ kind: "cancelled", reviewId: null })
   })
 })

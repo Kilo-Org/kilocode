@@ -35,8 +35,45 @@ const RgMatchEvent = Schema.fromJsonString(
 
 const decodeRgMatch = Schema.decodeUnknownOption(RgMatchEvent)
 
-type ParserMap = Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
+export type ParserMap = Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
 type SyntaxNode = NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"]
+
+const cachedParsers: ParserMap = {}
+let pendingParserLoad: Promise<void> = Promise.resolve()
+
+/**
+ * Loads and caches Tree-sitter WASM `Parser`/`Query` handles per file extension across review runs so repeated
+ * `/review` and `/autoreview` invocations reuse compiled grammars instead of leaking WASM allocations.
+ */
+export async function loadCachedLanguageParsers(
+  files: readonly string[],
+  signal?: AbortSignal,
+): Promise<ParserMap | undefined> {
+  if (signal?.aborted) return undefined
+  const exts = [
+    ...new Set(files.map((file) => path.extname(file).toLowerCase().slice(1)).filter(isSupportedGrammarExtension)),
+  ]
+  if (exts.length === 0) return {}
+  const missing = exts.filter((ext) => !cachedParsers[ext])
+  if (missing.length > 0) {
+    const load = pendingParserLoad.then(async () => {
+      for (const ext of missing) {
+        if (cachedParsers[ext]) continue
+        const loaded = await loadRequiredLanguageParsers([`file.${ext}`]).catch(() => undefined)
+        if (loaded?.[ext]) cachedParsers[ext] = loaded[ext]
+      }
+    })
+    pendingParserLoad = load
+    await load
+  }
+  if (signal?.aborted) return undefined
+  const result: ParserMap = {}
+  for (const ext of exts) {
+    const entry = cachedParsers[ext]
+    if (entry) result[ext] = entry
+  }
+  return result
+}
 
 /**
  * Finds unchanged external callers of modified/deleted exported symbols:
@@ -162,9 +199,7 @@ const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeS
   })
   const extraParsers =
     missingExtFiles.length > 0
-      ? yield* Effect.promise((signal) =>
-          signal.aborted ? Promise.resolve(undefined) : loadRequiredLanguageParsers(missingExtFiles).catch(() => undefined),
-        )
+      ? yield* Effect.promise((signal) => loadCachedLanguageParsers(missingExtFiles, signal))
       : undefined
   const parsers: ParserMap = { ...input.existingParsers, ...extraParsers }
 
