@@ -28,6 +28,7 @@ export function createAutoApproveBridge(
     void send()
   })
   return {
+    refresh: send,
     dispose: () => {
       disposed = true
       unsubscribe()

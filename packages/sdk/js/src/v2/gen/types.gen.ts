@@ -4357,6 +4357,12 @@ export type ConflictError = {
   resource?: string
 }
 
+export type ServiceUnavailableError = {
+  _tag: "ServiceUnavailableError"
+  message: string
+  service?: string
+}
+
 export type KiloWorkDenied = {
   reason: KiloAccountReason
   message: string
@@ -5073,12 +5079,6 @@ export type UpstreamError = {
   message: string
   service?: string
   status?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
-}
-
-export type ServiceUnavailableError = {
-  _tag: "ServiceUnavailableError"
-  message: string
-  service?: string
 }
 
 export type SessionHostPaymentRequiredError = {
@@ -17559,6 +17559,10 @@ export type InstanceReloadErrors = {
    * ConflictError
    */
   409: ConflictError
+  /**
+   * ServiceUnavailableError
+   */
+  503: ServiceUnavailableError
 }
 
 export type InstanceReloadError = InstanceReloadErrors[keyof InstanceReloadErrors]

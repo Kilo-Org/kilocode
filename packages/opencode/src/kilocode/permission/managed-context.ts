@@ -493,7 +493,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   auth: Auth.Interface,
   config: Config.Interface,
   organization?: string,
-  revalidate = false,
+  mode: "cached" | "reload" | "export" = "cached",
 ): Effect.fn.Return<PolicyState> {
   const override = normalize(organization)
   if (organization !== undefined && !override) return unavailable("unknown", "invalid")
@@ -587,9 +587,10 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   const result =
     managed || enrolled
       ? yield* Effect.promise(() =>
-          (revalidate ? exportPolicy : client).get(
+          (mode === "export" ? exportPolicy : client).get(
             { origin, organization: org, account, token: bearer, os, grantVersion: managed?.version },
             () => Effect.runPromiseWith(ctx)(valid),
+            mode === "reload",
           ),
         )
       : undefined

@@ -87,7 +87,7 @@ const issue = Effect.fnUntraced(function* (
 ) {
   if (!Telemetry.isEnabled() || rev === undefined || rev !== revision() || !rev.startsWith("idle")) return null
   const consent = Telemetry.consent()
-  const resolve = Managed.resolve(auth, config, undefined, true).pipe(
+  const resolve = Managed.resolve(auth, config, undefined, "export").pipe(
     Effect.withTracerEnabled(false),
     Effect.catchCause(() => Effect.succeed(undefined)),
     Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed(undefined) }),

@@ -2700,7 +2700,7 @@ export class Instance extends HeyApiClient {
   /**
    * Reload project
    *
-   * Atomically dispose and reboot every loaded instance of the project, reloading config, skills, agents, commands, and MCP prompts from disk. Returns 409 if any session in the project is actively running.
+   * Dispose and reboot the project's loaded instances, reload configuration from disk, and revalidate the current organization policy. Returns 409 while a session is running and 503 if the policy could not be refreshed.
    */
   public reload<ThrowOnError extends boolean = false>(
     parameters?: {

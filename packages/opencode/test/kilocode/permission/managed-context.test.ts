@@ -563,6 +563,18 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
     expect(second.stamp).not.toBe(first.stamp)
     expect(requests).toEqual(["/token", route(org), "/token", route(org), route(org)])
 
+    telemetry = "restrict"
+    expect(yield* resolve(auth, cfg)).toEqual(second)
+    const reloaded = yield* resolve(auth, cfg, undefined, "reload")
+    expect(reloaded).toMatchObject({
+      status: "active",
+      policy: { revision: 2, policy: { client_configuration: { disable_telemetry: true } } },
+    })
+    expect(yield* resolve(auth, cfg)).toEqual(reloaded)
+    telemetry = "unavailable"
+    expect(yield* resolve(auth, cfg, undefined, "reload")).toMatchObject({ status: "unavailable" })
+    expect(yield* resolve(auth, cfg)).toMatchObject({ status: "unavailable" })
+
     // UTS selection is not proof of a session's actual billing organization.
     yield* Effect.acquireRelease(
       Effect.sync(() => {

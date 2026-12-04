@@ -6282,7 +6282,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     ])
   }
 
-  /** Reload config, skills, agents, and commands from disk by rebooting the project's instances. */
+  /** Reload project configuration and revalidate organization policy in Core. */
   private async handleReload(): Promise<void> {
     if (!this.client) {
       console.warn("[Kilo New] handleReload: no client connection")
@@ -6304,10 +6304,20 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       }
       console.error("[Kilo New] handleReload: reload endpoint failed:", err)
       const detail = err instanceof Error && err.message ? err.message : "See extension logs for details."
-      vscode.window.showErrorMessage(`Reload failed. ${detail}`)
+      vscode.window.showErrorMessage(
+        status === 503
+          ? "Project reloaded, but Kilo could not refresh the organization policy. Retry /reload."
+          : `Reload failed. ${detail}`,
+      )
+      if (status === 503) {
+        this.invalidateDollars()
+        await this.autoApproveBridge?.refresh()
+      }
       return
     }
     this.clearCommandsCache()
+    this.invalidateDollars()
+    void this.autoApproveBridge?.refresh()
     if (!sameDirectory(dir, this.getWorkspaceDirectory())) {
       await this.reloadAfterAuthChange()
       return
@@ -6317,6 +6327,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.fetchAndSendAgents(),
       this.fetchAndSendSkills(),
       this.fetchAndSendCommands(),
+      this.fetchAndSendProviders(),
     ])
   }
 
