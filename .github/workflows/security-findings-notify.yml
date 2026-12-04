@@ -2,8 +2,8 @@
 name: Security findings notify
 
 # Posts open security alerts to Slack, and pings the channel when a critical
-# finding breaches its resolution SLA. Read-only; follows the cron pattern from
-# watch-opencode-releases.yml. Three sources: Dependabot alerts, code scanning
+# finding breaches its resolution SLA. Read-only; follows the cron pattern of
+# the other notify workflows. Three sources: Dependabot alerts, code scanning
 # (CodeQL) alerts and secret scanning alerts. Dependabot and code scanning
 # alerts below SECURITY_MIN_SEVERITY (default: high) are skipped. A leaked
 # secret always counts as critical.

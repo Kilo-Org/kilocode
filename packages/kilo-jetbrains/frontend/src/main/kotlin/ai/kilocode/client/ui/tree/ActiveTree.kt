@@ -799,13 +799,7 @@ internal class ActiveTreeView(
         val fg = if (entry.allowsChildren) UIUtil.getListForeground()
             else UIUtil.getTreeForeground(active, active || focused)
         val background = background
-        // Branches keep the tree surface; the geometry painter underlines the selected header.
-        val highlight = when {
-            entry.allowsChildren -> null
-            selected -> UIUtil.getTreeBackground(true, active)
-            hovered -> JBUI.CurrentTheme.Tree.Hover.background(focused)
-            else -> null
-        }
+        val highlight = highlight(entry, selected, active, hovered, focused)
         val backdrop = highlight ?: background
         val actions = actionsVisible(enabled, selected, hovered, active)
         return ActiveRenderState(
@@ -830,6 +824,16 @@ internal class ActiveTreeView(
             interactive = ui is CustomBoundsTreeUI,
         )
     }
+
+    // Section fills stay fixed; the geometry painter underlines the selected header.
+    @RequiresEdt
+    private fun highlight(entry: ActiveEntry, selected: Boolean, active: Boolean, hovered: Boolean, focused: Boolean) =
+        when {
+            entry.allowsChildren -> if (entry.item.fixedBackdrop) UIUtil.getTreeBackground(true, false) else null
+            selected -> UIUtil.getTreeBackground(true, active)
+            hovered -> JBUI.CurrentTheme.Tree.Hover.background(focused)
+            else -> null
+        }
 
     private fun actionsVisible(enabled: Boolean, selected: Boolean, hovered: Boolean, active: Boolean): Boolean =
         enabled && when {

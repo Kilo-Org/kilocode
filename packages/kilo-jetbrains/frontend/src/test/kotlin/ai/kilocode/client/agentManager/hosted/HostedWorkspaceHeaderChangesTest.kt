@@ -13,14 +13,14 @@ class HostedWorkspaceHeaderChangesTest : BasePlatformTestCase() {
     private val ref = HostedWorkspaceRefDto("cloud", "workspace")
 
     fun `test saved scopes project into shared header models with saturation`() {
-        val changes = captured(listOf(
+        val changes = requireNotNull(captured(listOf(
             comparison("origin/main", listOf(
                 file("a.kt", "against-base-branch", Int.MAX_VALUE.toLong() + 10, 2),
                 file("b.kt", "uncommitted", 7, 3, tracked = false),
                 file("ignored.kt", null, 100, 100),
             )),
             comparison("origin/main", listOf(file("omitted.bin", "against-base-branch", 0, 4))),
-        )).headerChanges()
+        )).headerChanges())
 
         assertEquals(Int.MAX_VALUE, changes.stats.additions)
         assertEquals(6, changes.stats.deletions)
@@ -35,35 +35,28 @@ class HostedWorkspaceHeaderChangesTest : BasePlatformTestCase() {
         assertFalse(changes.dirty.incomplete)
     }
 
-    fun `test multiple bases avoid a misleading label and uncaptured snapshots read as unknown`() {
-        val mixed = captured(listOf(
+    fun `test multiple bases avoid a misleading label and unavailable snapshots have no summary`() {
+        val mixed = requireNotNull(captured(listOf(
             comparison("main", listOf(file("a", "against-base-branch", 1, 0))),
             comparison("develop", listOf(file("b", "against-base-branch", 1, 0))),
-        )).headerChanges()
+        )).headerChanges())
         assertEquals("", mixed.stats.base)
 
         for (status in listOf("not_captured", "inconsistent")) {
-            val unknown = HostedWorkspaceChangesDto(ref, status, null, null, false, null).headerChanges()
-            assertTrue(unknown.stats.unavailable)
-            assertTrue(unknown.dirty.unavailable)
-            assertTrue(unknown.stats.reason.isNotBlank())
-            assertEquals(unknown.stats.reason, unknown.dirty.reason)
-            assertEquals(0, unknown.stats.files)
-            assertEquals(0, unknown.dirty.files)
-            assertFalse(unknown.stats.incomplete)
+            assertNull(HostedWorkspaceChangesDto(ref, status, null, null, false, null).headerChanges())
         }
     }
 
     fun `test truncated or incomplete file counts project as a lower bound`() {
-        val truncated = HostedWorkspaceChangesDto(ref, "captured", 1, "2026-11-18T00:00:00Z", true,
-            listOf(comparison("origin/main", listOf(file("a", "against-base-branch", 1, 0))))).headerChanges()
+        val truncated = requireNotNull(HostedWorkspaceChangesDto(ref, "captured", 1, "2026-11-18T00:00:00Z", true,
+            listOf(comparison("origin/main", listOf(file("a", "against-base-branch", 1, 0))))).headerChanges())
         assertTrue(truncated.stats.incomplete)
         assertTrue(truncated.dirty.incomplete)
         assertFalse(truncated.stats.unavailable)
 
-        val partial = captured(listOf(
+        val partial = requireNotNull(captured(listOf(
             comparison("origin/main", listOf(file("a", "against-base-branch", 1, 0, complete = false))),
-        )).headerChanges()
+        )).headerChanges())
         assertTrue(partial.stats.incomplete)
         assertTrue(partial.dirty.incomplete)
         assertEquals(1, partial.stats.files)

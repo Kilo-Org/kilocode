@@ -102,6 +102,8 @@ runs:
           urls=("https://github.com/${OWNER}/")
         fi
         for url in "${urls[@]}"; do
+          # Git LFS omits the path from credential requests unless this is enabled.
+          git config --global "credential.${url}.useHttpPath" true
           git config --global --replace-all "credential.${url}.helper" ""
           git config --global --add "credential.${url}.helper" "$helper"
         done

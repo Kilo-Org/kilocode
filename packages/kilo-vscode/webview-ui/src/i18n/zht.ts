@@ -617,6 +617,7 @@ export const dict = {
   "deviceAuth.status.waiting": "等待授權中...",
   "deviceAuth.status.success": "登入成功！",
   "deviceAuth.status.failed": "登入失敗",
+  "deviceAuth.error.rateLimited": "登入嘗試次數過多。請在 {{delay}}後重試。",
   "deviceAuth.error.detailsTitle": "登入錯誤詳細資訊",
   "deviceAuth.status.cancelled": "登入已取消",
   "deviceAuth.action.tryAgain": "重試",
@@ -634,6 +635,15 @@ export const dict = {
   "profile.unavailable": "無法載入你的 Kilo 個人資料。Kilo 目前可能無法連線。",
   "profile.stale": "無法重新整理你的個人資料。正在顯示上次載入的資訊。",
   "profile.action.login": "使用 Kilo Code 登入",
+  "profile.reconnect.title": "Kilo 帳戶模式",
+  "profile.reconnect.description": "重新連接 Kilo，將此帳戶移轉到新的安全登入方式。你的帳戶保持不變。",
+  "profile.reconnect.action": "重新連接 Kilo",
+  "profile.reconnect.confirm.title": "這是你的 Kilo 帳戶嗎？",
+  "profile.reconnect.confirm.description":
+    "Kilo 無法驗證此裝置上儲存的帳戶，因此檢查了你登入所用的帳戶。核准後將保留同一帳戶。",
+  "profile.reconnect.confirm.account": "以 {account} 重新連接",
+  "profile.reconnect.cancel": "取消",
+  "deviceAuth.title.reconnect": "正在重新連接你的 Kilo 帳戶",
   "profile.balance.title": "餘額",
   "profile.balance.refresh": "重新整理餘額",
   "profile.usage.title": "方案與用量",
@@ -693,9 +703,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "讓所有供應商的模型都可使用網頁搜尋。",
   "settings.checkpoints.title": "檢查點",
   "settings.display.title": "顯示",
-  "settings.autocomplete.title": "自動完成",
-  "settings.autocomplete.model.title": "自動補全模型",
-  "settings.autocomplete.model.description": "選擇用於內聯程式碼補全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -749,6 +756,7 @@ export const dict = {
 
   "dialog.model.noProviders": "沒有供應商",
   "dialog.model.unavailable": "Kilo 模型無法使用",
+  "dialog.model.selectedUnavailable": "{{model}}（{{provider}}）無法使用。請重新連線至供應商或選擇其他模型。",
   "dialog.model.loadFailed": "無法載入此專案的供應商。",
 
   "prompt.placeholder.connecting": "正在連線至伺服器...",
@@ -822,13 +830,6 @@ export const dict = {
 
   "common.add": "新增",
 
-  "settings.autocomplete.autoTrigger.title": "啟用自動內嵌補全",
-  "settings.autocomplete.autoTrigger.description": "在您輸入時自動顯示內嵌補全建議",
-  "settings.autocomplete.smartKeybinding.title": "啟用智慧內嵌任務快捷鍵",
-  "settings.autocomplete.smartKeybinding.description": "使用智慧快捷鍵觸發內嵌任務",
-  "settings.autocomplete.chatAutocomplete.title": "啟用聊天文字方塊自動補全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文字方塊中顯示自動補全建議",
-  "settings.autocomplete.modelsHint": "若要選擇用於自動補全的模型，請參閱模型設定。",
   "settings.notifications.sounds": "聲音",
   "settings.notifications.enable.title": "啟用聲音通知",
   "settings.notifications.enable.description": "在工作階段完成、遇到錯誤或需要你輸入時播放聲音",

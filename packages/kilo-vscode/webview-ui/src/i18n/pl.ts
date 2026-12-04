@@ -643,6 +643,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Oczekiwanie na autoryzację...",
   "deviceAuth.status.success": "Logowanie powiodło się!",
   "deviceAuth.status.failed": "Logowanie nie powiodło się",
+  "deviceAuth.error.rateLimited": "Zbyt wiele prób logowania. Czas do następnej próby: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Szczegóły błędu logowania",
   "deviceAuth.status.cancelled": "Logowanie anulowane",
   "deviceAuth.action.tryAgain": "Spróbuj ponownie",
@@ -660,6 +661,16 @@ export const dict = {
   "profile.unavailable": "Nie udało się wczytać Twojego profilu Kilo. Kilo może być teraz niedostępne.",
   "profile.stale": "Nie udało się odświeżyć Twojego profilu. Wyświetlane są ostatnio wczytane dane.",
   "profile.action.login": "Zaloguj się przez Kilo Code",
+  "profile.reconnect.title": "Tryb konta Kilo",
+  "profile.reconnect.description":
+    "Połącz ponownie Kilo, aby przenieść to konto na nowe bezpieczne logowanie. Konto pozostaje to samo.",
+  "profile.reconnect.action": "Połącz ponownie Kilo",
+  "profile.reconnect.confirm.title": "Czy to Twoje konto Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo nie mogło zweryfikować konta zapisanego na tym urządzeniu, więc sprawdziło konto, na którym się zalogowano. Zatwierdzenie zachowuje to samo konto.",
+  "profile.reconnect.confirm.account": "Połącz ponownie jako {account}",
+  "profile.reconnect.cancel": "Anuluj",
+  "deviceAuth.title.reconnect": "Ponowne łączenie konta Kilo",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Odśwież saldo",
   "profile.usage.title": "Plany i wykorzystanie",
@@ -719,9 +730,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Udostępnij wyszukiwanie w sieci modelom wszystkich dostawców.",
   "settings.checkpoints.title": "Punkty kontrolne",
   "settings.display.title": "Wyświetlanie",
-  "settings.autocomplete.title": "Autouzupełnianie",
-  "settings.autocomplete.model.title": "Model autouzupełniania",
-  "settings.autocomplete.model.description": "Wybierz model używany do uzupełniania kodu w linii (inline)",
   "settings.notifications.title": "Powiadomienia",
   "settings.context.title": "Kontekst",
 
@@ -779,6 +787,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Brak dostawców",
   "dialog.model.unavailable": "Modele Kilo niedostępne",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) jest niedostępny. Połącz się ponownie z dostawcą lub wybierz inny model.",
   "dialog.model.loadFailed": "Nie udało się wczytać dostawców dla tego projektu.",
 
   "prompt.placeholder.connecting": "Łączenie z serwerem...",
@@ -858,13 +868,6 @@ export const dict = {
 
   "common.add": "Dodaj",
 
-  "settings.autocomplete.autoTrigger.title": "Włącz automatyczne uzupełnianie inline",
-  "settings.autocomplete.autoTrigger.description": "Automatycznie pokazuj sugestie uzupełniania podczas pisania",
-  "settings.autocomplete.smartKeybinding.title": "Włącz inteligentny skrót zadania inline",
-  "settings.autocomplete.smartKeybinding.description": "Użyj inteligentnego skrótu do wyzwalania zadań inline",
-  "settings.autocomplete.chatAutocomplete.title": "Włącz autouzupełnianie czatu",
-  "settings.autocomplete.chatAutocomplete.description": "Pokaż sugestie autouzupełniania w polu czatu",
-  "settings.autocomplete.modelsHint": "Aby wybrać model używany do autouzupełniania, zobacz Ustawienia modeli.",
   "settings.notifications.sounds": "Dźwięki",
   "settings.notifications.enable.title": "Włącz powiadomienia dźwiękowe",
   "settings.notifications.enable.description":

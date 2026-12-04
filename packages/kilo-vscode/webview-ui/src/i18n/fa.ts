@@ -600,6 +600,7 @@ export const dict = {
   "deviceAuth.status.waiting": "در انتظار تأیید...",
   "deviceAuth.status.success": "ورود موفقیت‌آمیز بود!",
   "deviceAuth.status.failed": "ورود ناموفق بود",
+  "deviceAuth.error.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{delay}} دیگر دوباره تلاش کنید.",
   "deviceAuth.status.cancelled": "ورود لغو شد",
   "deviceAuth.action.copyError": "خطا در کپی",
   "deviceAuth.action.showDetails": "مشاهده جزئیات",
@@ -617,6 +618,16 @@ export const dict = {
   "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
   "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
   "profile.action.login": "ورود با Kilo Code",
+  "profile.reconnect.title": "حالت حساب Kilo",
+  "profile.reconnect.description":
+    "برای انتقال این حساب به ورود امن جدید، Kilo را دوباره متصل کنید. حساب شما یکسان می‌ماند.",
+  "profile.reconnect.action": "اتصال دوباره Kilo",
+  "profile.reconnect.confirm.title": "آیا این حساب Kilo شماست؟",
+  "profile.reconnect.confirm.description":
+    "Kilo نتوانست حسابی را که در این دستگاه ذخیره شده است تأیید کند، بنابراین حسابی را که با آن وارد شدید بررسی کرد. تأیید همان حساب را حفظ می‌کند.",
+  "profile.reconnect.confirm.account": "اتصال دوباره به‌عنوان {account}",
+  "profile.reconnect.cancel": "لغو",
+  "deviceAuth.title.reconnect": "در حال اتصال دوباره حساب Kilo",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
   "profile.usage.title": "طرح‌ها و میزان استفاده",
@@ -676,7 +687,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "جستجوی وب را برای مدل‌های همه ارائه‌دهندگان در دسترس قرار دهید.",
   "settings.checkpoints.title": "نقاط بازیابی",
   "settings.display.title": "نمایش",
-  "settings.autocomplete.title": "تکمیل خودکار",
   "settings.notifications.title": "اعلان‌ها",
   "settings.context.title": "زمینه",
   "settings.indexing.title": "ایندکس‌گذاری",
@@ -801,6 +811,8 @@ export const dict = {
 
   "dialog.model.noProviders": "هیچ ارائه‌دهنده‌ای وجود ندارد",
   "dialog.model.unavailable": "مدل‌های Kilo در دسترس نیستند",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) در دسترس نیست. دوباره به ارائه‌دهنده متصل شوید یا مدل دیگری انتخاب کنید.",
   "dialog.model.loadFailed": "بارگذاری ارائه‌دهندگان این پروژه ممکن نشد.",
 
   "prompt.placeholder.connecting": "در حال اتصال به سرور...",
@@ -880,16 +892,6 @@ export const dict = {
   "settings.language.current": "فعلی:",
 
   "common.add": "افزودن",
-
-  "settings.autocomplete.model.title": "مدل تکمیل خودکار",
-  "settings.autocomplete.model.description": "مدل مورد استفاده برای تکمیل‌های درون‌خطی کد را انتخاب کنید",
-  "settings.autocomplete.autoTrigger.title": "فعال‌سازی تکمیل‌های خودکار درون‌خطی",
-  "settings.autocomplete.autoTrigger.description": "پیشنهادهای تکمیل درون‌خطی را هنگام تایپ به‌صورت خودکار نمایش بده",
-  "settings.autocomplete.smartKeybinding.title": "فعال‌سازی میانبر هوشمند وظایف درون‌خطی",
-  "settings.autocomplete.smartKeybinding.description": "از یک میانبر هوشمند برای فعال‌سازی وظایف درون‌خطی استفاده کن",
-  "settings.autocomplete.chatAutocomplete.title": "فعال‌سازی تکمیل خودکار متن چت",
-  "settings.autocomplete.chatAutocomplete.description": "نمایش پیشنهادات تکمیل خودکار در کادر متنی چت",
-  "settings.autocomplete.modelsHint": "برای انتخاب مدل مورد استفاده در تکمیل خودکار، به تنظیمات مدل‌ها مراجعه کنید.",
 
   "settings.notifications.sounds": "صداها",
   "settings.notifications.enable.title": "فعال‌سازی اعلان‌های صوتی",

@@ -697,6 +697,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Warten auf Autorisierung...",
   "deviceAuth.status.success": "Anmeldung erfolgreich!",
   "deviceAuth.status.failed": "Anmeldung fehlgeschlagen",
+  "deviceAuth.error.rateLimited": "Zu viele Anmeldeversuche. Versuche es in {{delay}} erneut.",
   "deviceAuth.error.detailsTitle": "Anmeldefehler-Details",
   "deviceAuth.status.cancelled": "Anmeldung abgebrochen",
   "deviceAuth.action.tryAgain": "Erneut versuchen",
@@ -716,6 +717,16 @@ export const dict = {
     "Dein Kilo-Profil konnte nicht geladen werden. Kilo ist möglicherweise gerade nicht erreichbar.",
   "profile.stale": "Dein Profil konnte nicht aktualisiert werden. Es werden die zuletzt geladenen Daten angezeigt.",
   "profile.action.login": "Mit Kilo Code anmelden",
+  "profile.reconnect.title": "Kilo-Kontomodus",
+  "profile.reconnect.description":
+    "Verbinde Kilo erneut, um dieses Konto auf die neue sichere Anmeldung umzustellen. Dein Konto bleibt dasselbe.",
+  "profile.reconnect.action": "Kilo erneut verbinden",
+  "profile.reconnect.confirm.title": "Ist das dein Kilo-Konto?",
+  "profile.reconnect.confirm.description":
+    "Kilo konnte das auf diesem Gerät gespeicherte Konto nicht bestätigen und hat deshalb das Konto geprüft, mit dem du dich angemeldet hast. Wenn du es bestätigst, bleibt dasselbe Konto erhalten.",
+  "profile.reconnect.confirm.account": "Erneut verbinden als {account}",
+  "profile.reconnect.cancel": "Abbrechen",
+  "deviceAuth.title.reconnect": "Kilo-Konto wird erneut verbunden",
   "profile.balance.title": "Guthaben",
   "profile.balance.refresh": "Guthaben aktualisieren",
   "profile.usage.title": "Tarife & Nutzung",
@@ -775,9 +786,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Machen Sie die Websuche für Modelle aller Anbieter verfügbar.",
   "settings.checkpoints.title": "Prüfpunkte",
   "settings.display.title": "Anzeige",
-  "settings.autocomplete.title": "Autovervollständigung",
-  "settings.autocomplete.model.title": "Autocomplete-Modell",
-  "settings.autocomplete.model.description": "Wählen Sie das Modell für Inline-Code-Vervollständigungen",
   "settings.notifications.title": "Benachrichtigungen",
   "settings.context.title": "Kontext",
 
@@ -835,6 +843,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Keine Anbieter",
   "dialog.model.unavailable": "Kilo-Modelle nicht verfügbar",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) ist nicht verfügbar. Verbinden Sie den Anbieter erneut oder wählen Sie ein anderes Modell.",
   "dialog.model.loadFailed": "Anbieter für dieses Projekt konnten nicht geladen werden.",
 
   "prompt.placeholder.connecting": "Verbindung zum Server wird hergestellt...",
@@ -918,16 +928,6 @@ export const dict = {
 
   "common.add": "Hinzufügen",
 
-  "settings.autocomplete.autoTrigger.title": "Automatische Inline-Vervollständigung aktivieren",
-  "settings.autocomplete.autoTrigger.description":
-    "Inline-Vervollständigungsvorschläge beim Tippen automatisch anzeigen",
-  "settings.autocomplete.smartKeybinding.title": "Intelligente Inline-Aufgaben-Tastenkombination aktivieren",
-  "settings.autocomplete.smartKeybinding.description":
-    "Eine intelligente Tastenkombination zum Auslösen von Inline-Aufgaben verwenden",
-  "settings.autocomplete.chatAutocomplete.title": "Chat-Textfeld-Autovervollständigung aktivieren",
-  "settings.autocomplete.chatAutocomplete.description": "Autovervollständigungsvorschläge im Chat-Textfeld anzeigen",
-  "settings.autocomplete.modelsHint":
-    "Um zu wählen, welches Modell für die Autovervollständigung verwendet wird, siehe Modelleinstellungen.",
   "settings.notifications.sounds": "Töne",
   "settings.notifications.enable.title": "Tonbenachrichtigungen aktivieren",
   "settings.notifications.enable.description":

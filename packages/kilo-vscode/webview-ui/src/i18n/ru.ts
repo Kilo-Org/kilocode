@@ -683,6 +683,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Ожидание авторизации...",
   "deviceAuth.status.success": "Вход выполнен успешно!",
   "deviceAuth.status.failed": "Ошибка входа",
+  "deviceAuth.error.rateLimited": "Слишком много попыток входа. До следующей попытки: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Подробности ошибки входа",
   "deviceAuth.status.cancelled": "Вход отменён",
   "deviceAuth.action.tryAgain": "Попробовать снова",
@@ -700,6 +701,16 @@ export const dict = {
   "profile.unavailable": "Не удалось загрузить ваш профиль Kilo. Возможно, Kilo сейчас недоступен.",
   "profile.stale": "Не удалось обновить ваш профиль. Показаны последние загруженные данные.",
   "profile.action.login": "Войти через Kilo Code",
+  "profile.reconnect.title": "Режим аккаунта Kilo",
+  "profile.reconnect.description":
+    "Переподключите Kilo, чтобы перевести этот аккаунт на новый безопасный вход. Аккаунт останется прежним.",
+  "profile.reconnect.action": "Переподключить Kilo",
+  "profile.reconnect.confirm.title": "Это ваш аккаунт Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo не удалось проверить аккаунт, сохранённый на этом устройстве, поэтому он проверил аккаунт, с которым вы вошли. После подтверждения останется тот же аккаунт.",
+  "profile.reconnect.confirm.account": "Переподключиться как {account}",
+  "profile.reconnect.cancel": "Отмена",
+  "deviceAuth.title.reconnect": "Переподключение аккаунта Kilo",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Обновить баланс",
   "profile.usage.title": "Тарифы и использование",
@@ -759,9 +770,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Сделайте веб-поиск доступным для моделей всех провайдеров.",
   "settings.checkpoints.title": "Контрольные точки",
   "settings.display.title": "Отображение",
-  "settings.autocomplete.title": "Автодополнение",
-  "settings.autocomplete.model.title": "Модель автодополнения",
-  "settings.autocomplete.model.description": "Выберите модель для встроенного (inline) автодополнения кода",
   "settings.notifications.title": "Уведомления",
   "settings.context.title": "Контекст",
 
@@ -819,6 +827,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Нет провайдеров",
   "dialog.model.unavailable": "Модели Kilo недоступны",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) недоступна. Подключитесь к провайдеру снова или выберите другую модель.",
   "dialog.model.loadFailed": "Не удалось загрузить провайдеров для этого проекта.",
 
   "prompt.placeholder.connecting": "Подключение к серверу...",
@@ -897,13 +907,6 @@ export const dict = {
 
   "common.add": "Добавить",
 
-  "settings.autocomplete.autoTrigger.title": "Включить автоматическое встроенное дополнение",
-  "settings.autocomplete.autoTrigger.description": "Автоматически показывать предложения дополнения при вводе",
-  "settings.autocomplete.smartKeybinding.title": "Включить умную клавишу встроенной задачи",
-  "settings.autocomplete.smartKeybinding.description": "Использовать умную клавишу для запуска встроенных задач",
-  "settings.autocomplete.chatAutocomplete.title": "Включить автодополнение чата",
-  "settings.autocomplete.chatAutocomplete.description": "Показывать предложения автодополнения в поле чата",
-  "settings.autocomplete.modelsHint": "Чтобы выбрать модель для автодополнения, см. настройки Моделей.",
   "settings.notifications.sounds": "Звуки",
   "settings.notifications.enable.title": "Включить звуковые уведомления",
   "settings.notifications.enable.description":

@@ -229,6 +229,30 @@ data class HostedRepositoryDto(
 )
 
 @Serializable
+data class HostedWorkspaceRepositoryDto(
+    val id: Long,
+    val fullName: String,
+    val isPrivate: Boolean,
+)
+
+@Serializable
+data class HostedWorkspaceRepositoryPageDto(
+    val repositories: List<HostedWorkspaceRepositoryDto> = emptyList(),
+    val integrationID: String? = null,
+    val nextPage: Int? = null,
+    val failure: HostedFailureDto? = null,
+)
+
+@Serializable
+data class HostedWorkspaceRepositoryRequestDto(
+    val account: String,
+    val organizationID: String,
+    val primaryRepo: String,
+    val integrationID: String? = null,
+    val page: Int? = null,
+)
+
+@Serializable
 data class HostedAgentDto(
     val mode: String,
     val model: String,
@@ -244,6 +268,10 @@ data class HostedCreateWorkspaceDto(
     val operationKey: String,
     val messageID: String,
     val organizationID: String? = null,
+    val additionalRepositoryIDs: List<Long> = emptyList(),
+    val integrationID: String? = null,
+    val account: String? = null,
+    val personal: Boolean = false,
 )
 
 @Serializable

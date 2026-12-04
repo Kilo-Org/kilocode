@@ -31,6 +31,14 @@ interface ServerContextValue {
   requestProviderUsage: () => void
   refreshProviderUsage: () => void
   deviceAuth: Accessor<DeviceAuthState>
+  /** The CLI verified no prior account; the view must ask the user to approve the account it shows. */
+  reconnectAvailable: Accessor<boolean | undefined>
+  requestReconnectAvailability: () => void
+  reconnectConfirm: Accessor<
+    { attemptID: string; account?: { email: string; name?: string }; displayName?: string; error?: string } | undefined
+  >
+  startReconnect: () => void
+  confirmReconnect: (attemptID: string) => void
   startLogin: () => void
   goToLogin: () => void
   vscodeLanguage: Accessor<string | undefined>
@@ -75,11 +83,39 @@ export const ServerProvider: ParentComponent = (props) => {
   const [providerUsageLoading, setProviderUsageLoading] = createSignal(false)
   const [providerUsageError, setProviderUsageError] = createSignal<string>()
   const [deviceAuth, setDeviceAuth] = createSignal<DeviceAuthState>(initialDeviceAuth)
+  const [reconnectAvailable, setReconnectAvailable] = createSignal<boolean>()
+  const [reconnectConfirm, setReconnectConfirm] = createSignal<
+    { attemptID: string; account?: { email: string; name?: string }; displayName?: string; error?: string } | undefined
+  >()
   const [vscodeLanguage, setVscodeLanguage] = createSignal<string | undefined>()
   const [languageOverride, setLanguageOverride] = createSignal<string | undefined>()
   const [workspaceDirectory, setWorkspaceDirectory] = createSignal<string>("")
   const [gitInstalled, setGitInstalled] = createSignal<boolean>(false)
 
+  // Every device-auth transition takes the next flow number. The success reset timer captures its own, so a
+  // timer (or any late answer) from an earlier flow can never reset a newer flow's card.
+  let deviceFlow = 0
+  let successTimer: ReturnType<typeof setTimeout> | undefined
+  /** The flow that opened the reconnect preflight card: a lost connection settles only that card. */
+  let preflight: number | undefined
+  const nextFlow = () => {
+    deviceFlow++
+    if (successTimer !== undefined) clearTimeout(successTimer)
+    successTimer = undefined
+    return deviceFlow
+  }
+  /**
+   * A new connection means a replaced CLI client: a preflight that never named an attempt cannot outlive it.
+   * Only the flow that opened that card settles it, never a newer card.
+   */
+  const settleLostPreflight = (state: ConnectionState) => {
+    if (state === "connected" || preflight === undefined || deviceFlow !== preflight) return
+    if (deviceAuth().status === "initiating") {
+      nextFlow()
+      setDeviceAuth(initialDeviceAuth)
+    }
+    preflight = undefined
+  }
   const gitSub = vscode.onMessage((m: ExtensionMessage) => {
     if (m.type === "gitStatus") setGitInstalled(m.repo)
   })
@@ -123,26 +159,30 @@ export const ServerProvider: ParentComponent = (props) => {
     if (message.type === "profileStatus") setProfileStatus(message.status)
   }
 
+  const ready = (message: Extract<ExtensionMessage, { type: "ready" }>) => {
+    console.log("[Kilo New] Server ready:", message.serverInfo)
+    setServerInfo(message.serverInfo)
+    if (message.extensionVersion) setExtensionVersion(message.extensionVersion)
+    setConnectionState("connected")
+    setErrorMessage(undefined)
+    setErrorDetails(undefined)
+    if (message.vscodeLanguage) {
+      setVscodeLanguage(message.vscodeLanguage)
+    }
+    if (message.languageOverride) {
+      setLanguageOverride(message.languageOverride)
+    }
+    if (message.workspaceDirectory) {
+      setWorkspaceDirectory(message.workspaceDirectory)
+    }
+  }
+
   onMount(() => {
     const unsubscribe = vscode.onMessage((message: ExtensionMessage) => {
       profile(message)
       switch (message.type) {
         case "ready":
-          console.log("[Kilo New] Server ready:", message.serverInfo)
-          setServerInfo(message.serverInfo)
-          if (message.extensionVersion) setExtensionVersion(message.extensionVersion)
-          setConnectionState("connected")
-          setErrorMessage(undefined)
-          setErrorDetails(undefined)
-          if (message.vscodeLanguage) {
-            setVscodeLanguage(message.vscodeLanguage)
-          }
-          if (message.languageOverride) {
-            setLanguageOverride(message.languageOverride)
-          }
-          if (message.workspaceDirectory) {
-            setWorkspaceDirectory(message.workspaceDirectory)
-          }
+          ready(message)
           break
 
         case "workspaceDirectoryChanged":
@@ -164,6 +204,9 @@ export const ServerProvider: ParentComponent = (props) => {
             setErrorMessage(undefined)
             setErrorDetails(undefined)
           }
+          // A new connection means a replaced CLI client: a preflight that never named an attempt cannot
+          // outlive it. Only the flow that opened that card settles it, never a newer card.
+          settleLostPreflight(message.state)
           break
 
         case "error":
@@ -174,34 +217,69 @@ export const ServerProvider: ParentComponent = (props) => {
 
         case "deviceAuthStarted":
           console.log("[Kilo New] Device auth started")
+          nextFlow()
           setDeviceAuth({
             status: "pending",
             code: message.code,
             verificationUrl: message.verificationUrl,
             expiresIn: message.expiresIn,
+            kind: message.kind,
+            attemptID: message.attemptID,
           })
           break
 
-        case "deviceAuthComplete":
+        case "deviceAuthComplete": {
           console.log("[Kilo New] Device auth complete")
+          // The account is on the managed sign-in now: the action must not reappear once the card resets.
+          setReconnectConfirm(undefined)
+          setReconnectAvailable(false)
+          const flow = nextFlow()
           setDeviceAuth({ status: "success" })
-          // Reset to idle after a short delay
-          setTimeout(() => setDeviceAuth(initialDeviceAuth), 1500)
+          // Reset to idle after a short delay, only while this flow still owns the card.
+          successTimer = setTimeout(() => {
+            if (deviceFlow === flow && deviceAuth().status === "success") setDeviceAuth(initialDeviceAuth)
+          }, 1500)
           break
+        }
 
-        case "deviceAuthFailed":
-          console.log("[Kilo New] Device auth failed:", message.error)
-          setDeviceAuth({ status: "error", error: message.error })
+        case "deviceAuthFailed": {
+          setReconnectConfirm(undefined)
+          const kind = deviceAuth().kind
+          nextFlow()
+          if ("retryAfterSeconds" in message) {
+            setDeviceAuth({ status: "error", kind, retryAfterSeconds: message.retryAfterSeconds })
+          } else {
+            console.log("[Kilo New] Device auth failed:", message.error)
+            setDeviceAuth({ status: "error", kind, error: message.error })
+          }
           break
+        }
 
         case "deviceAuthCancelled":
           console.log("[Kilo New] Device auth cancelled")
+          setReconnectConfirm(undefined)
+          nextFlow()
           setDeviceAuth(initialDeviceAuth)
+          break
+
+        case "reconnectAvailability":
+          setReconnectAvailable(message.available)
+          break
+
+        case "reconnectConfirmRequired":
+          // The CLI verified no prior identity and holds the grant; show that account for approval.
+          setReconnectConfirm({
+            attemptID: message.attemptID,
+            account: message.account,
+            displayName: message.displayName,
+            error: message.error,
+          })
           break
       }
     })
 
     onCleanup(() => {
+      clearTimeout(successTimer)
       gitSub()
       fontSub()
       usageSub()
@@ -219,6 +297,8 @@ export const ServerProvider: ParentComponent = (props) => {
     if (status === "initiating" || status === "pending") {
       return
     }
+    preflight = undefined
+    nextFlow()
     setDeviceAuth({ status: "initiating" })
     vscode.postMessage({ type: "login" })
   }
@@ -237,6 +317,26 @@ export const ServerProvider: ParentComponent = (props) => {
     if (!window.dispatchEvent(event)) return
     window.postMessage({ type: "navigate", view: "profile" }, window.origin)
     startLogin()
+  }
+
+  const startReconnect = () => {
+    const status = deviceAuth().status
+    if (status === "initiating" || status === "pending") return
+    // The card stays locally owned until the CLI names an attempt or a newer action replaces it.
+    preflight = nextFlow()
+    setReconnectConfirm(undefined)
+    setDeviceAuth({ status: "initiating", kind: "reconnect" })
+    vscode.postMessage({ type: "reconnectKilo" })
+  }
+
+  const requestReconnectAvailability = () => vscode.postMessage({ type: "requestReconnectAvailability" })
+
+  const confirmReconnect = (attemptID: string) => {
+    preflight = undefined
+    nextFlow()
+    setReconnectConfirm(undefined)
+    setDeviceAuth({ status: "initiating", kind: "reconnect", attemptID })
+    vscode.postMessage({ type: "confirmReconnect", attemptID })
   }
 
   const requestProviderUsage = () => {
@@ -266,6 +366,11 @@ export const ServerProvider: ParentComponent = (props) => {
     requestProviderUsage,
     refreshProviderUsage,
     deviceAuth,
+    reconnectAvailable,
+    requestReconnectAvailability,
+    reconnectConfirm,
+    startReconnect,
+    confirmReconnect,
     startLogin,
     goToLogin,
     vscodeLanguage,

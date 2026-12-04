@@ -82,16 +82,22 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 |---|---|
 | Anthropic | `anthropic` |
 | AWS Bedrock | `bedrock` |
+| Azure Foundry (experimental) | `azure` |
+| DeepSeek | `deepseek` |
+| Fireworks | `fireworks` |
 | Google AI Studio | `google` |
 | Inception | `inception` |
 | OpenAI | `openai` |
 | MiniMax | `minimax` |
 | Mistral | `mistral` |
+| Moonshot AI (Kimi) | `moonshotai` |
+| Nebius Token Factory | `nebius` |
+| Novita | `novita` |
 | SpaceXAI | `xai` |
+| Xiaomi | `xiaomi` |
 | Z.AI | `zai` |
 | BytePlus Coding Plan | `byteplus-coding` |
 | Chutes BYOK | `chutes-byok` |
-| Codestral (FIM) | `codestral` |
 | Inceptron BYOK | `inceptron-byok` |
 | Kimi Code | `kimi-coding` |
 | Martian | `martian` |

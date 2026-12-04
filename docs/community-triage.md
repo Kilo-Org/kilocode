@@ -264,7 +264,7 @@ New issues get the `community` label, `needs-triage`, `first-time-contributor` f
 |---|---|---|---|
 | `KILO_AUTO_CLOSE_ENABLED` | Variable | No | `true` lets `kilo-auto-close.yml` close PRs and issues. Set to `false` while community reviews are paused |
 | `KILO_MAINTAINER_APP_ID` | Variable | Yes | The Kilo Maintainer app. The sweep mints a token with `members: read` from the app key to find private org members |
-| `COMMUNITY_TRIAGE_SLACK_CHANNEL` | Secret | No | Channel ID (`C...`) for the bot token |
+| `COMMUNITY_TRIAGE_SLACK_CHANNEL` | Variable | No | Channel ID (`C...`) for the bot token. If the variable is unset, the sweep uses the same-named repository secret as a rollback. |
 
 The sweep reads the app key and the Slack credentials from the Kilo STS bundle of `ci-kilocode-community`, in the `automation` environment (see `.github/actions/kilo-credentials/README.md`), not from repository secrets:
 

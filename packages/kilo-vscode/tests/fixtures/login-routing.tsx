@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
 import type { AssistantMessage } from "@kilocode/sdk/v2"
+import { createKiloClient } from "@kilocode/sdk/v2/client"
+import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 import type { ExtensionMessage, ProfileData, WebviewMessage } from "../../webview-ui/src/types/messages"
 
 const window = new Window({ url: "https://kilo.test" })
@@ -112,6 +114,10 @@ const Harness = () => {
           profileData={server.profileData()}
           profileStatus={server.profileStatus()}
           deviceAuth={server.deviceAuth()}
+          reconnectAvailable={server.reconnectAvailable()}
+          reconnectConfirm={server.reconnectConfirm()}
+          onReconnect={server.startReconnect}
+          onConfirmReconnect={server.confirmReconnect}
           onLogin={server.startLogin}
         />
       </section>
@@ -245,6 +251,98 @@ try {
   const afterCancel = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
   assert.equal(afterCancel.includes("ABCD-1234"), false)
   assert.equal(afterCancel.includes("expired or was revoked"), true)
+
+  const managed = { name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 37 } }
+
+  // An eligible legacy account has no managed profile (the CLI answers 401), so Reconnect must render
+  // in the signed-out state too, not only over an existing profile.
+  await push({ type: "reconnectAvailability", available: true })
+  const eligible = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
+  assert.equal(eligible.includes("Reconnect Kilo"), true, "Signed-out eligible users must see Reconnect Kilo")
+
+  await push({
+    type: "reconnectConfirmRequired",
+    attemptID: "exact-confirm",
+    account: { email: "verified@example.test" },
+  })
+  const profile = root.querySelector('[data-testid="profile"]')
+  const buttons = () => [...(profile?.querySelectorAll("button") ?? [])]
+  const confirm = buttons().find((candidate) => candidate.textContent?.trim().startsWith("Reconnect as"))
+  assert(confirm, "the exact chooser must offer confirmation")
+  confirm.click()
+  await settle()
+  assert.deepEqual(ctx.deviceAuth(), { status: "initiating", kind: "reconnect", attemptID: "exact-confirm" })
+  assert.deepEqual(posted.at(-1), { type: "confirmReconnect", attemptID: "exact-confirm" })
+  const cancelConfirm = buttons().find((candidate) => candidate.textContent?.trim() === "Cancel")
+  assert(cancelConfirm, "the in-flight confirmation must still offer Cancel")
+  cancelConfirm.click()
+  assert.deepEqual(posted.at(-1), { type: "cancelLogin", attemptID: "exact-confirm" })
+  await push({ type: "deviceAuthCancelled" })
+
+  // A reconnect preflight card belongs to the flow that opened it: the connection's CLI client was
+  // replaced, so that card settles instead of spinning, and it offers Cancel while it waits.
+  ctx.startReconnect()
+  await settle()
+  assert.deepEqual(ctx.deviceAuth(), { status: "initiating", kind: "reconnect" })
+  const cancelPreflight = buttons().find((candidate) => candidate.textContent?.trim() === "Cancel")
+  assert(cancelPreflight, "the preflight card must always offer Cancel")
+  await push({ type: "connectionState", state: "disconnected" })
+  assert.deepEqual(ctx.deviceAuth(), { status: "idle" })
+
+  // A newer card the CLI already named is not the preflight's to settle.
+  ctx.startReconnect()
+  await settle()
+  await push({
+    type: "deviceAuthStarted",
+    code: "NEW-CODE",
+    verificationUrl: "https://app.kilo.ai/device",
+    expiresIn: 600,
+    kind: "reconnect",
+  })
+  await push({ type: "connectionState", state: "disconnected" })
+  assert.equal(ctx.deviceAuth().status, "pending")
+  await push({ type: "connectionState", state: "connected" })
+  await push({ type: "deviceAuthCancelled" })
+  for (const [body, status, retry, text] of [
+    [managed, 429, 37, "Too many sign-in attempts. Try again in 37 seconds."],
+    [
+      { ...managed, data: { ...managed.data, retryAfterSeconds: 1 } },
+      429,
+      1,
+      "Too many sign-in attempts. Try again in 1 second.",
+    ],
+    [{ ...managed, data: { ...managed.data, retryAfterSeconds: 601 } }, 429, 37, "BadRequest"],
+    [managed, 400, 37, "BadRequest"],
+    [{ message: "Legacy sign-in refusal" }, 429, 37, "Legacy sign-in refusal"],
+  ] as const) {
+    const calls: string[] = []
+    using cli = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        calls.push(`${request.method} ${new URL(request.url).pathname}`)
+        return Response.json(body, { status, headers: { "Retry-After": String(retry) } })
+      },
+    })
+    const unexpected = () => assert.fail("authorization refusal must stop before post-login work")
+    const auth: AuthContext = {
+      client: createKiloClient({ baseUrl: cli.url.origin }),
+      postMessage: (message) => post(message, window),
+      getWorkspaceDirectory: () => "/workspace",
+      disposeGlobal: unexpected,
+      invalidateProviderUsage: unexpected,
+      invalidateProviders: unexpected,
+      fetchAndSendProviders: unexpected,
+      fetchAndSendAgents: unexpected,
+      fetchAndSendSpeechToTextModels: unexpected,
+    }
+    ctx.startLogin()
+    await handleLogin(auth, 1, () => 1)
+    await settle()
+    assert.deepEqual(calls, ["POST /provider/kilo/oauth/authorize"])
+    assert.equal(ctx.deviceAuth().status, "error")
+    assert.equal(root.querySelector('[data-testid="profile"] p')?.textContent, text)
+  }
 } finally {
   dispose()
   root.remove()

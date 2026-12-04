@@ -680,6 +680,7 @@ export const dict = {
   "deviceAuth.status.waiting": "認証を待っています...",
   "deviceAuth.status.success": "ログイン成功！",
   "deviceAuth.status.failed": "ログイン失敗",
+  "deviceAuth.error.rateLimited": "ログインの試行回数が多すぎます。{{delay}}後にもう一度お試しください。",
   "deviceAuth.error.detailsTitle": "ログインエラーの詳細",
   "deviceAuth.status.cancelled": "ログインがキャンセルされました",
   "deviceAuth.action.tryAgain": "再試行",
@@ -697,6 +698,16 @@ export const dict = {
   "profile.unavailable": "Kilo プロフィールを読み込めませんでした。現在 Kilo に接続できない可能性があります。",
   "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
   "profile.action.login": "Kilo Codeでログイン",
+  "profile.reconnect.title": "Kilo アカウントモード",
+  "profile.reconnect.description":
+    "このアカウントを新しい安全なサインインに移行するには、Kilo を再接続します。アカウントは変わりません。",
+  "profile.reconnect.action": "Kilo を再接続",
+  "profile.reconnect.confirm.title": "これはあなたの Kilo アカウントですか？",
+  "profile.reconnect.confirm.description":
+    "Kilo はこのデバイスに保存されたアカウントを確認できなかったため、サインインしたアカウントを確認しました。承認すると同じアカウントが維持されます。",
+  "profile.reconnect.confirm.account": "{account} として再接続",
+  "profile.reconnect.cancel": "キャンセル",
+  "deviceAuth.title.reconnect": "Kilo アカウントを再接続しています",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
   "profile.usage.title": "プランと使用状況",
@@ -756,9 +767,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "すべてのプロバイダーのモデルでウェブ検索を利用できるようにします。",
   "settings.checkpoints.title": "チェックポイント",
   "settings.display.title": "表示",
-  "settings.autocomplete.title": "オートコンプリート",
-  "settings.autocomplete.model.title": "オートコンプリートモデル",
-  "settings.autocomplete.model.description": "インラインでのコード補完に使用するモデルを選択します",
   "settings.notifications.title": "通知",
   "settings.context.title": "コンテキスト",
 
@@ -816,6 +824,8 @@ export const dict = {
 
   "dialog.model.noProviders": "プロバイダーなし",
   "dialog.model.unavailable": "Kilo モデルを利用できません",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) を利用できません。プロバイダーに再接続するか、別のモデルを選択してください。",
   "dialog.model.loadFailed": "このプロジェクトのプロバイダーを読み込めませんでした。",
 
   "prompt.placeholder.connecting": "サーバーに接続中...",
@@ -895,13 +905,6 @@ export const dict = {
 
   "common.add": "追加",
 
-  "settings.autocomplete.autoTrigger.title": "自動インライン補完を有効にする",
-  "settings.autocomplete.autoTrigger.description": "入力時にインライン補完の提案を自動的に表示",
-  "settings.autocomplete.smartKeybinding.title": "スマートインラインタスクキーバインドを有効にする",
-  "settings.autocomplete.smartKeybinding.description": "インラインタスクをトリガーするスマートキーバインドを使用",
-  "settings.autocomplete.chatAutocomplete.title": "チャットの自動補完を有効にする",
-  "settings.autocomplete.chatAutocomplete.description": "チャットテキストエリアに自動補完の提案を表示",
-  "settings.autocomplete.modelsHint": "オートコンプリートに使用するモデルを選択するには、モデル設定をご覧ください。",
   "settings.notifications.sounds": "サウンド",
   "settings.notifications.enable.title": "サウンド通知を有効にする",
   "settings.notifications.enable.description":

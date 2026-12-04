@@ -686,6 +686,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Čekanje na autorizaciju...",
   "deviceAuth.status.success": "Prijava uspješna!",
   "deviceAuth.status.failed": "Prijava neuspješna",
+  "deviceAuth.error.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalji greške pri prijavi",
   "deviceAuth.status.cancelled": "Prijava otkazana",
   "deviceAuth.action.tryAgain": "Pokušajte ponovo",
@@ -703,6 +704,16 @@ export const dict = {
   "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
   "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
   "profile.action.login": "Prijavite se putem Kilo Code",
+  "profile.reconnect.title": "Kilo način računa",
+  "profile.reconnect.description":
+    "Ponovo povežite Kilo da premjestite ovaj račun na novu sigurnu prijavu. Vaš račun ostaje isti.",
+  "profile.reconnect.action": "Ponovo poveži Kilo",
+  "profile.reconnect.confirm.title": "Je li ovo vaš Kilo račun?",
+  "profile.reconnect.confirm.description":
+    "Kilo nije mogao potvrditi račun sačuvan na ovom uređaju, pa je provjerio račun s kojim ste se prijavili. Odobravanje zadržava isti račun.",
+  "profile.reconnect.confirm.account": "Ponovo se poveži kao {account}",
+  "profile.reconnect.cancel": "Otkaži",
+  "deviceAuth.title.reconnect": "Ponovno povezivanje vašeg Kilo računa",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
   "profile.usage.title": "Planovi i korištenje",
@@ -762,9 +773,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Omogućite web pretragu modelima svih pružalaca.",
   "settings.checkpoints.title": "Kontrolne tačke",
   "settings.display.title": "Prikaz",
-  "settings.autocomplete.title": "Automatsko dovršavanje",
-  "settings.autocomplete.model.title": "Model za automatsko dovršavanje",
-  "settings.autocomplete.model.description": "Odaberite model koji se koristi za inline dovršavanje koda",
   "settings.notifications.title": "Obavještenja",
   "settings.context.title": "Kontekst",
 
@@ -821,6 +829,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Nema pružatelja",
   "dialog.model.unavailable": "Kilo modeli nisu dostupni",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) nije dostupan. Ponovo se povežite s pružateljem ili odaberite drugi model.",
   "dialog.model.loadFailed": "Nije moguće učitati pružatelje za ovaj projekat.",
 
   "prompt.placeholder.connecting": "Povezivanje na server...",
@@ -899,14 +909,6 @@ export const dict = {
 
   "common.add": "Dodaj",
 
-  "settings.autocomplete.autoTrigger.title": "Omogući automatsko inline dovršavanje",
-  "settings.autocomplete.autoTrigger.description": "Automatski prikaži prijedloge inline dovršavanja tokom tipkanja",
-  "settings.autocomplete.smartKeybinding.title": "Omogući pametnu prečicu inline zadatka",
-  "settings.autocomplete.smartKeybinding.description": "Koristi pametnu prečicu za pokretanje inline zadataka",
-  "settings.autocomplete.chatAutocomplete.title": "Omogući automatsko dovršavanje chata",
-  "settings.autocomplete.chatAutocomplete.description": "Prikaži prijedloge automatskog dovršavanja u polju chata",
-  "settings.autocomplete.modelsHint":
-    "Da odaberete koji se model koristi za automatsko dovršavanje, pogledajte postavke Modela.",
   "settings.notifications.sounds": "Zvukovi",
   "settings.notifications.enable.title": "Omogući zvučne obavijesti",
   "settings.notifications.enable.description":

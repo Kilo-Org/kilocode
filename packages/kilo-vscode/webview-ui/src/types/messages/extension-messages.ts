@@ -479,18 +479,38 @@ export interface OrganizationSwitchResultMessage {
 
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"
+  attemptID?: string
   code?: string
   verificationUrl: string
   expiresIn: number
+  /** Set when this card belongs to Reconnect Kilo, so its copy stays about the existing account. */
+  kind?: "reconnect"
 }
 
 export interface DeviceAuthCompleteMessage {
   type: "deviceAuthComplete"
 }
 
-export interface DeviceAuthFailedMessage {
-  type: "deviceAuthFailed"
-  error: string
+export type DeviceAuthFailedMessage =
+  | { type: "deviceAuthFailed"; error: string; reason?: string }
+  | { type: "deviceAuthFailed"; retryAfterSeconds: number; reason?: string }
+
+/**
+ * The CLI verified no prior account and holds the fresh grant. The user must
+ * approve the account it shows before anything is published.
+ */
+/** Whether this CLI/account may offer Reconnect Kilo at all. */
+export interface ReconnectAvailabilityMessage {
+  type: "reconnectAvailability"
+  available: boolean
+}
+
+export interface ReconnectConfirmRequiredMessage {
+  type: "reconnectConfirmRequired"
+  attemptID: string
+  account?: { email: string; name?: string }
+  displayName?: string
+  error?: string
 }
 
 export interface DeviceAuthCancelledMessage {
@@ -614,25 +634,6 @@ export interface SkillsLoadedMessage {
 export interface CommandsLoadedMessage {
   type: "commandsLoaded"
   commands: SlashCommandInfo[]
-}
-
-export interface AutocompleteSettingsLoadedMessage {
-  type: "autocompleteSettingsLoaded"
-  settings: {
-    enableAutoTrigger: boolean
-    enableSmartInlineTaskKeybinding: boolean
-    enableChatAutocomplete: boolean
-    /** `null` means "no explicit setting — use the resolved default." */
-    provider: string | null
-    /** `null` means "no explicit setting — use the resolved default." */
-    model: string | null
-  }
-}
-
-export interface ChatCompletionResultMessage {
-  type: "chatCompletionResult"
-  text: string
-  requestId: string
 }
 
 export interface SpeechToTextResultMessage {
@@ -1936,6 +1937,8 @@ export type ExtensionMessage =
   | DeviceAuthCompleteMessage
   | DeviceAuthFailedMessage
   | DeviceAuthCancelledMessage
+  | ReconnectConfirmRequiredMessage
+  | ReconnectAvailabilityMessage
   | NavigateMessage
   | AgentManagerSettingsLoadedMessage
   | AgentManagerSettingsBranchesLoadedMessage
@@ -1951,8 +1954,6 @@ export type ExtensionMessage =
   | AgentsLoadedMessage
   | SkillsLoadedMessage
   | CommandsLoadedMessage
-  | AutocompleteSettingsLoadedMessage
-  | ChatCompletionResultMessage
   | SpeechToTextStartedMessage
   | SpeechToTextCancelledMessage
   | SpeechToTextResultMessage
