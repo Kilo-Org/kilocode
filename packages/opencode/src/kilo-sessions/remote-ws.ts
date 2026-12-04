@@ -1,6 +1,7 @@
 import { RemoteProtocol } from "@/kilo-sessions/remote-protocol"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { RemoteAccessError, remoteAccessError } from "./remote-access"
+import NodeWebSocket from "ws"
 
 // lib.dom's constructor hides the upgrade header overload implemented by the Bun CLI runtime.
 declare const WebSocket: {
@@ -9,6 +10,7 @@ declare const WebSocket: {
 }
 
 export namespace RemoteWS {
+  type Socket = WebSocket | NodeWebSocket
   export type SessionInfo = RemoteProtocol.SessionInfo
   /** Sessions a gather left out of the frame, with the reason their attach fails. */
   export type Omitted = Array<{ id: string; reason: string }>
@@ -22,6 +24,8 @@ export namespace RemoteWS {
 
   export type Options = {
     url: string
+    /** The selected-tenant roster socket: heartbeats carry only session ids and events are not relayed. */
+    tenant?: "personal"
     getToken: (signal: AbortSignal) => Promise<string | undefined>
     checkBinding?: () => void
     // kilocode_change - K1 W1: widened return type so the optional `instance`
@@ -36,7 +40,7 @@ export namespace RemoteWS {
       error: (...args: any[]) => void
       warn: (...args: any[]) => void
     }
-    onMessage?: (msg: RemoteProtocol.Inbound) => void
+    onMessage?: (msg: RemoteProtocol.Inbound, interruptCurrent?: () => boolean) => void
     onOpen?: () => void
     onDisconnect?: () => void
     heartbeat?: number
@@ -79,6 +83,7 @@ export namespace RemoteWS {
     heartbeat(opts?: { requireSessionId?: string; detachSessionId?: string }): Promise<void>
     close(): void
     readonly connected: boolean
+    readonly initialUpgrade?: Promise<void>
   }
 
   const defaultTimers: Timers = {
@@ -98,8 +103,12 @@ export namespace RemoteWS {
     const now = options.now ?? Date.now
     const connectTimeout = options.connectTimeout ?? 30_000
     let acquisition: AbortController | undefined
-    let claim: { socket: WebSocket; id: string; resolve: (ids?: string[]) => void } | undefined
-    let ws: WebSocket | undefined
+    let claim: { socket: Socket; id: string; resolve: (ids?: string[]) => void } | undefined
+    let ws: Socket | undefined
+    const fences = new Map<string, string>()
+    const upgrade = options.tenant === undefined ? undefined : Promise.withResolvers<void>()
+    void upgrade?.promise.catch(() => undefined)
+    let upgraded = false
     let backoff = 1000
     let timer: unknown
     let beat: unknown
@@ -244,14 +253,16 @@ export namespace RemoteWS {
       return promise
     }
 
-    async function confirmClaims(socket: WebSocket, heartbeat: RemoteProtocol.Heartbeat) {
+    async function confirmClaims(socket: Socket, heartbeat: RemoteProtocol.Heartbeat) {
       const id = crypto.randomUUID()
       const { promise, resolve } = Promise.withResolvers<string[] | undefined>()
       const deadline = timers.setTimeout(() => resolve(undefined), 10_000)
       claim = { socket, id, resolve }
       try {
         if (!send({ ...heartbeat, confirmationId: id })) return undefined
-        return await promise
+        const confirmed = await promise
+        if (confirmed === undefined) fences.clear()
+        return confirmed
       } finally {
         claim = undefined
         timers.clearTimeout(deadline)
@@ -304,9 +315,9 @@ export namespace RemoteWS {
                 sessions: fresh.sessions,
                 ...(fresh.instance ? { instance: fresh.instance } : {}),
               }
-              const needsConfirmation = socket && cycleWaiters.some(w =>
+              const needsConfirmation = socket && (options.tenant !== undefined || cycleWaiters.some(w =>
                 w.requireSessionId !== undefined && fresh.sessions.some(s => s.id === w.requireSessionId),
-              )
+              ))
               const confirmed = needsConfirmation && socket ? await confirmClaims(socket, heartbeat) : undefined
               const sentLive = needsConfirmation ? !closed && ws === socket : send(heartbeat)
               if (closed || (needsConfirmation && !bindingCurrent())) {
@@ -346,14 +357,14 @@ export namespace RemoteWS {
                 waiters = cycleWaiters.concat(waiters)
               }
             } else {
-              // Degraded: preserve liveness with the last known-good list (empty
-              // on cold start) and keep waiters pending for a future fresh send.
-              send({
+              const heartbeat: RemoteProtocol.Heartbeat = {
                 type: "heartbeat",
                 protocolVersion: InstallationVersion,
                 capabilities: { attachments: true, sessionClone: true, sessionCloneAtMessage: true },
-                sessions: lastGood ?? [],
-              })
+                sessions: options.tenant === undefined ? (lastGood ?? []) : [],
+              }
+              if (options.tenant === undefined) send(heartbeat)
+              else if (ws?.readyState === WebSocket.OPEN) await confirmClaims(ws, heartbeat)
               waiters = cycleWaiters.concat(waiters)
               if (closed) {
                 rejectWaiters(waiters, new Error("remote-ws connection closed"))
@@ -431,8 +442,12 @@ export namespace RemoteWS {
 
     // Single fenced retry owner: exactly one of {token-failure, connect-deadline,
     // onclose, sync-throw} may schedule a retry for a given generation.
-    function scheduleRetry(g: Gen, retryAfterSeconds?: number) {
+    function scheduleRetry(g: Gen, retryAfterSeconds?: number, failure?: RemoteAccessError) {
       if (closed || g.settled) return
+      if (upgrade && !upgraded) {
+        stop(1013, "roster upgrade failed", failure ?? remoteAccessError(undefined))
+        return
+      }
       g.settled = true
       stopConnectDeadline()
       schedule(retryAfterSeconds)
@@ -440,7 +455,7 @@ export namespace RemoteWS {
 
 
     function stop(code: number, reason: string, failure?: RemoteAccessError) {
-      close(new Error("remote-ws connection permanently closed"))
+      close(upgrade && failure ? failure : new Error("remote-ws connection permanently closed"))
       void withContext(() => options.onClose?.(code, reason, failure))
     }
 
@@ -477,7 +492,7 @@ export namespace RemoteWS {
             return
           }
           options.log.warn("remote-ws credential unavailable, will retry", { gen: g.id, outcome: failure.outcome })
-          scheduleRetry(g, failure.retryAfterSeconds)
+          scheduleRetry(g, failure.retryAfterSeconds, failure)
           return
         } finally {
           acquisition = undefined
@@ -491,15 +506,44 @@ export namespace RemoteWS {
           stop(4401, "signed out", new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`."))
           return
         }
-        const endpoint = `${options.url}/api/user/cli?connectionId=${connectionId}`
+        const endpoint =
+          options.tenant === undefined
+            ? `${options.url}/api/user/cli?connectionId=${connectionId}`
+            : `${options.url}/api/user/cli/roster`
         options.log.info("remote-ws connecting", {
           connectionId,
           gen: g.id,
           endpoint,
         })
-        let socket: WebSocket
+        let socket: Socket
         try {
-          socket = new WebSocket(endpoint, { headers: { Authorization: `Bearer ${token}` } })
+          const headers = { Authorization: `Bearer ${token}` }
+          if (options.tenant === undefined) {
+            socket = new WebSocket(endpoint, { headers })
+          } else {
+            const roster = new NodeWebSocket(endpoint, {
+              headers: { ...headers, "X-Kilo-Roster-Tenant": options.tenant },
+            })
+            roster.on("unexpected-response", (_request, response) => {
+              if (ws !== roster || closed || g.settled) return
+              const status = response.statusCode
+              if (status === 401 || status === 403) {
+                stop(4401, "roster authorization refused", new RemoteAccessError(
+                  "reconnect_required", "Reconnect your Kilo account. Run `kilo account logout`, then `kilo account login`.",
+                ))
+                return
+              }
+              const retryAfter = response.headers["retry-after"]
+              const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined
+              const failure = status === 429
+                ? new RemoteAccessError("rate_limited", "Kilo is rate-limiting remote access. Try again shortly.", seconds)
+                : new RemoteAccessError("unavailable", "Could not connect to the personal roster. Try again.")
+              ws = undefined
+              scheduleRetry(g, seconds, failure)
+              roster.close()
+            })
+            socket = roster
+          }
         } catch (err) {
           if (closed) return
           options.log.warn("remote-ws constructor threw, will retry", { gen: g.id, error: String(err) })
@@ -515,6 +559,8 @@ export namespace RemoteWS {
           }
           if (!bindingCurrent()) return
           g.opened = true
+          upgraded = true
+          upgrade?.resolve()
           stopConnectDeadline()
           options.log.info("remote-ws connected", { gen: g.id, buffered: buffer.length })
           backoff = 1000
@@ -527,7 +573,7 @@ export namespace RemoteWS {
           if (waiters.length > 0) requestCycle()
         }
 
-        socket.onmessage = (event) => {
+        socket.onmessage = (event: { data: unknown }) => {
           if (g.settled || ws !== socket || closed) return
           if (!bindingCurrent()) return
           activity = now()
@@ -546,14 +592,30 @@ export namespace RemoteWS {
             options.log.warn("remote-ws message parse failed", { error: parsed.error })
             return
           }
-          if (parsed.data.type === "heartbeat_ack" && claim?.socket === socket && claim.id === parsed.data.confirmationId) {
-            claim.resolve(parsed.data.confirmedSessionIds)
+          const msg = parsed.data
+          if (msg.type === "heartbeat_ack" && claim?.socket === socket && claim.id === msg.confirmationId) {
+            if (options.tenant !== undefined) {
+              fences.clear()
+              for (const { sessionId, fence } of msg.confirmedClaims ?? []) fences.set(sessionId, fence)
+              claim.resolve(msg.confirmedClaims?.map(({ sessionId }) => sessionId))
+            } else claim.resolve(msg.confirmedSessionIds)
           }
-          options.onMessage?.(parsed.data)
+          if (options.tenant === undefined) {
+            options.onMessage?.(msg)
+            return
+          }
+          if (msg.type !== "command" || msg.command !== "interrupt" || !msg.sessionId) return
+          const target = RemoteProtocol.RosterInterrupt.safeParse(msg.data)
+          if (!target.success) return
+          const sessionId = msg.sessionId
+          const { fence, expiresAt } = target.data
+          const current = () => ws === socket && !closed && now() < expiresAt && fences.get(sessionId) === fence && bindingCurrent()
+          if (current()) options.onMessage?.(msg, current)
         }
 
-        socket.onclose = (event) => {
+        socket.onclose = (event: { code: number; reason: string }) => {
           if (ws !== socket) return
+          fences.clear()
           claim?.resolve()
           stopConnectDeadline()
           options.log.info("remote-ws closed", { code: event.code, reason: event.reason, gen: g.id })
@@ -576,7 +638,7 @@ export namespace RemoteWS {
           scheduleRetry(g)
         }
 
-        socket.onerror = (event) => {
+        socket.onerror = () => {
           if (g.settled || ws !== socket || closed) return
           options.log.error("remote-ws socket error", { gen: g.id })
         }
@@ -595,11 +657,26 @@ export namespace RemoteWS {
 
     function send(msg: RemoteProtocol.Outbound) {
       if (closed || !bindingCurrent()) return false
-      const raw = JSON.stringify(msg)
+      if (options.tenant !== undefined && msg.type === "event") return false
+      if (options.tenant !== undefined && msg.type === "heartbeat") {
+        const advertised = new Set(msg.sessions.map(session => session.id))
+        for (const id of fences.keys()) if (!advertised.has(id)) fences.delete(id)
+      }
+      const raw = JSON.stringify(
+        options.tenant !== undefined && msg.type === "heartbeat"
+          ? {
+              type: "heartbeat",
+              instanceId: connectionId,
+              sessionIds: msg.sessions.map((session) => session.id),
+              ...(msg.confirmationId === undefined ? {} : { confirmationId: msg.confirmationId }),
+            }
+          : msg,
+      )
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(raw)
         return true
       }
+      if (options.tenant !== undefined) return false
       buffer.push(raw)
       if (buffer.length > 200) buffer.shift()
       return false
@@ -607,6 +684,8 @@ export namespace RemoteWS {
 
     function close(error = new Error("remote-ws connection closed")) {
       closed = true
+      upgrade?.reject(remoteAccessError(error))
+      fences.clear()
       acquisition?.abort()
       claim?.resolve()
       buffer.length = 0
@@ -628,6 +707,7 @@ export namespace RemoteWS {
       get connectionId() {
         return connectionId
       },
+      initialUpgrade: upgrade?.promise,
       send,
       heartbeat,
       close,

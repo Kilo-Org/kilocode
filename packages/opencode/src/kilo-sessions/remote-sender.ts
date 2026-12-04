@@ -274,7 +274,7 @@ export namespace RemoteSender {
   }
 
   export type Sender = {
-    handle(msg: RemoteProtocol.Inbound): void
+    handle(msg: RemoteProtocol.Inbound, interruptCurrent?: () => boolean): void
     dispose(): void
   }
 
@@ -312,12 +312,19 @@ export namespace RemoteSender {
         const { AppRuntime } = await import("@/effect/app-runtime")
         return AppRuntime.runPromise(SessionPrompt.Service.use((svc) => svc.prompt(input)))
       })
-    const cancel =
-      options.cancel ??
-      (async (sessionID: SessionID) => {
-        const { AppRuntime } = await import("@/effect/app-runtime")
-        return AppRuntime.runPromise(SessionPrompt.Service.use((svc) => svc.cancel(sessionID)))
-      })
+    const cancel = async (sessionID: SessionID, interruptCurrent?: () => boolean) => {
+      if (options.cancel) {
+        if (interruptCurrent && !interruptCurrent()) throw new Error("Stale roster claim")
+        return options.cancel(sessionID)
+      }
+      // AppRuntime loads the prompt service, so importing it eagerly would create a cycle.
+      const { AppRuntime } = await import("@/effect/app-runtime")
+      return AppRuntime.runPromise(SessionPrompt.Service.use((svc) =>
+        Effect.suspend(() => interruptCurrent && !interruptCurrent()
+          ? Effect.fail(new Error("Stale roster claim"))
+          : svc.cancel(sessionID)),
+      ))
+    }
     const catalog = options.catalog ?? {
       get: async (sessionID: SessionID) => {
         const { AppRuntime } = await import("@/effect/app-runtime")
@@ -719,7 +726,7 @@ export namespace RemoteSender {
       })()
     }
 
-    function dispatch(msg: RemoteProtocol.Command) {
+    function dispatch(msg: RemoteProtocol.Command, interruptCurrent?: () => boolean) {
       // kilocode_change start - slash command discovery and execution
       if (msg.command === "list_commands") {
         const parsed = RemoteCommand.ListRequest.safeParse(msg.data)
@@ -1301,7 +1308,7 @@ export namespace RemoteSender {
           })
           return
         }
-        dispatchQuick(msg, directoryFor(session.value), () => cancel(session.value))
+        dispatchQuick(msg, directoryFor(session.value), () => cancel(session.value, interruptCurrent))
         return
       }
       // kilocode_change start - drop a queued (not yet running) remote message
@@ -1457,7 +1464,7 @@ export namespace RemoteSender {
       options.log.warn("unknown command", { command: msg.command })
     }
 
-    function handle(msg: RemoteProtocol.Inbound) {
+    function handle(msg: RemoteProtocol.Inbound, interruptCurrent?: () => boolean) {
       if (msg.type === "subscribe") {
         if (sessions.has(msg.sessionId)) return
         sessions.add(msg.sessionId)
@@ -1486,7 +1493,7 @@ export namespace RemoteSender {
       }
       if (msg.type === "command") {
         options.log.info("received command", { id: msg.id, command: msg.command })
-        dispatch(msg)
+        dispatch(msg, interruptCurrent)
         return
       }
       if (msg.type === "system") {

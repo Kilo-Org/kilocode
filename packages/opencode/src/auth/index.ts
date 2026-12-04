@@ -6,6 +6,7 @@ import { Global } from "@opencode-ai/core/global"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Telemetry } from "@kilocode/kilo-telemetry" // kilocode_change
 import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
+import { invalidateClientContext } from "@kilocode/kilo-gateway" // kilocode_change
 
 export const OAUTH_DUMMY_KEY = "kilo-oauth-dummy-key" // kilocode_change
 
@@ -103,12 +104,24 @@ const layer = Layer.effect(
       return (yield* all())[providerID]
     })
 
+    // kilocode_change start - invalidate account policy when stored Kilo credentials change
+    const invalidate = (before?: Info, after?: Info) => {
+      const token = (info?: Info) =>
+        info?.type === "oauth" ? info.access : info?.type === "api" ? info.key : undefined
+      const old = token(before)
+      const next = token(after)
+      if (old === next) return
+      if (old) invalidateClientContext(old)
+    }
+    // kilocode_change end
+
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
       const norm = key.replace(/\/+$/, "")
       if (usesManagedKiloAccount() && isKiloAuthKey(norm))
         // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
+      if (isKiloAuthKey(norm)) invalidate(data[norm], info) // kilocode_change
       if (norm !== key) delete data[key]
       delete data[norm + "/"]
       yield* fsys
@@ -122,6 +135,7 @@ const layer = Layer.effect(
         // kilocode_change
         return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
       const data = yield* writable() // kilocode_change
+      if (isKiloAuthKey(norm)) invalidate(data[norm]) // kilocode_change
       delete data[key]
       delete data[norm]
       yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))

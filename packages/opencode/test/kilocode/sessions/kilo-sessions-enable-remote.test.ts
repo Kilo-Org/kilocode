@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { AccountError } from "../../../src/kilocode/account/uts"
+import type { TenantRoster } from "../../../src/kilocode/account/tenant-roster"
 import { Bus } from "../../../src/bus"
 import { provide } from "../../../src/kilocode/instance"
 import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
@@ -408,6 +409,63 @@ describe("KiloSessions.enableRemote managed credential", () => {
         } finally {
           sender.dispose()
         }
+      },
+    })
+  })
+
+  test("Disable wins when personal roster authorization completes later", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        const waiting = Promise.withResolvers<void>()
+        const authorized = Promise.withResolvers<TenantRoster>()
+        const enable = KiloSessions.enableRemote(() => {
+          waiting.resolve()
+          return authorized.promise
+        }).catch((error: unknown) => error)
+        await waiting.promise
+        expect(await request(tmp.path, "/remote/disable", {})).toEqual({ enabled: false, connected: false })
+        authorized.resolve({
+          base: "http://localhost:8821",
+          tenant: "personal",
+          owner: ownerOf(account.version),
+          checkBinding() {},
+          async getToken() { return account.token },
+          async register() {},
+        })
+        expect(await enable).toMatchObject({ message: "Remote enable was cancelled." })
+        expect(options).toBeUndefined()
+        expect(KiloSessions.remoteStatus()).toEqual({ enabled: false, connected: false })
+      },
+    })
+  })
+
+  test("the personal heartbeat keeps two sessions when registration cannot overlap", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        let writing = false
+        await KiloSessions.enableRemote(async () => ({
+          base: "http://localhost:8821",
+          tenant: "personal",
+          owner: ownerOf(account.version),
+          checkBinding() {},
+          async getToken() { return account.token },
+          async register() {
+            if (writing) throw new AccountError("Store already locked", "account_busy")
+            writing = true
+            const turn = Promise.withResolvers<void>()
+            setImmediate(turn.resolve)
+            await turn.promise
+            writing = false
+          },
+        }))
+        const ids = [await createSession(tmp.path), await createSession(tmp.path)]
+        KiloSessions.setAttachedSessions(ids)
+        const frame = await options?.getSessions()
+        expect(frame?.sessions.map((session) => session.id)).toEqual(ids)
       },
     })
   })

@@ -5,6 +5,7 @@ import { InstanceContextMiddleware } from "@/server/routes/instance/httpapi/midd
 import {
   WorkspaceRoutingMiddleware,
   WorkspaceRoutingQuery,
+  WorkspaceRoutingQueryFields,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
 import { RetryAfterSeconds } from "@/kilocode/account/wire"
@@ -14,6 +15,15 @@ const root = "/remote"
 export const RemoteStatus = Schema.Struct({
   enabled: Schema.Boolean,
   connected: Schema.Boolean,
+})
+
+/**
+ * `tenant=personal` hosts this process's live personal sessions on the selected-tenant roster
+ * instead of the account-wide relay. No organization can be selected.
+ */
+export const RemoteEnableQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  tenant: Schema.optional(Schema.Literal("personal")),
 })
 
 const remoteEnableError = (
@@ -42,7 +52,7 @@ export const RemoteApi = HttpApi.make("remote")
     HttpApiGroup.make("remote")
       .add(
         HttpApiEndpoint.post("enable", RemotePaths.enable, {
-          query: WorkspaceRoutingQuery,
+          query: RemoteEnableQuery,
           success: described(RemoteStatus, "Remote connection enabled"),
           error: remoteEnableError,
         }).annotateMerge(
