@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -12,7 +13,10 @@ import { push } from "./release-push"
 // the release-push side runs script/kilocode/release-push.ts (or push()) against the bare repository.
 
 const roots: string[] = []
+const servers: { stop: () => void }[] = []
 afterEach(async () => {
+  for (const server of servers.splice(0)) server.stop()
+  delete process.env.GITHUB_API_URL
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -28,7 +32,12 @@ beforeAll(async () => {
   tools = await mkdtemp(path.join(os.tmpdir(), "release-push-tools-"))
   const config = path.join(tools, "gitconfig")
   await writeFile(config, "[user]\n\tname = test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
-  Object.assign(process.env, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" })
+  Object.assign(process.env, {
+    GIT_CONFIG_GLOBAL: config,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GH_TOKEN: "test-token",
+    GITHUB_REPOSITORY: "Kilo-Org/kilocode",
+  })
 })
 afterAll(async () => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
@@ -165,7 +174,14 @@ async function run(f: Fixture, bundle: string, sha256: string) {
   const cwd = await keys(f)
   const result = spawnSync("bun", [path.join(import.meta.dir, "release-push.ts"), bundle], {
     cwd,
-    env: { ...process.env, BUNDLE_SHA256: sha256, VERSION: "1.0.1", BASE: f.base },
+    env: {
+      ...process.env,
+      BUNDLE_SHA256: sha256,
+      VERSION: "1.0.1",
+      BASE: f.base,
+      GH_TOKEN: "test-token",
+      GITHUB_REPOSITORY: "Kilo-Org/kilocode",
+    },
     encoding: "utf8",
   })
   return { code: result.status, output: `${result.stdout}${result.stderr}` }
@@ -194,6 +210,93 @@ const refs = (origin: string) => ({
 })
 const parents = (origin: string, ref: string) =>
   git(origin, "rev-list", "--parents", "-n", "1", ref).split(" ").slice(1)
+
+/** What an injected failure does to the one create call. */
+type Control = { calls: number; fail: number; drop: number }
+type Create = {
+  expectedHeadOid: string
+  message: { headline: string }
+  fileChanges: { additions?: { path: string; contents: string }[]; deletions?: { path: string }[] }
+}
+
+/** Writes one createCommitOnBranch commit into the bare origin, as GitHub would. */
+function create(origin: string, head: string, input: Create) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "release-api-"))
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, "index") }
+    const run = (...args: string[]) => execFileSync("git", args, { cwd: origin, env, encoding: "utf8" }).trim()
+    run("read-tree", head)
+    for (const addition of input.fileChanges.additions ?? []) {
+      const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: origin,
+        input: Buffer.from(addition.contents, "base64"),
+      })
+        .toString()
+        .trim()
+      const mode = git(origin, "ls-tree", head, "--", addition.path).split(" ")[0] || "100644"
+      run("update-index", "--add", "--cacheinfo", `${mode},${blob},${addition.path}`)
+    }
+    for (const removal of input.fileChanges.deletions ?? []) run("update-index", "--force-remove", "--", removal.path)
+    const tree = run("write-tree")
+    const commit = execFileSync("git", ["commit-tree", tree, "-p", head, "-m", input.message.headline], {
+      cwd: origin,
+      encoding: "utf8",
+    }).trim()
+    execFileSync("git", ["update-ref", "refs/heads/main", commit, head], { cwd: origin })
+    return commit
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The GitHub API the release-push job calls: createCommitOnBranch (which GitHub signs in
+ * production) and git/refs. `fail` refuses the next create without writing, `drop` writes it and
+ * loses the reply.
+ */
+function serve(origin: string) {
+  const control: Control = { calls: 0, fail: 0, drop: 0 }
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const route = new URL(request.url).pathname
+      if (request.method === "POST" && route === "/graphql") {
+        control.calls++
+        const { variables } = (await request.json()) as { variables: { input: Create } }
+        const input = variables.input
+        if (control.fail > 0) {
+          control.fail--
+          return Response.json({ message: "injected failure" }, { status: 502 })
+        }
+        const head = git(origin, "rev-parse", "--verify", "refs/heads/main")
+        if (head !== input.expectedHeadOid) {
+          return Response.json(
+            { message: `Expected branch to point to ${input.expectedHeadOid} but was ${head}` },
+            { status: 422 },
+          )
+        }
+        const oid = create(origin, head, input)
+        if (control.drop > 0) {
+          control.drop--
+          return Response.json({ message: "injected lost reply" }, { status: 502 })
+        }
+        return Response.json({ data: { createCommitOnBranch: { commit: { oid } } } })
+      }
+      if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/git\/refs$/.test(route)) {
+        const { ref, sha } = (await request.json()) as { ref: string; sha: string }
+        if (spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd: origin }).status === 0) {
+          return Response.json({ message: "Reference already exists" }, { status: 422 })
+        }
+        execFileSync("git", ["update-ref", ref, sha], { cwd: origin })
+        return Response.json({ ref, object: { sha } }, { status: 201 })
+      }
+      return Response.json({ message: "not found" }, { status: 404 })
+    },
+  })
+  servers.push(server)
+  process.env.GITHUB_API_URL = `http://127.0.0.1:${server.port}`
+  return control
+}
 
 describe("release-check", () => {
   test("rules: version and changelog paths only, and never the denied paths", () => {
@@ -490,19 +593,18 @@ describe("release-check", () => {
 })
 
 describe("release-push", () => {
-  test("writes the release commit from the checked tree, pushes it, and a re-run pushes nothing", async () => {
+  test("creates the release commit from the checked tree, tags it, and a re-run creates nothing", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     const first = await run(f, result.bundle, result.sha256)
     expect(first.code).toBe(0)
     const after = refs(f.origin)
     expect(after.main).toBe(after.tag)
-    expect(first.output).toContain(`Pushed main ${after.tag} and tag v1.0.1`)
+    expect(first.output).toContain(`Created main ${after.tag} and tag v1.0.1`)
     expect(git(f.origin, "rev-parse", "v1.0.1^{tree}")).toBe(git(f.work, "rev-parse", `${result.commit}^{tree}`))
     expect(parents(f.origin, "v1.0.1")).toEqual([f.base])
-    expect(git(f.origin, "log", "-1", "--format=%s|%an|%ae|%cn|%ct", "v1.0.1")).toBe(
-      `release: v1.0.1|kilo-maintainer[bot]|kilo-maintainer[bot]@users.noreply.github.com|kilo-maintainer[bot]|${git(f.work, "log", "-1", "--format=%ct", result.commit)}`,
-    )
+    expect(git(f.origin, "log", "-1", "--format=%s", "v1.0.1")).toBe("release: v1.0.1")
     const again = await run(f, result.bundle, result.sha256)
     expect(again.code).toBe(0)
     expect(again.output).toContain("already names the release commit")
@@ -511,6 +613,7 @@ describe("release-push", () => {
 
   test("refuses a tag on origin that names another commit", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     git(f.work, "push", "--quiet", "origin", `${f.base}:refs/tags/v1.0.1`)
     const outcome = await run(f, result.bundle, result.sha256)
@@ -573,6 +676,7 @@ describe("release-push", () => {
   for (const [name, make, message] of refused) {
     test(`refuses ${name} and pushes nothing`, async () => {
       const f = await fixture()
+      serve(f.origin)
       const { bundle, sha256 } = await make(f)
       const before = refs(f.origin)
       const result = await run(f, bundle, sha256)
@@ -583,21 +687,23 @@ describe("release-push", () => {
     })
   }
 
-  test("merges when main moved without overlap; the tag stays on the release commit", async () => {
+  test("applies the release commit on top of a moved main; the tag names it", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     const head = await move(f, { "docs/new.md": "New\n" })
     const outcome = await run(f, result.bundle, result.sha256)
     expect(outcome.code).toBe(0)
     const after = refs(f.origin)
-    expect(parents(f.origin, "v1.0.1")).toEqual([f.base])
-    expect(parents(f.origin, "main")).toEqual([head, after.tag])
+    expect(parents(f.origin, "v1.0.1")).toEqual([head])
+    expect(after.main).toBe(after.tag)
     expect(git(f.origin, "show", "main:docs/new.md")).toBe("New")
     expect(git(f.origin, "show", "main:packages/opencode/package.json")).toContain('"version": "1.0.1"')
   })
 
-  test("merges when main changed .github; the second check stays clean", async () => {
+  test("applies on a moved main that changed .github; the check stays clean", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     const head = await move(f, { ".github/workflows/ci.yml": "on: pull_request\n" })
     const outcome = await run(f, result.bundle, result.sha256)
@@ -615,6 +721,7 @@ describe("release-push", () => {
 
   test("refuses a conflict with main and pushes nothing", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     const head = await move(f, { "packages/opencode/package.json": json("@kilocode/cli", "1.0.0-hotfix") })
     const outcome = await run(f, result.bundle, result.sha256)
@@ -624,8 +731,9 @@ describe("release-push", () => {
   })
 
   for (const shape of ["plain", "ci"] as const) {
-    test(`${shape} checkout: merges again when main moves during the push (lease race)`, async () => {
+    test(`${shape} checkout: rebuilds on the moved main when it moves during the create`, async () => {
       const f = await fixture()
+      serve(f.origin)
       const result = await packed(f)
       const cwd = await keys(f, shape)
       const head = await move(f, { "docs/before.md": "Before\n" })
@@ -642,14 +750,17 @@ describe("release-push", () => {
       })
       expect(outcome.skipped).toBe(false)
       expect(head).not.toBe(moved)
-      expect(parents(f.origin, "main")).toEqual([moved, refs(f.origin).tag])
+      expect(parents(f.origin, "main")).toEqual([moved])
       expect(git(f.origin, "show", "main:docs/before.md")).toBe("Before")
-      expect(parents(f.origin, "v1.0.1")).toEqual([f.base])
+      expect(git(f.origin, "show", "main:docs/race.md")).toBe("Race")
+      expect(parents(f.origin, "v1.0.1")).toEqual([moved])
+      expect(refs(f.origin).main).toBe(refs(f.origin).tag)
     })
   }
 
   test("ci checkout: fast-forwards when main did not move", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     const outcome = await push({
       cwd: await keys(f, "ci"),
@@ -664,6 +775,7 @@ describe("release-push", () => {
   for (const fetched of [true, false]) {
     test(`ci checkout: a changelog link to an older ancestor passes (${fetched ? "history fetched by the workflow step" : "fetched by the script"})`, async () => {
       const f = await fixture()
+      serve(f.origin)
       const older = f.base
       // The dispatch commit is one commit after the commit the changelog links.
       const base = await move(f, { "docs/later.md": "Later\n" })
@@ -692,8 +804,9 @@ describe("release-push", () => {
     })
   }
 
-  test("refuses after two more merges when main keeps moving", async () => {
+  test("refuses after two rebuilds when main keeps moving", async () => {
     const f = await fixture()
+    serve(f.origin)
     const result = await packed(f)
     let count = 0
     let last = ""
@@ -716,14 +829,11 @@ describe("release-push", () => {
     expect(refs(f.origin)).toEqual({ main: last, tag: "" })
   })
 
-  test("pushes the same refs again when a push fails with main unchanged", async () => {
+  test("tries the same create again when it fails with main unchanged", async () => {
     const f = await fixture()
+    const control = serve(f.origin)
     const result = await packed(f)
-    const mark = path.join(f.root, "fail-once")
-    await writeFile(mark, "")
-    const hook = path.join(f.origin, "hooks", "pre-receive")
-    await writeFile(hook, `#!/bin/sh\nif [ -f '${mark}' ]; then rm -f '${mark}'; echo refused once >&2; exit 1; fi\n`)
-    await chmod(hook, 0o755)
+    control.fail = 1
     let attempts = 0
     const outcome = await push({
       cwd: await keys(f),
@@ -740,21 +850,17 @@ describe("release-push", () => {
     expect(refs(f.origin)).toEqual({ main: outcome.commit, tag: outcome.commit })
   })
 
-  test("counts a push as done when the refs are already where it was pushing them", async () => {
+  test("counts a create as done when main lands and the reply is lost", async () => {
     const f = await fixture()
+    const control = serve(f.origin)
     const result = await packed(f)
-    const cwd = await keys(f)
+    control.drop = 1
     const outcome = await push({
-      cwd,
+      cwd: await keys(f),
       bundle: result.bundle,
       sha256: result.sha256,
       version: "1.0.1",
       base: f.base,
-      before: async (attempt, state) => {
-        // The refs land, but the reply is lost: this push sees a moved main and an existing tag.
-        if (attempt === 0)
-          git(cwd, "push", "--quiet", "origin", `${state.target}:refs/heads/main`, `${state.commit}:refs/tags/v1.0.1`)
-      },
     })
     expect(outcome.skipped).toBe(false)
     expect(refs(f.origin)).toEqual({ main: outcome.commit, tag: outcome.commit })

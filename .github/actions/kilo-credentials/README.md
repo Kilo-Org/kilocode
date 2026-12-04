@@ -16,7 +16,7 @@ token until that policy is split per workflow.
 | `.github/workflows/prepare-jetbrains-release.yml` | `prepare` | `ci-kilocode-app-key`, `automation` | Creates the JetBrains release tag, branch and pull request; installs no packages, so the release script imports none |
 | `.github/workflows/docs-sync.yml` | `publish` | `ci-kilocode-app-key`, `automation` | After `handoff.mjs check` accepts the agent job's handoff, pushes the docs branches and opens or updates the docs surface pull requests and their markers with a kilocode app token (contents and pull requests write), and ranks cloud reviewers with an optional `Kilo-Org/cloud` token (metadata read); reads the bundle only when the handoff has a docs commit or a marker; installs no packages, runs only `.github/docs-sync/handoff.mjs` and `upsert-pr.mjs` on Node |
 | `.github/workflows/kilo-v2.yml` (branch `v2`) | `progress-commit` | `ci-kilocode-app-key-v2`, `automation` | Commits the v2 progress update on `v2` (app key) |
-| `.github/workflows/publish.yml` | `release-push` | `ci-kilocode-release`, `release-keys` | Checks the release commit that the `release-commit` job bundled (see [Release commit check](#release-commit-check)), writes the release commit from the checked tree and pushes it to `main` with its tag (app key); installs no packages, runs only `script/kilocode/release-push.ts` on Bun |
+| `.github/workflows/publish.yml` | `release-push` | `ci-kilocode-release`, `release-keys` | Checks the release commit that the `release-commit` job bundled (see [Release commit check](#release-commit-check)), has GitHub create the release commit from the checked tree on `main` and creates its tag (app key); installs no packages, runs only `script/kilocode/release-push.ts` on Bun |
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key) and the Homebrew formula in `Kilo-Org/homebrew-tap` (app key) after a stable release; installs no packages, runs only `script/kilocode/package-managers.ts` on Node |
 | `.github/workflows/publish.yml` | `jetbrains-pin` | `ci-kilocode-release`, `release-keys` | Opens or updates the JetBrains CLI pin bump pull request after a release (app key); installs no packages, runs only `.kilo/skills/release-jetbrains/script/set-pin.ts` on Bun |
 | `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
@@ -53,17 +53,17 @@ into a symlink) and any symlink or submodule; a file that is already executable 
 stays so. Every other path must keep its blob and mode. The bundle holds only the tag
 `v<version>`, which names a commit directly (no tag object) with exactly one parent, the dispatch
 commit (`github.sha`), and the subject `release: v<version>`; its objects are fetched with fsck
-checks. Only its tree is used: `release-push` writes the release commit itself (that tree, parent
-`github.sha`, subject `release: v<version>`, the `kilo-maintainer[bot]` identity and the bundle
-commit's timestamp, so a re-run writes the same commit) and tags and pushes that commit. A tag
-`v<version>` already on origin is accepted only if it names that commit (a re-run, which pushes
-nothing); any other tag refuses the run. If `main` moved since the dispatch, `release-push` merges
-`main` and the release commit with `git merge-tree` and `git commit-tree`, refuses any conflict,
-and runs the same check from the current `main` to the merge. `main` and the tag are pushed
-atomically, with a lease on the merged `main`. After a failed push both refs are read back: if they
-already point where the push sent them, the push counts as done; if `main` is unchanged, the same
-push is retried (at most twice, 3 s apart); if `main` moved elsewhere, the merge is made again (at
-most twice).
+checks. Only its tree is used: `release-push` passes the changed files to GitHub's
+`createCommitOnBranch`, which writes the commit and signs it (`main` refuses unsigned commits), so
+`v<version>` names that commit. A tag `v<version>` already on origin is accepted only if it names a
+commit with that tree and the subject `release: v<version>` (a re-run, which creates nothing); any
+other tag refuses the run, and a `v*` tag is never moved or deleted. If `main` moved since the
+dispatch, the same changes are applied on the current `main`: `release-push` writes that tree
+locally and runs the same check from the current `main` to it, and a path `main` changed that the
+release changes refuses the run. After a failed create both refs are read back: `main` already
+holding the commit counts as created and the tag is created; `main` unchanged retries the same
+create (at most twice, 3 s apart); `main` moved makes the commit again on the new `main` (at most
+twice).
 
 **Subject.** Kilo-Org/kilocode's OIDC tokens still carry GitHub's default subject
 (`repo:Kilo-Org/kilocode:environment:<name>`). STS admits that subject through its `legacySubject`
