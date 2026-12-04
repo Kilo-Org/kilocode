@@ -197,3 +197,13 @@ export const session = Effect.fnUntraced(function* (
 // Non-session operations that use the current account grant, such as provider sign-in.
 export const account = (auth: Auth.Interface, config: Config.Interface, rev = revision(), bearer?: string) =>
   issue(auth, config, undefined, rev, undefined, bearer)
+
+const global = new WeakMap<Config.Interface, Config.Interface>()
+
+// The PostHog client is process-wide, so resolve the active account without borrowing any session's project config.
+export const posthog = Effect.fnUntraced(function* (auth: Auth.Interface, config: Config.Interface) {
+  const cfg = global.get(config) ?? { ...config, get: config.getGlobal }
+  global.set(config, cfg)
+  const permit = yield* account(auth, cfg)
+  return permit?.current
+})

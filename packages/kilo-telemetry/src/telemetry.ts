@@ -1,5 +1,5 @@
 import { release } from "node:os"
-import { Client, type Scope } from "./client.js"
+import { Client, type PostHogPolicy, type Scope } from "./client.js"
 import { Conda } from "./conda.js"
 import { Identity } from "./identity.js"
 import { TelemetryEvent } from "./events.js"
@@ -122,7 +122,12 @@ export namespace Telemetry {
     os_arch: process.arch,
   }
 
-  export async function init(options: { dataPath: string; version: string; enabled: boolean }): Promise<void> {
+  export async function init(options: {
+    dataPath: string
+    version: string
+    enabled: boolean
+    posthog?: PostHogPolicy
+  }): Promise<void> {
     if (initialized) return
 
     Identity.setDataPath(options.dataPath)
@@ -139,7 +144,7 @@ export namespace Telemetry {
     const vscodeVersion = process.env.KILO_VSCODE_VERSION
     if (vscodeVersion) props.vscodeVersion = vscodeVersion
 
-    Client.init(options.dataPath)
+    Client.init(options.dataPath, { policy: options.posthog })
 
     const enabled = level(options.enabled)
     Client.setEnabled(enabled)

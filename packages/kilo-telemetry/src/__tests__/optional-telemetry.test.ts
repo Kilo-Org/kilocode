@@ -83,3 +83,44 @@ test("an opt-out invalidates already queued records even if telemetry is later r
     await Client.shutdown()
   }
 })
+
+test("account policy vetoes PostHog retries and later flushes for every event and alias", async () => {
+  const attempts: string[][] = []
+  let allowed = true
+  let checks = 0
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      attempts.push((await request.json()).batch.map((message: { event: string }) => message.event))
+      allowed = false
+      return new Response(null, { status: 503 })
+    },
+  })
+  Client.init("", {
+    host: server.url.origin,
+    fetchRetryDelay: 0,
+    policy: async () => {
+      checks++
+      return allowed ? () => allowed : undefined
+    },
+  })
+  Client.setEnabled(true)
+  try {
+    const client = Client.getClient()!
+    expect(Telemetry.track("startup", undefined, Telemetry.neutral)).toBe(true)
+    expect(Telemetry.track("operation", undefined, { ...Telemetry.neutral, organization: "org" })).toBe(true)
+    Client.alias("account", "machine")
+    await client.flush()
+    expect(checks).toBe(2)
+    expect(attempts).toEqual([["startup", "operation", "$create_alias"]])
+
+    expect(Telemetry.track("shutdown", undefined, Telemetry.neutral)).toBe(true)
+    Client.alias("account", "machine")
+    await Client.shutdown(2000)
+    expect(checks).toBe(3)
+    expect(attempts).toHaveLength(1)
+  } finally {
+    await Client.shutdown()
+  }
+})

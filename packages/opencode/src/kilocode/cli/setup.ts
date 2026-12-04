@@ -99,6 +99,20 @@ export namespace KiloCli {
       dataPath: Global.Path.data,
       version: InstallationVersion,
       enabled: cfg.experimental?.openTelemetry !== false,
+      async posthog(signal) {
+        if (runtime) return runtime.KiloCliBootstrapRuntime.posthog(signal)
+        const [{ Auth }, { Config }, telemetry] = await Promise.all([
+          import("@/auth"),
+          import("@/config/config"),
+          import("@/kilocode/telemetry"),
+        ])
+        return app!.AppRuntime.runPromise(
+          Auth.Service.use((auth) => Config.Service.use((cfg) => telemetry.posthog(auth, cfg))),
+          {
+            signal,
+          },
+        )
+      },
     })
 
     Telemetry.trackCliStart(Telemetry.neutral)

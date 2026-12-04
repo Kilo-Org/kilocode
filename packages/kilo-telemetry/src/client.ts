@@ -14,6 +14,8 @@ export interface Scope {
   readonly check: (signal?: AbortSignal) => Promise<boolean>
 }
 
+export type PostHogPolicy = (signal?: AbortSignal) => Promise<(() => boolean) | undefined>
+
 class Sink extends PostHog {
   enqueueEvent(uuid: string, id: string, event: string, properties?: Record<string, unknown>) {
     this.captureStateless(id, event, properties, { uuid })
@@ -33,16 +35,20 @@ export namespace Client {
   const entries = new Map<string, Entry>()
   const pending = new Set<string>()
 
-  export function init(dir = "", options?: Pick<PostHogOptions, "host" | "fetchRetryDelay">) {
+  export function init(
+    dir = "",
+    options?: Pick<PostHogOptions, "host" | "fetchRetryDelay"> & { policy?: PostHogPolicy },
+  ) {
     directory = dir
     pending.clear()
     entries.clear()
     revision++
+    const { policy, ...settings } = options ?? {}
     client = new Sink(POSTHOG_API_KEY, {
       host: POSTHOG_HOST,
       disableGeoip: false,
-      ...options,
-      fetch: send,
+      ...settings,
+      fetch: (url, opts) => send(url, opts, policy),
     })
   }
 
@@ -61,7 +67,11 @@ export namespace Client {
     return uuid
   }
 
-  const send: NonNullable<PostHogOptions["fetch"]> = async (url, options) => {
+  async function send(
+    url: string,
+    options: Parameters<NonNullable<PostHogOptions["fetch"]>>[1],
+    policy?: PostHogPolicy,
+  ) {
     // The SDK serializes once for all retries. Filter at the transport boundary on every attempt.
     const data = JSON.parse(options.body ?? "null") as { batch?: { uuid: string }[] } | null
     if (!Array.isArray(data?.batch)) return new Response(null, { status: 204 })
@@ -83,8 +93,16 @@ export namespace Client {
         return check
       }),
     )
+    // Neutral events and aliases still belong to this client. The account policy can veto the entire batch.
+    const permit =
+      policy && !options.signal?.aborted && results.some(Boolean)
+        ? await Promise.resolve()
+            .then(() => policy(options.signal))
+            .catch(() => undefined)
+        : undefined
+    const allowed = !policy || permit?.() === true
     const batch = data.batch.filter((message, index) => {
-      if (results[index] && current(entries.get(message.uuid))) return true
+      if (allowed && !options.signal?.aborted && results[index] && current(entries.get(message.uuid))) return true
       forget(message.uuid)
       return false
     })

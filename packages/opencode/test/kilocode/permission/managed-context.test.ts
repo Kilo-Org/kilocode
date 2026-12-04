@@ -590,6 +590,37 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
     expect(Telemetry.track("neutral", undefined, Telemetry.neutral)).toBe(true)
     yield* Effect.promise(() => Client.shutdown(2000))
     expect(batches.map((batch) => batch.map((entry) => entry.event))).toEqual([["neutral"]])
+
+    // The CLI installs the account gate for every batch, including client lifecycle, IDE events and aliases.
+    const ctx = yield* Effect.context()
+    Client.init("", {
+      host: server.url.origin,
+      policy: (signal) => Effect.runPromiseWith(ctx)(Optional.posthog(auth, cfg), { signal }),
+    })
+    Client.setEnabled(true)
+    const sink = Client.getClient()!
+    telemetry = "allow"
+    Telemetry.trackCliStart(Telemetry.neutral)
+    yield* Effect.promise(() => sink.flush())
+    expect(batches).toHaveLength(2)
+
+    expect(Telemetry.track("queued before restriction", undefined, Telemetry.neutral)).toBe(true)
+    telemetry = "restrict"
+    Telemetry.trackCliExit(0, Telemetry.neutral)
+    expect(Telemetry.track("neutral IDE event", undefined, Telemetry.neutral)).toBe(true)
+    Client.alias("account", "machine")
+    yield* Effect.promise(() => sink.flush())
+    expect(batches).toHaveLength(2)
+
+    telemetry = "unavailable"
+    Telemetry.trackCliStart(Telemetry.neutral)
+    yield* Effect.promise(() => sink.flush())
+    expect(batches).toHaveLength(2)
+
+    telemetry = "allow"
+    expect(Telemetry.track("after restriction lifted", undefined, Telemetry.neutral)).toBe(true)
+    yield* Effect.promise(() => Client.shutdown(2000))
+    expect(batches.at(-1)?.map((entry) => entry.event)).toEqual(["after restriction lifted"])
   }),
 )
 
