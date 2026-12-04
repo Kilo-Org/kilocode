@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { MAX_REVIEW_PARALLELISM, MIN_REVIEW_PARALLELISM } from "./settings"
 
 /** The review target a user can name. Absent means the harness infers it from the repository. */
 export const Target = Schema.Union([
@@ -38,6 +39,11 @@ export type Effort = typeof Effort.Type
 export const Args = Schema.Struct({
   target: Schema.optional(Target),
   effort: Effort,
+  parallelism: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: MIN_REVIEW_PARALLELISM, maximum: MAX_REVIEW_PARALLELISM })).annotate({
+      description: `Maximum review sub-agents to run in parallel (${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}) for this run.`,
+    }),
+  ),
   guidance: Schema.String.annotate({
     description:
       'Everything else the user asked for, such as a focus area, in their words, without target words or effort flags. "" when there is none.',
@@ -45,9 +51,15 @@ export const Args = Schema.Struct({
 })
 export type Args = typeof Args.Type
 
+/** True when the user asked `/review` to cancel an in-progress review. */
+export function isCancelArgs(text: string): boolean {
+  const token = text.trim().toLowerCase()
+  return token === "cancel" || token === "--cancel"
+}
+
 // User-facing; the schema descriptions above document the parsed shape.
 export function help() {
-  return `Usage: /review [target] [effort] [guidance...]
+  return `Usage: /review [target] [effort] [options] [guidance...]
 
 Review code changes. With no target, picks one from the repository state.
 
@@ -69,14 +81,19 @@ Effort:
   -d, --deep           thorough review
   --effort <1-10>      1-3 quick, 4-7 normal, 8-10 deep (default: normal)
 
+Options:
+  --parallelism <${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}>  max parallel review sub-agents for this run
+  cancel, --cancel     cancel an in-progress review for this session
+
 Guidance:
   Any other text is passed to the reviewer as focus instructions.
 
 Examples:
   /review
   /review staged --quick
-  /review branch main focus on error handling
+  /review branch main --parallelism 4 focus on error handling
   /review #1234 --deep
+  /review cancel
   /review --help`
 }
 
@@ -90,19 +107,22 @@ export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): 
   const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
   const claims: Claim[] = []
   const efforts: { effort: Effort; tokens: readonly number[] }[] = []
+  const parallelisms: { value: number; tokens: readonly number[] }[] = []
   for (let index = 0; index < tokens.length; index++) {
     const read = readToken(tokens, index, refs)
     if ("reason" in read) return read
     if (read.kind === "effort") efforts.push({ effort: read.effort, tokens: read.tokens })
+    if (read.kind === "parallelism") parallelisms.push({ value: read.value, tokens: read.tokens })
     if (read.kind === "claim") claims.push(read.claim)
     index = Math.max(index, ...(read.kind === "guidance" ? [] : read.tokens))
   }
-  // The first effort flag wins; later ones stay guidance.
+  // The first effort / parallelism flag wins; later ones stay guidance.
   const selected = selectTarget(claims, tokens)
-  const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? [])])
+  const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? []), ...(parallelisms[0]?.tokens ?? [])])
   return {
     target: selected.target,
     effort: efforts[0]?.effort ?? "normal",
+    ...(parallelisms[0] !== undefined ? { parallelism: parallelisms[0].value } : {}),
     guidance: tokens.filter((_, index) => !used.has(index)).join(" "),
   }
 }
@@ -129,6 +149,7 @@ function selectTarget(claims: readonly Claim[], tokens: readonly string[]) {
 type Token =
   | { readonly kind: "guidance" }
   | { readonly kind: "effort"; readonly effort: Effort; readonly tokens: readonly number[] }
+  | { readonly kind: "parallelism"; readonly value: number; readonly tokens: readonly number[] }
   | { readonly kind: "claim"; readonly claim: Claim; readonly tokens: readonly number[] }
 
 function readToken(
@@ -139,6 +160,9 @@ function readToken(
   const token = tokens[index]
   const word = token.toLowerCase()
   if (token === "--effort") return effort(tokens[index + 1], [index, index + 1])
+  if (word === "--parallelism") return parallelism(tokens[index + 1], [index, index + 1])
+  const assignedParallelism = PARALLELISM_ASSIGNMENT.exec(token)?.[1]
+  if (assignedParallelism !== undefined) return parallelism(assignedParallelism, [index])
   if (QUICK.has(word)) return { kind: "effort", effort: "quick", tokens: [index] }
   if (DEEP.has(word)) return { kind: "effort", effort: "deep", tokens: [index] }
   // Own keys only: guidance like "constructor" must not match an inherited `Object.prototype` member.
@@ -216,6 +240,16 @@ function effort(value: string | undefined, tokens: readonly number[]): Token | {
   if (level >= 8) return { kind: "effort", effort: "deep", tokens }
   return { kind: "effort", effort: "normal", tokens }
 }
+
+function parallelism(value: string | undefined, tokens: readonly number[]): Token | { readonly reason: string } {
+  const parsed = value !== undefined && /^\d+$/.test(value) ? Number(value) : Number.NaN
+  if (!Number.isInteger(parsed) || parsed < MIN_REVIEW_PARALLELISM || parsed > MAX_REVIEW_PARALLELISM) {
+    return { reason: `\`--parallelism\` takes a whole number from ${MIN_REVIEW_PARALLELISM} to ${MAX_REVIEW_PARALLELISM}.` }
+  }
+  return { kind: "parallelism", value: parsed, tokens }
+}
+
+const PARALLELISM_ASSIGNMENT = /^--parallelism=(.*)$/i
 
 const SCOPES: Record<string, { rank: number; target: Target } | undefined> = {
   worktree: { rank: 1, target: { kind: "worktree" } },

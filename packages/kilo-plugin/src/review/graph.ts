@@ -154,7 +154,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
 }) {
   const rawHunks = indexHunks(input.patches)
   const files = unique(input.patches.map((patch) => patch.file))
-  const { fileSymbols, parsers } = yield* Effect.promise(() => parseFileSymbols(files, input.directory))
+  const { fileSymbols, parsers } = yield* Effect.promise((signal) => parseFileSymbols(files, input.directory, signal))
   const enriched = attachSymbols(rawHunks, fileSymbols, parsers)
   const changedSymbols = collectChangedSymbols(enriched)
   const exportedSymbols = new Set(enriched.flatMap((hunk) => hunk.exportedSymbols))
@@ -692,23 +692,25 @@ function assembleGraph(input: {
   }
 }
 
-async function parseFileSymbols(files: readonly string[], directory: string) {
+async function parseFileSymbols(files: readonly string[], directory: string, signal?: AbortSignal) {
+  if (signal?.aborted) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
   const supported = files.filter((file) => isSupportedGrammarExtension(path.extname(file).toLowerCase().slice(1)))
   if (supported.length === 0) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
 
   const parsers = await loadRequiredLanguageParsers(supported).catch(() => undefined)
-  if (!parsers) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
+  if (!parsers || signal?.aborted) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
 
   const fileSymbols: Record<string, FileSymbols> = {}
   await Promise.all(
     supported.map(async (file) => {
+      if (signal?.aborted) return
       const ext = path.extname(file).toLowerCase().slice(1)
       const entry = parsers[ext]
       if (!entry) return
       const content = await Bun.file(path.join(directory, file))
         .text()
         .catch(() => undefined)
-      if (!content) return
+      if (!content || signal?.aborted) return
       fileSymbols[file] = extractSymbolsWithParser(content, entry, ext)
     }),
   )

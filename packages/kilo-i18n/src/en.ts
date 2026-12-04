@@ -263,6 +263,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Model used by /autoreview sub-agents. Defaults to the harness fast/small model.",
   "settings.review.autoModel.default": "Fast / small model (auto)",
+  "settings.review.parallelism.title": "Review agent parallelism",
+  "settings.review.parallelism.description":
+    "Maximum parallel sub-agents for /review and /autoreview (1–64). Overrides repo config; defaults to 16.",
+  "settings.review.parallelism.default": "Config / default (16)",
+  "settings.review.parallelism.invalid": "Enter a whole number between 1 and 64",
   "settings.review.saveFailed": "Could not save review model",
 
   // Review change graph panel
@@ -271,6 +276,7 @@ export const dict = {
   "review.graph.empty": "No review graph for this session yet. Run /review to generate one.",
   "review.graph.close": "Close",
   "review.graph.model.command": "Configure review models",
+  "review.graph.parallelism.command": "Configure review parallelism",
   "review.graph.settings.title": "Review & Auto-Review Settings",
   "review.graph.settings.loadFailed": "Could not load review settings",
   "review.graph.settings.saveFailed": "Could not save review settings",
@@ -284,8 +290,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Default ({{fallback}})",
   "review.graph.settings.selectReview": "Select Code Review Model",
   "review.graph.settings.selectAuto": "Select Auto-Review Model",
+  "review.graph.settings.selectParallelism": "Select Review Agent Parallelism",
+  "review.graph.settings.parallelismCustom": "Custom…",
+  "review.graph.settings.parallelismCustomDesc": "Enter a number from 1 to 64",
+  "review.graph.settings.parallelismPrompt": "Max parallel review agents (1–64)",
+  "review.graph.settings.parallelismSet": "Review agent parallelism: {{label}}",
+  "review.graph.settings.parallelismValue": "Max {{count}} parallel",
   "review.graph.settings.reviewModelSet": "Code review model: {{label}}",
   "review.graph.settings.autoModelSet": "Auto-review model: {{label}}",
+  "review.graph.cancel.command": "Cancel review",
+  "review.graph.cancel.cancelled": "Cancelling review…",
+  "review.graph.cancel.failed": "Could not cancel review",
+  "review.graph.status.preparing": "Reviewing…",
+  "review.graph.status.running": "Reviewing ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc cancel",
+  "review.graph.status.escConfirm": "esc again to cancel review",
   "review.graph.sidebar.title": "Review Batches ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} more",
   "review.graph.nav.down": "Next review batch",
@@ -294,5 +313,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Expand or collapse all review batches",
   "review.graph.nav.fullscreen": "Toggle review graph fullscreen",
   "review.graph.footer": "j/k move · Enter toggle · a all · f fullscreen · q close",
+  "review.graph.footerActive": "j/k move · Enter toggle · a all · f fullscreen · c cancel · q close",
   "review.graph.callers.more": "+{{count}} more external caller(s)",
 }

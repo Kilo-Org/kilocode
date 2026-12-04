@@ -238,6 +238,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Modell brukt av /autoreview-underagenter. Bruker som standard systemets raske/lille modell.",
   "settings.review.autoModel.default": "Rask / liten modell (auto)",
+  "settings.review.parallelism.title": "Parallellitet for gjennomgangsagenter",
+  "settings.review.parallelism.description":
+    "Maksimalt antall parallelle underagenter for /review og /autoreview (1–64). Overstyrer repo-konfigurasjon; standard er 16.",
+  "settings.review.parallelism.default": "Konfigurasjon / standard (16)",
+  "settings.review.parallelism.invalid": "Skriv inn et heltall mellom 1 og 64",
   "settings.review.saveFailed": "Kunne ikke lagre gjennomgangsmodell",
 
   // Review change graph panel
@@ -246,6 +251,7 @@ export const dict = {
   "review.graph.empty": "Ingen gjennomgangsgraf for denne økten ennå. Kjør /review for å generere en.",
   "review.graph.close": "Lukk",
   "review.graph.model.command": "Konfigurer gjennomgangsmodeller",
+  "review.graph.parallelism.command": "Konfigurer gjennomgangsparallellitet",
   "review.graph.settings.title": "Innstillinger for gjennomgang og auto-gjennomgang",
   "review.graph.settings.loadFailed": "Kunne ikke laste gjennomgangsinnstillinger",
   "review.graph.settings.saveFailed": "Kunne ikke lagre gjennomgangsinnstillinger",
@@ -259,8 +265,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Standard ({{fallback}})",
   "review.graph.settings.selectReview": "Velg kodegjennomgangsmodell",
   "review.graph.settings.selectAuto": "Velg auto-gjennomgangsmodell",
+  "review.graph.settings.selectParallelism": "Velg parallellitet for gjennomgangsagenter",
+  "review.graph.settings.parallelismCustom": "Egendefinert…",
+  "review.graph.settings.parallelismCustomDesc": "Skriv inn et tall fra 1 til 64",
+  "review.graph.settings.parallelismPrompt": "Maks. parallelle gjennomgangsagenter (1–64)",
+  "review.graph.settings.parallelismSet": "Parallellitet for gjennomgangsagenter: {{label}}",
+  "review.graph.settings.parallelismValue": "Maks. {{count}} parallelt",
   "review.graph.settings.reviewModelSet": "Kodegjennomgangsmodell: {{label}}",
   "review.graph.settings.autoModelSet": "Auto-gjennomgangsmodell: {{label}}",
+  "review.graph.cancel.command": "Avbryt gjennomgang",
+  "review.graph.cancel.cancelled": "Avbryter gjennomgang…",
+  "review.graph.cancel.failed": "Kunne ikke avbryte gjennomgang",
+  "review.graph.status.preparing": "Gjennomgår…",
+  "review.graph.status.running": "Gjennomgår ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc avbryt",
+  "review.graph.status.escConfirm": "esc igjen for å avbryte gjennomgang",
   "review.graph.sidebar.title": "Gjennomgangsbatcher ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} flere",
   "review.graph.nav.down": "Neste gjennomgangsbatch",
@@ -269,5 +288,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Utvid eller skjul alle gjennomgangsbatcher",
   "review.graph.nav.fullscreen": "Bytt fullskjerm for gjennomgangsgraf",
   "review.graph.footer": "j/k flytt · Enter bytt · a alle · f fullskjerm · q lukk",
+  "review.graph.footerActive": "j/k flytt · Enter bytt · a alle · f fullskjerm · c avbryt · q lukk",
   "review.graph.callers.more": "+{{count}} flere eksterne kallere",
 }

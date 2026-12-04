@@ -1,4 +1,6 @@
 import type { Bus } from "@opencode/core/bus"
+import { Config } from "@opencode/core/config"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { KiloQuietChild } from "@opencode/core/kilocode/session/quiet-child"
 import { Model } from "@opencode/core/model"
 import type { Context } from "@opencode/plugin/effect/plugin"
@@ -17,7 +19,7 @@ import {
   type ReviewRun,
 } from "./graph-tools"
 import type { Scope } from "./scope"
-import { readReviewSettings } from "./settings"
+import { MAX_REVIEW_PARALLELISM, MIN_REVIEW_PARALLELISM, readReviewSettings } from "./settings"
 
 const CHILD_WAIT_TIMEOUT = "5 minutes"
 const MAX_PROMPT_EXTERNAL_CALLERS = 10
@@ -116,8 +118,42 @@ const resolveHarnessSmallModel = Effect.fn("KiloReview.resolveHarnessSmallModel"
 })
 
 /**
+ * Resolves the effective max parallel review sub-agents (user-wins precedence, matching `resolveReviewModel`):
+ * 1. Explicit per-run override (e.g. `/review --parallelism <n>` or caller input)
+ * 2. User runtime override stored in `ctx.storage` (`review/parallelism`)
+ * 3. Effective config file (`kilo2.json` / `kilo.json` `review.parallelism`)
+ * 4. Built-in default (`MAX_CONCURRENT_BATCHES`, 16)
+ */
+export const resolveReviewParallelism = Effect.fn("KiloReview.resolveReviewParallelism")(function* (
+  ctx: Context,
+  explicitConcurrency?: number,
+): Effect.fn.Return<number> {
+  if (
+    explicitConcurrency !== undefined &&
+    Number.isInteger(explicitConcurrency) &&
+    explicitConcurrency >= MIN_REVIEW_PARALLELISM &&
+    explicitConcurrency <= MAX_REVIEW_PARALLELISM
+  ) {
+    return explicitConcurrency
+  }
+  if (ctx.storage) {
+    const stored = yield* readReviewSettings(ctx.storage)
+    if (stored.reviewParallelism !== null) return stored.reviewParallelism
+  }
+  const config = yield* Effect.serviceOption(Config.Service)
+  if (Option.isSome(config)) {
+    const entries = yield* config.value.entries().pipe(
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]))),
+    )
+    const configured = KiloConfigPolicy.reviewConfig(entries).parallelism
+    if (configured !== undefined) return configured
+  }
+  return MAX_CONCURRENT_BATCHES
+})
+
+/**
  * Harness-driven vertical batch fan-out: creates child sessions directly via `ctx.session.create({ parentID })`,
- * runs them in deterministic Effect waves of at most `MAX_CONCURRENT_BATCHES`, waits via `ctx.session.wait`,
+ * runs them in deterministic Effect waves bounded by the resolved review parallelism, waits via `ctx.session.wait`,
  * and aggregates validated `ReviewFinding[]` in TypeScript via `summarizeReviewRun`—eliminating Lead Turn 1
  * orchestration overhead completely.
  */
@@ -130,9 +166,10 @@ export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut
   readonly scope: Scope
   readonly concurrency?: number
   readonly preferSmallModel?: boolean
+  readonly onBatchDone?: () => Effect.Effect<void>
 }) {
-  const { ctx, bus, graphStore, parentSessionID, run, scope } = input
-  const concurrency = input.concurrency ?? MAX_CONCURRENT_BATCHES
+  const { ctx, bus, graphStore, parentSessionID, run, scope, onBatchDone } = input
+  const concurrency = yield* resolveReviewParallelism(ctx, input.concurrency)
   const model = yield* resolveReviewModel(ctx, parentSessionID, input.preferSmallModel === true)
 
   if (ctx.tool) {
@@ -161,6 +198,7 @@ export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut
         batch,
         scope,
         model,
+        onBatchDone,
         onDone: () => {
           completed += 1
           return { completed, total }
@@ -181,9 +219,10 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
   readonly batch: ReviewBatch
   readonly scope: Scope
   readonly model?: Model.Ref
+  readonly onBatchDone?: () => Effect.Effect<void>
   readonly onDone: () => { readonly completed: number; readonly total: number }
 }) {
-  const { ctx, bus, graphStore, parentSessionID, run, batch, scope, model, onDone } = input
+  const { ctx, bus, graphStore, parentSessionID, run, batch, scope, model, onBatchDone, onDone } = input
   const reviewId = run.reviewId
   let timedOut = false
   if (graphStore) {
@@ -194,18 +233,37 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
       status: "running",
     })
   }
-  yield* Effect.gen(function* () {
-    const child = yield* ctx.session.create({
-      id: KiloQuietChild.createSessionID(),
-      parentID: parentSessionID,
-      title: `Review ${batch.id}${batch.isPureEcho ? " [PURE-ECHO]" : ""} (${batch.files.length} file${batch.files.length === 1 ? "" : "s"})`,
-      ...(model ? { model } : {}),
-    })
-    activeReviewSessions.add(child.id)
-    KiloQuietChild.mark(child.id)
-    let completed = false
-    const text = formatBatchSubAgentPrompt({ reviewId, run, batch, scope })
-    yield* Effect.gen(function* () {
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      let completed = false
+      const child = yield* Effect.acquireRelease(
+        ctx.session
+          .create({
+            id: KiloQuietChild.createSessionID(),
+            parentID: parentSessionID,
+            title: `Review ${batch.id}${batch.isPureEcho ? " [PURE-ECHO]" : ""} (${batch.files.length} file${batch.files.length === 1 ? "" : "s"})`,
+            ...(model ? { model } : {}),
+          })
+          .pipe(
+            Effect.tap((created) =>
+              Effect.sync(() => {
+                activeReviewSessions.add(created.id)
+                KiloQuietChild.mark(created.id)
+              }),
+            ),
+          ),
+        (created) =>
+          Effect.gen(function* () {
+            if (!completed && typeof ctx.session.interrupt === "function") {
+              yield* ctx.session
+                .interrupt({ sessionID: created.id })
+                .pipe(Effect.catchCause(() => Effect.void))
+            }
+            activeReviewSessions.delete(created.id)
+            KiloQuietChild.unmark(created.id)
+          }),
+      )
+      const text = formatBatchSubAgentPrompt({ reviewId, run, batch, scope })
       yield* ctx.session.prompt({ sessionID: child.id, text })
       const finished = yield* ctx.session.wait({ sessionID: child.id }).pipe(Effect.timeoutOption(CHILD_WAIT_TIMEOUT))
       if (Option.isSome(finished)) {
@@ -219,20 +277,8 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
         sessionID: child.id,
         timeout: CHILD_WAIT_TIMEOUT,
       })
-    }).pipe(
-      Effect.ensuring(
-        Effect.gen(function* () {
-          if (!completed && typeof ctx.session.interrupt === "function") {
-            yield* ctx.session
-              .interrupt({ sessionID: child.id })
-              .pipe(Effect.catchCause(() => Effect.void))
-          }
-          activeReviewSessions.delete(child.id)
-          KiloQuietChild.unmark(child.id)
-        }),
-      ),
-    )
-  }).pipe(
+    }),
+  ).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
@@ -256,6 +302,7 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
       findingsCount: sub?.findings.length ?? 0,
     })
   }
+  if (onBatchDone) yield* onBatchDone()
   if (!bus) return
   const status = timedOut
     ? `Review ${batch.id} timed out (${completed}/${total})`

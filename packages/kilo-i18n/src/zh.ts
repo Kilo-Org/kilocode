@@ -221,6 +221,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "/autoreview 子代理使用的模型。默认使用系统的快速/小型模型。",
   "settings.review.autoModel.default": "快速 / 小型模型（自动）",
+  "settings.review.parallelism.title": "审查代理并发数",
+  "settings.review.parallelism.description":
+    "/review 和 /autoreview 的最大并行子代理数（1–64）。覆盖仓库配置；默认为 16。",
+  "settings.review.parallelism.default": "配置 / 默认 (16)",
+  "settings.review.parallelism.invalid": "请输入 1 到 64 之间的整数",
   "settings.review.saveFailed": "无法保存审查模型",
 
   // Review change graph panel
@@ -229,6 +234,7 @@ export const dict = {
   "review.graph.empty": "当前会话尚无审查图。运行 /review 以生成。",
   "review.graph.close": "关闭",
   "review.graph.model.command": "配置审查模型",
+  "review.graph.parallelism.command": "配置审查并发数",
   "review.graph.settings.title": "审查与自动审查设置",
   "review.graph.settings.loadFailed": "无法加载审查设置",
   "review.graph.settings.saveFailed": "无法保存审查设置",
@@ -242,8 +248,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "默认（{{fallback}}）",
   "review.graph.settings.selectReview": "选择代码审查模型",
   "review.graph.settings.selectAuto": "选择自动审查模型",
+  "review.graph.settings.selectParallelism": "选择审查代理并发数",
+  "review.graph.settings.parallelismCustom": "自定义…",
+  "review.graph.settings.parallelismCustomDesc": "输入 1 到 64 之间的数字",
+  "review.graph.settings.parallelismPrompt": "最大并行审查代理数 (1–64)",
+  "review.graph.settings.parallelismSet": "审查代理并发数：{{label}}",
+  "review.graph.settings.parallelismValue": "最多 {{count}} 并发",
   "review.graph.settings.reviewModelSet": "代码审查模型：{{label}}",
   "review.graph.settings.autoModelSet": "自动审查模型：{{label}}",
+  "review.graph.cancel.command": "取消审查",
+  "review.graph.cancel.cancelled": "正在取消审查…",
+  "review.graph.cancel.failed": "无法取消审查",
+  "review.graph.status.preparing": "正在审查…",
+  "review.graph.status.running": "正在审查 ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc 取消",
+  "review.graph.status.escConfirm": "再次按 esc 取消审查",
   "review.graph.sidebar.title": "审查批次 ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "还有 +{{count}} 项",
   "review.graph.nav.down": "下一个审查批次",
@@ -252,5 +271,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "展开或折叠全部审查批次",
   "review.graph.nav.fullscreen": "切换审查图全屏显示",
   "review.graph.footer": "j/k 移动 · Enter 展开/折叠 · a 全部 · f 全屏 · q 关闭",
+  "review.graph.footerActive": "j/k 移动 · Enter 展开/折叠 · a 全部 · f 全屏 · c 取消 · q 关闭",
   "review.graph.callers.more": "还有 +{{count}} 个外部调用方",
 }

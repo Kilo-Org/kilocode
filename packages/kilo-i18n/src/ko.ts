@@ -231,6 +231,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "/autoreview 하위 에이전트가 사용하는 모델입니다. 기본값은 하네스의 빠른/경량 모델입니다.",
   "settings.review.autoModel.default": "빠른 / 경량 모델(자동)",
+  "settings.review.parallelism.title": "리뷰 에이전트 병렬 수",
+  "settings.review.parallelism.description":
+    "/review 및 /autoreview의 최대 병렬 하위 에이전트 수(1–64)입니다. 저장소 설정보다 우선하며 기본값은 16입니다.",
+  "settings.review.parallelism.default": "설정 / 기본값 (16)",
+  "settings.review.parallelism.invalid": "1에서 64 사이의 정수를 입력하세요",
   "settings.review.saveFailed": "리뷰 모델을 저장하지 못했습니다",
 
   // Review change graph panel
@@ -239,6 +244,7 @@ export const dict = {
   "review.graph.empty": "이 세션에 대한 리뷰 그래프가 아직 없습니다. /review를 실행하여 생성하세요.",
   "review.graph.close": "닫기",
   "review.graph.model.command": "리뷰 모델 구성",
+  "review.graph.parallelism.command": "리뷰 병렬 수 구성",
   "review.graph.settings.title": "리뷰 및 자동 리뷰 설정",
   "review.graph.settings.loadFailed": "리뷰 설정을 불러오지 못했습니다",
   "review.graph.settings.saveFailed": "리뷰 설정을 저장하지 못했습니다",
@@ -252,8 +258,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "기본값 ({{fallback}})",
   "review.graph.settings.selectReview": "코드 리뷰 모델 선택",
   "review.graph.settings.selectAuto": "자동 리뷰 모델 선택",
+  "review.graph.settings.selectParallelism": "리뷰 에이전트 병렬 수 선택",
+  "review.graph.settings.parallelismCustom": "사용자 지정…",
+  "review.graph.settings.parallelismCustomDesc": "1에서 64 사이의 숫자 입력",
+  "review.graph.settings.parallelismPrompt": "최대 병렬 리뷰 에이전트 수 (1–64)",
+  "review.graph.settings.parallelismSet": "리뷰 에이전트 병렬 수: {{label}}",
+  "review.graph.settings.parallelismValue": "최대 {{count}}개 병렬",
   "review.graph.settings.reviewModelSet": "코드 리뷰 모델: {{label}}",
   "review.graph.settings.autoModelSet": "자동 리뷰 모델: {{label}}",
+  "review.graph.cancel.command": "리뷰 취소",
+  "review.graph.cancel.cancelled": "리뷰 취소 중…",
+  "review.graph.cancel.failed": "리뷰를 취소하지 못했습니다",
+  "review.graph.status.preparing": "리뷰 중…",
+  "review.graph.status.running": "리뷰 중 ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc 취소",
+  "review.graph.status.escConfirm": "esc를 다시 눌러 리뷰 취소",
   "review.graph.sidebar.title": "리뷰 배치 ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}}개 더 보기",
   "review.graph.nav.down": "다음 리뷰 배치",
@@ -262,5 +281,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "모든 리뷰 배치 펼치기 또는 접기",
   "review.graph.nav.fullscreen": "리뷰 그래프 전체 화면 전환",
   "review.graph.footer": "j/k 이동 · Enter 전환 · a 전체 · f 전체 화면 · q 닫기",
+  "review.graph.footerActive": "j/k 이동 · Enter 전환 · a 전체 · f 전체 화면 · c 취소 · q 닫기",
   "review.graph.callers.more": "외부 호출자 +{{count}}개 더 있음",
 }

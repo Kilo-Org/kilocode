@@ -240,6 +240,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Модель, яку використовують субагенти /autoreview. За замовчуванням використовується швидка/мала модель середовища.",
   "settings.review.autoModel.default": "Швидка / мала модель (авто)",
+  "settings.review.parallelism.title": "Паралельність агентів рев'ю",
+  "settings.review.parallelism.description":
+    "Максимум паралельних субагентів для /review та /autoreview (1–64). Перевизначає конфігурацію репозиторію; за замовчуванням 16.",
+  "settings.review.parallelism.default": "Конфіг / за замовчуванням (16)",
+  "settings.review.parallelism.invalid": "Введіть ціле число від 1 до 64",
   "settings.review.saveFailed": "Не вдалося зберегти модель рев'ю",
 
   // Review change graph panel
@@ -248,6 +253,7 @@ export const dict = {
   "review.graph.empty": "Для цієї сесії ще немає графа рев'ю. Запустіть /review, щоб його створити.",
   "review.graph.close": "Закрити",
   "review.graph.model.command": "Налаштувати моделі рев'ю",
+  "review.graph.parallelism.command": "Налаштувати паралельність рев'ю",
   "review.graph.settings.title": "Налаштування рев'ю та авторев'ю",
   "review.graph.settings.loadFailed": "Не вдалося завантажити налаштування рев'ю",
   "review.graph.settings.saveFailed": "Не вдалося зберегти налаштування рев'ю",
@@ -261,8 +267,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "За замовчуванням ({{fallback}})",
   "review.graph.settings.selectReview": "Вибрати модель для код-рев'ю",
   "review.graph.settings.selectAuto": "Вибрати модель для авторев'ю",
+  "review.graph.settings.selectParallelism": "Вибрати паралельність агентів рев'ю",
+  "review.graph.settings.parallelismCustom": "Власне значення…",
+  "review.graph.settings.parallelismCustomDesc": "Введіть число від 1 до 64",
+  "review.graph.settings.parallelismPrompt": "Макс. паралельних агентів рев'ю (1–64)",
+  "review.graph.settings.parallelismSet": "Паралельність агентів рев'ю: {{label}}",
+  "review.graph.settings.parallelismValue": "Макс. {{count}} паралельно",
   "review.graph.settings.reviewModelSet": "Модель код-рев'ю: {{label}}",
   "review.graph.settings.autoModelSet": "Модель авторев'ю: {{label}}",
+  "review.graph.cancel.command": "Скасувати рев'ю",
+  "review.graph.cancel.cancelled": "Скасування рев'ю…",
+  "review.graph.cancel.failed": "Не вдалося скасувати рев'ю",
+  "review.graph.status.preparing": "Триває рев'ю…",
+  "review.graph.status.running": "Триває рев'ю ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc скасувати",
+  "review.graph.status.escConfirm": "esc ще раз, щоб скасувати рев'ю",
   "review.graph.sidebar.title": "Пакети рев'ю ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} ще",
   "review.graph.nav.down": "Наступний пакет рев'ю",
@@ -271,5 +290,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Розгорнути або згорнути всі пакети рев'ю",
   "review.graph.nav.fullscreen": "Перемкнути повноекранний режим графа рев'ю",
   "review.graph.footer": "j/k навігація · Enter перемкнути · a усі · f повний екран · q закрити",
+  "review.graph.footerActive": "j/k навігація · Enter перемкнути · a усі · f повний екран · c скасувати · q закрити",
   "review.graph.callers.more": "+{{count}} ще зовнішніх викликів",
 }

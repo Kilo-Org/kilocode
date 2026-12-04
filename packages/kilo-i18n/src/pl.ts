@@ -242,6 +242,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Model używany przez podagentów /autoreview. Domyślnie używa szybkiego/małego modelu środowiska.",
   "settings.review.autoModel.default": "Szybki / mały model (auto)",
+  "settings.review.parallelism.title": "Równoległość agentów przeglądu",
+  "settings.review.parallelism.description":
+    "Maksymalna liczba równoległych podagentów dla /review i /autoreview (1–64). Nadpisuje konfigurację repozytorium; domyślnie 16.",
+  "settings.review.parallelism.default": "Konfiguracja / domyślna (16)",
+  "settings.review.parallelism.invalid": "Wpisz liczbę całkowitą od 1 do 64",
   "settings.review.saveFailed": "Nie udało się zapisać modelu przeglądu",
 
   // Review change graph panel
@@ -250,6 +255,7 @@ export const dict = {
   "review.graph.empty": "Brak grafu przeglądu dla tej sesji. Uruchom /review, aby go wygenerować.",
   "review.graph.close": "Zamknij",
   "review.graph.model.command": "Konfiguruj modele przeglądu",
+  "review.graph.parallelism.command": "Konfiguruj równoległość przeglądu",
   "review.graph.settings.title": "Ustawienia przeglądu i automatycznego przeglądu",
   "review.graph.settings.loadFailed": "Nie udało się wczytać ustawień przeglądu",
   "review.graph.settings.saveFailed": "Nie udało się zapisać ustawień przeglądu",
@@ -263,8 +269,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Domyślny ({{fallback}})",
   "review.graph.settings.selectReview": "Wybierz model przeglądu kodu",
   "review.graph.settings.selectAuto": "Wybierz model automatycznego przeglądu",
+  "review.graph.settings.selectParallelism": "Wybierz równoległość agentów przeglądu",
+  "review.graph.settings.parallelismCustom": "Własna…",
+  "review.graph.settings.parallelismCustomDesc": "Wpisz liczbę od 1 do 64",
+  "review.graph.settings.parallelismPrompt": "Maks. liczba równoległych agentów przeglądu (1–64)",
+  "review.graph.settings.parallelismSet": "Równoległość agentów przeglądu: {{label}}",
+  "review.graph.settings.parallelismValue": "Maks. {{count}} równolegle",
   "review.graph.settings.reviewModelSet": "Model przeglądu kodu: {{label}}",
   "review.graph.settings.autoModelSet": "Model automatycznego przeglądu: {{label}}",
+  "review.graph.cancel.command": "Anuluj przegląd",
+  "review.graph.cancel.cancelled": "Anulowanie przeglądu…",
+  "review.graph.cancel.failed": "Nie udało się anulować przeglądu",
+  "review.graph.status.preparing": "Trwa przegląd…",
+  "review.graph.status.running": "Trwa przegląd ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc anuluj",
+  "review.graph.status.escConfirm": "esc ponownie, aby anulować przegląd",
   "review.graph.sidebar.title": "Partie przeglądu ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} więcej",
   "review.graph.nav.down": "Następna partia przeglądu",
@@ -273,5 +292,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Rozwiń lub zwiń wszystkie partie przeglądu",
   "review.graph.nav.fullscreen": "Przełącz pełny ekran grafu przeglądu",
   "review.graph.footer": "j/k nawigacja · Enter przełącz · a wszystkie · f pełny ekran · q zamknij",
+  "review.graph.footerActive": "j/k nawigacja · Enter przełącz · a wszystkie · f pełny ekran · c anuluj · q zamknij",
   "review.graph.callers.more": "+{{count}} więcej wywołań zewnętrznych",
 }

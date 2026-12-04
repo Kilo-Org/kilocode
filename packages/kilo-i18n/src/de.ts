@@ -243,6 +243,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Modell für /autoreview-Sub-Agents. Standard ist das schnelle/kleine Modell des Harness.",
   "settings.review.autoModel.default": "Schnelles / kleines Modell (Auto)",
+  "settings.review.parallelism.title": "Parallelität der Review-Agents",
+  "settings.review.parallelism.description":
+    "Maximale Anzahl paralleler Sub-Agents für /review und /autoreview (1–64). Überschreibt die Repository-Konfiguration; Standard ist 16.",
+  "settings.review.parallelism.default": "Konfiguration / Standard (16)",
+  "settings.review.parallelism.invalid": "Gib eine ganze Zahl zwischen 1 und 64 ein",
   "settings.review.saveFailed": "Review-Modell konnte nicht gespeichert werden",
 
   // Review change graph panel
@@ -251,6 +256,7 @@ export const dict = {
   "review.graph.empty": "Noch kein Review-Graph für diese Sitzung. Führe /review aus, um einen zu erzeugen.",
   "review.graph.close": "Schließen",
   "review.graph.model.command": "Review-Modelle konfigurieren",
+  "review.graph.parallelism.command": "Review-Parallelität konfigurieren",
   "review.graph.settings.title": "Review- & Auto-Review-Einstellungen",
   "review.graph.settings.loadFailed": "Review-Einstellungen konnten nicht geladen werden",
   "review.graph.settings.saveFailed": "Review-Einstellungen konnten nicht gespeichert werden",
@@ -264,8 +270,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Standard ({{fallback}})",
   "review.graph.settings.selectReview": "Code-Review-Modell auswählen",
   "review.graph.settings.selectAuto": "Auto-Review-Modell auswählen",
+  "review.graph.settings.selectParallelism": "Parallelität der Review-Agents auswählen",
+  "review.graph.settings.parallelismCustom": "Benutzerdefiniert…",
+  "review.graph.settings.parallelismCustomDesc": "Zahl zwischen 1 und 64 eingeben",
+  "review.graph.settings.parallelismPrompt": "Max. parallele Review-Agents (1–64)",
+  "review.graph.settings.parallelismSet": "Parallelität der Review-Agents: {{label}}",
+  "review.graph.settings.parallelismValue": "Max. {{count}} parallel",
   "review.graph.settings.reviewModelSet": "Code-Review-Modell: {{label}}",
   "review.graph.settings.autoModelSet": "Auto-Review-Modell: {{label}}",
+  "review.graph.cancel.command": "Review abbrechen",
+  "review.graph.cancel.cancelled": "Review wird abgebrochen…",
+  "review.graph.cancel.failed": "Review konnte nicht abgebrochen werden",
+  "review.graph.status.preparing": "Review läuft…",
+  "review.graph.status.running": "Review läuft ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc abbrechen",
+  "review.graph.status.escConfirm": "esc erneut zum Abbrechen des Reviews",
   "review.graph.sidebar.title": "Review-Batches ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} weitere",
   "review.graph.nav.down": "Nächster Review-Batch",
@@ -274,5 +293,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Alle Review-Batches ein- oder ausklappen",
   "review.graph.nav.fullscreen": "Review-Graph-Vollbild umschalten",
   "review.graph.footer": "j/k bewegen · Enter umschalten · a alle · f Vollbild · q schließen",
+  "review.graph.footerActive": "j/k bewegen · Enter umschalten · a alle · f Vollbild · c abbrechen · q schließen",
   "review.graph.callers.more": "+{{count}} weitere externe Aufrufer",
 }

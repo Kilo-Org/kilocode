@@ -239,4 +239,127 @@ describe("TUI review graph store and session panel", () => {
     setup.mockInput.pressEscape()
     await setup.waitFor(() => setup.renderer.root.findDescendantById("review-graph-panel") === undefined)
   }, 30_000)
+
+  test("shows preparing review status in prompt footer, cancels on double-Escape, and saves parallelism via /review-parallelism", async () => {
+    const sessionID = "ses_review_cancel_and_parallelism"
+    let cancelCalls = 0
+    const savedPatches: KiloReviewRpc.SetSettingsInput[] = []
+    let settings: KiloReviewRpc.ReviewSettings = {
+      autoReviewEnabled: false,
+      reviewModel: null,
+      autoReviewModel: null,
+      reviewParallelism: null,
+    }
+
+    await using state = await tmpdir()
+    await using setup = await createAppFixture({
+      width: 140,
+      height: 44,
+      state: state.path,
+      args: { sessionID },
+      fetch: async (url, request) => {
+        if (url.pathname === `/api/session/${sessionID}`) {
+          return json({
+            data: {
+              id: sessionID,
+              projectID: "proj_test",
+              title: "Review cancel & parallelism test",
+              location: { directory },
+              cost: 0,
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              time: { created: 0, updated: 0 },
+            },
+          })
+        }
+        if (url.pathname === `/api/session/${sessionID}/message`) return json({ data: [], cursor: {} })
+        if (url.pathname === `/api/session/${sessionID}/inbox` || url.pathname === `/api/session/${sessionID}/permission`) {
+          return json({ data: [] })
+        }
+        if (url.pathname === "/api/rpc/kilocode.review/getGraph") return json({ output: null })
+        if (url.pathname === "/api/rpc/kilocode.review/getStatus") {
+          return json({
+            output: { active: false, kind: null, phase: null, reviewId: null, completedBatches: 0, totalBatches: 0 },
+          })
+        }
+        if (url.pathname === "/api/rpc/kilocode.review/cancel") {
+          cancelCalls += 1
+          return json({ output: { cancelled: true } })
+        }
+        if (url.pathname === "/api/rpc/kilocode.review/getSettings") return json({ output: settings })
+        if (url.pathname === "/api/rpc/kilocode.review/setSettings") {
+          const body = (await request.json()) as { input?: KiloReviewRpc.SetSettingsInput }
+          const patch = body.input ?? {}
+          savedPatches.push(patch)
+          settings = {
+            ...settings,
+            ...(patch.reviewParallelism !== undefined ? { reviewParallelism: patch.reviewParallelism } : {}),
+          }
+          return json({ output: settings })
+        }
+        return undefined
+      },
+    })
+    await setup.ready
+
+    // Emit statusUpdated for preparing phase (before any sub-agents or graph exist).
+    setup.events.emit({
+      id: "evt_review_status_1",
+      type: "rpc.kilocode.review.statusUpdated",
+      created: Date.now(),
+      data: {
+        sessionID,
+        status: {
+          active: true,
+          kind: "manual",
+          phase: "preparing",
+          reviewId: null,
+          completedBatches: 0,
+          totalBatches: 0,
+        },
+      },
+    } as unknown as OpenCodeEvent)
+
+    const preparingFrame = await setup.waitForFrame(
+      (text) => text.includes("Reviewing…") && text.includes("esc cancel"),
+    )
+    expect(preparingFrame).toContain("esc cancel")
+
+    // First Escape arms cancel confirmation; second Escape triggers kilocode.review.cancel RPC.
+    setup.mockInput.pressEscape()
+    await setup.waitForFrame((text) => text.includes("esc again to cancel review"))
+    expect(cancelCalls).toBe(0)
+
+    setup.mockInput.pressEscape()
+    await setup.waitFor(() => cancelCalls === 1)
+
+    // Clear active status once review finishes cancelling.
+    setup.events.emit({
+      id: "evt_review_status_2",
+      type: "rpc.kilocode.review.statusUpdated",
+      created: Date.now(),
+      data: {
+        sessionID,
+        status: {
+          active: false,
+          kind: null,
+          phase: null,
+          reviewId: null,
+          completedBatches: 0,
+          totalBatches: 0,
+        },
+      },
+    } as unknown as OpenCodeEvent)
+    await setup.waitForFrame((text) => !text.includes("Reviewing…"))
+
+    // Configure review parallelism from the prompt input via /review-parallelism.
+    await setup.mockInput.typeText("/review-parallelism")
+    await setup.waitForFrame((text) => text.includes("Configure review parallelism"))
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame((text) => text.includes("Select Review Agent Parallelism"))
+    // Move down from Default to "Max 1 parallel" and confirm.
+    setup.mockInput.pressArrow("down")
+    setup.mockInput.pressEnter()
+    await setup.waitFor(() => savedPatches.some((p) => p.reviewParallelism === 1))
+    expect(savedPatches).toContainEqual({ reviewParallelism: 1 })
+  }, 30_000)
 })

@@ -6,6 +6,7 @@ import { ConfigModel } from "@opencode/schema/config/model"
 import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import { KiloPagesRpc } from "@opencode/schema/kilocode/pages"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
+import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { optional } from "@opencode/schema/schema"
 import { Effect, Option, Schema } from "effect"
 import type { Interface } from "../../config.js"
@@ -141,6 +142,9 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   indexing: KiloIndexingRpc.Config.pipe(optional),
   pages: KiloPagesRpc.Config.pipe(optional),
   session_recap: KiloRecapRpc.Config.pipe(optional),
+  review: KiloReviewRpc.Config.pipe(optional).annotate({
+    description: "Code review configuration (such as sub-agent parallelism)",
+  }),
 }) {}
 
 // The recognized top-level keys: the full v2 schema without the derived `workflow_models` (built from model-only
@@ -186,6 +190,10 @@ const settings = {
   session_recap: {
     schema: KiloRecapRpc.Config,
     expected: "a boolean or an object with optional enabled, away_minutes and min_turns",
+  },
+  review: {
+    schema: KiloReviewRpc.Config,
+    expected: `an object with optional parallelism (an integer from ${KiloReviewRpc.MIN_PARALLELISM} to ${KiloReviewRpc.MAX_PARALLELISM})`,
   },
 } as const
 
@@ -524,6 +532,17 @@ export function browserConfig(entries: readonly Config.Entry[]): BrowserConfig {
       allow_sensitive: next.allow_sensitive !== undefined ? next.allow_sensitive : value.allow_sensitive,
       headless: next.headless !== undefined ? next.headless : value.headless,
       target: next.target !== undefined ? next.target : value.target,
+    }
+  }, {})
+}
+
+/** The `review` key of the effective entries: later documents win per field. */
+export function reviewConfig(entries: readonly Config.Entry[]): KiloReviewRpc.Config {
+  return entries.reduce<KiloReviewRpc.Config>((value, entry) => {
+    if (entry.type !== "document" || !(entry.info instanceof Info) || !entry.info.review) return value
+    return {
+      ...(value.parallelism !== undefined ? { parallelism: value.parallelism } : {}),
+      ...(entry.info.review.parallelism !== undefined ? { parallelism: entry.info.review.parallelism } : {}),
     }
   }, {})
 }

@@ -1,8 +1,9 @@
-// Live Code Review and Auto-Review model selectors backed by `kilocode.review` RPC (`getSettings` / `setSettings`).
+// Live Code Review and Auto-Review settings backed by `kilocode.review` RPC (`getSettings` / `setSettings`).
 // Changes persist immediately in server plugin storage and apply to the next review without restarting.
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
+import { TextField } from "@kilocode/kilo-ui/text-field"
 import { showToast } from "@kilocode/kilo-ui/toast"
 import { Component, createEffect, createSignal, on, onCleanup } from "solid-js"
 import { useLanguage } from "../../context/language"
@@ -25,6 +26,7 @@ const ReviewModelRows: Component = () => {
   const v2 = useV2()
   const rpc = v2.api.rpc(KiloReviewRpc.Definition)
   const [settings, setSettings] = createSignal<KiloReviewRpc.ReviewSettings | undefined>(undefined)
+  const [parallelismDraft, setParallelismDraft] = createSignal<string | undefined>(undefined)
 
   const load = () => {
     void rpc
@@ -57,6 +59,34 @@ const ReviewModelRows: Component = () => {
       })
   }
 
+  const parallelismValue = () => {
+    const draft = parallelismDraft()
+    if (draft !== undefined) return draft
+    const stored = settings()?.reviewParallelism
+    return stored !== null && stored !== undefined ? String(stored) : ""
+  }
+
+  const commitParallelism = () => {
+    const draft = parallelismDraft()
+    if (draft === undefined) return
+    const trimmed = draft.trim()
+    setParallelismDraft(undefined)
+    if (!trimmed) {
+      if (settings()?.reviewParallelism !== null) save({ reviewParallelism: null })
+      return
+    }
+    const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN
+    if (!Number.isInteger(parsed) || parsed < KiloReviewRpc.MIN_PARALLELISM || parsed > KiloReviewRpc.MAX_PARALLELISM) {
+      showToast({
+        variant: "error",
+        title: language.t("settings.review.parallelism.title"),
+        description: language.t("settings.review.parallelism.invalid"),
+      })
+      return
+    }
+    if (parsed !== settings()?.reviewParallelism) save({ reviewParallelism: parsed })
+  }
+
   return (
     <>
       <SettingsRow
@@ -82,6 +112,35 @@ const ReviewModelRows: Component = () => {
           clearLabel={language.t("settings.review.autoModel.default")}
           showVariants={false}
         />
+      </SettingsRow>
+      <SettingsRow
+        title={language.t("settings.review.parallelism.title")}
+        description={language.t("settings.review.parallelism.description")}
+      >
+        <div style={{ width: "160px" }}>
+          <TextField
+            type="number"
+            inputMode="numeric"
+            min={String(KiloReviewRpc.MIN_PARALLELISM)}
+            max={String(KiloReviewRpc.MAX_PARALLELISM)}
+            step="1"
+            value={parallelismValue()}
+            placeholder={String(KiloReviewRpc.DEFAULT_PARALLELISM)}
+            onChange={(value) => setParallelismDraft(value)}
+            onBlur={commitParallelism}
+            onKeyDown={(event: KeyboardEvent) => {
+              if (event.key === "Enter") {
+                event.preventDefault()
+                commitParallelism()
+              }
+              if (event.key === "Escape") {
+                setParallelismDraft(undefined)
+              }
+            }}
+            hideLabel
+            label={language.t("settings.review.parallelism.title")}
+          />
+        </div>
       </SettingsRow>
     </>
   )

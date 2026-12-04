@@ -244,6 +244,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Modèle utilisé par les sous-agents /autoreview. Utilise par défaut le modèle rapide/léger du système.",
   "settings.review.autoModel.default": "Modèle rapide / léger (auto)",
+  "settings.review.parallelism.title": "Parallélisme des agents de revue",
+  "settings.review.parallelism.description":
+    "Nombre maximal de sous-agents parallèles pour /review et /autoreview (1–64). Remplace la configuration du dépôt ; 16 par défaut.",
+  "settings.review.parallelism.default": "Config / défaut (16)",
+  "settings.review.parallelism.invalid": "Saisissez un entier entre 1 et 64",
   "settings.review.saveFailed": "Impossible d'enregistrer le modèle de revue",
 
   // Review change graph panel
@@ -252,6 +257,7 @@ export const dict = {
   "review.graph.empty": "Aucun graphe de revue pour cette session pour le moment. Lancez /review pour en générer un.",
   "review.graph.close": "Fermer",
   "review.graph.model.command": "Configurer les modèles de revue",
+  "review.graph.parallelism.command": "Configurer le parallélisme de revue",
   "review.graph.settings.title": "Paramètres de revue et d'auto-revue",
   "review.graph.settings.loadFailed": "Impossible de charger les paramètres de revue",
   "review.graph.settings.saveFailed": "Impossible d'enregistrer les paramètres de revue",
@@ -265,8 +271,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Par défaut ({{fallback}})",
   "review.graph.settings.selectReview": "Sélectionner le modèle de revue de code",
   "review.graph.settings.selectAuto": "Sélectionner le modèle d'auto-revue",
+  "review.graph.settings.selectParallelism": "Sélectionner le parallélisme des agents de revue",
+  "review.graph.settings.parallelismCustom": "Personnalisé…",
+  "review.graph.settings.parallelismCustomDesc": "Saisir un nombre de 1 à 64",
+  "review.graph.settings.parallelismPrompt": "Nombre max d'agents de revue parallèles (1–64)",
+  "review.graph.settings.parallelismSet": "Parallélisme des agents de revue : {{label}}",
+  "review.graph.settings.parallelismValue": "Max {{count}} en parallèle",
   "review.graph.settings.reviewModelSet": "Modèle de revue de code : {{label}}",
   "review.graph.settings.autoModelSet": "Modèle d'auto-revue : {{label}}",
+  "review.graph.cancel.command": "Annuler la revue",
+  "review.graph.cancel.cancelled": "Annulation de la revue…",
+  "review.graph.cancel.failed": "Impossible d'annuler la revue",
+  "review.graph.status.preparing": "Revue en cours…",
+  "review.graph.status.running": "Revue en cours ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc annuler",
+  "review.graph.status.escConfirm": "esc à nouveau pour annuler la revue",
   "review.graph.sidebar.title": "Lots de revue ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} de plus",
   "review.graph.nav.down": "Lot de revue suivant",
@@ -275,5 +294,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Tout déplier ou replier",
   "review.graph.nav.fullscreen": "Basculer le plein écran du graphe de revue",
   "review.graph.footer": "j/k déplacer · Entrée basculer · a tout · f plein écran · q fermer",
+  "review.graph.footerActive": "j/k déplacer · Entrée basculer · a tout · f plein écran · c annuler · q fermer",
   "review.graph.callers.more": "+{{count}} autre(s) appelant(s) externe(s)",
 }

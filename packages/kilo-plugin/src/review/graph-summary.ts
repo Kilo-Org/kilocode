@@ -29,6 +29,10 @@ export interface ReviewGraphStore {
     readonly status: KiloReviewRpc.BatchStatus
     readonly findingsCount?: number
   }) => Effect.Effect<void>
+  readonly markCancelled: (input: {
+    readonly sessionID: SessionID
+    readonly reviewId: string
+  }) => Effect.Effect<void>
   readonly setEmitter: (emit: (event: KiloReviewRpc.GraphUpdated) => Effect.Effect<void, unknown>) => void
 }
 
@@ -183,6 +187,30 @@ export function createReviewGraphStore(): ReviewGraphStore {
               : Effect.logWarning("Could not emit review batch status RPC update", {
                   sessionID,
                   batchId,
+                  cause: Cause.pretty(cause),
+                }),
+          ),
+        )
+      }),
+    markCancelled: ({ sessionID, reviewId }) =>
+      Effect.gen(function* () {
+        const current = summaries.get(sessionID)
+        if (!current || current.reviewId !== reviewId || !current.batches) return
+        const updated: KiloReviewRpc.GraphSummary = {
+          ...current,
+          batches: current.batches.map((b) =>
+            b.status === "pending" || b.status === "running" ? { ...b, status: "cancelled" } : b,
+          ),
+          updatedAt: Date.now(),
+        }
+        summaries.set(sessionID, updated)
+        yield* emit({ sessionID, graph: updated }).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Could not emit review cancellation RPC update", {
+                  sessionID,
+                  reviewId,
                   cause: Cause.pretty(cause),
                 }),
           ),

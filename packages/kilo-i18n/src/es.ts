@@ -240,6 +240,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Modelo usado por los subagentes de /autoreview. Por defecto usa el modelo rápido/pequeño del entorno.",
   "settings.review.autoModel.default": "Modelo rápido / pequeño (auto)",
+  "settings.review.parallelism.title": "Paralelismo de agentes de revisión",
+  "settings.review.parallelism.description":
+    "Máximo de subagentes en paralelo para /review y /autoreview (1–64). Anula la configuración del repositorio; por defecto es 16.",
+  "settings.review.parallelism.default": "Configuración / predeterminado (16)",
+  "settings.review.parallelism.invalid": "Introduce un número entero entre 1 y 64",
   "settings.review.saveFailed": "No se pudo guardar el modelo de revisión",
 
   // Review change graph panel
@@ -248,6 +253,7 @@ export const dict = {
   "review.graph.empty": "Todavía no hay un grafo de revisión para esta sesión. Ejecuta /review para generar uno.",
   "review.graph.close": "Cerrar",
   "review.graph.model.command": "Configurar modelos de revisión",
+  "review.graph.parallelism.command": "Configurar paralelismo de revisión",
   "review.graph.settings.title": "Configuración de revisión y autorrevisión",
   "review.graph.settings.loadFailed": "No se pudo cargar la configuración de revisión",
   "review.graph.settings.saveFailed": "No se pudo guardar la configuración de revisión",
@@ -261,8 +267,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Predeterminado ({{fallback}})",
   "review.graph.settings.selectReview": "Seleccionar modelo de revisión de código",
   "review.graph.settings.selectAuto": "Seleccionar modelo de autorrevisión",
+  "review.graph.settings.selectParallelism": "Seleccionar paralelismo de agentes de revisión",
+  "review.graph.settings.parallelismCustom": "Personalizado…",
+  "review.graph.settings.parallelismCustomDesc": "Introduce un número del 1 al 64",
+  "review.graph.settings.parallelismPrompt": "Máx. agentes de revisión en paralelo (1–64)",
+  "review.graph.settings.parallelismSet": "Paralelismo de agentes de revisión: {{label}}",
+  "review.graph.settings.parallelismValue": "Máx. {{count}} en paralelo",
   "review.graph.settings.reviewModelSet": "Modelo de revisión de código: {{label}}",
   "review.graph.settings.autoModelSet": "Modelo de autorrevisión: {{label}}",
+  "review.graph.cancel.command": "Cancelar revisión",
+  "review.graph.cancel.cancelled": "Cancelando revisión…",
+  "review.graph.cancel.failed": "No se pudo cancelar la revisión",
+  "review.graph.status.preparing": "Revisando…",
+  "review.graph.status.running": "Revisando ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc cancelar",
+  "review.graph.status.escConfirm": "esc de nuevo para cancelar la revisión",
   "review.graph.sidebar.title": "Lotes de revisión ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} más",
   "review.graph.nav.down": "Siguiente lote de revisión",
@@ -271,5 +290,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Expandir o contraer todos los lotes de revisión",
   "review.graph.nav.fullscreen": "Alternar pantalla completa del grafo de revisión",
   "review.graph.footer": "j/k mover · Enter alternar · a todo · f pantalla completa · q cerrar",
+  "review.graph.footerActive": "j/k mover · Enter alternar · a todo · f pantalla completa · c cancelar · q cerrar",
   "review.graph.callers.more": "+{{count}} llamador(es) externo(s) más",
 }

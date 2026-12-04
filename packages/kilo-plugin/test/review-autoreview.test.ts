@@ -1,12 +1,15 @@
 import type { Bus } from "@opencode/core/bus"
+import { Config } from "@opencode/core/config"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Model } from "@opencode/core/model"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { Document } from "@opencode/schema/config"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Provider } from "@opencode/schema/provider"
 import { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Queue, type Schema, Stream } from "effect"
+import { Deferred, Effect, Option, Queue, type Schema, Stream } from "effect"
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
@@ -19,13 +22,20 @@ import {
   registerAutoReview,
   writeAutoReviewEnabled,
 } from "../src/review/autoreview"
+import { createReviewController } from "../src/review/controller"
 import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
 import { extractCurrentTurnTouchedFiles } from "../src/review/graph-provenance"
-import { resolveReviewModel } from "../src/review/graph-runner"
+import { resolveReviewModel, resolveReviewParallelism } from "../src/review/graph-runner"
 import { createReviewStore, makeReviewTools } from "../src/review/graph-tools"
 import type { Scope } from "../src/review/scope"
-import { parseModelFlag, readReviewSettings, writeReviewSettings } from "../src/review/settings"
+import {
+  DEFAULT_REVIEW_PARALLELISM,
+  parseModelFlag,
+  parseParallelismFlag,
+  readReviewSettings,
+  writeReviewSettings,
+} from "../src/review/settings"
 
 function memoryStorage(): Context["storage"] {
   const map = new Map<string, Schema.Json>()
@@ -284,6 +294,9 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       } as unknown as Env
 
       const reviewStore = createReviewStore()
+      const controller = createReviewController()
+      const idleEvents = await Effect.runPromise(Queue.unbounded<SessionID>())
+      controller.setEmitter((event) => (!event.status.active ? Queue.offer(idleEvents, event.sessionID) : Effect.void))
       let barrierSeq = 0
       const drainEvents = () =>
         Effect.gen(function* () {
@@ -297,7 +310,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            yield* registerAutoReview({ ctx, bus, env, reviewStore })
+            yield* registerAutoReview({ ctx, bus, env, reviewStore, controller })
 
             // 1. Enable via /autoreview --enable command
             const cmd = commands.get("autoreview")
@@ -312,7 +325,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
             // 3. Root session finishing with uncommitted changes MUST trigger Cycle 1/2
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
-            yield* drainEvents()
+            expect(yield* Queue.take(idleEvents)).toBe(rootSessionID)
             expect(syntheticCalls).toHaveLength(1)
             expect(syntheticCalls[0]!.sessionID).toBe(rootSessionID)
             expect(toolReloads).toBe(1)
@@ -451,7 +464,6 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const storage = memoryStorage()
       await Effect.runPromise(writeAutoReviewEnabled(storage, true))
       const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
-      const barriers = new Map<SessionID, Deferred.Deferred<void>>()
       const createdChildren: { id: SessionID; parentID?: SessionID; title?: string }[] = []
       const childPrompts: { sessionID: SessionID; text: string }[] = []
       const syntheticCalls: { sessionID: string; text: string; description?: string }[] = []
@@ -483,14 +495,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             Stream.fromQueue(events).pipe(Stream.filter((e) => !filter?.types || filter.types.includes(e.type))),
         },
         session: {
-          get: (input: { sessionID: SessionID }) => {
-            const barrier = barriers.get(input.sessionID)
-            if (barrier) {
-              barriers.delete(input.sessionID)
-              return Deferred.succeed(barrier, undefined).pipe(Effect.as(undefined))
-            }
-            return Effect.succeed({ id: rootSessionID, location: { directory: dir } })
-          },
+          get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
           create: (input?: { parentID?: SessionID; title?: string }) =>
             Effect.sync(() => {
               const id = SessionID.make(`ses_child_${createdChildren.length + 1}`)
@@ -624,24 +629,22 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         },
       } as unknown as Env
 
-      let bSeq = 0
-      const drain = () =>
+      const controller = createReviewController()
+      const idleEvents = await Effect.runPromise(Queue.unbounded<SessionID>())
+      controller.setEmitter((event) => (!event.status.active ? Queue.offer(idleEvents, event.sessionID) : Effect.void))
+      const waitForReviewDone = () =>
         Effect.gen(function* () {
-          const id = SessionID.make(`ses_bar_${++bSeq}`)
-          const done = yield* Deferred.make<void>()
-          barriers.set(id, done)
-          yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: id } })
-          yield* Deferred.await(done)
+          expect(yield* Queue.take(idleEvents)).toBe(rootSessionID)
         })
 
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            yield* registerAutoReview({ ctx, bus, env, reviewStore })
+            yield* registerAutoReview({ ctx, bus, env, reviewStore, controller })
 
             // 1. Clean run (only SUGGESTION): spawns child session directly, publishes APPROVE notice, ZERO top-level synthetic turn!
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
-            yield* drain()
+            yield* waitForReviewDone()
             expect(createdChildren).toHaveLength(1)
             expect(createdChildren[0]!.parentID).toBe(rootSessionID)
             // Batch payload is inlined in the initial prompt: inspect diff -> submit, no `review_get_batch` round-trip.
@@ -661,7 +664,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             patchVersion = 2
             promptVersion = 2
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
-            yield* drain()
+            yield* waitForReviewDone()
             expect(createdChildren).toHaveLength(2)
             expect(syntheticCalls).toHaveLength(1)
             expect(syntheticCalls[0]!.text).toContain("Hardcoded strict flag")
@@ -672,7 +675,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             patchVersion = 3
             promptVersion = 3
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
-            yield* drain()
+            yield* waitForReviewDone()
             expect(createdChildren).toHaveLength(3)
             expect(syntheticCalls).toHaveLength(1)
             expect(notices.some((n) => n.includes("INCOMPLETE") && n.includes("missing B1"))).toBe(true)
@@ -683,7 +686,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             patchVersion = 4
             promptVersion = 4
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
-            yield* drain()
+            yield* waitForReviewDone()
             expect(syntheticCalls).toHaveLength(1)
             expect(notices.at(-1)).toContain("1 lower-confidence finding(s) not auto-fixed")
           }),
@@ -856,5 +859,477 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     expect(fallbackSmall).toEqual(
       Model.Ref.make({ providerID: smallInfo.providerID, id: smallInfo.id }),
     )
+  })
+
+  test("resolveReviewParallelism enforces explicit > user storage > kilo.json config > default precedence and /autoreview --parallelism", async () => {
+    expect(parseParallelismFlag("default")).toEqual({ kind: "clear" })
+    expect(parseParallelismFlag("4")).toEqual({ kind: "set", value: 4 })
+    expect(parseParallelismFlag("0")).toEqual({ kind: "invalid", raw: "0" })
+    expect(parseParallelismFlag("65")).toEqual({ kind: "invalid", raw: "65" })
+    expect(parseParallelismFlag("abc")).toEqual({ kind: "invalid", raw: "abc" })
+    expect(parseAutoReviewArgs("--parallelism 6")).toEqual({ kind: "parallelism", value: "6" })
+    expect(parseAutoReviewArgs("--cancel")).toEqual({ kind: "cancel" })
+
+    const storage = memoryStorage()
+    const fakeCtx = { storage } as unknown as Context
+    const parsedConfig = KiloConfigPolicy.parse({ review: { parallelism: 6 } }, {})!
+    const fakeConfigService = {
+      entries: () => Effect.succeed([new Document({ type: "document", info: parsedConfig })]),
+    } as unknown as Config.Interface
+
+    // 1. Built-in default when neither storage nor config specifies parallelism
+    expect(await Effect.runPromise(resolveReviewParallelism(fakeCtx))).toBe(DEFAULT_REVIEW_PARALLELISM)
+
+    // 2. kilo.json (`review.parallelism`) applies when user storage is unset
+    expect(
+      await Effect.runPromise(
+        resolveReviewParallelism(fakeCtx).pipe(Effect.provideService(Config.Service, fakeConfigService)),
+      ),
+    ).toBe(6)
+
+    // 3. User runtime storage override wins over kilo.json config
+    const written = await Effect.runPromise(writeReviewSettings(storage, { reviewParallelism: 3 }))
+    expect(written.reviewParallelism).toBe(3)
+    expect(
+      await Effect.runPromise(
+        resolveReviewParallelism(fakeCtx).pipe(Effect.provideService(Config.Service, fakeConfigService)),
+      ),
+    ).toBe(3)
+
+    // 4. Explicit per-run override wins over both user storage and kilo.json
+    expect(
+      await Effect.runPromise(
+        resolveReviewParallelism(fakeCtx, 10).pipe(Effect.provideService(Config.Service, fakeConfigService)),
+      ),
+    ).toBe(10)
+
+    // 5. Clearing user storage falls back to kilo.json config again
+    await Effect.runPromise(writeReviewSettings(storage, { reviewParallelism: null }))
+    expect(
+      await Effect.runPromise(
+        resolveReviewParallelism(fakeCtx).pipe(Effect.provideService(Config.Service, fakeConfigService)),
+      ),
+    ).toBe(6)
+  })
+
+  test("cancelling an in-progress /autoreview stops before unallocated chunks spawn and aborts the turn", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-cancel-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      const pad = (prefix: string, len: number) => `${prefix}_${"x".repeat(Math.max(0, len - prefix.length - 1))}`
+      const makeLargePatch = (file: string, sym: string) =>
+        `--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,3 @@\n-export const ${sym} = 0\n+export const ${sym} = 1\n+// ${pad("a", 6500)}\n+// ${pad("b", 6500)}\n`
+      await writeFile(path.join(dir, "src", "a.ts"), "export const a = 1\n")
+      await writeFile(path.join(dir, "src", "b.ts"), "export const b = 1\n")
+      await writeFile(path.join(dir, "src", "c.ts"), "export const c = 1\n")
+
+      const storage = memoryStorage()
+      await Effect.runPromise(writeReviewSettings(storage, { autoReviewEnabled: true, reviewParallelism: 1 }))
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const rootSessionID = SessionID.make("ses_autoreview_cancel_root")
+      const patches: FileDiff.Info[] = [
+        { file: "src/a.ts", patch: makeLargePatch("src/a.ts", "a"), additions: 3, deletions: 1, status: "modified" },
+        { file: "src/b.ts", patch: makeLargePatch("src/b.ts", "b"), additions: 3, deletions: 1, status: "modified" },
+        { file: "src/c.ts", patch: makeLargePatch("src/c.ts", "c"), additions: 3, deletions: 1, status: "modified" },
+      ]
+
+      const createdChildren: string[] = []
+      const interruptedChildren: string[] = []
+      const syntheticFixes: string[] = []
+      const busNotices: string[] = []
+      const firstChildStarted = await Effect.runPromise(Deferred.make<void>())
+      const cancelledNotice = await Effect.runPromise(Deferred.make<void>())
+      const commands = new Map<string, { execute: (cmd: { sessionID: SessionID; prompt: { text: string }; delivery: "steer" | "queue" }) => Effect.Effect<void, unknown> }>()
+
+      const controller = createReviewController()
+      const ctx = {
+        storage,
+        command: {
+          transform: (fn: (editor: { add: (cmd: { name: string; execute: (cmd: { sessionID: SessionID; prompt: { text: string }; delivery: "steer" | "queue" }) => Effect.Effect<void, unknown> }) => void }) => void) =>
+            Effect.sync(() => {
+              fn({
+                add: (cmd) => {
+                  commands.set(cmd.name, cmd)
+                },
+              })
+            }),
+        },
+        event: { subscribe: () => Stream.fromQueue(events) },
+        session: {
+          get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
+          context: () =>
+            Effect.succeed([
+              { id: "msg_u1", type: "user", text: "Update a, b, c" },
+              {
+                id: "msg_a1",
+                type: "assistant",
+                content: patches.map((p, idx) => ({
+                  type: "tool",
+                  id: `call_${idx}`,
+                  name: "edit",
+                  state: {
+                    status: "completed",
+                    input: {
+                      path: path.join(dir, p.file),
+                      oldString: "export const x = 0",
+                      newString: "export const x = 1",
+                    },
+                    content: [{ type: "text", text: "ok" }],
+                  },
+                })),
+              },
+            ]),
+          create: () =>
+            Effect.sync(() => {
+              const id = SessionID.make(`ses_auto_child_${createdChildren.length + 1}`)
+              createdChildren.push(id)
+              return { id }
+            }),
+          prompt: () => Deferred.succeed(firstChildStarted, undefined).pipe(Effect.as({})),
+          wait: () => Effect.never,
+          interrupt: (input: { sessionID: string }) =>
+            Effect.sync(() => {
+              interruptedChildren.push(input.sessionID)
+              return { interrupted: true }
+            }),
+          synthetic: (input: { text: string }) =>
+            Effect.sync(() => {
+              syntheticFixes.push(input.text)
+            }),
+        },
+      } as unknown as Context
+
+      const bus = {
+        publish: (_event: unknown, payload: { text?: string }) =>
+          Effect.gen(function* () {
+            if (payload?.text) {
+              busNotices.push(payload.text)
+              if (payload.text === "Auto-review cancelled.") {
+                yield* Deferred.succeed(cancelledNotice, undefined)
+              }
+            }
+          }),
+      } as unknown as Bus.Interface
+
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () => Effect.succeed({ data: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })) }),
+          diff: () => Effect.succeed({ data: patches }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore: createReviewStore(), controller })
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* Deferred.await(firstChildStarted)
+            // Only 1 of 3 chunks was allocated because reviewParallelism is 1.
+            expect(createdChildren).toHaveLength(1)
+
+            // Cancel via `/autoreview --cancel`
+            yield* commands.get("autoreview")!.execute({
+              sessionID: rootSessionID,
+              prompt: { text: "--cancel" },
+              delivery: "steer",
+            })
+            yield* Deferred.await(cancelledNotice)
+
+            expect(createdChildren).toHaveLength(1)
+            expect(interruptedChildren).toEqual(createdChildren)
+            expect(syntheticFixes).toEqual([])
+            expect(busNotices.some((n) => n.includes("APPROVE") || n.includes("INCOMPLETE"))).toBe(false)
+            expect(controller.isActive(rootSessionID)).toBe(false)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("session.execution.interrupted(user) cancels an in-flight /autoreview without blocking behind the event stream", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-event-cancel-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export const strict = true\n")
+
+      const storage = memoryStorage()
+      await Effect.runPromise(writeReviewSettings(storage, { autoReviewEnabled: true, reviewParallelism: 1 }))
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const rootSessionID = SessionID.make("ses_autoreview_event_cancel")
+      const patches: FileDiff.Info[] = [
+        {
+          file: "src/auth.ts",
+          patch:
+            "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n",
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ]
+
+      const createdChildren: string[] = []
+      const interruptedChildren: string[] = []
+      const childStarted = await Effect.runPromise(Deferred.make<void>())
+      const cancelledNotice = await Effect.runPromise(Deferred.make<void>())
+      const controller = createReviewController()
+
+      const ctx = {
+        storage,
+        command: { transform: () => Effect.void },
+        event: { subscribe: () => Stream.fromQueue(events) },
+        session: {
+          get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
+          context: () =>
+            Effect.succeed([
+              { id: "msg_u1", type: "user", text: "Enable strict auth" },
+              {
+                id: "msg_a1",
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_1",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: { path: path.join(dir, "src/auth.ts"), oldString: "false", newString: "true" },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
+          create: () =>
+            Effect.sync(() => {
+              const id = SessionID.make(`ses_event_cancel_child_${createdChildren.length + 1}`)
+              createdChildren.push(id)
+              return { id }
+            }),
+          prompt: () => Deferred.succeed(childStarted, undefined).pipe(Effect.as({})),
+          wait: () => Effect.never,
+          interrupt: (input: { sessionID: string }) =>
+            Effect.sync(() => {
+              interruptedChildren.push(input.sessionID)
+              return { interrupted: true }
+            }),
+          synthetic: () => Effect.void,
+        },
+      } as unknown as Context
+
+      const bus = {
+        publish: (_event: unknown, payload: { text?: string }) =>
+          payload?.text === "Auto-review cancelled." ? Deferred.succeed(cancelledNotice, undefined) : Effect.void,
+      } as unknown as Bus.Interface
+
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" }] }),
+          diff: () => Effect.succeed({ data: patches }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore: createReviewStore(), controller })
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* Deferred.await(childStarted)
+
+            // User interrupts the session while auto-review is running; the event stream must not be blocked.
+            yield* Queue.offer(events, {
+              type: "session.execution.interrupted",
+              data: { sessionID: rootSessionID, reason: "user" },
+            })
+            const cancelled = yield* Deferred.await(cancelledNotice).pipe(Effect.timeoutOption("500 millis"))
+            expect(Option.isSome(cancelled)).toBe(true)
+            expect(interruptedChildren).toEqual(createdChildren)
+            expect(controller.isActive(rootSessionID)).toBe(false)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("cancelled or failed auto-review cycle does not poison lastReviewedHash for future turns, and failure aborts the current turn", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-rollback-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export const strict = true\n")
+
+      const storage = memoryStorage()
+      await Effect.runPromise(writeReviewSettings(storage, { autoReviewEnabled: true, reviewParallelism: 1 }))
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const rootSessionID = SessionID.make("ses_autoreview_rollback")
+      const controller = createReviewController()
+      const idleEvents = await Effect.runPromise(Queue.unbounded<SessionID>())
+      controller.setEmitter((event) => (!event.status.active ? Queue.offer(idleEvents, event.sessionID) : Effect.void))
+
+      let promptId = "msg_u1"
+      let patchText =
+        "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n"
+      let mode: "block-until-cancel" | "complete" | "fail-synthetic" = "block-until-cancel"
+      let childCount = 0
+      const syntheticCalls: string[] = []
+      const childStarted = await Effect.runPromise(Deferred.make<void>())
+      const reviewStore = createReviewStore()
+      const [, , submitBatch] = makeReviewTools(reviewStore)
+
+      const ctx = {
+        storage,
+        command: { transform: () => Effect.void },
+        event: { subscribe: () => Stream.fromQueue(events) },
+        session: {
+          get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
+          context: () =>
+            Effect.succeed([
+              { id: promptId, type: "user", text: "Update auth" },
+              {
+                id: `msg_a_${promptId}`,
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_1",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: { path: path.join(dir, "src/auth.ts"), oldString: "false", newString: "true" },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
+          create: () =>
+            Effect.sync(() => {
+              childCount += 1
+              return { id: SessionID.make(`ses_rollback_child_${childCount}`) }
+            }),
+          prompt: (input: { sessionID: SessionID; text: string }) =>
+            Effect.gen(function* () {
+              if (mode === "block-until-cancel") {
+                yield* Deferred.succeed(childStarted, undefined)
+                return {} as never
+              }
+              const reviewIdMatch = input.text.match(/reviewId: "([^"]+)"/)
+              const batchIdMatch = input.text.match(/batchId: "([^"]+)"/)
+              yield* submitBatch.execute(
+                {
+                  reviewId: reviewIdMatch![1]!,
+                  batchId: batchIdMatch![1]!,
+                  tracksEvaluated: ["business logic"],
+                  tags: ["business logic"],
+                  risk: mode === "fail-synthetic" ? "medium" : "low",
+                  findings:
+                    mode === "fail-synthetic"
+                      ? [
+                          {
+                            targetId: "H1",
+                            file: "src/auth.ts",
+                            line: 1,
+                            track: "business logic",
+                            severity: "WARNING",
+                            confidence: 95,
+                            title: "Trigger synthetic",
+                            problem: "Forces synthetic delivery",
+                            suggestion: "Fix",
+                          },
+                        ]
+                      : [],
+                },
+                {} as never,
+              )
+              return {} as never
+            }),
+          wait: () => (mode === "block-until-cancel" ? Effect.never : Effect.void),
+          interrupt: () => Effect.succeed({ interrupted: true }),
+          synthetic: (input: { text: string }) =>
+            mode === "fail-synthetic"
+              ? Effect.fail(new Error("synthetic delivery failed"))
+              : Effect.sync(() => {
+                  syntheticCalls.push(input.text)
+                }),
+        },
+      } as unknown as Context
+
+      const bus = { publish: () => Effect.void } as unknown as Bus.Interface
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" }] }),
+          diff: () =>
+            Effect.succeed({
+              data: [{ file: "src/auth.ts", patch: patchText, additions: 1, deletions: 1, status: "modified" }],
+            }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore, controller })
+
+            // 1. Turn 1 starts auto-review on patch A and is cancelled before finishing.
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* Deferred.await(childStarted)
+            yield* controller.cancel(rootSessionID)
+            expect(yield* Queue.take(idleEvents)).toBe(rootSessionID)
+            expect(childCount).toBe(1)
+
+            // 2. Turn 2 (new human prompt) with the EXACT same unreviewed patch A must NOT skip as "unchanged".
+            promptId = "msg_u2"
+            mode = "fail-synthetic"
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            const turn2Done = yield* Queue.take(idleEvents).pipe(Effect.timeoutOption("500 millis"))
+            expect(Option.isSome(turn2Done)).toBe(true)
+            expect(childCount).toBe(2)
+
+            // 3. Turn 2 failed with a non-interrupt error -> same turn must be aborted even when diff changes to patch B.
+            patchText =
+              "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = Boolean(2)\n"
+            mode = "complete"
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            const unexpectedCycle2 = yield* Queue.take(idleEvents).pipe(Effect.timeoutOption("150 millis"))
+            expect(Option.isNone(unexpectedCycle2)).toBe(true)
+            expect(childCount).toBe(2)
+
+            // 4. Turn 3 (new human prompt) reverting back to patch A must still review patch A (failed Turn 2 did not poison hash).
+            promptId = "msg_u3"
+            patchText =
+              "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n"
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            const turn3Done = yield* Queue.take(idleEvents).pipe(Effect.timeoutOption("500 millis"))
+            expect(Option.isSome(turn3Done)).toBe(true)
+            expect(childCount).toBe(3)
+            expect(syntheticCalls).toEqual([])
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

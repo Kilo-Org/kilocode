@@ -236,6 +236,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Model brugt af /autoreview-underagenter. Bruger som standard systemets hurtige/lille model.",
   "settings.review.autoModel.default": "Hurtig / lille model (auto)",
+  "settings.review.parallelism.title": "Parallelitet for gennemgangsagenter",
+  "settings.review.parallelism.description":
+    "Maksimalt antal parallelle underagenter for /review og /autoreview (1–64). Tilsidesætter repo-konfiguration; standard er 16.",
+  "settings.review.parallelism.default": "Konfiguration / standard (16)",
+  "settings.review.parallelism.invalid": "Indtast et heltal mellem 1 og 64",
   "settings.review.saveFailed": "Kunne ikke gemme gennemgangsmodel",
 
   // Review change graph panel
@@ -244,6 +249,7 @@ export const dict = {
   "review.graph.empty": "Ingen gennemgangsgraf for denne session endnu. Kør /review for at generere en.",
   "review.graph.close": "Luk",
   "review.graph.model.command": "Konfigurer gennemgangsmodeller",
+  "review.graph.parallelism.command": "Konfigurer gennemgangsparallelitet",
   "review.graph.settings.title": "Indstillinger for gennemgang og auto-gennemgang",
   "review.graph.settings.loadFailed": "Kunne ikke indlæse gennemgangsindstillinger",
   "review.graph.settings.saveFailed": "Kunne ikke gemme gennemgangsindstillinger",
@@ -257,8 +263,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Standard ({{fallback}})",
   "review.graph.settings.selectReview": "Vælg kodegennemgangsmodel",
   "review.graph.settings.selectAuto": "Vælg auto-gennemgangsmodel",
+  "review.graph.settings.selectParallelism": "Vælg parallelitet for gennemgangsagenter",
+  "review.graph.settings.parallelismCustom": "Tilpasset…",
+  "review.graph.settings.parallelismCustomDesc": "Indtast et tal fra 1 til 64",
+  "review.graph.settings.parallelismPrompt": "Maks. parallelle gennemgangsagenter (1–64)",
+  "review.graph.settings.parallelismSet": "Parallelitet for gennemgangsagenter: {{label}}",
+  "review.graph.settings.parallelismValue": "Maks. {{count}} parallelt",
   "review.graph.settings.reviewModelSet": "Kodegennemgangsmodel: {{label}}",
   "review.graph.settings.autoModelSet": "Auto-gennemgangsmodel: {{label}}",
+  "review.graph.cancel.command": "Annuller gennemgang",
+  "review.graph.cancel.cancelled": "Annullerer gennemgang…",
+  "review.graph.cancel.failed": "Kunne ikke annullere gennemgang",
+  "review.graph.status.preparing": "Gennemgår…",
+  "review.graph.status.running": "Gennemgår ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc annuller",
+  "review.graph.status.escConfirm": "esc igen for at annullere gennemgang",
   "review.graph.sidebar.title": "Gennemgangsbatches ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} flere",
   "review.graph.nav.down": "Næste gennemgangsbatch",
@@ -267,5 +286,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Udvid eller skjul alle gennemgangsbatches",
   "review.graph.nav.fullscreen": "Skift fuld skærm for gennemgangsgraf",
   "review.graph.footer": "j/k flyt · Enter skift · a alle · f fuld skærm · q luk",
+  "review.graph.footerActive": "j/k flyt · Enter skift · a alle · f fuld skærm · c annuller · q luk",
   "review.graph.callers.more": "+{{count}} flere eksterne kald",
 }

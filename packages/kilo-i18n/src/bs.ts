@@ -243,6 +243,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Model koji koriste podagenti za /autoreview. Zadano koristi brzi/mali model okruženja.",
   "settings.review.autoModel.default": "Brzi / mali model (auto)",
+  "settings.review.parallelism.title": "Paralelizam agenata za pregled",
+  "settings.review.parallelism.description":
+    "Maksimalan broj paralelnih podagenata za /review i /autoreview (1–64). Zamjenjuje konfiguraciju repozitorija; zadano 16.",
+  "settings.review.parallelism.default": "Konfiguracija / zadano (16)",
+  "settings.review.parallelism.invalid": "Unesite cijeli broj između 1 i 64",
   "settings.review.saveFailed": "Čuvanje modela za pregled nije uspjelo",
 
   // Review change graph panel
@@ -251,6 +256,7 @@ export const dict = {
   "review.graph.empty": "Još nema grafikona pregleda za ovu sesiju. Pokrenite /review da ga generišete.",
   "review.graph.close": "Zatvori",
   "review.graph.model.command": "Konfiguriši modele za pregled",
+  "review.graph.parallelism.command": "Konfiguriši paralelizam pregleda",
   "review.graph.settings.title": "Postavke pregleda i automatskog pregleda",
   "review.graph.settings.loadFailed": "Učitavanje postavki pregleda nije uspjelo",
   "review.graph.settings.saveFailed": "Čuvanje postavki pregleda nije uspjelo",
@@ -264,8 +270,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Zadano ({{fallback}})",
   "review.graph.settings.selectReview": "Odaberi model za pregled koda",
   "review.graph.settings.selectAuto": "Odaberi model za automatski pregled",
+  "review.graph.settings.selectParallelism": "Odaberi paralelizam agenata za pregled",
+  "review.graph.settings.parallelismCustom": "Prilagođeno…",
+  "review.graph.settings.parallelismCustomDesc": "Unesite broj od 1 do 64",
+  "review.graph.settings.parallelismPrompt": "Maksimalan broj paralelnih agenata za pregled (1–64)",
+  "review.graph.settings.parallelismSet": "Paralelizam agenata za pregled: {{label}}",
+  "review.graph.settings.parallelismValue": "Maks. {{count}} paralelno",
   "review.graph.settings.reviewModelSet": "Model za pregled koda: {{label}}",
   "review.graph.settings.autoModelSet": "Model za automatski pregled: {{label}}",
+  "review.graph.cancel.command": "Otkaži pregled",
+  "review.graph.cancel.cancelled": "Otkazivanje pregleda…",
+  "review.graph.cancel.failed": "Otkazivanje pregleda nije uspjelo",
+  "review.graph.status.preparing": "Pregledanje…",
+  "review.graph.status.running": "Pregledanje ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc otkaži",
+  "review.graph.status.escConfirm": "esc ponovo za otkazivanje pregleda",
   "review.graph.sidebar.title": "Grupe pregleda ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} više",
   "review.graph.nav.down": "Sljedeća grupa pregleda",
@@ -274,5 +293,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Proširi ili skupi sve grupe pregleda",
   "review.graph.nav.fullscreen": "Prebaci prikaz grafikona pregleda preko cijelog ekrana",
   "review.graph.footer": "j/k kretanje · Enter prebaci · a sve · f cijeli ekran · q zatvori",
+  "review.graph.footerActive": "j/k kretanje · Enter prebaci · a sve · f cijeli ekran · c otkaži · q zatvori",
   "review.graph.callers.more": "+{{count}} dodatnih vanjskih pozivaoca",
 }

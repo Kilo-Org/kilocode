@@ -231,6 +231,7 @@ function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, t
       "Retrieve the parsed diff hunks (removed/added lines, line ranges, symbols, provenance), causal edges, and external callers for a Semantic Change Graph batch directly from memory. For mechanical echo classes, returns full lines only for the representative hunk and compact pointers for identical echo hunks.",
     input: GetBatchInput,
     output: Schema.String,
+    options: { codemode: false },
     execute: (params) =>
       Effect.sync(() => {
         const run = store.get(params.reviewId)
@@ -303,6 +304,7 @@ function makeGetCallersTool(store: ReviewStore): Tool.Info<typeof GetCallersInpu
       "Retrieve AST-verified unchanged external callers from the active Semantic Change Graph. Use this to inspect external callers beyond those shown in <change-graph>, filtered by symbol or batchId.",
     input: GetCallersInput,
     output: Schema.String,
+    options: { codemode: false },
     execute: (params) =>
       Effect.sync(() => {
         const run = store.get(params.reviewId)
@@ -342,6 +344,7 @@ function makeSubmitBatchTool(store: ReviewStore): Tool.Info<typeof BatchSubmissi
       "Submit structured review tags, risk level, and high-confidence findings for a Semantic Change Graph batch. Validates every finding's targetId (hunkId or externalCallerId) and file path against the live ChangeGraph.",
     input: BatchSubmission,
     output: Schema.String,
+    options: { codemode: false },
     execute: (params) =>
       Effect.sync(() => {
         const run = store.get(params.reviewId)
@@ -392,6 +395,7 @@ function makeGetResultsTool(store: ReviewStore): Tool.Info<typeof GetResultsInpu
       "Collect merged, deduplicated, severity-sorted findings and batch tags/risk across all submitted batches for a reviewId.",
     input: GetResultsInput,
     output: Schema.String,
+    options: { codemode: false },
     execute: (params) =>
       Effect.sync(() => {
         const run = store.get(params.reviewId)

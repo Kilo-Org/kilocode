@@ -234,6 +234,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "โมเดลที่ซับเอเจนต์ของ /autoreview ใช้งาน ใช้โมเดลขนาดเล็ก/เร็วของระบบเป็นค่าเริ่มต้น",
   "settings.review.autoModel.default": "โมเดลเร็ว / ขนาดเล็ก (อัตโนมัติ)",
+  "settings.review.parallelism.title": "จำนวนเอเจนต์รีวิวแบบขนาน",
+  "settings.review.parallelism.description":
+    "จำนวนซับเอเจนต์แบบขนานสูงสุดสำหรับ /review และ /autoreview (1–64) ใช้แทนการตั้งค่าของรีโพซิทอรี ค่าเริ่มต้นคือ 16",
+  "settings.review.parallelism.default": "การตั้งค่า / ค่าเริ่มต้น (16)",
+  "settings.review.parallelism.invalid": "กรอกจำนวนเต็มระหว่าง 1 ถึง 64",
   "settings.review.saveFailed": "ไม่สามารถบันทึกโมเดลรีวิวได้",
 
   // Review change graph panel
@@ -242,6 +247,7 @@ export const dict = {
   "review.graph.empty": "ยังไม่มีกราฟรีวิวสำหรับเซสชันนี้ เรียกใช้ /review เพื่อสร้าง",
   "review.graph.close": "ปิด",
   "review.graph.model.command": "ตั้งค่าโมเดลรีวิว",
+  "review.graph.parallelism.command": "ตั้งค่าการทำงานขนานของรีวิว",
   "review.graph.settings.title": "การตั้งค่ารีวิวและรีวิวอัตโนมัติ",
   "review.graph.settings.loadFailed": "ไม่สามารถโหลดการตั้งค่ารีวิวได้",
   "review.graph.settings.saveFailed": "ไม่สามารถบันทึกการตั้งค่ารีวิวได้",
@@ -255,8 +261,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "ค่าเริ่มต้น ({{fallback}})",
   "review.graph.settings.selectReview": "เลือกโมเดลสำหรับรีวิวโค้ด",
   "review.graph.settings.selectAuto": "เลือกโมเดลสำหรับรีวิวอัตโนมัติ",
+  "review.graph.settings.selectParallelism": "เลือกจำนวนเอเจนต์รีวิวแบบขนาน",
+  "review.graph.settings.parallelismCustom": "กำหนดเอง…",
+  "review.graph.settings.parallelismCustomDesc": "กรอกตัวเลขตั้งแต่ 1 ถึง 64",
+  "review.graph.settings.parallelismPrompt": "จำนวนเอเจนต์รีวิวแบบขนานสูงสุด (1–64)",
+  "review.graph.settings.parallelismSet": "จำนวนเอเจนต์รีวิวแบบขนาน: {{label}}",
+  "review.graph.settings.parallelismValue": "สูงสุด {{count}} ขนาน",
   "review.graph.settings.reviewModelSet": "โมเดลรีวิวโค้ด: {{label}}",
   "review.graph.settings.autoModelSet": "โมเดลรีวิวอัตโนมัติ: {{label}}",
+  "review.graph.cancel.command": "ยกเลิกการรีวิว",
+  "review.graph.cancel.cancelled": "กำลังยกเลิกการรีวิว…",
+  "review.graph.cancel.failed": "ไม่สามารถยกเลิกการรีวิวได้",
+  "review.graph.status.preparing": "กำลังรีวิว…",
+  "review.graph.status.running": "กำลังรีวิว ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc ยกเลิก",
+  "review.graph.status.escConfirm": "กด esc อีกครั้งเพื่อยกเลิกการรีวิว",
   "review.graph.sidebar.title": "ชุดงานรีวิว ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+อีก {{count}} รายการ",
   "review.graph.nav.down": "ชุดงานรีวิวถัดไป",
@@ -265,5 +284,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "ขยายหรือย่อชุดงานรีวิวทั้งหมด",
   "review.graph.nav.fullscreen": "สลับโหมดเต็มหน้าจอของกราฟรีวิว",
   "review.graph.footer": "j/k เลื่อน · Enter สลับ · a ทั้งหมด · f เต็มหน้าจอ · q ปิด",
+  "review.graph.footerActive": "j/k เลื่อน · Enter สลับ · a ทั้งหมด · f เต็มหน้าจอ · c ยกเลิก · q ปิด",
   "review.graph.callers.more": "+ผู้เรียกภายนอกอีก {{count}} รายการ",
 }

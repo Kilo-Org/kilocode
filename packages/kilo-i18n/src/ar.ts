@@ -231,6 +231,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "النموذج المستخدم بواسطة الوكلاء الفرعيين لأمر /autoreview. يستخدم افتراضيًا النموذج السريع/الصغير للنظام.",
   "settings.review.autoModel.default": "نموذج سريع / صغير (تلقائي)",
+  "settings.review.parallelism.title": "توازي وكلاء المراجعة",
+  "settings.review.parallelism.description":
+    "الحد الأقصى للوكلاء الفرعيين المتوازيين لأمري /review و /autoreview (1–64). يتجاوز إعداد المستودع؛ القيمة الافتراضية 16.",
+  "settings.review.parallelism.default": "الإعداد / افتراضي (16)",
+  "settings.review.parallelism.invalid": "أدخل عددًا صحيحًا بين 1 و 64",
   "settings.review.saveFailed": "تعذر حفظ نموذج المراجعة",
 
   // Review change graph panel
@@ -239,6 +244,7 @@ export const dict = {
   "review.graph.empty": "لا يوجد مخطط مراجعة لهذه الجلسة بعد. شغّل /review لإنشاء واحد.",
   "review.graph.close": "إغلاق",
   "review.graph.model.command": "إعداد نماذج المراجعة",
+  "review.graph.parallelism.command": "إعداد توازي المراجعة",
   "review.graph.settings.title": "إعدادات المراجعة والمراجعة التلقائية",
   "review.graph.settings.loadFailed": "تعذر تحميل إعدادات المراجعة",
   "review.graph.settings.saveFailed": "تعذر حفظ إعدادات المراجعة",
@@ -252,8 +258,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "افتراضي ({{fallback}})",
   "review.graph.settings.selectReview": "اختر نموذج مراجعة الكود",
   "review.graph.settings.selectAuto": "اختر نموذج المراجعة التلقائية",
+  "review.graph.settings.selectParallelism": "اختر توازي وكلاء المراجعة",
+  "review.graph.settings.parallelismCustom": "مخصّص…",
+  "review.graph.settings.parallelismCustomDesc": "أدخل رقمًا من 1 إلى 64",
+  "review.graph.settings.parallelismPrompt": "الحد الأقصى لوكلاء المراجعة المتوازيين (1–64)",
+  "review.graph.settings.parallelismSet": "توازي وكلاء المراجعة: {{label}}",
+  "review.graph.settings.parallelismValue": "بحد أقصى {{count}} بالتوازي",
   "review.graph.settings.reviewModelSet": "نموذج مراجعة الكود: {{label}}",
   "review.graph.settings.autoModelSet": "نموذج المراجعة التلقائية: {{label}}",
+  "review.graph.cancel.command": "إلغاء المراجعة",
+  "review.graph.cancel.cancelled": "جارٍ إلغاء المراجعة…",
+  "review.graph.cancel.failed": "تعذر إلغاء المراجعة",
+  "review.graph.status.preparing": "جارٍ المراجعة…",
+  "review.graph.status.running": "جارٍ المراجعة ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc إلغاء",
+  "review.graph.status.escConfirm": "esc مجددًا لإلغاء المراجعة",
   "review.graph.sidebar.title": "دفعات المراجعة ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} إضافية",
   "review.graph.nav.down": "دفعة المراجعة التالية",
@@ -262,5 +281,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "توسيع أو طي جميع دفعات المراجعة",
   "review.graph.nav.fullscreen": "تبديل وضع ملء الشاشة لمخطط المراجعة",
   "review.graph.footer": "j/k تنقّل · Enter تبديل · a الكل · f ملء الشاشة · q إغلاق",
+  "review.graph.footerActive": "j/k تنقّل · Enter تبديل · a الكل · f ملء الشاشة · c إلغاء · q إغلاق",
   "review.graph.callers.more": "+{{count}} مستدعٍ خارجي إضافي",
 }

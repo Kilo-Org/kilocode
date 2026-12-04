@@ -240,6 +240,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "/autoreview alt ajanları tarafından kullanılan model. Varsayılan olarak sistemin hızlı/küçük modelini kullanır.",
   "settings.review.autoModel.default": "Hızlı / küçük model (otomatik)",
+  "settings.review.parallelism.title": "İnceleme ajanı paralelliği",
+  "settings.review.parallelism.description":
+    "/review ve /autoreview için maksimum paralel alt ajan sayısı (1–64). Depo yapılandırmasını geçersiz kılar; varsayılan 16'dır.",
+  "settings.review.parallelism.default": "Yapılandırma / varsayılan (16)",
+  "settings.review.parallelism.invalid": "1 ile 64 arasında bir tam sayı girin",
   "settings.review.saveFailed": "İnceleme modeli kaydedilemedi",
 
   // Review change graph panel
@@ -248,6 +253,7 @@ export const dict = {
   "review.graph.empty": "Bu oturum için henüz inceleme grafiği yok. Oluşturmak için /review çalıştırın.",
   "review.graph.close": "Kapat",
   "review.graph.model.command": "İnceleme modellerini yapılandır",
+  "review.graph.parallelism.command": "İnceleme paralelliğini yapılandır",
   "review.graph.settings.title": "İnceleme ve Otomatik İnceleme Ayarları",
   "review.graph.settings.loadFailed": "İnceleme ayarları yüklenemedi",
   "review.graph.settings.saveFailed": "İnceleme ayarları kaydedilemedi",
@@ -261,8 +267,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Varsayılan ({{fallback}})",
   "review.graph.settings.selectReview": "Kod İnceleme Modelini Seç",
   "review.graph.settings.selectAuto": "Otomatik İnceleme Modelini Seç",
+  "review.graph.settings.selectParallelism": "İnceleme Ajanı Paralelliğini Seç",
+  "review.graph.settings.parallelismCustom": "Özel…",
+  "review.graph.settings.parallelismCustomDesc": "1 ile 64 arasında bir sayı girin",
+  "review.graph.settings.parallelismPrompt": "Maks. paralel inceleme ajanı (1–64)",
+  "review.graph.settings.parallelismSet": "İnceleme ajanı paralelliği: {{label}}",
+  "review.graph.settings.parallelismValue": "Maks. {{count}} paralel",
   "review.graph.settings.reviewModelSet": "Kod inceleme modeli: {{label}}",
   "review.graph.settings.autoModelSet": "Otomatik inceleme modeli: {{label}}",
+  "review.graph.cancel.command": "İncelemeyi iptal et",
+  "review.graph.cancel.cancelled": "İnceleme iptal ediliyor…",
+  "review.graph.cancel.failed": "İnceleme iptal edilemedi",
+  "review.graph.status.preparing": "İnceleniyor…",
+  "review.graph.status.running": "İnceleniyor ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc iptal",
+  "review.graph.status.escConfirm": "incelemeyi iptal etmek için tekrar esc",
   "review.graph.sidebar.title": "İnceleme Grupları ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} daha",
   "review.graph.nav.down": "Sonraki inceleme grubu",
@@ -271,5 +290,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Tüm inceleme gruplarını genişlet veya daralt",
   "review.graph.nav.fullscreen": "İnceleme grafiği tam ekranını aç/kapat",
   "review.graph.footer": "j/k gezin · Enter aç/kapat · a tümü · f tam ekran · q kapat",
+  "review.graph.footerActive": "j/k gezin · Enter aç/kapat · a tümü · f tam ekran · c iptal · q kapat",
   "review.graph.callers.more": "+{{count}} ek harici çağıran",
 }

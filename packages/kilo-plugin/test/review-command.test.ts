@@ -783,4 +783,256 @@ printf '%s\\n' '${JSON.stringify(response)}'
       }
     }),
   )
+
+  it.effect("cancels an in-progress /review during preparation before any sub-agent is allocated", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const syntheticEvents: Array<{ description?: string }> = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "session.synthetic") {
+            syntheticEvents.push(event.data as { description?: string })
+          }
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const started = yield* Deferred.make<void>()
+      const gate = yield* Deferred.make<void>()
+      const createdChildren: string[] = []
+      const prompts: string[] = []
+      const statusEvents: Array<{ active: boolean; phase: string | null }> = []
+      const rpcHandlers = new Map<string, (input: unknown) => Effect.Effect<unknown>>()
+
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "feature", default: "main" } } }),
+          status: () => Effect.succeed({ location: publicLocation, data: [] }),
+          diff: () =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(gate)
+              return { location: publicLocation, data: [] }
+            }),
+          base: () => Effect.succeed({ location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
+        },
+        rpc: Object.assign(
+          () => {
+            throw new Error("unused rpc.client")
+          },
+          {
+            register: (
+              definition: { id: string },
+              handlers: Record<string, (input: unknown) => Effect.Effect<unknown>>,
+            ) =>
+              Effect.sync(() => {
+                for (const [method, fn] of Object.entries(handlers)) {
+                  rpcHandlers.set(`${definition.id}.${method}`, fn)
+                }
+                return {
+                  events: {
+                    emit: (name: string, payload: unknown) =>
+                      Effect.sync(() => {
+                        if (name === "statusUpdated") {
+                          const data = payload as { status: { active: boolean; phase: string | null } }
+                          statusEvents.push(data.status)
+                        }
+                      }),
+                  },
+                } as never
+              }),
+          },
+        ) as never,
+        command: {
+          list: () => Effect.die("unused command.list"),
+          transform: command.transform,
+          reload: command.reload,
+        },
+        session: {
+          hook: (() => Effect.void) as never,
+          context: () => Effect.succeed([]),
+          create: (() =>
+            Effect.sync(() => {
+              const id = Session.ID.make(`ses_prep_child_${createdChildren.length + 1}`)
+              createdChildren.push(id)
+              return { id }
+            })) as never,
+          wait: (() => Effect.void) as never,
+          prompt: (input: { text: string }) =>
+            Effect.sync(() => {
+              prompts.push(input.text)
+              return {} as never
+            }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_cancel_prep")
+      const fiber = yield* command
+        .execute({
+          name: "review",
+          invocation: { sessionID, prompt: { text: "branch" }, delivery: "steer" },
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+
+      yield* Deferred.await(started)
+      const getStatus = rpcHandlers.get("kilocode.review.getStatus")!
+      expect(yield* getStatus({ sessionID })).toMatchObject({ active: true, kind: "manual", phase: "preparing" })
+
+      // Cancel via `/review cancel` while still gathering diff (zero sub-agents created yet).
+      yield* command.execute({
+        name: "review",
+        invocation: { sessionID, prompt: { text: "cancel" }, delivery: "steer" },
+      })
+      yield* Fiber.join(fiber)
+
+      expect(createdChildren).toEqual([])
+      expect(prompts).toEqual([])
+      expect(syntheticEvents.some((e) => e.description === "Review cancelled.")).toBe(true)
+      expect(yield* getStatus({ sessionID })).toMatchObject({ active: false, phase: null })
+      expect(statusEvents.some((s) => s.active && s.phase === "preparing")).toBe(true)
+      expect(statusEvents.at(-1)?.active).toBe(false)
+    }),
+  )
+
+  it.effect("cancels an in-progress /review mid-fanout before later chunks allocate sub-agents and interrupts active children", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const bus = yield* Bus.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const syntheticEvents: Array<{ description?: string }> = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "session.synthetic") {
+            syntheticEvents.push(event.data as { description?: string })
+          }
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const pad = (prefix: string, len: number) => `${prefix}_${"x".repeat(Math.max(0, len - prefix.length - 1))}`
+      const makeLargePatch = (file: string, sym: string) =>
+        `--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,3 @@\n-export const ${sym} = 0\n+export const ${sym} = 1\n+// ${pad("a", 6500)}\n+// ${pad("b", 6500)}\n`
+
+      // 4 separate batches; with `--parallelism 2`, only wave 1 (2 sub-agents) is allocated initially.
+      const patches = [
+        { file: "src/a.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/a.ts", "alpha") },
+        { file: "src/b.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/b.ts", "beta") },
+        { file: "src/c.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/c.ts", "gamma") },
+        { file: "src/d.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/d.ts", "delta") },
+      ]
+
+      const createdChildren: string[] = []
+      const interruptedChildren: string[] = []
+      const parentPrompts: string[] = []
+      const wave1Ready = yield* Deferred.make<void>()
+      const rpcHandlers = new Map<string, (input: unknown) => Effect.Effect<unknown>>()
+
+      const context = host({
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "feature", default: "main" } } }),
+          status: () =>
+            Effect.succeed({
+              location: publicLocation,
+              data: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+            }),
+          diff: () => Effect.succeed({ location: publicLocation, data: patches }),
+          base: () => Effect.succeed({ location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
+        },
+        rpc: Object.assign(
+          () => {
+            throw new Error("unused rpc.client")
+          },
+          {
+            register: (
+              definition: { id: string },
+              handlers: Record<string, (input: unknown) => Effect.Effect<unknown>>,
+            ) =>
+              Effect.sync(() => {
+                for (const [method, fn] of Object.entries(handlers)) {
+                  rpcHandlers.set(`${definition.id}.${method}`, fn)
+                }
+                return {
+                  events: {
+                    emit: () => Effect.void,
+                  },
+                } as never
+              }),
+          },
+        ) as never,
+        command: {
+          list: () => Effect.die("unused command.list"),
+          transform: command.transform,
+          reload: command.reload,
+        },
+        session: {
+          hook: (() => Effect.void) as never,
+          context: () => Effect.succeed([]),
+          create: (() =>
+            Effect.sync(() => {
+              const id = Session.ID.make(`ses_wave_child_${createdChildren.length + 1}`)
+              createdChildren.push(id)
+              return { id }
+            })) as never,
+          prompt: (input: { sessionID: string; text: string }) =>
+            Effect.gen(function* () {
+              if (!input.sessionID.startsWith("ses_wave_child_")) {
+                parentPrompts.push(input.text)
+                return {} as never
+              }
+              if (createdChildren.length >= 2) yield* Deferred.succeed(wave1Ready, undefined)
+              return {} as never
+            }),
+          wait: (() => Effect.never) as never,
+          interrupt: ((input: { sessionID: string }) =>
+            Effect.sync(() => {
+              interruptedChildren.push(input.sessionID)
+              return { interrupted: true }
+            })) as never,
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const sessionID = Session.ID.make("ses_review_cancel_wave")
+      const fiber = yield* command
+        .execute({
+          name: "review",
+          invocation: { sessionID, prompt: { text: "branch --parallelism 2" }, delivery: "steer" },
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+
+      yield* Deferred.await(wave1Ready)
+      expect(createdChildren).toHaveLength(2)
+
+      // Cancel via RPC before chunks 3 and 4 have allocated any sub-agents.
+      const cancelRpc = rpcHandlers.get("kilocode.review.cancel")!
+      expect(yield* cancelRpc({ sessionID })).toEqual({ cancelled: true })
+      // Second cancel call is an idempotent no-op.
+      expect(yield* cancelRpc({ sessionID })).toEqual({ cancelled: false })
+
+      yield* Fiber.join(fiber)
+
+      // Only the 2 wave-1 children were ever created, both were interrupted, and chunks 3-4 never spawned.
+      expect(createdChildren).toHaveLength(2)
+      expect(interruptedChildren.sort()).toEqual([...createdChildren].sort())
+      // Cancelled review never falls back to standard prompt or synthesis.
+      expect(parentPrompts).toEqual([])
+      expect(syntheticEvents.some((e) => e.description === "Review cancelled.")).toBe(true)
+      expect(syntheticEvents.some((e) => e.description?.includes("no results"))).toBe(false)
+
+      const getGraph = rpcHandlers.get("kilocode.review.getGraph")!
+      const graph = (yield* getGraph({ sessionID })) as { batches: Array<{ status: string }> } | null
+      expect(graph).not.toBeNull()
+      expect(graph!.batches.length).toBeGreaterThanOrEqual(4)
+      expect(graph!.batches.every((b) => b.status === "cancelled")).toBe(true)
+    }),
+  )
 })

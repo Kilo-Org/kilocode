@@ -1,10 +1,11 @@
+import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { Schema } from "effect"
 import path from "node:path"
 import { indexCallersByHunk, type CausalEdge, type ChangeGraph, type GraphComponent, type IndexedHunk } from "./graph"
 
 const DEFAULT_BATCH_TARGET_CHARS = 12_000
 const MIN_BATCH_TARGET_CHARS = 4_000
-export const MAX_CONCURRENT_BATCHES = 16
+export const MAX_CONCURRENT_BATCHES = KiloReviewRpc.DEFAULT_PARALLELISM
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 export const MAX_EDGES_PER_BATCH = 16
 const SUMMARY_EDGE_KINDS = new Set<CausalEdge["kind"]>(["def-use", "same-function", "rename"])

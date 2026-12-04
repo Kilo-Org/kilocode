@@ -8,10 +8,29 @@ import { SessionID } from "../session-id.js"
 
 const portable = Schema.toStandardSchemaV1
 
-export const BatchStatus = Schema.Literals(["pending", "running", "done", "timeout", "error"]).annotate({
+export const BatchStatus = Schema.Literals(["pending", "running", "done", "timeout", "error", "cancelled"]).annotate({
   identifier: "KiloReview.BatchStatus",
 })
 export type BatchStatus = typeof BatchStatus.Type
+
+export const MIN_PARALLELISM = 1
+export const MAX_PARALLELISM = 64
+export const DEFAULT_PARALLELISM = 16
+
+export const Parallelism = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_PARALLELISM, maximum: MAX_PARALLELISM }),
+).annotate({
+  identifier: "KiloReview.Parallelism",
+  description: `Maximum number of review sub-agents to run in parallel (${MIN_PARALLELISM}-${MAX_PARALLELISM}, default: ${DEFAULT_PARALLELISM})`,
+})
+export type Parallelism = typeof Parallelism.Type
+
+export interface Config extends Schema.Schema.Type<typeof Config> {}
+export const Config = Schema.Struct({
+  parallelism: Parallelism.pipe(optional).annotate({
+    description: `Maximum number of review sub-agents to run in parallel (${MIN_PARALLELISM}-${MAX_PARALLELISM}, default: ${DEFAULT_PARALLELISM})`,
+  }),
+}).annotate({ identifier: "KiloReview.Config" })
 
 export interface HunkSummary extends Schema.Schema.Type<typeof HunkSummary> {}
 export const HunkSummary = Schema.Struct({
@@ -92,6 +111,7 @@ export const ReviewSettings = Schema.Struct({
   autoReviewEnabled: Schema.Boolean,
   reviewModel: Schema.NullOr(Model.Ref),
   autoReviewModel: Schema.NullOr(Model.Ref),
+  reviewParallelism: Schema.NullOr(Parallelism),
 }).annotate({ identifier: "KiloReview.ReviewSettings" })
 
 export interface GetSettingsInput extends Schema.Schema.Type<typeof GetSettingsInput> {}
@@ -102,7 +122,49 @@ export const SetSettingsInput = Schema.Struct({
   autoReviewEnabled: Schema.Boolean.pipe(optional),
   reviewModel: Schema.NullOr(Model.Ref).pipe(optional),
   autoReviewModel: Schema.NullOr(Model.Ref).pipe(optional),
+  reviewParallelism: Schema.NullOr(Parallelism).pipe(optional),
 }).annotate({ identifier: "KiloReview.SetSettingsInput" })
+
+export const ReviewKind = Schema.Literals(["manual", "autoreview"]).annotate({
+  identifier: "KiloReview.ReviewKind",
+})
+export type ReviewKind = typeof ReviewKind.Type
+
+export const ReviewPhase = Schema.Literals(["preparing", "running"]).annotate({
+  identifier: "KiloReview.ReviewPhase",
+})
+export type ReviewPhase = typeof ReviewPhase.Type
+
+export interface ReviewStatus extends Schema.Schema.Type<typeof ReviewStatus> {}
+export const ReviewStatus = Schema.Struct({
+  active: Schema.Boolean,
+  kind: Schema.NullOr(ReviewKind),
+  phase: Schema.NullOr(ReviewPhase),
+  reviewId: Schema.NullOr(Schema.String),
+  completedBatches: Schema.Int,
+  totalBatches: Schema.Int,
+}).annotate({ identifier: "KiloReview.ReviewStatus" })
+
+export interface GetStatusInput extends Schema.Schema.Type<typeof GetStatusInput> {}
+export const GetStatusInput = Schema.Struct({
+  sessionID: SessionID,
+}).annotate({ identifier: "KiloReview.GetStatusInput" })
+
+export interface CancelInput extends Schema.Schema.Type<typeof CancelInput> {}
+export const CancelInput = Schema.Struct({
+  sessionID: SessionID,
+}).annotate({ identifier: "KiloReview.CancelInput" })
+
+export interface CancelOutput extends Schema.Schema.Type<typeof CancelOutput> {}
+export const CancelOutput = Schema.Struct({
+  cancelled: Schema.Boolean,
+}).annotate({ identifier: "KiloReview.CancelOutput" })
+
+export interface StatusUpdated extends Schema.Schema.Type<typeof StatusUpdated> {}
+export const StatusUpdated = Schema.Struct({
+  sessionID: SessionID,
+  status: ReviewStatus,
+}).annotate({ identifier: "KiloReview.StatusUpdated" })
 
 export const Definition = Rpc.define({
   id: "kilocode.review",
@@ -110,6 +172,16 @@ export const Definition = Rpc.define({
     getGraph: {
       input: portable(GetGraphInput),
       output: portable(NullableGraphSummary),
+      errors: {},
+    },
+    getStatus: {
+      input: portable(GetStatusInput),
+      output: portable(ReviewStatus),
+      errors: {},
+    },
+    cancel: {
+      input: portable(CancelInput),
+      output: portable(CancelOutput),
       errors: {},
     },
     getSettings: {
@@ -125,6 +197,7 @@ export const Definition = Rpc.define({
   },
   events: {
     graphUpdated: { schema: portable(GraphUpdated) },
+    statusUpdated: { schema: portable(StatusUpdated) },
     settingsUpdated: { schema: portable(ReviewSettings) },
   },
 })

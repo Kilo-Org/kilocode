@@ -160,6 +160,7 @@ Kilo adds these top-level keys to `kilo2.json`:
 | `hide_prompt_training_models` | Hides Gateway models that may train on prompts and denies provider data collection. |
 | `shared_agent_board` | Default on. Gives a session and its subagents `board_read` and `board_post` while another board participant exists and has not finished; a session alone on its board gets neither, and one whose peers have finished keeps `board_read`. |
 | `commit_message` | `{ "prompt": "..." }` replaces the commit-message prompt. |
+| `review` | `{ "parallelism": 16 }` sets the maximum number of parallel `/review` and `/autoreview` sub-agents (`1–64`, default `16`). |
 | `reasoning_display` | `expanded`, `preview` or `headline` (`auto_collapse_reasoning` is deprecated). |
 | `terminal_command_display`, `code_edit_display`, `mcp_tool_display`, `code_mode_display` | `expanded` or `collapsed`, for the VS Code chat. |
 | `auto_approve` | Global config only. Saves auto-approve for every client; `/auto-approve` or Ctrl+Alt+A toggles it. A project can narrow it with `false`, never enable it. An explicit deny still wins, and interactive prompts stay for a person. |

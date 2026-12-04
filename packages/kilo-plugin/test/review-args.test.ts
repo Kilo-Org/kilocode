@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseArgs } from "../src/review/args"
+import { isCancelArgs, parseArgs } from "../src/review/args"
 
 const refs = new Set(["main", "origin/dev", "release/next", "develop"])
 
@@ -262,5 +262,30 @@ describe("parseArgs", () => {
     ]) {
       expect(parseArgs(text, refs)).toEqual({ reason: "`--effort` takes a number from 1 to 10." })
     }
+  })
+
+  test("parallelism flags and cancel detection", () => {
+    expect(parseArgs("--parallelism 4")).toEqual({
+      target: undefined,
+      effort: "normal",
+      parallelism: 4,
+      guidance: "",
+    })
+    expect(parseArgs("staged --parallelism=8 check concurrency")).toEqual({
+      target: { kind: "staged" },
+      effort: "normal",
+      parallelism: 8,
+      guidance: "check concurrency",
+    })
+    for (const text of ["--parallelism", "--parallelism 0", "--parallelism 65", "--parallelism 1.5", "--parallelism=abc"]) {
+      expect(parseArgs(text, refs)).toEqual({
+        reason: "`--parallelism` takes a whole number from 1 to 64.",
+      })
+    }
+    expect(isCancelArgs("cancel")).toBe(true)
+    expect(isCancelArgs("  --cancel  ")).toBe(true)
+    expect(isCancelArgs("CANCEL")).toBe(true)
+    expect(isCancelArgs("focus on cancel handling")).toBe(false)
+    expect(isCancelArgs("")).toBe(false)
   })
 })

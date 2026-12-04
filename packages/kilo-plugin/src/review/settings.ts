@@ -1,12 +1,17 @@
 import type { Context } from "@opencode/plugin/effect/plugin"
-import type { KiloReviewRpc } from "@opencode/schema/kilocode/review"
+import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Cause, Effect, Option, Schema } from "effect"
+import { MAX_CONCURRENT_BATCHES } from "./graph-format"
 
 export const AUTOREVIEW_STORAGE_KEY = "autoreview/enabled"
 export const REVIEW_MODEL_STORAGE_KEY = "review/model"
 export const AUTOREVIEW_MODEL_STORAGE_KEY = "autoreview/model"
+export const REVIEW_PARALLELISM_STORAGE_KEY = "review/parallelism"
+export const MIN_REVIEW_PARALLELISM = KiloReviewRpc.MIN_PARALLELISM
+export const MAX_REVIEW_PARALLELISM = KiloReviewRpc.MAX_PARALLELISM
+export const DEFAULT_REVIEW_PARALLELISM = MAX_CONCURRENT_BATCHES
 
 const EnabledConfig = Schema.Struct({
   enabled: Schema.Boolean,
@@ -14,6 +19,7 @@ const EnabledConfig = Schema.Struct({
 
 const decodeEnabled = Schema.decodeUnknownOption(EnabledConfig)
 const decodeModelRef = Schema.decodeUnknownOption(Schema.NullOr(Model.Ref))
+const decodeParallelism = Schema.decodeUnknownOption(Schema.NullOr(KiloReviewRpc.Parallelism))
 
 export function readStoredModel(storage: Context["storage"], key: string): Effect.Effect<Model.Ref | null> {
   return storage.get(key).pipe(
@@ -30,6 +36,21 @@ export function writeStoredModel(storage: Context["storage"], key: string, ref: 
   return storage.set(key, ref)
 }
 
+export function readStoredParallelism(storage: Context["storage"]): Effect.Effect<number | null> {
+  return storage.get(REVIEW_PARALLELISM_STORAGE_KEY).pipe(
+    Effect.map((raw) => {
+      if (raw === undefined || raw === null) return null
+      const decoded = decodeParallelism(raw)
+      return Option.isSome(decoded) ? decoded.value : null
+    }),
+    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null))),
+  )
+}
+
+export function writeStoredParallelism(storage: Context["storage"], value: number | null) {
+  return storage.set(REVIEW_PARALLELISM_STORAGE_KEY, value)
+}
+
 export function readReviewSettings(storage: Context["storage"]): Effect.Effect<KiloReviewRpc.ReviewSettings> {
   return Effect.gen(function* () {
     const enabledRaw = yield* storage.get(AUTOREVIEW_STORAGE_KEY).pipe(
@@ -39,7 +60,8 @@ export function readReviewSettings(storage: Context["storage"]): Effect.Effect<K
     const autoReviewEnabled = Option.isSome(decodedEnabled) ? decodedEnabled.value.enabled : false
     const reviewModel = yield* readStoredModel(storage, REVIEW_MODEL_STORAGE_KEY)
     const autoReviewModel = yield* readStoredModel(storage, AUTOREVIEW_MODEL_STORAGE_KEY)
-    return { autoReviewEnabled, reviewModel, autoReviewModel }
+    const reviewParallelism = yield* readStoredParallelism(storage)
+    return { autoReviewEnabled, reviewModel, autoReviewModel, reviewParallelism }
   })
 }
 
@@ -56,6 +78,9 @@ export function writeReviewSettings(
     }
     if (patch.autoReviewModel !== undefined) {
       yield* writeStoredModel(storage, AUTOREVIEW_MODEL_STORAGE_KEY, patch.autoReviewModel)
+    }
+    if (patch.reviewParallelism !== undefined) {
+      yield* writeStoredParallelism(storage, patch.reviewParallelism)
     }
     return yield* readReviewSettings(storage)
   })
@@ -85,7 +110,33 @@ export function parseModelFlag(raw: string): ParsedModelFlag {
   }
 }
 
+export type ParsedParallelismFlag =
+  | { readonly kind: "set"; readonly value: number }
+  | { readonly kind: "clear" }
+  | { readonly kind: "invalid"; readonly raw: string }
+
+/** Parses an integer in `1..64` or `default`/`reset`/`none`/`auto` for review parallelism configuration. */
+export function parseParallelismFlag(raw: string): ParsedParallelismFlag {
+  const trimmed = raw.trim()
+  if (!trimmed) return { kind: "invalid", raw }
+  const lower = trimmed.toLowerCase()
+  if (lower === "default" || lower === "reset" || lower === "none" || lower === "auto") {
+    return { kind: "clear" }
+  }
+  if (!/^\d+$/.test(trimmed)) return { kind: "invalid", raw: trimmed }
+  const value = Number(trimmed)
+  if (!Number.isInteger(value) || value < MIN_REVIEW_PARALLELISM || value > MAX_REVIEW_PARALLELISM) {
+    return { kind: "invalid", raw: trimmed }
+  }
+  return { kind: "set", value }
+}
+
 export function formatModelRef(ref: Model.Ref | null | undefined, fallbackLabel = "default"): string {
   if (!ref) return fallbackLabel
   return `${ref.providerID}/${ref.id}`
+}
+
+export function formatParallelism(value: number | null | undefined, fallbackLabel = `default (${DEFAULT_REVIEW_PARALLELISM})`): string {
+  if (value === null || value === undefined) return fallbackLabel
+  return `${value} parallel agent${value === 1 ? "" : "s"}`
 }

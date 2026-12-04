@@ -243,6 +243,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Model gebruikt door /autoreview-subagents. Gebruikt standaard het snelle/kleine model van het harness.",
   "settings.review.autoModel.default": "Snel / klein model (auto)",
+  "settings.review.parallelism.title": "Parallellisme van review-agents",
+  "settings.review.parallelism.description":
+    "Maximaal aantal parallelle subagents voor /review en /autoreview (1–64). Overschrijft de repositoryconfiguratie; standaard 16.",
+  "settings.review.parallelism.default": "Configuratie / standaard (16)",
+  "settings.review.parallelism.invalid": "Voer een geheel getal tussen 1 en 64 in",
   "settings.review.saveFailed": "Kan reviewmodel niet opslaan",
 
   // Review change graph panel
@@ -251,6 +256,7 @@ export const dict = {
   "review.graph.empty": "Nog geen reviewgrafiek voor deze sessie. Voer /review uit om er een te genereren.",
   "review.graph.close": "Sluiten",
   "review.graph.model.command": "Reviewmodellen configureren",
+  "review.graph.parallelism.command": "Reviewparallellisme configureren",
   "review.graph.settings.title": "Review- & auto-reviewinstellingen",
   "review.graph.settings.loadFailed": "Kan reviewinstellingen niet laden",
   "review.graph.settings.saveFailed": "Kan reviewinstellingen niet opslaan",
@@ -264,8 +270,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "Standaard ({{fallback}})",
   "review.graph.settings.selectReview": "Code-reviewmodel selecteren",
   "review.graph.settings.selectAuto": "Auto-reviewmodel selecteren",
+  "review.graph.settings.selectParallelism": "Parallellisme van review-agents selecteren",
+  "review.graph.settings.parallelismCustom": "Aangepast…",
+  "review.graph.settings.parallelismCustomDesc": "Voer een getal van 1 tot 64 in",
+  "review.graph.settings.parallelismPrompt": "Max. parallelle review-agents (1–64)",
+  "review.graph.settings.parallelismSet": "Parallellisme van review-agents: {{label}}",
+  "review.graph.settings.parallelismValue": "Max. {{count}} parallel",
   "review.graph.settings.reviewModelSet": "Code-reviewmodel: {{label}}",
   "review.graph.settings.autoModelSet": "Auto-reviewmodel: {{label}}",
+  "review.graph.cancel.command": "Review annuleren",
+  "review.graph.cancel.cancelled": "Review annuleren…",
+  "review.graph.cancel.failed": "Kan review niet annuleren",
+  "review.graph.status.preparing": "Reviewen…",
+  "review.graph.status.running": "Reviewen ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc annuleren",
+  "review.graph.status.escConfirm": "esc opnieuw om review te annuleren",
   "review.graph.sidebar.title": "Reviewbatches ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} meer",
   "review.graph.nav.down": "Volgende reviewbatch",
@@ -274,5 +293,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Alle reviewbatches uit- of samenvouwen",
   "review.graph.nav.fullscreen": "Volledig scherm voor reviewgrafiek schakelen",
   "review.graph.footer": "j/k verplaatsen · Enter schakelen · a alles · f volledig scherm · q sluiten",
+  "review.graph.footerActive": "j/k verplaatsen · Enter schakelen · a alles · f volledig scherm · c annuleren · q sluiten",
   "review.graph.callers.more": "+{{count}} extra externe aanroeper(s)",
 }

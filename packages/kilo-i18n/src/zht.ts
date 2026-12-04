@@ -220,6 +220,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "/autoreview 子代理使用的模型。預設使用系統的快速／小型模型。",
   "settings.review.autoModel.default": "快速 / 小型模型（自動）",
+  "settings.review.parallelism.title": "審查代理平行數",
+  "settings.review.parallelism.description":
+    "/review 與 /autoreview 的最大平行子代理數（1–64）。會覆寫儲存庫設定；預設為 16。",
+  "settings.review.parallelism.default": "設定 / 預設 (16)",
+  "settings.review.parallelism.invalid": "請輸入 1 到 64 之間的整數",
   "settings.review.saveFailed": "無法儲存審查模型",
 
   // Review change graph panel
@@ -228,6 +233,7 @@ export const dict = {
   "review.graph.empty": "目前工作階段尚無審查圖。執行 /review 以產生。",
   "review.graph.close": "關閉",
   "review.graph.model.command": "設定審查模型",
+  "review.graph.parallelism.command": "設定審查平行數",
   "review.graph.settings.title": "審查與自動審查設定",
   "review.graph.settings.loadFailed": "無法載入審查設定",
   "review.graph.settings.saveFailed": "無法儲存審查設定",
@@ -241,8 +247,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "預設（{{fallback}}）",
   "review.graph.settings.selectReview": "選擇程式碼審查模型",
   "review.graph.settings.selectAuto": "選擇自動審查模型",
+  "review.graph.settings.selectParallelism": "選擇審查代理平行數",
+  "review.graph.settings.parallelismCustom": "自訂…",
+  "review.graph.settings.parallelismCustomDesc": "輸入 1 到 64 之間的數字",
+  "review.graph.settings.parallelismPrompt": "最大平行審查代理數 (1–64)",
+  "review.graph.settings.parallelismSet": "審查代理平行數：{{label}}",
+  "review.graph.settings.parallelismValue": "最多 {{count}} 平行",
   "review.graph.settings.reviewModelSet": "程式碼審查模型：{{label}}",
   "review.graph.settings.autoModelSet": "自動審查模型：{{label}}",
+  "review.graph.cancel.command": "取消審查",
+  "review.graph.cancel.cancelled": "正在取消審查…",
+  "review.graph.cancel.failed": "無法取消審查",
+  "review.graph.status.preparing": "正在審查…",
+  "review.graph.status.running": "正在審查 ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc 取消",
+  "review.graph.status.escConfirm": "再次按 esc 取消審查",
   "review.graph.sidebar.title": "審查批次 ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "另有 +{{count}} 項",
   "review.graph.nav.down": "下一個審查批次",
@@ -251,5 +270,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "展開或收合全部審查批次",
   "review.graph.nav.fullscreen": "切換審查圖全螢幕",
   "review.graph.footer": "j/k 移動 · Enter 展開/收合 · a 全部 · f 全螢幕 · q 關閉",
+  "review.graph.footerActive": "j/k 移動 · Enter 展開/收合 · a 全部 · f 全螢幕 · c 取消 · q 關閉",
   "review.graph.callers.more": "另有 +{{count}} 個外部呼叫端",
 }

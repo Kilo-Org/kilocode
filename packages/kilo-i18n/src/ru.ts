@@ -242,6 +242,11 @@ export const dict = {
   "settings.review.autoModel.description":
     "Модель, используемая подагентами /autoreview. По умолчанию используется быстрая/малая модель среды.",
   "settings.review.autoModel.default": "Быстрая / малая модель (авто)",
+  "settings.review.parallelism.title": "Параллельность агентов ревью",
+  "settings.review.parallelism.description":
+    "Максимум параллельных подагентов для /review и /autoreview (1–64). Переопределяет настройки репозитория; по умолчанию 16.",
+  "settings.review.parallelism.default": "Конфиг / по умолчанию (16)",
+  "settings.review.parallelism.invalid": "Введите целое число от 1 до 64",
   "settings.review.saveFailed": "Не удалось сохранить модель ревью",
 
   // Review change graph panel
@@ -250,6 +255,7 @@ export const dict = {
   "review.graph.empty": "Для этой сессии ещё нет графа ревью. Запустите /review, чтобы его создать.",
   "review.graph.close": "Закрыть",
   "review.graph.model.command": "Настроить модели ревью",
+  "review.graph.parallelism.command": "Настроить параллельность ревью",
   "review.graph.settings.title": "Настройки ревью и авторевью",
   "review.graph.settings.loadFailed": "Не удалось загрузить настройки ревью",
   "review.graph.settings.saveFailed": "Не удалось сохранить настройки ревью",
@@ -263,8 +269,21 @@ export const dict = {
   "review.graph.settings.defaultOption": "По умолчанию ({{fallback}})",
   "review.graph.settings.selectReview": "Выбрать модель для код-ревью",
   "review.graph.settings.selectAuto": "Выбрать модель для авторевью",
+  "review.graph.settings.selectParallelism": "Выбрать параллельность агентов ревью",
+  "review.graph.settings.parallelismCustom": "Своё значение…",
+  "review.graph.settings.parallelismCustomDesc": "Введите число от 1 до 64",
+  "review.graph.settings.parallelismPrompt": "Макс. параллельных агентов ревью (1–64)",
+  "review.graph.settings.parallelismSet": "Параллельность агентов ревью: {{label}}",
+  "review.graph.settings.parallelismValue": "Макс. {{count}} параллельно",
   "review.graph.settings.reviewModelSet": "Модель код-ревью: {{label}}",
   "review.graph.settings.autoModelSet": "Модель авторевью: {{label}}",
+  "review.graph.cancel.command": "Отменить ревью",
+  "review.graph.cancel.cancelled": "Отмена ревью…",
+  "review.graph.cancel.failed": "Не удалось отменить ревью",
+  "review.graph.status.preparing": "Идёт ревью…",
+  "review.graph.status.running": "Идёт ревью ({{completed}}/{{total}})…",
+  "review.graph.status.escCancel": "esc отмена",
+  "review.graph.status.escConfirm": "esc ещё раз для отмены ревью",
   "review.graph.sidebar.title": "Пакеты ревью ({{completed}}/{{total}})",
   "review.graph.sidebar.more": "+{{count}} ещё",
   "review.graph.nav.down": "Следующий пакет ревью",
@@ -273,5 +292,6 @@ export const dict = {
   "review.graph.nav.toggleAll": "Развернуть или свернуть все пакеты ревью",
   "review.graph.nav.fullscreen": "Переключить полноэкранный режим графа ревью",
   "review.graph.footer": "j/k выбор · Enter раскрыть · a все · f полный экран · q закрыть",
+  "review.graph.footerActive": "j/k выбор · Enter раскрыть · a все · f полный экран · c отмена · q закрыть",
   "review.graph.callers.more": "+{{count}} ещё внешних вызовов",
 }

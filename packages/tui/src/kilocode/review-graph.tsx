@@ -4,25 +4,35 @@
 // hijacking it, and renders a keyboard-navigable vertical tree/DAG in `/review-graph`.
 import { dict } from "@kilocode/kilo-i18n/en"
 import type { Plugin } from "@opencode/plugin/tui"
-import type { DialogSelectOption, PanelInput } from "@opencode/plugin/tui/context"
+import type { PanelInput } from "@opencode/plugin/tui/context"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
-import { Model } from "@opencode/schema/model"
-import { Provider } from "@opencode/schema/provider"
 import { MouseButton, TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createMemo, createRoot, createSignal, For, on, Show } from "solid-js"
+import { Spinner } from "../component/spinner"
 import { useTheme, useThemes } from "../context/theme"
 import { usePlugin } from "../plugin/context"
 import { getScrollAcceleration } from "../util/scroll"
+import { openReviewParallelismPicker, openReviewSettingsPicker } from "./review-settings"
 
 export const REVIEW_GRAPH_PANEL = "review-graph"
 
 type Summary = KiloReviewRpc.GraphSummary
 type Batch = KiloReviewRpc.BatchSummary
+type Status = KiloReviewRpc.ReviewStatus
 type Location = { location: { directory: string } } | undefined
 
 const DUMMY_SESSION = "dummy"
 const MAX_STORED_SESSIONS = 32
 const MAX_SIDEBAR_BATCHES = 8
+const CANCEL_ARM_MS = 5_000
+const IDLE_STATUS: Status = {
+  active: false,
+  kind: null,
+  phase: null,
+  reviewId: null,
+  completedBatches: 0,
+  totalBatches: 0,
+}
 
 type ReviewCopyKey = keyof typeof dict
 
@@ -96,34 +106,199 @@ export function createReviewGraphStore(input: {
   }
 }
 
+/** Per-session active review status store with version guards so stale RPC reads cannot overwrite newer SSE updates. */
+export function createReviewStatusStore(input: {
+  stored: (sessionID: string) => string | undefined
+  getStatus: (sessionID: string, location: Location) => Promise<Status>
+}) {
+  const [items, setItems] = createSignal<ReadonlyMap<string, Status>>(new Map())
+  const versions = new Map<string, number>()
+
+  const location = (sessionID: string): Location => {
+    const directory = input.stored(sessionID)
+    return directory ? { location: { directory } } : undefined
+  }
+
+  const version = (sessionID: string) => versions.get(sessionID) ?? 0
+
+  const apply = (sessionID: string, status: Status | null | undefined) => {
+    setItems((current) => {
+      const updated = new Map(current)
+      updated.delete(sessionID)
+      if (status?.active) {
+        updated.set(sessionID, status)
+        if (updated.size > MAX_STORED_SESSIONS) {
+          const oldest = updated.keys().next().value
+          if (oldest !== undefined) {
+            updated.delete(oldest)
+            versions.delete(oldest)
+          }
+        }
+      }
+      return updated
+    })
+  }
+
+  const set = (sessionID: string, status: Status) => {
+    const next = version(sessionID) + 1
+    versions.delete(sessionID)
+    versions.set(sessionID, next)
+    if (versions.size > MAX_STORED_SESSIONS) {
+      const oldest = versions.keys().next().value
+      if (oldest !== undefined && oldest !== sessionID) versions.delete(oldest)
+    }
+    apply(sessionID, status)
+  }
+
+  const load = (sessionID: string) => {
+    const start = version(sessionID)
+    return input.getStatus(sessionID, location(sessionID)).then(
+      (status) => {
+        if (version(sessionID) === start) apply(sessionID, status)
+      },
+      () => undefined,
+    )
+  }
+
+  return {
+    get: (sessionID: string) => items().get(sessionID),
+    set,
+    load,
+  }
+}
+
 export function reviewGraph(context: Plugin.Context) {
   const rpc = context.client.rpc(KiloReviewRpc.Definition)
+  const storedDirectory = (sessionID: string) => context.data.session.get(sessionID)?.location.directory
+  const sessionLocation = (sessionID: string): Location => {
+    const directory = storedDirectory(sessionID)
+    return directory ? { location: { directory } } : undefined
+  }
   const store = createReviewGraphStore({
-    stored: (sessionID) => context.data.session.get(sessionID)?.location.directory,
+    stored: storedDirectory,
     getGraph: (sessionID, location) => rpc.getGraph({ sessionID }, location),
   })
+  const statusStore = createReviewStatusStore({
+    stored: storedDirectory,
+    getStatus: (sessionID, location) =>
+      typeof rpc.getStatus === "function" ? rpc.getStatus({ sessionID }, location) : Promise.resolve(IDLE_STATUS),
+  })
 
-  const { activeSession, dispose: disposeRoot } = createRoot((dispose) => {
+  const [cancelArmed, setCancelArmed] = createSignal(false)
+  let armTimer: ReturnType<typeof setTimeout> | undefined
+  const clearArm = () => {
+    if (armTimer) {
+      clearTimeout(armTimer)
+      armTimer = undefined
+    }
+    setCancelArmed(false)
+  }
+
+  const cancelReview = async (sessionID: string) => {
+    clearArm()
+    if (typeof rpc.cancel !== "function") return
+    const result = await rpc.cancel({ sessionID }, sessionLocation(sessionID)).catch(() => undefined)
+    if (!result) {
+      context.ui.toast.show({ message: copy("review.graph.cancel.failed"), variant: "error" })
+      return
+    }
+    if (result.cancelled) {
+      context.ui.toast.show({ message: copy("review.graph.cancel.cancelled"), variant: "info" })
+    }
+  }
+
+  const armOrCancel = (sessionID: string) => {
+    if (cancelArmed()) {
+      void cancelReview(sessionID)
+      return
+    }
+    setCancelArmed(true)
+    if (armTimer) clearTimeout(armTimer)
+    armTimer = setTimeout(() => {
+      armTimer = undefined
+      setCancelArmed(false)
+    }, CANCEL_ARM_MS)
+  }
+
+  const { activeSession, activeStatus, dispose: disposeRoot } = createRoot((dispose) => {
     const activeSession = createMemo(() => {
       const route = context.ui.router.current()
       if (route.type !== "session" || route.sessionID === DUMMY_SESSION) return undefined
       return route.sessionID
     })
+    const activeStatus = createMemo(() => {
+      const id = activeSession()
+      return id ? statusStore.get(id) : undefined
+    })
     createEffect(
       on(activeSession, (id) => {
-        if (id) void store.load(id)
+        clearArm()
+        if (id) {
+          void store.load(id)
+          void statusStore.load(id)
+        }
       }),
     )
-    return { activeSession, dispose }
+    createEffect(() => {
+      if (!activeStatus()?.active) clearArm()
+    })
+    return { activeSession, activeStatus, dispose }
   })
 
   const offEvent = rpc.events.on("graphUpdated", (event) => {
     store.set(event.data.sessionID, event.data.graph)
   })
+  const offStatus = rpc.events.on("statusUpdated", (event) => {
+    statusStore.set(event.data.sessionID, event.data.status)
+  })
 
   const offConnected = context.data.on("server.connected", () => {
     const id = activeSession()
-    if (id) void store.load(id)
+    if (id) {
+      void store.load(id)
+      void statusStore.load(id)
+    }
+  })
+
+  context.ui.slot({
+    append: "prompt.footer.status",
+    render: (props) => {
+      const theme = useTheme()
+      const current = () => (props.sessionID ? statusStore.get(props.sessionID) : undefined)
+      const label = () => {
+        const status = current()
+        if (!status?.active) return undefined
+        if (status.phase === "running" && status.totalBatches > 0) {
+          return copy("review.graph.status.running", {
+            completed: status.completedBatches,
+            total: status.totalBatches,
+          })
+        }
+        return copy("review.graph.status.preparing")
+      }
+      return (
+        <Show when={label()}>
+          {(text) => (
+            <box
+              flexDirection="row"
+              gap={1}
+              flexShrink={0}
+              onMouseUp={(event) => {
+                if (event.button === MouseButton.LEFT && props.sessionID) void cancelReview(props.sessionID)
+              }}
+            >
+              <Spinner color={theme.text.feedback.info.base}>{text()}</Spinner>
+              <text
+                fg={cancelArmed() ? theme.text.feedback.warning.base : theme.text.muted}
+                wrapMode="none"
+              >
+                {cancelArmed() ? copy("review.graph.status.escConfirm") : copy("review.graph.status.escCancel")}
+              </text>
+            </box>
+          )}
+        </Show>
+      )
+    },
   })
 
   context.ui.slot({
@@ -140,7 +315,13 @@ export function reviewGraph(context: Plugin.Context) {
     append: "session.panel",
     render: (panel) => (
       <Show when={panel.name === REVIEW_GRAPH_PANEL}>
-        <ReviewGraphPanel context={context} panel={panel} graph={store.get(panel.sessionID)} />
+        <ReviewGraphPanel
+          context={context}
+          panel={panel}
+          graph={store.get(panel.sessionID)}
+          active={Boolean(statusStore.get(panel.sessionID)?.active)}
+          onCancel={() => void cancelReview(panel.sessionID)}
+        />
       </Show>
     ),
   })
@@ -175,9 +356,52 @@ export function reviewGraph(context: Plugin.Context) {
             title: copy("review.graph.model.command"),
             group: "Kilo",
             palette: true,
-            slash: { name: "review-model" },
+            slash: { name: "review-model", aliases: ["review-settings"] },
             run: () => {
-              void openReviewModelPicker(context, rpc)
+              void openReviewSettingsPicker(context, rpc)
+            },
+          },
+          {
+            id: "kilo.review.parallelism",
+            title: copy("review.graph.parallelism.command"),
+            group: "Kilo",
+            palette: true,
+            slash: { name: "review-parallelism" },
+            run: () => {
+              void openReviewParallelismPicker(context, rpc)
+            },
+          },
+          {
+            id: "kilo.review.cancel",
+            title: copy("review.graph.cancel.command"),
+            group: "Kilo",
+            palette: true,
+            enabled: () => Boolean(activeStatus()?.active),
+            run: () => {
+              const id = activeSession()
+              if (id) void cancelReview(id)
+            },
+          },
+        ],
+      }))
+      context.keymap.layer(() => ({
+        enabled: () => {
+          const id = activeSession()
+          if (!id || !activeStatus()?.active) return false
+          if (context.ui.panel.current()) return false
+          if (typeof context.data.session.status === "function" && context.data.session.status(id) === "running") {
+            return false
+          }
+          return true
+        },
+        commands: [
+          {
+            bind: "escape",
+            title: copy("review.graph.cancel.command"),
+            group: "Kilo",
+            run: () => {
+              const id = activeSession()
+              if (id) armOrCancel(id)
             },
           },
         ],
@@ -187,119 +411,12 @@ export function reviewGraph(context: Plugin.Context) {
   })
 
   return () => {
+    clearArm()
     disposeRoot()
     offEvent()
+    offStatus()
     offConnected()
   }
-}
-
-function formatModelLabel(ref: Model.Ref | null, fallback: string): string {
-  return ref ? `${ref.providerID}/${ref.id}` : fallback
-}
-
-async function openReviewModelPicker(
-  context: Plugin.Context,
-  rpc: {
-    getSettings: (input: KiloReviewRpc.GetSettingsInput) => Promise<KiloReviewRpc.ReviewSettings>
-    setSettings: (input: KiloReviewRpc.SetSettingsInput) => Promise<KiloReviewRpc.ReviewSettings>
-  },
-) {
-  const settings = await rpc.getSettings({}).catch(() => undefined)
-  if (!settings) {
-    context.ui.toast.show({ message: copy("review.graph.settings.loadFailed"), variant: "error" })
-    return
-  }
-
-  const target = await context.ui.dialog.select<"review" | "autoreview" | "toggle">({
-    title: copy("review.graph.settings.title"),
-    options: [
-      {
-        value: "autoreview",
-        title: copy("settings.review.autoModel.title"),
-        description: formatModelLabel(settings.autoReviewModel, copy("settings.review.autoModel.default")),
-      },
-      {
-        value: "review",
-        title: copy("settings.review.model.title"),
-        description: formatModelLabel(settings.reviewModel, copy("settings.review.model.default")),
-      },
-      {
-        value: "toggle",
-        title: settings.autoReviewEnabled
-          ? copy("review.graph.settings.disableAuto")
-          : copy("review.graph.settings.enableAuto"),
-        description: settings.autoReviewEnabled
-          ? copy("review.graph.settings.enabled")
-          : copy("review.graph.settings.disabled"),
-      },
-    ],
-  })
-  if (!target) return
-
-  if (target === "toggle") {
-    const updated = await rpc.setSettings({ autoReviewEnabled: !settings.autoReviewEnabled }).catch(() => undefined)
-    if (!updated) {
-      context.ui.toast.show({ message: copy("review.graph.settings.saveFailed"), variant: "error" })
-      return
-    }
-    context.ui.toast.show({
-      message: updated.autoReviewEnabled
-        ? copy("review.graph.settings.autoEnabled")
-        : copy("review.graph.settings.autoDisabled"),
-      variant: "info",
-    })
-    return
-  }
-
-  const fallback =
-    target === "autoreview" ? copy("settings.review.autoModel.default") : copy("settings.review.model.default")
-  const available = (context.data.location.model.list() ?? []).filter((m) => m.enabled)
-  const options: DialogSelectOption<string>[] = [
-    {
-      value: "__default__",
-      title: copy("review.graph.settings.defaultOption", { fallback }),
-      category: copy("review.graph.settings.defaultCategory"),
-    },
-    ...available.map((m) => ({
-      value: `${m.providerID}\u0000${m.id}`,
-      title: m.name || m.id,
-      description: `${m.providerID}/${m.id}`,
-      category: m.providerID,
-    })),
-  ]
-  const currentRef = target === "autoreview" ? settings.autoReviewModel : settings.reviewModel
-  const chosen = await context.ui.dialog.select<string>({
-    title:
-      target === "autoreview"
-        ? copy("review.graph.settings.selectAuto")
-        : copy("review.graph.settings.selectReview"),
-    options,
-    current: currentRef ? `${currentRef.providerID}\u0000${currentRef.id}` : "__default__",
-  })
-  if (!chosen) return
-
-  const nextRef =
-    chosen === "__default__"
-      ? null
-      : (() => {
-          const [providerID, id] = chosen.split("\u0000")
-          return Model.Ref.make({ providerID: Provider.ID.make(providerID!), id: Model.ID.make(id!) })
-        })()
-
-  const patch = target === "autoreview" ? { autoReviewModel: nextRef } : { reviewModel: nextRef }
-  const updated = await rpc.setSettings(patch).catch(() => undefined)
-  if (!updated) {
-    context.ui.toast.show({ message: copy("settings.review.saveFailed"), variant: "error" })
-    return
-  }
-  const label = formatModelLabel(nextRef, fallback)
-  context.ui.toast.show({
-    message: copy(
-      target === "autoreview" ? "review.graph.settings.autoModelSet" : "review.graph.settings.reviewModelSet",
-      { label },
-    ),
-    variant: "info",
-  })
 }
 
 function statusGlyph(status: KiloReviewRpc.BatchStatus): string {
@@ -311,6 +428,8 @@ function statusGlyph(status: KiloReviewRpc.BatchStatus): string {
     case "timeout":
     case "error":
       return "!"
+    case "cancelled":
+      return "×"
     case "pending":
       return "○"
   }
@@ -332,6 +451,7 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
       case "timeout":
       case "error":
         return theme.text.feedback.warning.base
+      case "cancelled":
       case "pending":
         return theme.text.muted
     }
@@ -444,6 +564,7 @@ function BatchTreeNode(props: {
       case "timeout":
       case "error":
         return theme.text.feedback.warning.base
+      case "cancelled":
       case "pending":
         return theme.text.muted
     }
@@ -534,11 +655,14 @@ export function ReviewGraphPanel(props: {
   context: Plugin.Context
   panel: PanelInput
   graph: Summary | undefined
+  active?: boolean
+  onCancel?: () => void
 }) {
   const theme = useTheme()
   const themes = useThemes()
   const plugins = usePlugin()
   const [hoverClose, setHoverClose] = createSignal(false)
+  const [hoverCancel, setHoverCancel] = createSignal(false)
   const [cursor, setCursor] = createSignal(0)
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
   let scroll: ScrollBoxRenderable | undefined
@@ -648,6 +772,14 @@ export function ReviewGraphPanel(props: {
         bind: "f",
         run: () => props.panel.toggleFullscreen(),
       },
+      {
+        id: "kilo.review.graph.cancel",
+        title: copy("review.graph.cancel.command"),
+        group: "Kilo",
+        bind: "c",
+        enabled: () => Boolean(props.active && props.onCancel),
+        run: () => props.onCancel?.(),
+      },
     ],
   }))
 
@@ -672,6 +804,24 @@ export function ReviewGraphPanel(props: {
         <text fg={theme.text.base} flexGrow={1} minWidth={0} wrapMode="none" truncate>
           ◈ {props.graph?.title ?? dict["review.graph.title"]}
         </text>
+        <Show when={props.active && props.onCancel}>
+          <box
+            flexShrink={0}
+            onMouseOver={() => setHoverCancel(true)}
+            onMouseOut={() => setHoverCancel(false)}
+            onMouseUp={(event) => {
+              if (event.button !== MouseButton.LEFT) return
+              props.onCancel?.()
+            }}
+          >
+            <text
+              fg={hoverCancel() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
+              wrapMode="none"
+            >
+              ■ {copy("review.graph.cancel.command")}
+            </text>
+          </box>
+        </Show>
         <box
           flexShrink={0}
           onMouseOver={() => setHoverClose(true)}
@@ -743,7 +893,7 @@ export function ReviewGraphPanel(props: {
       </scrollbox>
       <box paddingLeft={2} paddingRight={2} paddingTop={0} paddingBottom={1} flexShrink={0}>
         <text fg={theme.text.muted} wrapMode="none" truncate>
-          {copy("review.graph.footer")}
+          {props.active ? copy("review.graph.footerActive") : copy("review.graph.footer")}
         </text>
       </box>
     </box>
