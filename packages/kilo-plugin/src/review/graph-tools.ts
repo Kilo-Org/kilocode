@@ -10,6 +10,9 @@ const DEFAULT_CALLER_LIMIT = 50
 const MAX_CALLER_LIMIT = 200
 const MAX_INLINE_HUNK_LINES = 150
 const MAX_INLINE_HUNK_CHARS = 6_000
+/** Per-side bound for an explicitly requested large hunk, so a huge deletion cannot exceed the child's context. */
+const MAX_FULL_HUNK_SIDE_LINES = 1_000
+const MAX_FULL_HUNK_SIDE_CHARS = 40_000
 
 export const ReviewTrack = Schema.Literals([
   "security",
@@ -78,6 +81,9 @@ export const BatchHunkPayload = Schema.Union([
     kind: Schema.Literal("inline"),
     removed: Schema.Array(Schema.String),
     added: Schema.Array(Schema.String),
+    truncated: Schema.optionalKey(Schema.Boolean),
+    omittedRemovedLines: Schema.optionalKey(Schema.Int),
+    omittedAddedLines: Schema.optionalKey(Schema.Int),
   }),
   Schema.Struct({
     ...BatchHunkHeader,
@@ -96,6 +102,10 @@ export type BatchHunkPayload = typeof BatchHunkPayload.Type
 const GetBatchInput = Schema.Struct({
   reviewId: Schema.String.annotate({ description: "Review run ID from <change-graph>." }),
   batchId: Schema.String.annotate({ description: "Batch ID to fetch parsed hunks for (e.g. B1)." }),
+  includeLarge: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Include removed/added lines for hunks too large to inline by default (bounded per side). Needed for deleted hunks, whose removed lines no longer exist on disk.",
+  }),
 })
 
 const GetCallersInput = Schema.Struct({
@@ -197,9 +207,14 @@ export type BatchPayload =
 
 /**
  * Single source of truth for a batch's parsed payload, shared by `review_get_batch` and harness child prompts so a
- * preloaded batch and a tool-fetched batch never drift.
+ * preloaded batch and a tool-fetched batch never drift. `includeLarge` inlines hunks that the default payload only
+ * references by header (bounded per side), which is the only way to read the removed side of a deleted hunk.
  */
-export function buildBatchPayload(run: ReviewRun, batchId: string): BatchPayload {
+export function buildBatchPayload(
+  run: ReviewRun,
+  batchId: string,
+  options?: { readonly includeLarge?: boolean },
+): BatchPayload {
   const batch = run.batches.find((b) => b.id === batchId)
   if (!batch) {
     return { ok: false, error: `Unknown batchId: ${batchId}`, validBatchIds: run.batches.map((b) => b.id) }
@@ -207,7 +222,9 @@ export function buildBatchPayload(run: ReviewRun, batchId: string): BatchPayload
 
   const hunkSet = new Set(batch.hunkIds)
   const batchEchoReps = new Map<string, string>()
-  const hunks = batch.hunkIds.map((hunkId) => formatHunkPayload(run.graph, hunkId, batchEchoReps))
+  const hunks = batch.hunkIds.map((hunkId) =>
+    formatHunkPayload(run.graph, hunkId, batchEchoReps, options?.includeLarge === true),
+  )
   const edges = run.graph.edges.filter(
     (e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)),
   )
@@ -231,7 +248,7 @@ function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, t
   return {
     name: "review_get_batch",
     description:
-      "Retrieve the parsed diff hunks (removed/added lines, line ranges, symbols, provenance), causal edges, and external callers for a Semantic Change Graph batch directly from memory. For mechanical echo classes, returns full lines only for the representative hunk and compact pointers for identical echo hunks.",
+      "Retrieve the parsed diff hunks (removed/added lines, line ranges, symbols, provenance), causal edges, and external callers for a Semantic Change Graph batch directly from memory. For mechanical echo classes, returns full lines only for the representative hunk and compact pointers for identical echo hunks. Pass `includeLarge: true` to inline removed/added lines for hunks omitted as `large-hunk` (bounded per side); this is the only way to see the removed side of a deleted file.",
     input: GetBatchInput,
     output: Schema.String,
     options: { codemode: false },
@@ -239,7 +256,11 @@ function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, t
       Effect.sync(() => {
         const run = store.get(params.reviewId)
         if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
-        return { output: JSON.stringify(buildBatchPayload(run, params.batchId)) }
+        return {
+          output: JSON.stringify(
+            buildBatchPayload(run, params.batchId, { includeLarge: params.includeLarge === true }),
+          ),
+        }
       }),
   }
 }
@@ -248,6 +269,7 @@ function formatHunkPayload(
   graph: ChangeGraph,
   hunkId: string,
   batchEchoReps: Map<string, string>,
+  includeLarge: boolean,
 ): BatchHunkPayload {
   const hunk = graph.hunks[hunkId]!
   const header = {
@@ -288,16 +310,39 @@ function formatHunkPayload(
   const lineCount = hunk.removed.length + hunk.added.length
   const charCount =
     hunk.removed.reduce((sum, l) => sum + l.length + 1, 0) + hunk.added.reduce((sum, l) => sum + l.length + 1, 0)
-  if (lineCount > MAX_INLINE_HUNK_LINES || charCount > MAX_INLINE_HUNK_CHARS) {
+  if (!includeLarge && (lineCount > MAX_INLINE_HUNK_LINES || charCount > MAX_INLINE_HUNK_CHARS)) {
     return { ...header, kind: "read-from-disk", reason: "large-hunk" }
   }
 
+  const removed = clampHunkSide(hunk.removed)
+  const added = clampHunkSide(hunk.added)
+  const truncated = removed.omitted > 0 || added.omitted > 0
   return {
     ...header,
     kind: "inline",
-    removed: hunk.removed,
-    added: hunk.added,
+    removed: removed.lines,
+    added: added.lines,
+    ...(truncated
+      ? {
+          truncated: true,
+          ...(removed.omitted > 0 ? { omittedRemovedLines: removed.omitted } : {}),
+          ...(added.omitted > 0 ? { omittedAddedLines: added.omitted } : {}),
+        }
+      : {}),
   }
+}
+
+/** Bounds one side of an explicitly requested large hunk, reporting how many lines were omitted. */
+function clampHunkSide(lines: readonly string[]) {
+  let chars = 0
+  let count = 0
+  for (const line of lines) {
+    const next = chars + line.length + 1
+    if (count >= MAX_FULL_HUNK_SIDE_LINES || next > MAX_FULL_HUNK_SIDE_CHARS) break
+    chars = next
+    count += 1
+  }
+  return { lines: lines.slice(0, count), omitted: lines.length - count }
 }
 
 function makeGetCallersTool(store: ReviewStore): Tool.Info<typeof GetCallersInput, typeof Schema.String> {

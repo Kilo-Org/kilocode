@@ -236,15 +236,15 @@ export const dict = {
   // Review settings
   "settings.review.model.title": "Модель для код-ревью",
   "settings.review.model.description":
-    "Модель, используемая подагентами /review. Переопределяет настройки репозитория; по умолчанию используется модель активной сессии.",
+    "Модель, используемая субагентами /review. Переопределяет настройки репозитория; по умолчанию используется модель активной сессии.",
   "settings.review.model.default": "Модель активной сессии",
   "settings.review.autoModel.title": "Модель для авторевью",
   "settings.review.autoModel.description":
-    "Модель, используемая подагентами /autoreview. По умолчанию используется быстрая/малая модель среды.",
+    "Модель, используемая субагентами /autoreview. По умолчанию используется быстрая/малая модель среды.",
   "settings.review.autoModel.default": "Быстрая / малая модель (авто)",
   "settings.review.parallelism.title": "Параллельность агентов ревью",
   "settings.review.parallelism.description":
-    "Максимум параллельных подагентов для /review и /autoreview (1–64). Переопределяет настройки репозитория; по умолчанию 16.",
+    "Максимум параллельных субагентов для /review и /autoreview (1–64). Переопределяет настройки репозитория; по умолчанию 16.",
   "settings.review.parallelism.default": "Конфиг / по умолчанию (16)",
   "settings.review.parallelism.invalid": "Введите целое число от 1 до 64",
   "settings.review.saveFailed": "Не удалось сохранить модель ревью",

@@ -97,6 +97,18 @@ describe("TUI review graph store and session panel", () => {
     expect(store.get("ses_1")).toBeUndefined()
   })
 
+  test("createReviewGraphStore applies a fresh load without a newer SSE update", async () => {
+    const store = createReviewGraphStore({
+      stored: () => "/repo",
+      getGraph: async (sessionID) => makeSummary(sessionID, { reviewId: "rev_loaded" }),
+    })
+
+    expect(store.get("ses_1")).toBeUndefined()
+    await store.load("ses_1")
+
+    expect(store.get("ses_1")?.reviewId).toBe("rev_loaded")
+  })
+
   test("reloads review graph reactively when navigating between sessions", async () => {
     const [route, setRoute] = createSignal<{ type: "home" } | { type: "session"; sessionID: string }>({ type: "home" })
     const loaded: string[] = []

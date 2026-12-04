@@ -578,23 +578,8 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
   })
 
   test("packReviewBatches respects targetChars without forced merges, isolates pure-echo batches, and prompts waves past concurrency cap", () => {
-    // Eight unrelated files, each too large to share a 12k batch, with distinct line counts so none is an echo.
-    const large = Array.from({ length: 8 }, (_, file) => {
-      const lines = Array.from({ length: 20 + file }, (_, line) => `+const v${file}_${line} = "${"x".repeat(400)}"`)
-      return makePatch(`src/big${file}/mod.ts`, [`@@ -0,0 +1,${lines.length} @@`, ...lines].join("\n"))
-    })
-    const patches: FileDiff.Info[] = [
-      ...large,
-      makePatch("src/e1.ts", "@@ -3,1 +3,1 @@\n-const result = legacyCall(request.tok)\n+const result = modernCall(request.tok, true)"),
-      makePatch("src/e2.ts", "@@ -4,1 +4,1 @@\n-const value = legacyCall(session.tok)\n+const value = modernCall(session.tok, true)"),
-      makePatch("src/e3.ts", "@@ -5,1 +5,1 @@\n-const output = legacyCall(payload.tok)\n+const output = modernCall(payload.tok, true)"),
-      makePatch("src/gone.ts", "@@ -1,3 +0,0 @@\n-export function gone() {\n-  return 1\n-}", { status: "deleted" }),
-    ]
-
-    const graph = buildDeterministicGraph({ patches })
-    const batches = packReviewBatches(graph)
-
-    // 17 large batches (+ src/gone.ts) + 1 pure-echo batch -> exceeds MAX_CONCURRENT_BATCHES (16), never force-merged
+    // 17 files too large to share a 12k batch, plus src/gone.ts and a pure-echo batch -> more batches than
+    // MAX_CONCURRENT_BATCHES (16), never force-merged
     const more = Array.from({ length: 17 }, (_, idx) => {
       const lines = Array.from({ length: 20 + idx }, (__, lineIdx) => `+export const item_${idx}_${lineIdx} = "${"x".repeat(520)}"`)
       return makePatch(`src/big${idx}/mod.ts`, `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`)
@@ -826,6 +811,36 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(addedRes.hunks[0].kind).toBe("read-from-disk")
     expect(addedRes.hunks[0].reason).toBe("added-file")
     expect(addedRes.hunks[0].added).toBeUndefined()
+
+    // A large deleted hunk is header-only by default (its lines are gone from disk) but includeLarge returns them
+    const deletedLines = Array.from({ length: 200 }, (_, idx) => `-export const dead${idx} = ${idx}`)
+    const deletedGraph = buildDeterministicGraph({
+      patches: [
+        makePatch("src/removed.ts", [`@@ -1,${deletedLines.length} +0,0 @@`, ...deletedLines].join("\n"), {
+          status: "deleted",
+        }),
+      ],
+    })
+    const deletedBatches = packReviewBatches(deletedGraph)
+    const deletedRun = store.register({ graph: deletedGraph, batches: deletedBatches })
+    const deletedBatchId = deletedBatches[0]!.id
+    const deletedRes = JSON.parse(
+      (await Effect.runPromise(getBatch.execute({ reviewId: deletedRun.reviewId, batchId: deletedBatchId }, toolCtx)))
+        .output!,
+    )
+    expect(deletedRes.hunks[0].kind).toBe("read-from-disk")
+    expect(deletedRes.hunks[0].reason).toBe("large-hunk")
+    expect(deletedRes.hunks[0].status).toBe("deleted")
+    const fullDeletedRes = JSON.parse(
+      (
+        await Effect.runPromise(
+          getBatch.execute({ reviewId: deletedRun.reviewId, batchId: deletedBatchId, includeLarge: true }, toolCtx),
+        )
+      ).output!,
+    )
+    expect(fullDeletedRes.hunks[0].kind).toBe("inline")
+    expect(fullDeletedRes.hunks[0].removed).toHaveLength(200)
+    expect(fullDeletedRes.hunks[0].truncated).toBeUndefined()
 
     // 1. review_get_callers supports filtering and pagination
     const callersRes = JSON.parse(
@@ -1108,7 +1123,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(prompt).toContain("already parsed from memory")
     expect(prompt).toContain("- export function checkAuth(tok: string) {")
     expect(prompt).toContain("+ export function checkAuth(tok: string, strict: boolean) {")
-    expect(prompt).toContain("E1 src/legacy-a.ts:10 [checkAuth]")
+    expect(prompt).toContain('E1 "src/legacy-a.ts":10 ["checkAuth"]')
     expect(prompt).toContain("review_submit_batch")
     expect(prompt).not.toContain("1. Call `review_get_batch`")
 
@@ -1138,6 +1153,26 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     })
     expect(overflowPrompt).toContain("remaining 2")
     expect(overflowPrompt).toContain("review_get_callers")
+
+    // A large deleted hunk points the child at `review_get_batch` + `includeLarge` instead of a file that is gone.
+    const deadLines = Array.from({ length: 200 }, (_, idx) => `-export const dead${idx} = ${idx}`)
+    const deadGraph = buildDeterministicGraph({
+      patches: [
+        makePatch("src/removed.ts", [`@@ -1,${deadLines.length} +0,0 @@`, ...deadLines].join("\n"), {
+          status: "deleted",
+        }),
+      ],
+    })
+    const deadRun = store.register({ graph: deadGraph, batches: packReviewBatches(deadGraph) })
+    const deletedPrompt = formatBatchSubAgentPrompt({
+      reviewId: deadRun.reviewId,
+      run: deadRun,
+      batch: deadRun.batches[0]!,
+      scope,
+    })
+    expect(deletedPrompt).toContain("includeLarge: true")
+    expect(deletedPrompt).toContain("Deleted hunk too large to inline")
+    expect(deletedPrompt).not.toContain("Large hunk: read it from disk")
 
     // 2. Synthesis inlines a bounded snippet per candidate and drops SUGGESTION findings below the floor.
     const [, , submitBatch] = makeReviewTools(store)
@@ -1206,10 +1241,12 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(synthesis).toContain("Keep high suggestion")
     expect(synthesis).not.toContain("Drop weak suggestion")
     expect(synthesis).toContain("Keep low-confidence warning")
-    expect(synthesis).toContain("1 SUGGESTION finding(s) below 65% confidence were omitted")
-    expect(synthesis).toContain("**Diff snippet** (`src/auth.ts`)")
+    expect(synthesis).toContain(
+      `1 SUGGESTION finding(s) below ${MIN_SYNTHESIS_SUGGESTION_CONFIDENCE}% confidence were omitted`,
+    )
+    expect(synthesis).toContain('**Diff snippet** ("src/auth.ts")')
     expect(synthesis).toContain("- export function checkAuth(tok: string) {")
-    expect(synthesis).toContain("**Caller snippet** (`src/legacy-a.ts:10` [checkAuth])")
+    expect(synthesis).toContain('**Caller snippet** ("src/legacy-a.ts":10 ["checkAuth"])')
     expect(synthesis).toContain("checkAuth(a)")
 
     // 3. Live graph summaries cap per-batch edges so `graphUpdated` SSE payloads stay bounded.
