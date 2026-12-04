@@ -58,17 +58,17 @@ describe("slash catalog merge", () => {
   test("lists review scopes only under a review command, and worktree only for a worktree", () => {
     const local = reviewScopes(commands, false)
     expect(names(local)).toEqual([
-      "review uncommitted",
-      "review staged",
-      "review unpushed",
-      "review branch",
-      "review quick",
+      "review --uncommitted",
+      "review --staged",
+      "review --unpushed",
+      "review --branch",
+      "review --quick",
     ])
-    expect(names(reviewScopes(commands, true))[0]).toBe("review worktree")
+    expect(names(reviewScopes(commands, true))[0]).toBe("review --worktree")
     expect(reviewScopes([], true)).toEqual([])
     const orphan = [action("memory show")]
     expect(names(mergeCatalog({ actions: orphan, commands, nested: local, skills: [] }))).not.toContain("memory show")
-    expect(names(mergeCatalog({ actions: [], commands, nested: local, skills: [] }))).toContain("review staged")
+    expect(names(mergeCatalog({ actions: [], commands, nested: local, skills: [] }))).toContain("review --staged")
   })
 })
 
@@ -157,10 +157,23 @@ describe("slash matching", () => {
   })
 
   test("a nested query lists the children of its command", () => {
-    expect(names(matchSlash(entries, "review "))).toEqual(["review staged", "review quick"])
-    expect(names(matchSlash(entries, "review q"))).toEqual(["review quick"])
-    expect(names(matchSlash(entries, "review fast"))).toEqual(["review quick"])
+    expect(names(matchSlash(entries, "review "))).toEqual(["review --staged", "review --quick"])
+    expect(names(matchSlash(entries, "review --"))).toEqual(["review --staged", "review --quick"])
+    expect(names(matchSlash(entries, "review --st"))).toEqual(["review --staged"])
+    expect(names(matchSlash(entries, "review q"))).toEqual(["review --quick"])
+    expect(names(matchSlash(entries, "review fast"))).toEqual(["review --quick"])
     expect(slashQuery(entries, "/review --quick")).toBe("review --quick")
+    const allScopes = mergeCatalog({ actions: [], commands, nested: reviewScopes(commands, true), skills: [] })
+    expect(names(matchSlash(allScopes, "review --"))).toEqual([
+      "review --worktree",
+      "review --uncommitted",
+      "review --staged",
+      "review --unpushed",
+      "review --branch",
+      "review --quick",
+    ])
+    expect(names(matchSlash(allScopes, "review --work"))).toEqual(["review --worktree"])
+    expect(names(matchSlash(allScopes, "review --un"))).toEqual(["review --uncommitted", "review --unpushed"])
     // Only a root entry matches its description, so free guidance typed after a command keeps the menu closed.
     const described = mergeCatalog({
       actions: [],
@@ -168,9 +181,9 @@ describe("slash matching", () => {
       nested: [
         {
           kind: "command",
-          name: "review branch",
+          name: "review --branch",
           description: "Review the current branch",
-          hints: [],
+          hints: ["branch"],
           command: commands[1]!,
         },
       ],
@@ -295,13 +308,19 @@ describe("slash dispatch", () => {
 
   test("a review scope runs the review command with the scope as its first argument", async () => {
     const run = deps()
-    const scope = reviewScopes(commands, true).find((item) => item.name === "review worktree")!
-    await dispatchSlash({ entry: scope, args: "focus on tests" }, run.value)
+    const scope = reviewScopes(commands, true).find((item) => item.name === "review --worktree")!
+    await dispatchSlash({ entry: scope, args: '--attn "focus on tests"' }, run.value)
     expect(run.calls).toEqual([
       ["switchModel", high],
       [
         "command",
-        { sessionID: "ses_1", name: "review", text: "worktree focus on tests", files: undefined, delivery: undefined },
+        {
+          sessionID: "ses_1",
+          name: "review",
+          text: '--worktree --attn "focus on tests"',
+          files: undefined,
+          delivery: undefined,
+        },
       ],
     ])
   })

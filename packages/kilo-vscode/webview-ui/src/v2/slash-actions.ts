@@ -41,24 +41,24 @@ export function slashActions(handlers: SlashHandlers, t: (key: string) => string
   })
 }
 
-// The scope word of the command name already says what the row does, so a scope has no description to translate.
+// The double-dash scope flag of the command name already says what the row does, so a scope has no description to translate.
 const SCOPES = [
-  { scope: "worktree", hints: [] },
-  { scope: "uncommitted", hints: [] },
-  { scope: "staged", hints: [] },
-  { scope: "unpushed", hints: [] },
-  { scope: "branch", hints: [] },
-  { scope: "quick", hints: ["--quick", "fast"] },
+  { scope: "--worktree", hints: ["worktree"] },
+  { scope: "--uncommitted", hints: ["uncommitted"] },
+  { scope: "--staged", hints: ["staged"] },
+  { scope: "--unpushed", hints: ["unpushed"] },
+  { scope: "--branch", hints: ["branch"] },
+  { scope: "--quick", hints: ["quick", "fast"] },
 ] as const
 
 /**
- * The nested scopes of the server `/review` command, which reads the scope word as the first argument. The worktree
+ * The nested scopes of the server `/review` command, which takes double-dash flags. The `--worktree`
  * scope needs Agent Manager worktree metadata, so it is listed only for a worktree session.
  */
 export function reviewScopes(commands: readonly CommandInfo[], worktree: boolean): SlashEntry[] {
   const command = commands.find((item) => item.name === "review")
   if (!command) return []
-  return SCOPES.filter((item) => worktree || item.scope !== "worktree").map((item) => ({
+  return SCOPES.filter((item) => worktree || item.scope !== "--worktree").map((item) => ({
     kind: "command",
     name: `review ${item.scope}`,
     hints: [...item.hints],

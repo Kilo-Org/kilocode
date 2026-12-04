@@ -99,9 +99,9 @@ test("review from a nested linked worktree falls back to reading the checkout fr
             })
 
           // The session's view is clean (every change is a sibling), so bare /review picks the branch, read from the
-          // root, which covers the sibling work in progress too; explicit `uncommitted` keeps the working tree.
+          // root, which covers the sibling work in progress too; explicit `--uncommitted` keeps the working tree.
           expect(yield* review("")).toContain("target: branch")
-          for (const text of ["", "uncommitted"]) {
+          for (const text of ["", "--uncommitted"]) {
             const prompt = yield* review(text)
             expect(prompt).toContain(text === "" ? "target: branch" : "target: uncommitted")
             expect(prompt).toContain("visible: only `inside/deeper`")
@@ -110,7 +110,7 @@ test("review from a nested linked worktree falls back to reading the checkout fr
             expect(prompt).toContain("Run the Git commands below with the worktree root as their working directory")
           }
 
-          const dirty = yield* review("worktree")
+          const dirty = yield* review("--worktree")
           expect(dirty).toContain("target: worktree")
           expect(dirty).toContain("base: main (from worktree)")
           expect(dirty).toContain("visible: only `inside/deeper`")
@@ -122,13 +122,13 @@ test("review from a nested linked worktree falls back to reading the checkout fr
             await fs.rm(path.join(worktree, "outside", "untracked.txt"))
           })
           // Every change is outside the session's directory, so its view is clean: still no "No changes" failure.
-          for (const text of ["branch main", ""]) {
+          for (const text of ["--base main", ""]) {
             const prompt = yield* review(text)
             expect(prompt).toContain("target: branch")
             expect(prompt).toContain("visible: only `inside/deeper`")
             expect(prompt).not.toContain("The complete diff is below")
           }
-          const uncommitted = yield* review("uncommitted")
+          const uncommitted = yield* review("--uncommitted")
           expect(uncommitted).toContain("target: uncommitted")
 
           yield* Effect.promise(async () => {
@@ -136,7 +136,7 @@ test("review from a nested linked worktree falls back to reading the checkout fr
             await fs.mkdir(path.join(worktree, ".kilo"))
             await fs.writeFile(path.join(worktree, ".kilo", "metadata.json"), JSON.stringify({ parentBranch: "main" }))
           })
-          const legacy = yield* review("worktree")
+          const legacy = yield* review("--worktree")
           expect(legacy).toContain("base: main (from worktree)")
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),

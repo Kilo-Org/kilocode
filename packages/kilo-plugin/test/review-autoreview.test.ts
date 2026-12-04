@@ -859,6 +859,59 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     expect(fallbackSmall).toEqual(
       Model.Ref.make({ providerID: smallInfo.providerID, id: smallInfo.id }),
     )
+
+    // 4. --inherit-model walks up parentID to the top-level session and preserves both model and variant
+    const rootModelRef = Model.Ref.make({
+      providerID: Provider.ID.make("anthropic"),
+      id: Model.ID.make("claude-opus-4"),
+      variant: Model.VariantID.make("high"),
+    })
+    await Effect.runPromise(writeReviewSettings(storage, { reviewModel: userAutoRef }))
+    const rootSessionID = SessionID.make("ses_root_model")
+    const childSessionID = SessionID.make("ses_child_model")
+    const hierarchyCtx = {
+      ...fakeCtx,
+      session: {
+        get: ({ sessionID }: { sessionID: SessionID }) =>
+          Effect.succeed(
+            sessionID === childSessionID
+              ? { id: childSessionID, parentID: rootSessionID, model: repoAutoRef }
+              : { id: rootSessionID, model: rootModelRef },
+          ),
+      },
+    } as unknown as Context
+    const inherited = await Effect.runPromise(
+      resolveReviewModel(hierarchyCtx, childSessionID, false, { inheritModel: true }).pipe(
+        Effect.provideService(Model.Service, fakeModelService),
+      ),
+    )
+    expect(inherited).toEqual(rootModelRef)
+
+    // 5. --inherit-model with --variant overrides only the variant on top of the inherited model
+    const inheritedWithVariant = await Effect.runPromise(
+      resolveReviewModel(hierarchyCtx, childSessionID, false, {
+        inheritModel: true,
+        variant: Model.VariantID.make("low"),
+      }).pipe(Effect.provideService(Model.Service, fakeModelService)),
+    )
+    expect(inheritedWithVariant).toEqual(
+      Model.Ref.make({
+        providerID: rootModelRef.providerID,
+        id: rootModelRef.id,
+        variant: Model.VariantID.make("low"),
+      }),
+    )
+
+    // 6. parseModelFlag supports optional #variant
+    const withVariant = parseModelFlag("anthropic/claude-sonnet-4#high")
+    expect(withVariant).toEqual({
+      kind: "set",
+      model: Model.Ref.make({
+        providerID: Provider.ID.make("anthropic"),
+        id: Model.ID.make("claude-sonnet-4"),
+        variant: Model.VariantID.make("high"),
+      }),
+    })
   })
 
   test("resolveReviewParallelism enforces explicit > user storage > kilo.json config > default precedence and /autoreview --parallelism", async () => {

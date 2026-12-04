@@ -1,9 +1,11 @@
 import type { FileDiff } from "@opencode/schema/file-diff"
+import type { Model } from "@opencode/schema/model"
 import type { Args } from "./args"
 import type { ChangeGraph } from "./graph"
 import { formatGraphForReview, MAX_CONCURRENT_BATCHES, packReviewBatches, type ReviewBatch } from "./graph-format"
 import { ReviewTrack } from "./graph-tools"
 import type { Scope, ScopeContext } from "./scope"
+import { formatModelRef } from "./settings"
 
 const TRACKS: readonly ReviewTrack[] = ReviewTrack.literals
 
@@ -21,15 +23,18 @@ export function generatePrompt(
   scope: Scope,
   graph?: ChangeGraph,
   reviewId?: string,
-  options?: { readonly autonomous?: AutonomousReviewOptions },
+  options?: {
+    readonly autonomous?: AutonomousReviewOptions
+    readonly parallelism?: number
+    readonly subagentModel?: Model.Ref
+    readonly inheritModel?: boolean
+  },
 ) {
-  const activeGraph = graph && graph.stats.totalHunks > 0 ? graph : undefined
-  const packed = activeGraph ? packReviewBatches(activeGraph) : undefined
-  // A small change in a single batch keeps the size-tier rule: a sub-agent would only repeat the main agent's read.
-  const batches =
-    packed && (args.effort === "deep" || packed.length > 1 || sizeTier(scope) !== "small") ? packed : undefined
-  const unindexed = activeGraph ? unindexedFiles(scope, activeGraph) : []
+  const { activeGraph, packed, batches, unindexed } = resolveGraphContext(args.effort, scope, graph)
   const autonomous = options?.autonomous
+  const parallelism = options?.parallelism ?? args.parallelism
+  const subagentModel = options?.subagentModel ?? args.model
+  const inheritModel = options?.inheritModel ?? args.inheritModel
   return [
     role(autonomous),
     guidance({ guidance: args.guidance }),
@@ -40,13 +45,23 @@ export function generatePrompt(
       ? [changeGraphSection({ graph: activeGraph, batches: packed, unindexed, reviewId })]
       : []),
     focus(),
-    workflow({ scope, effort: args.effort, batches, unindexed, reviewId }),
+    workflow({ scope, effort: args.effort, batches, unindexed, reviewId, parallelism, subagentModel, inheritModel }),
     howToReview(),
     ...(autonomous ? [] : [output({ header: header(scope) })]),
     postReview(autonomous),
   ]
     .filter((v) => v !== undefined)
     .join("\n\n---\n\n")
+}
+
+function resolveGraphContext(effort: Args["effort"], scope: Scope, graph?: ChangeGraph) {
+  if (!graph || graph.stats.totalHunks <= 0) {
+    return { activeGraph: undefined, packed: undefined, batches: undefined, unindexed: [] as string[] }
+  }
+  const packed = packReviewBatches(graph)
+  // A small change in a single batch keeps the size-tier rule: a sub-agent would only repeat the main agent's read.
+  const batches = effort === "deep" || packed.length > 1 || sizeTier(scope) !== "small" ? packed : undefined
+  return { activeGraph: graph, packed, batches, unindexed: unindexedFiles(scope, graph) }
 }
 
 function role(autonomous?: AutonomousReviewOptions) {
@@ -365,6 +380,9 @@ function workflow(input: {
   batches?: readonly ReviewBatch[]
   unindexed?: readonly string[]
   reviewId?: string
+  parallelism?: number
+  subagentModel?: Model.Ref
+  inheritModel?: boolean
 }) {
   const lens =
     input.effort === "deep"
@@ -376,9 +394,14 @@ function workflow(input: {
   const toolGuidance = input.reviewId
     ? ` Give each sub-agent \`reviewId: "${input.reviewId}"\`. Tell it to call \`review_get_batch\` with \`{ reviewId: "${input.reviewId}", batchId }\` to read its batch's exact parsed diff hunks directly from memory instead of re-running \`git diff\` (reserve \`read\` strictly for surrounding file context outside a hunk). If its batch has additional truncated external callers, it may pull them with \`review_get_callers\`. Have each sub-agent submit its final tags, risk, and findings in a single \`review_submit_batch\` call (anchored to exact \`hunkId\` or \`externalCallerId\` IDs from its batch) before returning.`
     : ""
+  const modelGuidance = input.subagentModel
+    ? ` Pass \`model: "${formatModelRef(input.subagentModel)}"\` to every \`subagent\` call.`
+    : input.inheritModel
+      ? " Omit `model` on every `subagent` call so each sub-agent inherits the top-level session model and variant."
+      : ""
   const step3 = input.batches
-    ? `If step 2 calls for sub-agents, spawn them with the \`subagent\` tool. Each is research only: it may not edit files or write the final review. Give each sub-agent ONLY its batch's files, hunks, causal edges, and external callers from the Semantic Change Graph (plus the review target and read commands for context), NOT the entire diff. ${lens}, tag each finding with its \`track\`, and return only high-confidence findings with \`track\`, \`path\`, \`line\` (a changed line in the target, or an external-caller line broken by a changed symbol), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.${toolGuidance} For any \`[PURE-ECHO]\` batch, verify the representative hunk pattern once and scan only for outliers rather than reviewing every identical call site.${uncovered}`
-    : `If step 2 calls for sub-agents, spawn only those selected with the \`subagent\` tool, in parallel when there is more than one. Each is research only: it may not edit files or write the final review. Give it the review target block above, the commands above, and its track, so it does not rediscover them, and tell it to return only high-confidence findings, each with \`path\`, \`line\` (a changed line in the target only), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.`
+    ? `If step 2 calls for sub-agents, spawn them with the \`subagent\` tool. Each is research only: it may not edit files or write the final review. Give each sub-agent ONLY its batch's files, hunks, causal edges, and external callers from the Semantic Change Graph (plus the review target and read commands for context), NOT the entire diff. ${lens}, tag each finding with its \`track\`, and return only high-confidence findings with \`track\`, \`path\`, \`line\` (a changed line in the target, or an external-caller line broken by a changed symbol), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.${toolGuidance}${modelGuidance} For any \`[PURE-ECHO]\` batch, verify the representative hunk pattern once and scan only for outliers rather than reviewing every identical call site.${uncovered}`
+    : `If step 2 calls for sub-agents, spawn only those selected with the \`subagent\` tool, in parallel when there is more than one. Each is research only: it may not edit files or write the final review. Give it the review target block above, the commands above, and its track, so it does not rediscover them, and tell it to return only high-confidence findings, each with \`path\`, \`line\` (a changed line in the target only), \`why\` (1-2 sentences), \`finding\`, and \`suggestion\`, or \`NO_FINDINGS\`.${modelGuidance}`
   const step4 =
     "Check new additions for duplication against existing code: for newly added functions, helpers, components, types, or behaviors in the diff, search the surrounding module and repository for existing implementations or utilities that already provide the same functionality. Flag under the `duplication` track (anchored on the added line and citing the existing file and symbol) when an addition reimplements existing code or functionality with drift risk, conflicting behavior, or unnecessary parallel maintenance."
   const step5 =
@@ -399,10 +422,16 @@ function workflow(input: {
 6. Re-check each final line against the diff (or listed external caller) before reporting it. Prefer no findings over weak findings.`
 }
 
-function delegation(input: { scope: Scope; effort: Args["effort"]; batches?: readonly ReviewBatch[] }) {
+function delegation(input: {
+  scope: Scope
+  effort: Args["effort"]
+  batches?: readonly ReviewBatch[]
+  parallelism?: number
+}) {
   if (input.effort === "quick") {
     return "Quick review: do NOT spawn sub-agents. Do one concise pass over the relevant tracks yourself."
   }
+  const maxParallel = input.parallelism ?? MAX_CONCURRENT_BATCHES
   // TODO: rethink how the size tier feeds delegation. With a graph it only decides whether a single small batch is
   // delegated at all (see `generatePrompt`); batch count replaces it otherwise, so it may need a different role.
   if (input.batches) {
@@ -410,18 +439,28 @@ function delegation(input: { scope: Scope; effort: Args["effort"]; batches?: rea
     const deep = input.effort === "deep"
     const agents = input.batches.length * (deep ? TRACKS.length : 1)
     const pace =
-      agents > MAX_CONCURRENT_BATCHES
-        ? `in parallel waves of at most ${MAX_CONCURRENT_BATCHES} at a time (starting the next wave as previous ones return)`
+      agents > maxParallel
+        ? `in parallel waves of at most ${maxParallel} at a time (starting the next wave as previous ones return)`
         : "in parallel when there is more than one"
     if (deep) {
       return `Deep review: for each review batch in the Semantic Change Graph, spawn one sub-agent per track (${TRACKS.join(", ")}), ${pace}: ${names}.`
     }
     return `Spawn one sub-agent per review batch in the Semantic Change Graph, ${pace}: ${names}.`
   }
-  if (input.effort === "deep") return `Deep review: spawn one sub-agent per track, in parallel: ${TRACKS.join(", ")}.`
+  if (input.effort === "deep") {
+    const pace =
+      TRACKS.length > maxParallel
+        ? `in parallel waves of at most ${maxParallel} at a time`
+        : "in parallel"
+    return `Deep review: spawn one sub-agent per track, ${pace}: ${TRACKS.join(", ")}.`
+  }
+  const cap =
+    input.parallelism !== undefined && input.parallelism < TRACKS.length
+      ? ` Cap concurrent sub-agents at ${input.parallelism} at a time.`
+      : ""
   const tier = sizeTier(input.scope)
-  if (tier) return `${TIER_LABEL[tier]} change: ${TIER_ACTION[tier]}`
-  return `Size the change from the \`--stat\` command above first. ${TIER_RULE.small}: ${TIER_ACTION.small} ${TIER_RULE.large}: ${TIER_ACTION.large} Otherwise: ${TIER_ACTION.medium}`
+  if (tier) return `${TIER_LABEL[tier]} change: ${TIER_ACTION[tier]}${tier === "small" ? "" : cap}`
+  return `Size the change from the \`--stat\` command above first. ${TIER_RULE.small}: ${TIER_ACTION.small} ${TIER_RULE.large}: ${TIER_ACTION.large} Otherwise: ${TIER_ACTION.medium}${cap}`
 }
 
 // One definition of each tier, shared by pre-sized reviews and the fallback, so both get the same instructions.

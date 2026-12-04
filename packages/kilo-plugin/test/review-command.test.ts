@@ -3,15 +3,16 @@ import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { DateTime, Deferred, Effect, Fiber, Layer, Schema } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
+import { Model } from "@opencode/core/model"
 import { CommandPlugin } from "@opencode/core/plugin/command"
 import { AbsolutePath } from "@opencode/core/schema"
-import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -54,8 +55,10 @@ describe("review command registration", () => {
       yield* command.execute({ name: "review", invocation: { sessionID: Session.ID.make("ses_review_help"), prompt: { text: "--help" }, delivery: "steer" } })
       expect(notices).toHaveLength(1)
       expect(notices[0]).toContain("Usage: /review")
-      expect(notices[0]).toContain("worktree")
+      expect(notices[0]).toContain("--worktree")
       expect(notices[0]).toContain("--effort <1-10>")
+      expect(notices[0]).toContain("--attn")
+      expect(notices[0]).toContain("--inherit-model")
     }),
   )
 
@@ -114,7 +117,7 @@ describe("review command registration", () => {
       expect((yield* command.get("review"))?.description).not.toContain("worktree")
 
       const sessionID = Session.ID.make("ses_review_test")
-      for (const text of ["  staged focus on auth $& $$  ", "", "quick"])
+      for (const text of [`  --staged --attn "focus on auth $& $$"  `, "", "--quick"])
         yield* command.execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
       expect(prompts).toEqual([
         {
@@ -124,7 +127,7 @@ describe("review command registration", () => {
             { target: "staged", context: { upstream: undefined } },
           ),
           delivery: "steer",
-          metadata: { kilo: { injected: { title: "/review staged focus on auth $& $$" } } },
+          metadata: { kilo: { injected: { title: `/review --staged --attn "focus on auth $& $$"` } } },
         },
         {
           sessionID,
@@ -142,14 +145,14 @@ describe("review command registration", () => {
             { target: "commit", ref: "HEAD", context: { upstream: undefined } },
           ),
           delivery: "steer",
-          metadata: { kilo: { injected: { title: "/review quick" } } },
+          metadata: { kilo: { injected: { title: "/review --quick" } } },
         },
       ])
       expect(prompts[0].text).toContain("## User Guidance\n\n<user-guidance>\nfocus on auth $&amp; $$\n</user-guidance>")
     }),
   )
 
-  it.effect("fails without prompting when the effort is invalid", () =>
+  it.effect("fails without prompting when the effort or flags are invalid", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
       const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
@@ -157,7 +160,7 @@ describe("review command registration", () => {
         vcs: {
           ...host({}).vcs,
           get: () => Effect.die(new Error("unexpected vcs.get")),
-          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
+          branch: { list: () => Effect.die(new Error("unexpected vcs.branch.list")) },
         },
         command: {
           list: () => Effect.die(new Error("unused command.list")),
@@ -169,12 +172,19 @@ describe("review command registration", () => {
       yield* KiloReview.Plugin.effect(context)
 
       const sessionID = Session.ID.make("ses_review_invalid_effort")
-      for (const text of ["--effort", "--effort 11", "--effort 1234567", "staged --effort 0"]) {
+      for (const text of ["--effort 11", "--effort 1234567", "--staged --effort 0"]) {
         const error = yield* command
           .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
           .pipe(Effect.flip)
         expect(String(error)).toContain("`--effort` takes a number from 1 to 10.")
       }
+      for (const text of ["--effort", "staged", "focus on tests", "-q", "-b main", "base main"]) {
+        const error = yield* command
+          .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
+          .pipe(Effect.flip)
+        expect(String(error)).toBeTruthy()
+      }
+      void publicLocation
     }),
   )
 
@@ -195,7 +205,7 @@ describe("review command registration", () => {
               inferred++
               return { location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }
             }),
-          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
+          branch: { list: () => Effect.die(new Error("unexpected vcs.branch.list")) },
           diff: (input) =>
             Effect.sync(() => attempted.push(input.base)).pipe(Effect.andThen(Effect.fail(new Error("invalid base")))),
         },
@@ -210,14 +220,11 @@ describe("review command registration", () => {
 
       const sessionID = Session.ID.make("ses_review_invalid_base")
       const forms = [
-        "branch against nonexistent",
-        "branch base nonexistent",
-        "branch vs nonexistent",
-        "branch compare to nonexistent",
-        "branch base=nonexistent",
-        "branch focus on auth base=nonexistent",
-        "branch quick base=nonexistent",
-        "base=nonexistent",
+        "--base nonexistent",
+        "--branch --base nonexistent",
+        "--branch --base=nonexistent",
+        `--branch --attn "focus on auth" --base=nonexistent`,
+        "--branch --quick --base=nonexistent",
       ]
       for (const text of forms) {
         const error = yield* command
@@ -226,7 +233,7 @@ describe("review command registration", () => {
         expect(String(error)).toContain("The base ref `nonexistent` was not found or has no common history")
       }
       expect(attempted).toEqual(forms.map(() => "nonexistent"))
-      for (const text of ["branch base=--output=x", "branch against --output=x", "branch focus base=--output=x"]) {
+      for (const text of ["--base=--output=x", "--branch --base=--output=x"]) {
         const error = yield* command
           .execute({ name: "review", invocation: { sessionID, prompt: { text }, delivery: "steer" } })
           .pipe(Effect.flip)
@@ -273,7 +280,7 @@ describe("review command registration", () => {
       yield* KiloReview.Plugin.effect(context)
       yield* command.execute({
         name: "review",
-        invocation: { sessionID: Session.ID.make("ses_review_default"), prompt: { text: "branch" }, delivery: "steer" },
+        invocation: { sessionID: Session.ID.make("ses_review_default"), prompt: { text: "--branch" }, delivery: "steer" },
       })
       expect(attempted).toEqual(["main"])
       expect(prompts[0]).toContain("base: main (from default)")
@@ -413,7 +420,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
 
       const ghCalled = path.join(root, "gh-called")
       writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nif [ "$1" = auth ]; then exit 0; fi\ntouch '${ghCalled}'\nexit 1\n`)
-      for (const text of ["branch against main", "staged", "unpushed", published, "42"]) {
+      for (const text of ["--branch --base main", "--staged", "--unpushed", `--commit ${published}`, "--pr 42"]) {
         yield* run(text)
         expect(existsSync(ghCalled)).toBe(false)
       }
@@ -448,7 +455,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(git("diff", published, "HEAD")).not.toContain("remote-only")
       expect(git("diff", base, remoteHead)).toContain("+remote-only")
 
-      yield* run("unpushed")
+      yield* run("--unpushed")
       expect(prompts.at(-1)).toContain("git merge-base @{u} HEAD")
       expect(prompts.at(-1)).toContain("git diff <merge-base> HEAD")
       expect(prompts.at(-1)).not.toContain("git diff @{u}..HEAD")
@@ -469,16 +476,16 @@ printf '%s\\n' '${JSON.stringify(response)}'
       writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' '{"hosts":{}}'\n`)
       yield* KiloReview.Plugin.effect(context)
       const count = prompts.length
-      yield* run("staged")
+      yield* run("--staged")
       expect(prompts).toHaveLength(count + 1)
       expect(notices.at(-1)).toContain("has no authenticated accounts")
-      const failure = yield* run("42").pipe(Effect.flip)
+      const failure = yield* run("--pr 42").pipe(Effect.flip)
       expect(String(failure)).toContain("is required to review a pull request")
       expect(prompts).toHaveLength(count + 1)
       rmSync(path.join(bin, "gh"))
       process.env.PATH = bin
       yield* KiloReview.Plugin.effect(context)
-      const missing = yield* run("42").pipe(Effect.flip)
+      const missing = yield* run("--pr 42").pipe(Effect.flip)
       expect(String(missing)).toContain("is required to review a pull request")
       expect(prompts).toHaveLength(count + 1)
     }),
@@ -509,7 +516,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
 
       const sessionID = Session.ID.make("ses_review_empty")
       const error = yield* command
-        .execute({ name: "review", invocation: { sessionID, prompt: { text: "uncommitted" }, delivery: "steer" } })
+        .execute({ name: "review", invocation: { sessionID, prompt: { text: "--uncommitted" }, delivery: "steer" } })
         .pipe(Effect.flip)
       expect(String(error)).toContain("No changes to review.")
     }),
@@ -748,7 +755,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const sessionID = Session.ID.make("ses_review_fanout")
       yield* command.execute({
         name: "review",
-        invocation: { sessionID, prompt: { text: "branch" }, delivery: "steer" },
+        invocation: { sessionID, prompt: { text: "--branch" }, delivery: "steer" },
       })
 
       // RPC graphUpdated emitted & queryable via getGraph
@@ -876,7 +883,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const fiber = yield* command
         .execute({
           name: "review",
-          invocation: { sessionID, prompt: { text: "branch" }, delivery: "steer" },
+          invocation: { sessionID, prompt: { text: "--branch" }, delivery: "steer" },
         })
         .pipe(Effect.forkScoped({ startImmediately: true }))
 
@@ -884,10 +891,10 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const getStatus = rpcHandlers.get("kilocode.review.getStatus")!
       expect(yield* getStatus({ sessionID })).toMatchObject({ active: true, kind: "manual", phase: "preparing" })
 
-      // Cancel via `/review cancel` while still gathering diff (zero sub-agents created yet).
+      // Cancel via `/review --cancel` while still gathering diff (zero sub-agents created yet).
       yield* command.execute({
         name: "review",
-        invocation: { sessionID, prompt: { text: "cancel" }, delivery: "steer" },
+        invocation: { sessionID, prompt: { text: "--cancel" }, delivery: "steer" },
       })
       yield* Fiber.join(fiber)
 
@@ -1005,7 +1012,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const fiber = yield* command
         .execute({
           name: "review",
-          invocation: { sessionID, prompt: { text: "branch --parallelism 2" }, delivery: "steer" },
+          invocation: { sessionID, prompt: { text: "--branch --parallelism 2" }, delivery: "steer" },
         })
         .pipe(Effect.forkScoped({ startImmediately: true }))
 
@@ -1033,6 +1040,188 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(graph).not.toBeNull()
       expect(graph!.batches.length).toBeGreaterThanOrEqual(4)
       expect(graph!.batches.every((b) => b.status === "cancelled")).toBe(true)
+    }),
+  )
+
+  it.effect("--inherit-model, --model, --variant, and --attn override sub-agent execution for a single run without mutating settings", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const pad = (prefix: string, len: number) => `${prefix}_${"x".repeat(Math.max(0, len - prefix.length - 1))}`
+      const makeLargePatch = (file: string, sym: string) =>
+        `--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,3 @@\n-export const ${sym} = 0\n+export const ${sym} = 1\n+// ${pad("a", 6500)}\n+// ${pad("b", 6500)}\n`
+
+      const patches = [
+        { file: "src/a.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/a.ts", "alpha") },
+        { file: "src/b.ts", additions: 3, deletions: 1, status: "modified" as const, patch: makeLargePatch("src/b.ts", "beta") },
+      ]
+
+      const storedReviewModel = Model.Ref.make({
+        providerID: Provider.ID.make("openai"),
+        id: Model.ID.make("gpt-5-mini"),
+      })
+      const topLevelModel = Model.Ref.make({
+        providerID: Provider.ID.make("anthropic"),
+        id: Model.ID.make("claude-opus-4"),
+        variant: Model.VariantID.make("high"),
+      })
+      const overrideModel = Model.Ref.make({
+        providerID: Provider.ID.make("google"),
+        id: Model.ID.make("gemini-2-5-pro"),
+        variant: Model.VariantID.make("medium"),
+      })
+
+      const store = new Map<string, { readonly providerID: string; readonly id: string }>([
+        ["review/model", { providerID: storedReviewModel.providerID, id: storedReviewModel.id }],
+      ])
+      const createdModels: Array<Model.Ref | undefined> = []
+      const childPrompts: string[] = []
+      const parentPrompts: string[] = []
+      let childSeq = 0
+
+      const context = host({
+        storage: {
+          get: (key) => Effect.succeed(store.get(key)),
+          set: (key, value) =>
+            Effect.sync(() => void store.set(key, value as { readonly providerID: string; readonly id: string })),
+          remove: (key) => Effect.sync(() => void store.delete(key)),
+          scan: () => Effect.succeed({ entries: [] }),
+        },
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "feature", default: "main" } } }),
+          status: () =>
+            Effect.succeed({
+              location: publicLocation,
+              data: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
+            }),
+          diff: () => Effect.succeed({ location: publicLocation, data: patches }),
+          base: () => Effect.succeed({ location: publicLocation, data: { name: "main", ref: "main", source: "default" as const } }),
+        },
+        command: { list: () => Effect.die(new Error("unused")), transform: command.transform, reload: command.reload },
+        session: {
+          hook: (() => Effect.void) as never,
+          context: () => Effect.succeed([]),
+          get: (() => Effect.succeed({ id: Session.ID.make("ses_top"), model: topLevelModel })) as never,
+          create: ((input: { model?: Model.Ref }) =>
+            Effect.sync(() => {
+              createdModels.push(input.model)
+              return { id: Session.ID.make(`ses_inherit_child_${++childSeq}`) }
+            })) as never,
+          prompt: ((input: { sessionID: string; text: string }) =>
+            Effect.sync(() => {
+              if (input.sessionID.startsWith("ses_inherit_child_")) childPrompts.push(input.text)
+              else parentPrompts.push(input.text)
+              return {} as never
+            })) as never,
+          wait: (() => Effect.void) as never,
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+      const sessionID = Session.ID.make("ses_top")
+
+      // 1. Default run uses configured review/model
+      yield* command.execute({ name: "review", invocation: { sessionID, prompt: { text: "--branch" }, delivery: "steer" } })
+      expect(createdModels.length).toBeGreaterThanOrEqual(2)
+      expect(createdModels.every((m) => m?.providerID === "openai" && m?.id === "gpt-5-mini")).toBe(true)
+
+      // 2. --inherit-model runs all sub-agents with the top-level session model + variant and passes --attn to batch prompts
+      createdModels.length = 0
+      childPrompts.length = 0
+      yield* command.execute({
+        name: "review",
+        invocation: {
+          sessionID,
+          prompt: { text: `--branch --inherit-model --attn "check token expiry"` },
+          delivery: "steer",
+        },
+      })
+      expect(createdModels.length).toBeGreaterThanOrEqual(2)
+      expect(createdModels.every((m) => m?.providerID === "anthropic" && m?.id === "claude-opus-4" && m?.variant === "high")).toBe(true)
+      expect(childPrompts.every((p) => p.includes("<user-guidance>\ncheck token expiry\n</user-guidance>"))).toBe(true)
+
+      // 3. --model + --variant overrides for this run only without modifying stored review/model
+      createdModels.length = 0
+      yield* command.execute({
+        name: "review",
+        invocation: {
+          sessionID,
+          prompt: { text: "--branch --model google/gemini-2-5-pro --variant medium" },
+          delivery: "steer",
+        },
+      })
+      expect(createdModels.length).toBeGreaterThanOrEqual(2)
+      expect(createdModels.every((m) => m?.providerID === overrideModel.providerID && m?.id === overrideModel.id && m?.variant === "medium")).toBe(true)
+      expect(store.get("review/model")).toEqual(storedReviewModel)
+
+      // 4. Prompt-driven path (--staged --inherit-model --parallelism 2) instructs subagent calls with inherited model+variant and parallelism cap
+      parentPrompts.length = 0
+      yield* command.execute({
+        name: "review",
+        invocation: {
+          sessionID,
+          prompt: { text: "--staged --inherit-model --parallelism 2" },
+          delivery: "steer",
+        },
+      })
+      expect(parentPrompts).toHaveLength(1)
+      expect(parentPrompts[0]).toContain('Pass `model: "anthropic/claude-opus-4#high"` to every `subagent` call.')
+      expect(parentPrompts[0]).toContain("Cap concurrent sub-agents at 2 at a time.")
+    }),
+  )
+
+  it.effect("fails fast when --model or --variant is unavailable in Model.Service", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const context = host({
+        vcs: { ...host({}).vcs, get: () => Effect.die(new Error("unexpected vcs.get")) },
+        command: { list: () => Effect.die(new Error("unused")), transform: command.transform, reload: command.reload },
+        session: {
+          get: (() =>
+            Effect.succeed({
+              id: Session.ID.make("ses_validate"),
+              model: Model.Ref.make({ providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-sonnet-4") }),
+            })) as never,
+          prompt: () => Effect.die(new Error("unexpected session.prompt")),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+
+      const fakeModelService = {
+        available: () =>
+          Effect.succeed([
+            {
+              providerID: Provider.ID.make("anthropic"),
+              id: Model.ID.make("claude-sonnet-4"),
+              variants: [{ id: Model.VariantID.make("low") }, { id: Model.VariantID.make("high") }],
+            },
+          ] as unknown as readonly Model.Info[]),
+        default: () => Effect.succeed(undefined),
+        small: () => Effect.succeed(undefined),
+      } as unknown as Model.Interface
+
+      const sessionID = Session.ID.make("ses_validate")
+      const missingModel = yield* command
+        .execute({ name: "review", invocation: { sessionID, prompt: { text: "--model openai/does-not-exist" }, delivery: "steer" } })
+        .pipe(Effect.provideService(Model.Service, fakeModelService), Effect.flip)
+      expect(String(missingModel)).toContain('Model "openai/does-not-exist" is not available.')
+
+      const badVariant = yield* command
+        .execute({
+          name: "review",
+          invocation: { sessionID, prompt: { text: "--model anthropic/claude-sonnet-4#ultra" }, delivery: "steer" },
+        })
+        .pipe(Effect.provideService(Model.Service, fakeModelService), Effect.flip)
+      expect(String(badVariant)).toContain('Variant "ultra" is not available for "anthropic/claude-sonnet-4"')
+
+      const badStandaloneVariant = yield* command
+        .execute({
+          name: "review",
+          invocation: { sessionID, prompt: { text: "--inherit-model --variant ultra" }, delivery: "steer" },
+        })
+        .pipe(Effect.provideService(Model.Service, fakeModelService), Effect.flip)
+      expect(String(badStandaloneVariant)).toContain('Variant "ultra" is not available for "anthropic/claude-sonnet-4"')
     }),
   )
 })

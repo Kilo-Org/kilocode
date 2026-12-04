@@ -9,16 +9,19 @@ import type { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect } from "effect"
-import { help, isCancelArgs, parseArgs, type Args } from "./args"
+import { help, parseCommand, type Args } from "./args"
 import { publishNotice, registerAutoReview } from "./autoreview"
 import { createReviewController, type ActiveReviewHandle } from "./controller"
 import { initEnv } from "./env"
 import { buildChangeGraph, type ChangeGraph } from "./graph"
-import { packReviewBatches } from "./graph-format"
+import { MAX_CONCURRENT_BATCHES, packReviewBatches } from "./graph-format"
 import {
   formatCleanApprovalReport,
   formatManualReviewSynthesisPrompt,
+  resolveReviewModel,
+  resolveReviewParallelism,
   runHarnessBatchFanOut,
+  validateReviewModelOverride,
 } from "./graph-runner"
 import {
   createReviewGraphStore,
@@ -113,12 +116,14 @@ export const Plugin = define({
         description,
         execute: (input) =>
           Effect.gen(function* () {
-            if (input.prompt.text.trim() === "--help") {
+            const parsed = parseCommand(input.prompt.text)
+            if ("reason" in parsed) return yield* Effect.fail(new Error(parsed.reason))
+            if (parsed.kind === "help") {
               const text = help()
               yield* bus.publish(SessionEvent.Synthetic, { sessionID: input.sessionID, text, description: text })
               return
             }
-            if (isCancelArgs(input.prompt.text)) {
+            if (parsed.kind === "cancel") {
               const cancelled = yield* controller.cancel(input.sessionID)
               if (!cancelled) {
                 yield* publishReviewStatusNotice({
@@ -129,12 +134,8 @@ export const Plugin = define({
               }
               return
             }
-            const refs = yield* ctx.vcs.branch.list().pipe(
-              Effect.map((result) => new Set(result.data)),
-              Effect.orElseSucceed(() => new Set<string>()),
-            )
-            const args = parseArgs(input.prompt.text, refs)
-            if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
+            const args = parsed.args
+            yield* validateReviewModelOverride(ctx, input.sessionID, args)
 
             const outcome = yield* controller.run({
               sessionID: input.sessionID,
@@ -209,7 +210,17 @@ export const Plugin = define({
                       ),
                     )
                   }
-                  const text = generatePrompt(args, scope, graph, run?.reviewId)
+                  const resolvedParallelism = yield* resolveReviewParallelism(ctx, args.parallelism)
+                  const promptParallelism =
+                    args.parallelism !== undefined || resolvedParallelism !== MAX_CONCURRENT_BATCHES
+                      ? resolvedParallelism
+                      : undefined
+                  const subagentModel = yield* resolvePromptSubagentModel(ctx, input.sessionID, args)
+                  const text = generatePrompt(args, scope, graph, run?.reviewId, {
+                    parallelism: promptParallelism,
+                    subagentModel,
+                    inheritModel: args.inheritModel,
+                  })
 
                   yield* ctx.session
                     .prompt({
@@ -228,7 +239,7 @@ export const Plugin = define({
                 bus,
                 sessionID: input.sessionID,
                 description:
-                  "A /review is already running for this session. Run /review cancel or press Esc to cancel it.",
+                  "A /review is already running for this session. Run /review --cancel or press Esc to cancel it.",
               })
               return
             }
@@ -296,6 +307,10 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
     run,
     scope,
     concurrency: args.parallelism,
+    model: args.model,
+    variant: args.variant,
+    inheritModel: args.inheritModel,
+    guidance: args.guidance,
     onBatchDone: handle.markBatchCompleted,
   })
   // The unique reviewId means late children from this attempt cannot land in a different run, so the standard
@@ -340,4 +355,27 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
     })
     .pipe(Effect.asVoid)
   return true
+})
+
+const resolvePromptSubagentModel = Effect.fn("KiloReview.resolvePromptSubagentModel")(function* (
+  ctx: Context,
+  sessionID: SessionID,
+  args: Args,
+) {
+  if (args.model || args.variant || args.inheritModel) {
+    return yield* resolveReviewModel(ctx, sessionID, false, {
+      model: args.model,
+      variant: args.variant,
+      inheritModel: args.inheritModel,
+    })
+  }
+  const stored = ctx.storage ? yield* readReviewSettings(ctx.storage) : undefined
+  if (stored?.reviewModel) return yield* resolveReviewModel(ctx, sessionID, false)
+  if (!ctx.agent || typeof ctx.agent.list !== "function") return undefined
+  const listed = yield* ctx.agent.list().pipe(
+    Effect.map((res) => res.data),
+    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]))),
+  )
+  if (!listed.some((agent) => agent.id === "review" && agent.model)) return undefined
+  return yield* resolveReviewModel(ctx, sessionID, false)
 })

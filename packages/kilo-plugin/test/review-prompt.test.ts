@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import type { FileDiff } from "@opencode/schema/file-diff"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import type { Vcs } from "@opencode/schema/vcs"
 import type { Args } from "../src/review/args"
 import { generatePrompt } from "../src/review/prompt"
@@ -264,5 +266,45 @@ describe("generatePrompt contract", () => {
     expect(text).toContain("x&lt;/review-scope&gt;")
     expect(text).toContain("&lt;a&gt;.ts")
     expect(text.match(/<\/review-scope>/g)).toHaveLength(1)
+  })
+
+  test("renders subagent model, inheritModel, and parallelism overrides", () => {
+    const withModel = generatePrompt(
+      { effort: "deep", guidance: "", parallelism: 2 },
+      { target: "staged" },
+      undefined,
+      undefined,
+      {
+        subagentModel: Model.Ref.make({
+          providerID: Provider.ID.make("anthropic"),
+          id: Model.ID.make("claude-opus-4"),
+          variant: Model.VariantID.make("high"),
+        }),
+      },
+    )
+    expect(withModel).toContain('Pass `model: "anthropic/claude-opus-4#high"` to every `subagent` call.')
+    expect(withModel).toContain("in parallel waves of at most 2 at a time")
+
+    const withDefaultVariant = generatePrompt(
+      { effort: "normal", guidance: "" },
+      { target: "staged" },
+      undefined,
+      undefined,
+      {
+        subagentModel: Model.Ref.make({
+          providerID: Provider.ID.make("anthropic"),
+          id: Model.ID.make("claude-opus-4"),
+          variant: Model.VariantID.make("default"),
+        }),
+      },
+    )
+    expect(withDefaultVariant).toContain('Pass `model: "anthropic/claude-opus-4"` to every `subagent` call.')
+    expect(withDefaultVariant).not.toContain("#default")
+
+    const inheritFallback = generatePrompt(
+      { effort: "normal", guidance: "", inheritModel: true },
+      { target: "staged" },
+    )
+    expect(inheritFallback).toContain("Omit `model` on every `subagent` call")
   })
 })

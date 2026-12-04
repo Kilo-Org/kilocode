@@ -101,7 +101,27 @@ export type ParsedModelFlag =
   | { readonly kind: "clear" }
   | { readonly kind: "invalid"; readonly raw: string }
 
-/** Parses `<providerID>/<modelID>` or `default`/`reset`/`none` for `/autoreview --model`. */
+/** Parses `<providerID>/<modelID>` or `<providerID>/<modelID>#<variant>`. */
+export function parseModelRef(raw: string): Model.Ref | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed || /\s/.test(trimmed)) return undefined
+  const slash = trimmed.indexOf("/")
+  if (slash <= 0 || slash === trimmed.length - 1) return undefined
+  const providerID = trimmed.slice(0, slash)
+  if (providerID.includes("#")) return undefined
+  const rest = trimmed.slice(slash + 1)
+  const hash = rest.indexOf("#")
+  const id = hash === -1 ? rest : rest.slice(0, hash)
+  const variant = hash === -1 ? undefined : rest.slice(hash + 1)
+  if (!id || (variant !== undefined && (!variant || variant.includes("#")))) return undefined
+  return Model.Ref.make({
+    providerID: Provider.ID.make(providerID),
+    id: Model.ID.make(id),
+    ...(variant ? { variant: Model.VariantID.make(variant) } : {}),
+  })
+}
+
+/** Parses `<providerID>/<modelID>[#<variant>]` or `default`/`reset`/`none` for `/autoreview --model`. */
 export function parseModelFlag(raw: string): ParsedModelFlag {
   const trimmed = raw.trim()
   if (!trimmed) return { kind: "invalid", raw }
@@ -109,15 +129,9 @@ export function parseModelFlag(raw: string): ParsedModelFlag {
   if (lower === "default" || lower === "reset" || lower === "none" || lower === "auto") {
     return { kind: "clear" }
   }
-  const slash = trimmed.indexOf("/")
-  if (slash <= 0 || slash === trimmed.length - 1) return { kind: "invalid", raw: trimmed }
-  const providerID = trimmed.slice(0, slash).trim()
-  const id = trimmed.slice(slash + 1).trim()
-  if (!providerID || !id) return { kind: "invalid", raw: trimmed }
-  return {
-    kind: "set",
-    model: Model.Ref.make({ providerID: Provider.ID.make(providerID), id: Model.ID.make(id) }),
-  }
+  const model = parseModelRef(trimmed)
+  if (!model) return { kind: "invalid", raw: trimmed }
+  return { kind: "set", model }
 }
 
 export type ParsedParallelismFlag =
@@ -143,7 +157,7 @@ export function parseParallelismFlag(raw: string): ParsedParallelismFlag {
 
 export function formatModelRef(ref: Model.Ref | null | undefined, fallbackLabel = "default"): string {
   if (!ref) return fallbackLabel
-  return `${ref.providerID}/${ref.id}`
+  return ref.variant && ref.variant !== "default" ? `${ref.providerID}/${ref.id}#${ref.variant}` : `${ref.providerID}/${ref.id}`
 }
 
 export function formatParallelism(value: number | null | undefined, fallbackLabel = `default (${DEFAULT_REVIEW_PARALLELISM})`): string {
