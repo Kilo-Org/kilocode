@@ -3,7 +3,6 @@ package ai.kilocode.client.onboarding.providers.v5migration
 import ai.kilocode.client.testing.FakeMigrationRpcApi
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
-import ai.kilocode.rpc.dto.LegacyAutocompleteSettingsDto
 import ai.kilocode.rpc.dto.LegacyMigrationDetectionDto
 import ai.kilocode.rpc.dto.LegacyMigrationEventDto
 import ai.kilocode.rpc.dto.LegacyMigrationResultItemDto
@@ -34,7 +33,6 @@ class KiloMigrationServiceTest : BasePlatformTestCase() {
     private lateinit var rpc: FakeMigrationRpcApi
     private lateinit var service: KiloMigrationService
     private lateinit var app: MutableStateFlow<KiloAppStateDto>
-    private val autocomplete = mutableListOf<LegacyAutocompleteSettingsDto>()
     private val telemetry = mutableListOf<Pair<String, Map<String, String>>>()
 
     override fun setUp() {
@@ -42,9 +40,8 @@ class KiloMigrationServiceTest : BasePlatformTestCase() {
         scope = CoroutineScope(SupervisorJob())
         rpc = FakeMigrationRpcApi()
         app = MutableStateFlow(KiloAppStateDto(KiloAppStatusDto.DISCONNECTED))
-        autocomplete.clear()
         telemetry.clear()
-        service = KiloMigrationService(scope, rpc, app, { autocomplete.add(it) }) { event, props -> telemetry.add(event to props) }
+        service = KiloMigrationService(scope, rpc, app) { event, props -> telemetry.add(event to props) }
     }
 
     override fun tearDown() {
@@ -95,7 +92,6 @@ class KiloMigrationServiceTest : BasePlatformTestCase() {
         assertEquals("anthropic", props["defaultModelProvider"])
         assertEquals("claude-3", props["defaultModelId"])
         assertEquals("true", props["settingsLanguage"])
-        assertEquals("true", props["settingsAutocomplete"])
         assertEquals("2", props["settingsAllowedCommands"])
         assertEquals("app_state", props["trigger"])
     }
@@ -298,39 +294,6 @@ class KiloMigrationServiceTest : BasePlatformTestCase() {
         assertEquals(MigrationItemProgressStatusDto.success, state.progress.single { it.item == "ses_1" }.status)
     }
 
-    fun `test start persists selected legacy autocomplete settings`() {
-        val detection = sampleDetection().copy(
-            settings = LegacySettingsDto(
-                autoApprovalEnabled = null,
-                allowedCommands = null,
-                deniedCommands = null,
-                alwaysAllowReadOnly = null,
-                alwaysAllowReadOnlyOutsideWorkspace = null,
-                alwaysAllowWrite = null,
-                alwaysAllowExecute = null,
-                alwaysAllowMcp = null,
-                alwaysAllowModeSwitch = null,
-                alwaysAllowSubtasks = null,
-                language = null,
-                autocomplete = LegacyAutocompleteSettingsDto(
-                    enableAutoTrigger = true,
-                    enableSmartInlineTaskKeybinding = false,
-                    enableChatAutocomplete = true,
-                ),
-            )
-        )
-        app.value = KiloAppStateDto(KiloAppStatusDto.MIGRATION_REQUIRED, migration = detection)
-        settle()
-
-        service.start(MigrationUiSelections(settings = MigrationSettingsUiSelections(autocomplete = true)))
-        settle()
-
-        assertEquals(1, autocomplete.size)
-        assertEquals(true, autocomplete[0].enableAutoTrigger)
-        assertEquals(false, autocomplete[0].enableSmartInlineTaskKeybinding)
-        assertEquals(true, autocomplete[0].enableChatAutocomplete)
-    }
-
     private fun sampleDetection() = LegacyMigrationDetectionDto(
         providers = listOf(
             MigrationProviderInfoDto("profile1", "anthropic", "claude-3", true, true, "anthropic"),
@@ -360,11 +323,6 @@ class KiloMigrationServiceTest : BasePlatformTestCase() {
             alwaysAllowModeSwitch = false,
             alwaysAllowSubtasks = true,
             language = "en",
-            autocomplete = LegacyAutocompleteSettingsDto(
-                enableAutoTrigger = true,
-                enableSmartInlineTaskKeybinding = false,
-                enableChatAutocomplete = true,
-            ),
         ),
         hasData = true,
     )

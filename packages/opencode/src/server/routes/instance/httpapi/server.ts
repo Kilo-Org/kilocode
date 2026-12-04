@@ -118,6 +118,7 @@ import {
   locations as locationServiceMapLayer,
 } from "@/kilocode/server/reference-reconciler" // kilocode_change
 import { buildLocationServiceMap, LocationServiceMap } from "@opencode-ai/core/location-services"
+import { v2Admission } from "@/kilocode/session/v2-admission" // kilocode_change
 import { layer as locationLayer } from "@opencode-ai/server/location"
 import { sessionLocationLayer } from "@opencode-ai/server/middleware/session-location"
 import { PtyEnvironment } from "@opencode-ai/server/pty-environment"
@@ -338,6 +339,7 @@ export function createRoutes(
       AppNodeBuilderV1.build(SessionV2.node, [
         [LocationServiceMap.node, locationServiceMapV2],
         [SessionExecution.node, SessionExecutionLocal.node],
+        v2Admission, // kilocode_change
       ]),
     ),
     Layer.provide(locationServiceMapV2),
@@ -381,6 +383,7 @@ export function createListenerRoutes(corsOptions?: CorsOptions) {
       AppNodeBuilderV1.build(SessionV2.node, [
         [LocationServiceMap.node, locationServiceMapV2],
         [SessionExecution.node, SessionExecutionLocal.node],
+        v2Admission,
       ]),
     ),
     Layer.provide(AppNodeBuilderV1.build(MoveSession.node, [[LocationServiceMap.node, locationServiceMapV2]])),

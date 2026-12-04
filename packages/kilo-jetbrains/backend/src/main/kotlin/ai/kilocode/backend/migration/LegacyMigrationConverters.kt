@@ -143,16 +143,6 @@ object LegacyMigrationConverters {
     }
 
     fun parseSettings(globalState: (String) -> JsonElement?): LegacySettings {
-        val autocompleteRaw = globalState("ghostServiceSettings")
-        val autocomplete: LegacyAutocompleteSettings? = autocompleteRaw?.let {
-            runCatching { it.jsonObject }.getOrNull()
-        }?.let { obj ->
-            LegacyAutocompleteSettings(
-                enableAutoTrigger = obj["enableAutoTrigger"]?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
-                enableSmartInlineTaskKeybinding = obj["enableSmartInlineTaskKeybinding"]?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
-                enableChatAutocomplete = obj["enableChatAutocomplete"]?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
-            ).takeIf { it.enableAutoTrigger != null || it.enableSmartInlineTaskKeybinding != null || it.enableChatAutocomplete != null }
-        }
         return LegacySettings(
             autoApprovalEnabled = globalState("kilo-code.autoApprovalEnabled")?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
             allowedCommands = globalState("kilo-code.allowedCommands")?.let { parseBoolOrList(it) },
@@ -165,7 +155,6 @@ object LegacyMigrationConverters {
             alwaysAllowModeSwitch = globalState("alwaysAllowModeSwitch")?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
             alwaysAllowSubtasks = globalState("alwaysAllowSubtasks")?.jsonPrimitive?.content?.toBooleanStrictOrNull(),
             language = globalState("kilo-code.language")?.jsonPrimitive?.content,
-            autocomplete = autocomplete,
         )
     }
 
