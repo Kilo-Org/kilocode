@@ -2,10 +2,10 @@
 
 /**
  * Guards the declared scope of the headless Kilo CLI passes: the committed
- * policy exists and is what the scripts and the workflow pass, the gateway
- * credentials sit on the steps that call the CLI, no checkout keeps a
+ * policy exists and is what the scripts and the workflow pass, each CLI step
+ * mints its own one-hour gateway key from STS and UTS, no checkout keeps a
  * credential on disk, and the workflow keeps its job split: the agent job holds
- * a read-only token and only the gateway credentials, and the publish job,
+ * a read-only repository token and no repository secret, and the publish job,
  * which mints its installation tokens only after the handoff check, holds no
  * repository secret, no write scope of its own and no agent step.
  *
@@ -368,26 +368,47 @@ check("the edit pass pipes the CLI stream through the redaction filter", () => {
 })
 
 // 4. Gateway credentials live on the steps that call the CLI, nowhere else.
-const agentSteps = ["Learn from maintainer corrections", "Triage merged PRs", "Update docs", "Fix verify failures"]
+//    Each pass mints its own one-hour key from GitHub OIDC through STS and UTS
+//    immediately before it runs, so no repository secret exists to leak.
+const agentSteps = {
+  "Learn from maintainer corrections": "mint-learn",
+  "Triage merged PRs": "mint-triage",
+  "Update docs": "mint-edit",
+  "Fix verify failures": "mint-fix",
+}
 const agentKeys = ["KILO_API_KEY", "KILO_ORG_ID"]
+const payerOrg = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
 
-check("no gateway secret sits at job level", () => {
+check("no gateway credential sits at job level", () => {
   for (const block of [syncJob(), publishJob()]) {
     for (const key of agentKeys) assert.ok(!new RegExp(`^\\s+${key}:`, "m").test(header(block)), `${key} must not be job-level`)
   }
 })
 
-for (const name of agentSteps) {
-  check(`step "${name}" carries the gateway credentials it calls with`, () => {
+check("each gateway credential is minted right before the step that uses it", () => {
+  const blocks = steps(syncJob())
+  for (const [name, mint] of Object.entries(agentSteps)) {
+    const at = blocks.findIndex((b) => b.startsWith(name))
+    assert.ok(at > 0, `${name} step not found`)
+    const mintBlock = blocks[at - 1]
+    assert.ok(mintBlock.startsWith("Mint the gateway token for"), `${name} must follow its mint step`)
+    assert.match(mintBlock, new RegExp(`^ {8}id: ${mint}$`, "m"))
+    assert.match(mintBlock, /^ {8}run: bash \.github\/scripts\/mint-ci-inference-token\.sh$/m)
+  }
+})
+
+for (const [name, mint] of Object.entries(agentSteps)) {
+  check(`step "${name}" takes its minted gateway key`, () => {
     const block = step(name)
-    for (const key of agentKeys) assert.ok(block.includes(key + ": ${{ secrets." + key + " }}"), `${name} must set ${key}`)
+    assert.ok(block.includes(`KILO_API_KEY: \${{ steps.${mint}.outputs.token }}`), `${name} must use its mint output`)
+    assert.ok(block.includes(`KILO_ORG_ID: ${payerOrg}`), `${name} must pin the Kilo payer organization`)
   })
 }
 
 check("no non-agent step carries a gateway credential", () => {
   for (const block of [...steps(syncJob()), ...steps(publishJob())]) {
     const name = block.split("\n")[0]
-    if (agentSteps.some((n) => name.startsWith(n))) continue
+    if (Object.keys(agentSteps).some((n) => name.startsWith(n))) continue
     for (const key of agentKeys) assert.ok(!block.includes(key), `step "${name}" must not carry ${key}`)
   }
 })
@@ -433,7 +454,6 @@ check("setup-git-committer mints the write token for this repository only", () =
 //    credentials; the publish job mints its installation tokens after the
 //    handoff check and runs no step that executes the agent or anything the
 //    agent produced.
-const INFERENCE_SECRETS = new Set(agentKeys)
 const PUBLISH_SCRIPTS = [".github/docs-sync/handoff.mjs", ".github/docs-sync/upsert-pr.mjs"]
 
 /** `<scope>: <access>` pairs of a job's `permissions:` block. */
@@ -458,19 +478,17 @@ check("the agent job runs in environment agent", () => {
   assert.match(header(syncJob()), /^ {4}environment: agent$/m)
 })
 
-check("the agent job's token has no write scope", () => {
+check("the agent job's token has no repository write scope", () => {
   const perms = permissions(syncJob())
   assert.equal(perms.contents, "read", "the agent job reads the repository")
   for (const [scope, access] of Object.entries(perms)) {
-    assert.equal(access, "read", `the agent job must not hold ${scope}: ${access}`)
+    assert.equal(access, scope === "id-token" ? "write" : "read", `the agent job must hold only read on ${scope}`)
   }
-  assert.ok(!("id-token" in perms), "the agent job must not mint OIDC tokens")
+  assert.equal(perms["id-token"], "write", "the per-step mint needs a GitHub OIDC token")
 })
 
-check("the agent job holds no secret beyond the gateway credentials", () => {
-  const used = [...syncJob().matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1])
-  assert.ok(used.length > 0, "the agent steps read the gateway credentials")
-  for (const name of used) assert.ok(INFERENCE_SECRETS.has(name), `the agent job must not read secrets.${name}`)
+check("the agent job reads no repository secret", () => {
+  assert.ok(!syncJob().includes("secrets."), "the gateway key comes from the STS mint, not a repository secret")
 })
 
 check("the agent job has no git credential and makes no GitHub write", () => {

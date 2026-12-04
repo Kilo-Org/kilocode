@@ -7,8 +7,10 @@ name: docs-sync
 #
 # Security posture: scheduled/manual runs use two jobs. `sync` checks out the
 # dispatched ref and runs the headless Kilo CLI passes and the docs build in
-# environment `agent`, which admits only main, with a read-only job token and
-# no secret beyond the gateway credentials. `publish` (environment
+# environment `agent`, which admits only main, with a read-only repository token
+# and no repository secret: each inference step mints its own one-hour gateway
+# key from GitHub OIDC through STS and UTS right before it calls the CLI.
+# `publish` (environment
 # `automation`) downloads its output, checks it with handoff.mjs before any
 # step holds a credential, and only then, when the handoff writes (a docs
 # commit or a learned-through marker), reads the Kilo Maintainer app key from
@@ -30,7 +32,8 @@ name: docs-sync
 # Every headless Kilo CLI pass runs under the committed policy in
 # .github/docs-sync/agent-permissions.json (exported as KILO_CONFIG_CONTENT), so
 # the CLI itself bounds the agent's tools and write paths. Each pass carries only
-# the gateway credentials it calls, and no checkout persists a git credential:
+# the gateway key its own mint step produced, and no checkout persists a git
+# credential:
 # setup-git-committer in `publish` registers a credential helper outside the
 # workspace for this repository alone, and the two app tokens live only inside
 # that job.
@@ -54,6 +57,7 @@ on:
   pull_request:
     paths:
       - ".github/docs-sync/**"
+      - ".github/scripts/**"
       - ".github/workflows/docs-sync.yml"
 
 permissions: {} # each job declares its own
@@ -96,6 +100,9 @@ jobs:
       - name: Run docs-sync unit tests
         run: for f in .github/docs-sync/*.test.mjs; do node "$f"; done
 
+      - name: Run the gateway mint tests
+        run: node --test .github/scripts/mint-ci-inference-token.test.mjs
+
   sync:
     if: github.repository == 'Kilo-Org/kilocode' && github.event_name != 'pull_request'
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -113,6 +120,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      id-token: write # the per-step gateway mint (ci-kilocode-docs-sync)
     outputs:
       publish: ${{ steps.pack.outputs.publish }}
     steps:
@@ -149,14 +157,20 @@ jobs:
           INPUT_SINCE: ${{ inputs.since }}
         run: node .github/docs-sync/watermark.mjs
 
+      - name: Mint the gateway token for learning
+        id: mint-learn
+        continue-on-error: true
+        run: bash .github/scripts/mint-ci-inference-token.sh
+
       - name: Learn from maintainer corrections
         id: learn
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          # The CLI reads these natively; only the steps that call it carry them.
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          # The CLI reads these natively; only the steps that call it carry
+          # them, and each one mints its key immediately before it runs.
+          KILO_API_KEY: ${{ steps.mint-learn.outputs.token }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           LEARNINGS_BUDGET_MINUTES: "10"
           DRY_RUN: ${{ inputs.dry_run }}
         run: node .github/docs-sync/learn.mjs
@@ -167,12 +181,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/docs-sync/collect.mjs --since "${{ steps.wm.outputs.since }}"
 
+      - name: Mint the gateway token for triage
+        id: mint-triage
+        if: steps.collect.outputs.count != '0'
+        run: bash .github/scripts/mint-ci-inference-token.sh
+
       - name: Triage merged PRs (LLM, chunked)
         id: triage
         if: steps.collect.outputs.count != '0'
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_API_KEY: ${{ steps.mint-triage.outputs.token }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           SINCE_OVERRIDE: ${{ steps.wm.outputs.since_override }}
           # Default 35 fit only 8 of 11 chunks on a 254-PR window. Headroom for
           # a chunk that has to re-read a large digest.
@@ -213,12 +232,18 @@ jobs:
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
         run: git restore --source=${{ github.sha }} -- .github/docs-sync
 
+      - name: Mint the gateway token for the docs edit
+        id: mint-edit
+        if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
+        continue-on-error: true
+        run: bash .github/scripts/mint-ci-inference-token.sh
+
       - name: Update docs (Kilo CLI, batched)
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
         continue-on-error: true
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_API_KEY: ${{ steps.mint-edit.outputs.token }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           # Default 50 fit only 4 of 11 batches. A healthy batch is ~8 min,
           # and edit.mjs will not start a batch without EDIT_BATCH_TIMEOUT_MINUTES
           # (15) left, so 120 covers 14 batches = 70 PRs against ~5 worthy/day.
@@ -237,14 +262,21 @@ jobs:
           set -o pipefail
           { bun run --filter @kilocode/kilo-docs build && bun run --filter @kilocode/kilo-docs test; } 2>&1 | tee docs-sync-out/verify.log
 
+      - name: Mint the gateway token for the fix pass
+        id: mint-fix
+        if: steps.verify.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash .github/scripts/mint-ci-inference-token.sh
+
       - name: Fix verify failures (one pass)
         id: fix
         if: steps.verify.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 10
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_API_KEY: ${{ steps.mint-fix.outputs.token }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
         run: |
           set -o pipefail
           # The run's tool and path scope comes from agent-permissions.json

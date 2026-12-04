@@ -26,6 +26,7 @@ on:
       - "packages/opencode/**"
   pull_request:
     paths:
+      - ".github/scripts/**"
       - ".github/v2-port/**"
       - ".github/workflows/v2-port-tracker.yml"
   workflow_dispatch:
@@ -65,6 +66,9 @@ jobs:
 
       - name: Run v2-port tests
         run: for f in .github/v2-port/*.test.mjs; do echo "--- $f"; node "$f"; done
+
+      - name: Run the gateway mint tests
+        run: node --test .github/scripts/mint-ci-inference-token.test.mjs
 
   # One entry per merged PR: a push can carry several commits of one PR (rebase
   # merge) or several PRs (merge queue), and each PR must get one issue.
@@ -115,11 +119,15 @@ jobs:
     concurrency:
       group: v2-port-${{ matrix.pr }}
       cancel-in-progress: false
+    # The inference step mints its gateway key through this environment
+    # (ci-kilocode-v2-port-tracker: push and workflow_dispatch on main).
+    environment: agent
     permissions:
       contents: read
       issues: write
       # issue.mjs posts the back-link comment on the source PR.
       pull-requests: write
+      id-token: write # the gateway mint
     steps:
       # The pushed main commit, or the dispatched ref for a manual replay; never PR code.
       - name: Checkout
@@ -157,11 +165,16 @@ jobs:
       # (run.ts:1032-1039); an explicit "deny" returns a tool error the agent can
       # recover from. Only the tools this task needs are reachable, and writes are
       # confined to v2-port-out/.
+      - name: Mint the gateway token
+        id: mint
+        if: steps.gate.outputs.qualifies == 'true'
+        run: bash .github/scripts/mint-ci-inference-token.sh
+
       - name: Draft the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_API_KEY: ${{ steps.mint.outputs.token }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           KILO_CONFIG_CONTENT: |
             {
               "permission": {
