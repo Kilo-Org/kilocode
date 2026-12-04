@@ -81,6 +81,8 @@ function loginStart(ctx: AuthContext) {
   }
 }
 
+export const BACKEND_STARTING_ERROR = "The Kilo backend is still starting. Retry in a moment."
+
 /**
  * Handle login via the provider OAuth device-auth flow.
  * Sends device auth messages so the webview can display QR code, code, and timer.
@@ -95,7 +97,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     // the button leaves the initiating state and can be retried.
     ctx.postMessage({
       type: "deviceAuthFailed",
-      error: "The Kilo backend is still starting. Retry in a moment.",
+      error: BACKEND_STARTING_ERROR,
     })
     return
   }
