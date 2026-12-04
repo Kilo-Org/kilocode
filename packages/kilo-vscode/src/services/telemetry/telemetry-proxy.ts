@@ -51,9 +51,7 @@ export class TelemetryProxy {
   capture(event: TelemetryEventName, properties?: Record<string, unknown>) {
     if (!vscode.env.isTelemetryEnabled || !this.url || !this.password) return
 
-    const built = buildTelemetryPayload(event, properties, this.provider?.getTelemetryProperties())
-    if (!built) return
-    const payload = JSON.stringify(built)
+    const payload = JSON.stringify(buildTelemetryPayload(event, properties, this.provider?.getTelemetryProperties()))
     const auth = buildTelemetryAuthHeader(this.password)
 
     fetch(`${this.url}/telemetry/capture`, {

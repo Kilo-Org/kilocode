@@ -88,7 +88,7 @@ test("platform pages route to the matching extension surface", () => {
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/vscode/whats-new.md", map), "vscode")
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/jetbrains.md", map), "jetbrains")
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/cli.md", map), "cli")
-  assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/features/autocomplete.md", map), "cli")
+  assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/features/code-actions.md", map), "cli")
   // Longest prefix wins: the specific platform prefix beats the broad cli one.
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/vscode/nested/deep.md", map), "vscode")
 })

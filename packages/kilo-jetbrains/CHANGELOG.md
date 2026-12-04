@@ -1,5 +1,29 @@
 # Changelog
 
+## 7.9.0
+
+### Minor Changes
+
+- [#16701](https://github.com/Kilo-Org/kilocode/pull/16701) [`20edb8b`](https://github.com/Kilo-Org/kilocode/commit/20edb8b4cd2dd326bb2e8bf73be834e1b959b92c) - Select additional GitHub repositories from a searchable badge dropdown when creating an organization Cloud workspace in JetBrains. The project repository stays fixed as the primary. Open Cloud profile management from the same dialog.
+
+- [#16786](https://github.com/Kilo-Org/kilocode/pull/16786) [`877567e`](https://github.com/Kilo-Org/kilocode/commit/877567e5944141d6ca6e1a71dd196b9a26545425) - See a live waveform and stop button while recording a voice prompt, followed by a transcription status. Hover over Stop to see the keyboard shortcut. The voice banner returns after a connection banner clears if recording or transcription is still active.
+
+- [#16560](https://github.com/Kilo-Org/kilocode/pull/16560) [`0dafc32`](https://github.com/Kilo-Org/kilocode/commit/0dafc3233ee9a381f55a6f9ea80205bf6b5ae216) - Run IntelliJ Shell Script and Compound configurations from Agent Manager worktrees. Shell scripts use the Run tool window so you can view output and stop processes without opening the worktree in a new frame.
+
+### Patch Changes
+
+- [#16705](https://github.com/Kilo-Org/kilocode/pull/16705) [`937642e`](https://github.com/Kilo-Org/kilocode/commit/937642e11b41dc62125b94f2b9d5e8e94c0a67a8) - Drop Agent Manager sections and their contents before or after other sections using the entire group as a drop target. Use the IDE's list colors for item count badges.
+
+- [#16700](https://github.com/Kilo-Org/kilocode/pull/16700) [`9dfad30`](https://github.com/Kilo-Org/kilocode/commit/9dfad306050234246400b804a29dd68a0978638c) - Restore Cloud v2 session transcripts in the JetBrains Agent Manager so opening, reloading, streaming, and reconnecting a hosted session fills and updates the transcript instead of dropping its native events.
+
+  Show the same running indicator for Cloud and local workspaces, keep Cloud status badges only during startup in the tree, and hide unavailable or empty Cloud change summaries.
+
+- [#16811](https://github.com/Kilo-Org/kilocode/pull/16811) [`d6b0333`](https://github.com/Kilo-Org/kilocode/commit/d6b03331e68996935056346464c75da0a0f63a71) - Hide count badges on empty Agent Manager sections.
+
+- [#16674](https://github.com/Kilo-Org/kilocode/pull/16674) [`286c1cc`](https://github.com/Kilo-Org/kilocode/commit/286c1cc5963b8c36c1888c6145d5b07bfbb04375) - Show the correct provider when OpenAI and Kilo Gateway offer the same model, and restore the saved provider when reopening a chat.
+
+- [#16800](https://github.com/Kilo-Org/kilocode/pull/16800) [`7b7f85e`](https://github.com/Kilo-Org/kilocode/commit/7b7f85ea37e484c95d582bf790d7478e37d6fc9e) - Restore the solid, theme-aware background on Agent Manager section headers.
+
 ## 7.8.32
 
 ### Patch Changes
@@ -797,6 +821,26 @@
 - [#12059](https://github.com/Kilo-Org/kilocode/pull/12059) [`8ea3f10`](https://github.com/Kilo-Org/kilocode/commit/8ea3f10495e28c8a131b805d51f8f7524895148b) - Increase spacing before non-initial user prompts in the JetBrains session transcript.
 
 ## [Unreleased]
+
+## [7.2.1-rc.14] - 2026-12-03
+
+### Fixed
+
+- Hide badges on empty Agent Manager sections.
+
+## [7.2.1-rc.13] - 2026-12-03
+
+### Fixed
+
+- Restore solid, theme-matched backgrounds for Agent Manager section headers so they remain easy to distinguish from worktree rows, whether expanded or collapsed.
+
+### Changed
+
+## [7.2.1-rc.12] - 2026-12-03
+
+### Added
+
+- Voice input now shows a live microphone waveform and a Stop button above the prompt in chat and Agent Manager. After you stop recording, the prompt shows when transcription is in progress and inserts the transcript into your draft without sending it.
 
 ## [7.2.1-rc.11] - 2026-12-02
 

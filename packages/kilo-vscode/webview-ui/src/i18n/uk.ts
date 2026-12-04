@@ -655,6 +655,16 @@ export const dict = {
   "profile.unavailable": "Не вдалося завантажити ваш профіль Kilo. Можливо, Kilo зараз недоступний.",
   "profile.stale": "Не вдалося оновити ваш профіль. Показано останні завантажені дані.",
   "profile.action.login": "Увійти через Kilo Code",
+  "profile.reconnect.title": "Режим облікового запису Kilo",
+  "profile.reconnect.description":
+    "Перепідключіть Kilo, щоб перевести цей обліковий запис на новий безпечний вхід. Обліковий запис залишиться тим самим.",
+  "profile.reconnect.action": "Перепідключити Kilo",
+  "profile.reconnect.confirm.title": "Це ваш обліковий запис Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo не вдалося перевірити обліковий запис, збережений на цьому пристрої, тому він перевірив обліковий запис, з яким ви ввійшли. Підтвердження збереже той самий обліковий запис.",
+  "profile.reconnect.confirm.account": "Перепідключитися як {account}",
+  "profile.reconnect.cancel": "Скасувати",
+  "deviceAuth.title.reconnect": "Перепідключення облікового запису Kilo",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Оновити баланс",
   "profile.usage.title": "Плани та використання",
@@ -714,9 +724,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Зробіть вебпошук доступним для моделей усіх постачальників.",
   "settings.checkpoints.title": "Контрольні точки",
   "settings.display.title": "Відображення",
-  "settings.autocomplete.title": "Автодоповнення",
-  "settings.autocomplete.model.title": "Модель автодоповнення",
-  "settings.autocomplete.model.description": "Виберіть модель для вбудованого (inline) автодоповнення коду",
   "settings.notifications.title": "Сповіщення",
   "settings.context.title": "Контекст",
   "settings.indexing.title": "Індексування",
@@ -891,15 +898,6 @@ export const dict = {
   "settings.language.current": "Поточна:",
 
   "common.add": "Додати",
-
-  "settings.autocomplete.autoTrigger.title": "Увімкнути автоматичні підказки",
-  "settings.autocomplete.autoTrigger.description": "Автоматично показувати підказки під час введення",
-  "settings.autocomplete.smartKeybinding.title": "Увімкнути розумне прив'язування клавіш",
-  "settings.autocomplete.smartKeybinding.description":
-    "Використовувати розумне прив'язування клавіш для активації підказок",
-  "settings.autocomplete.chatAutocomplete.title": "Увімкнути автодоповнення в полі чату",
-  "settings.autocomplete.chatAutocomplete.description": "Показувати підказки автодоповнення в полі введення чату",
-  "settings.autocomplete.modelsHint": "Щоб вибрати модель для автодоповнення, див. Налаштування моделей.",
 
   "settings.notifications.sounds": "Звуки",
   "settings.notifications.enable.title": "Увімкнути звукові сповіщення",
