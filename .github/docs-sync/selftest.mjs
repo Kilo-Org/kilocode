@@ -3652,8 +3652,11 @@ const server = http.createServer((req, res) => {
         const env = Object.assign({}, process.env, identity, { GIT_INDEX_FILE: fsPath.join(dir, "index") })
         run(["read-tree", body.base_tree], { env: env })
         for (const entry of body.tree || []) {
-          if (entry.sha === null) run(["update-index", "--force-remove", "--", entry.path], { env: env })
-          else run(["update-index", "--add", "--cacheinfo", entry.mode + "," + entry.sha + "," + entry.path], { env: env })
+          if (entry.sha === null) {
+            run(["update-index", "--index-info"], { env: env, input: "0 0000000000000000000000000000000000000000\t" + entry.path + "\n" })
+          } else {
+            run(["update-index", "--add", "--cacheinfo", entry.mode + "," + entry.sha + "," + entry.path], { env: env })
+          }
         }
         const sha = run(["write-tree"], { env: env })
         fs.rmSync(dir, { recursive: true, force: true })

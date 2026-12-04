@@ -243,7 +243,15 @@ function create(origin: string, head: string, input: Create) {
       const mode = git(origin, "ls-tree", head, "--", addition.path).split(" ")[0] || "100644"
       run("update-index", "--add", "--cacheinfo", `${mode},${blob},${addition.path}`)
     }
-    for (const removal of input.fileChanges.deletions ?? []) run("update-index", "--force-remove", "--", removal.path)
+    for (const removal of input.fileChanges.deletions ?? []) {
+      // --index-info: a bare origin has no work tree for --force-remove.
+      execFileSync("git", ["update-index", "--index-info"], {
+        cwd: origin,
+        env,
+        input: `0 ${"0".repeat(40)}\t${removal.path}\n`,
+      })
+    }
+
     const tree = run("write-tree")
     const commit = execFileSync("git", ["commit-tree", tree, "-p", head, "-m", input.message.headline], {
       cwd: origin,
