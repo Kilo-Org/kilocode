@@ -3,7 +3,8 @@ import { readBoundedText } from "./response-json"
 /** The server reason on a failed request is useful, but it is untrusted text: keep it small. */
 export const MAX_ERROR_DETAIL_BYTES = 16 * 1024
 export const MAX_ERROR_DETAIL_LENGTH = 500
-const MIN_SECRET_LENGTH = 8
+/** A best-effort detail read must not delay the known status message. */
+const MAX_ERROR_DETAIL_TIMEOUT_MS = 2_000
 
 const REDACTED = "[redacted]"
 const KEYS = ["message", "error", "detail", "reason", "json"] as const
@@ -30,15 +31,16 @@ export function withDetail(base: string, status: number, detail?: string) {
 
 /**
  * Reads a bounded non-2xx body and turns it into one line a user can act on, or
- * undefined when the body is missing, oversized or carries no usable reason.
- * Credentials the caller knows are removed exactly; everything else is redacted
- * by shape. The body is consumed either way.
+ * undefined when the body is missing, oversized, too slow or carries no usable
+ * reason. Credentials the caller knows are removed exactly; everything else is
+ * redacted by shape. The body is consumed either way.
  */
 export async function readErrorDetail(
   response: Response,
   secrets: readonly string[] = [],
 ): Promise<string | undefined> {
-  const body = await readBoundedText(response, MAX_ERROR_DETAIL_BYTES).catch(() => undefined)
+  const signal = AbortSignal.timeout(MAX_ERROR_DETAIL_TIMEOUT_MS)
+  const body = await readBoundedText(response, MAX_ERROR_DETAIL_BYTES, signal).catch(() => undefined)
   return body === undefined ? undefined : formatDetail(body, secrets)
 }
 
@@ -63,7 +65,7 @@ function parseJson(text: string) {
 
 function messageFrom(value: unknown, depth = 0): string | undefined {
   if (depth > DEPTH) return undefined
-  if (typeof value === "string") return value
+  if (typeof value === "string") return value.trim() === "" ? undefined : value
   if (value === null || typeof value !== "object") return undefined
   for (const key of KEYS) {
     const message = messageFrom(Reflect.get(value, key), depth + 1)
@@ -81,7 +83,7 @@ function collapse(text: string) {
 
 function redact(text: string, secrets: readonly string[]) {
   const exact = secrets.reduce(
-    (current, secret) => (secret.length < MIN_SECRET_LENGTH ? current : current.split(secret).join(REDACTED)),
+    (current, secret) => (secret.trim() === "" ? current : current.split(secret).join(REDACTED)),
     text,
   )
   return RULES.reduce((current, rule) => rule(current), exact)

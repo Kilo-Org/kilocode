@@ -247,12 +247,29 @@ describe("Cloud Agent transport", () => {
               })
             case "empty":
               return new Response(null, { status: 400 })
+            case "blank":
+              return Response.json(
+                { message: "   ", error: { message: "Repository o/r is not enabled for this account" } },
+                { status: 400 },
+              )
+            case "blankonly":
+              return Response.json({ message: "   ", detail: "" }, { status: 400 })
+            case "stall": {
+              const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode('{"error":{"message":"partial'))
+                },
+              })
+              return new Response(body, { status: 400, headers: { "content-type": "application/json" } })
+            }
             case "long":
               return Response.json({ error: { message: "x".repeat(4_000) } }, { status: 400 })
             case "huge":
               return new Response("x".repeat(MAX_ERROR_DETAIL_BYTES + 1), { status: 400 })
             case "echo":
               return Response.json({ error: { message: `Invalid API key ${TOKEN} rejected` } }, { status: 400 })
+            case "short":
+              return Response.json({ error: { message: "Invalid API key abc rejected" } }, { status: 400 })
             case "unavailable":
               return new Response(null, { status: 503 })
           }
@@ -293,6 +310,33 @@ describe("Cloud Agent transport", () => {
       const echo = await failure("echo")
       expect(echo.message).toContain("Invalid API key [redacted] rejected")
       expect(echo.message).not.toContain(TOKEN)
+
+      const shortAgent = createCloudAgentClient({
+        origin: parseServiceOrigin(server.url.origin, { allowHttpLoopback: true }),
+        apiKey: "abc",
+      })
+      const short = await shortAgent
+        .start({
+          message: { prompt: "short" },
+          agent: { mode: "code", model: "anthropic/claude-sonnet-4" },
+          repository: { type: "github", repo: "Kilo-Org/kilocode" },
+          options: { createdOnPlatform: "kilo-cli" },
+        })
+        .then(
+          () => new Error("Expected start to fail"),
+          (cause: unknown) => (cause instanceof Error ? cause : new Error("Non-error rejection")),
+        )
+      expect(short.message).toBe("Cloud Agent rejected the request (HTTP 400): Invalid API key [redacted] rejected")
+
+      expect((await failure("blank")).message).toBe(
+        "Cloud Agent rejected the request (HTTP 400): Repository o/r is not enabled for this account",
+      )
+      expect((await failure("blankonly")).message).toBe("Cloud Agent rejected the request (HTTP 400)")
+
+      const stalledAt = performance.now()
+      const stalled = await failure("stall")
+      expect(stalled.message).toBe("Cloud Agent rejected the request (HTTP 400)")
+      expect(performance.now() - stalledAt).toBeLessThan(5_000)
 
       expect((await failure("text")).message).toBe(
         "Cloud Agent rejected the request (HTTP 400): Repository o/r is not enabled for this account",

@@ -177,6 +177,23 @@ test("surfaces the issuer's rejection reason and HTTP status", async () => {
   }
 })
 
+test("redacts a short source credential echoed in a rejection reason", async () => {
+  const app = issuer(() => Response.json({ error: "Invalid token abc for this account" }, { status: 400 }))
+  try {
+    const tokens = createControlTokenClient({ clock })
+    const error = await tokens
+      .exchange({ source: Redacted.make("abc"), issuer: app.url, worker: app.url })
+      .catch((value: unknown) => value)
+    expect(error).toBeInstanceOf(ControlTokenError)
+    expect(error).toHaveProperty(
+      "message",
+      "Kilo control token issuer rejected the request (HTTP 400): Invalid token [redacted] for this account",
+    )
+  } finally {
+    app.stop()
+  }
+})
+
 test("rejects an invalid or already-expired token response", async () => {
   for (const body of [
     { token: "" },
