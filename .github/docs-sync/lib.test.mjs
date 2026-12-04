@@ -111,12 +111,11 @@ check("each invocation gets a fresh key and never the OIDC request", () => {
   assert.ok(log.includes("leak ***"), "the leak marker stays visible after redaction")
 })
 
-check("a refused mint never launches the CLI", () => {
+check("a refused mint returns a failed result and never launches the CLI", () => {
   process.env.KILO_MINT_SCRIPT = failMint
-  assert.throws(
-    () => runKilo({ args: ["run", "third"], timeoutMs: 60_000, label: "third", mode: MODE.docsWrite }),
-    /gateway mint failed/,
-  )
+  const result = runKilo({ args: ["run", "third"], timeoutMs: 60_000, label: "third", mode: MODE.docsWrite })
+  assert.equal(result.ok, false, "a refused mint is a failed attempt, not a crash")
+  assert.match(result.stderrTail, /gateway mint failed/, "the failure names the mint error")
   assert.equal(calls().length, 2, "the CLI did not start without a key")
 })
 

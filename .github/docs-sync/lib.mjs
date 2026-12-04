@@ -40,13 +40,14 @@ export function mintGatewayKey() {
   try {
     const result = spawnSync("bash", [MINT_SCRIPT()], {
       encoding: "utf8",
-      timeout: 60_000,
+      // Above the script's 30 s OIDC + 60 s STS + 60 s UTS curl deadlines.
+      timeout: 160_000,
       // stdout carries the script's ::add-mask:: lines straight to the step log.
       stdio: ["ignore", "inherit", "pipe"],
       env: { ...process.env, GITHUB_OUTPUT: output },
     })
     if (result.error || result.status !== 0) {
-      const detail = String(result.stderr ?? result.error?.message ?? "").trim()
+      const detail = String(result.stderr ?? "").trim() || String(result.error?.message ?? "").trim()
       throw new Error(`gateway mint failed${detail ? `: ${detail}` : ""}`)
     }
     const match = /^token=(.+)$/m.exec(fs.readFileSync(output, "utf8"))
@@ -326,8 +327,21 @@ export function runKilo({ args, timeoutMs, streamStdout = false, label = "kilo",
   // can mint again) stays with this trusted parent.
   delete childEnv.ACTIONS_ID_TOKEN_REQUEST_URL
   delete childEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN
-  childEnv.KILO_API_KEY = mintGatewayKey()
-  const gatewayKey = childEnv.KILO_API_KEY
+  let gatewayKey
+  try {
+    gatewayKey = mintGatewayKey()
+  } catch (err) {
+    // A refused mint is one failed attempt, not a crash: triage/edit/learn keep
+    // their pending markers and retry the remaining work with a fresh mint.
+    return {
+      ok: false,
+      stdout: "",
+      stderrTail: tailText(redactEnvSecrets(String(err.message ?? err))),
+      exitCode: null,
+      timedOut: false,
+    }
+  }
+  childEnv.KILO_API_KEY = gatewayKey
   const result = spawnSync("kilo", args, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
