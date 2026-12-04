@@ -374,6 +374,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: { transform: () => Effect.void },
         tool: { reload: () => Effect.void },
         event: {
@@ -488,6 +493,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: { transform: () => Effect.void },
         tool: { reload: () => Effect.void },
         event: {
@@ -998,6 +1008,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const controller = createReviewController()
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: {
           transform: (fn: (editor: { add: (cmd: { name: string; execute: (cmd: { sessionID: SessionID; prompt: { text: string }; delivery: "steer" | "queue" }) => Effect.Effect<void, unknown> }) => void }) => void) =>
             Effect.sync(() => {
@@ -1137,6 +1152,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: { transform: () => Effect.void },
         event: { subscribe: () => Stream.fromQueue(events) },
         session: {
@@ -1247,6 +1267,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: { transform: () => Effect.void },
         event: { subscribe: () => Stream.fromQueue(events) },
         session: {
@@ -1413,6 +1438,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: { transform: () => Effect.void },
         event: { subscribe: () => Stream.fromQueue(events) },
         session: {
@@ -1545,6 +1575,11 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
 
       const ctx = {
         storage,
+        agent: {
+          get: (input: { agentID: string }) =>
+            Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+        },
+        permission: { assert: () => Effect.void },
         command: { transform: () => Effect.void },
         event: { subscribe: () => Stream.fromQueue(events) },
         session: {

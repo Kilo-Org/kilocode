@@ -36,6 +36,19 @@ const it = testEffect(
 
 const unixLive = process.platform === "win32" ? it.live.skip : it.live
 
+/** The review harness resolves a subagent agent and asks the session's rules before creating children. */
+function spawnHost() {
+  const base = host({})
+  return {
+    agent: {
+      ...base.agent,
+      get: (input: { agentID: string }) =>
+        Effect.succeed({ data: { id: input.agentID, mode: "subagent" } } as never),
+    },
+    permission: { ...base.permission, assert: () => Effect.void as never },
+  }
+}
+
 describe("review command registration", () => {
   it.effect("shows help without a repository or model", () =>
     Effect.gen(function* () {
@@ -688,6 +701,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
 
       let childSeq = 0
       const context = host({
+        ...spawnHost(),
         vcs: {
           ...host({}).vcs,
           get: () =>
@@ -935,6 +949,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const rpcHandlers = new Map<string, (input: unknown) => Effect.Effect<unknown>>()
 
       const context = host({
+        ...spawnHost(),
         vcs: {
           ...host({}).vcs,
           get: () =>
@@ -975,6 +990,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           reload: command.reload,
         },
         session: {
+          get: (() => Effect.succeed({ id: Session.ID.make("ses_review_cancel_wave") })) as never,
           hook: (() => Effect.void) as never,
           context: () => Effect.succeed([]),
           create: (() =>
@@ -1074,6 +1090,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       let childSeq = 0
 
       const context = host({
+        ...spawnHost(),
         storage: {
           get: (key) => Effect.succeed(store.get(key)),
           set: (key, value) =>

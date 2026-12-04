@@ -1,6 +1,7 @@
 import { Model } from "@opencode/core/model"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { FileDiff } from "@opencode/schema/file-diff"
+import type { Permission } from "@opencode/schema/permission"
 import { Provider } from "@opencode/schema/provider"
 import { SessionID } from "@opencode/schema/session-id"
 import { describe, expect, test } from "bun:test"
@@ -70,6 +71,11 @@ describe("review graph-runner harness", () => {
 
     const ctx = {
       storage: memoryStorage(),
+      agent: {
+        get: (input: { agentID: string }) =>
+          Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+      },
+      permission: { assert: () => Effect.void },
       session: {
         get: () => Effect.succeed({ id: parentSessionID }),
         create: () => Effect.succeed({ id: SessionID.make("ses_wrapup_child") }),
@@ -149,6 +155,11 @@ describe("review graph-runner harness", () => {
 
     const ctx = {
       storage: memoryStorage(),
+      agent: {
+        get: (input: { agentID: string }) =>
+          Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+      },
+      permission: { assert: () => Effect.void },
       session: {
         get: () => Effect.succeed({ id: parentSessionID }),
         create: () => Effect.succeed({ id: SessionID.make("ses_early_child") }),
@@ -211,6 +222,11 @@ describe("review graph-runner harness", () => {
 
     const alreadyCtx = {
       storage: memoryStorage(),
+      agent: {
+        get: (input: { agentID: string }) =>
+          Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+      },
+      permission: { assert: () => Effect.void },
       session: {
         get: () => Effect.succeed({ id: parentSessionID }),
         create: () => Effect.succeed({ id: SessionID.make("ses_already_child") }),
@@ -262,6 +278,11 @@ describe("review graph-runner harness", () => {
 
     const stuckCtx = {
       storage: memoryStorage(),
+      agent: {
+        get: (input: { agentID: string }) =>
+          Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+      },
+      permission: { assert: () => Effect.void },
       session: {
         get: () => Effect.succeed({ id: parentSessionID }),
         create: () => Effect.succeed({ id: SessionID.make("ses_stuck_child") }),
@@ -305,6 +326,91 @@ describe("review graph-runner harness", () => {
     expect(stuckInterrupted).toEqual([SessionID.make("ses_stuck_child")])
     expect(stuckSummary.submittedBatches).toEqual([])
     expect(stuckSummary.missingBatches).toEqual(["B1"])
+  })
+
+  test("harness fan-out spawns read-only reviewers with the initiating session's restrictions", async () => {
+    const { run, scope } = makeSingleBatchFixture()
+    const parentSessionID = SessionID.make("ses_spawn_parent")
+    const created: { agent?: string; permissions?: readonly Permission.Rule[] }[] = []
+    const asserted: unknown[] = []
+
+    const ctx = {
+      storage: memoryStorage(),
+      agent: {
+        get: (input: { agentID: string }) =>
+          Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+      },
+      permission: {
+        assert: (input: unknown) => Effect.sync(() => void asserted.push(input)),
+      },
+      session: {
+        get: () =>
+          Effect.succeed({
+            id: parentSessionID,
+            permissions: [
+              { action: "read", resource: "secrets/*", effect: "deny" },
+              { action: "shell", resource: "*", effect: "ask" },
+            ],
+          }),
+        create: (input: { agent?: string; permissions?: readonly Permission.Rule[] }) => {
+          created.push(input)
+          return Effect.succeed({ id: SessionID.make("ses_spawn_child") })
+        },
+        prompt: () => Effect.void,
+        wait: () => Effect.void,
+      },
+    } as unknown as Context
+
+    await Effect.runPromise(runHarnessBatchFanOut({ ctx, parentSessionID, run, scope }))
+
+    expect(asserted).toEqual([
+      expect.objectContaining({
+        action: "subagent",
+        resources: ["explore"],
+        save: ["explore"],
+        sessionID: parentSessionID,
+      }),
+    ])
+    expect(created).toHaveLength(1)
+    expect(created[0]?.agent).toBe("explore")
+    expect(created[0]?.permissions?.[0]).toEqual({ action: "*", resource: "*", effect: "deny" })
+    expect(created[0]?.permissions).toContainEqual({
+      action: "review_submit_batch",
+      resource: "*",
+      effect: "allow",
+    })
+    expect(created[0]?.permissions).toContainEqual({ action: "read", resource: "secrets/*", effect: "deny" })
+    expect(created[0]?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
+  })
+
+  test("harness fan-out creates no child when the initiating agent cannot delegate", async () => {
+    const { run, scope } = makeSingleBatchFixture()
+    const parentSessionID = SessionID.make("ses_denied_parent")
+    let creates = 0
+
+    const ctx = {
+      storage: memoryStorage(),
+      agent: {
+        get: (input: { agentID: string }) =>
+          Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
+      },
+      permission: { assert: () => Effect.fail(new Error("delegation denied")) },
+      session: {
+        get: () => Effect.succeed({ id: parentSessionID }),
+        create: () => {
+          creates += 1
+          return Effect.succeed({ id: SessionID.make("ses_denied_child") })
+        },
+        prompt: () => Effect.void,
+        wait: () => Effect.void,
+      },
+    } as unknown as Context
+
+    const summary = await Effect.runPromise(runHarnessBatchFanOut({ ctx, parentSessionID, run, scope }))
+
+    expect(creates).toBe(0)
+    expect(summary.submittedBatches).toEqual([])
+    expect(summary.missingBatches).toEqual(["B1"])
   })
 
   test("resolveReviewModel strips heavy inherited reasoning variants unless explicitly requested or configured", async () => {

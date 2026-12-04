@@ -4,9 +4,12 @@ import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { KiloQuietChild } from "@opencode/core/kilocode/session/quiet-child"
 import { Model } from "@opencode/core/model"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { Agent } from "@opencode/schema/agent"
+import type { Permission } from "@opencode/schema/permission"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Cause, Duration, Effect, Fiber, Option } from "effect"
+import { KiloSubagentSpawn } from "../subagent-spawn"
 import type { ChangeGraph } from "./graph"
 import { MAX_CONCURRENT_BATCHES, type ReviewBatch } from "./graph-format"
 import type { ReviewGraphStore } from "./graph-summary"
@@ -31,6 +34,24 @@ const MAX_PROMPT_EXTERNAL_CALLERS = 10
 const MAX_SYNTHESIS_SNIPPET_LINES = 20
 /** SUGGESTION findings below this confidence are dropped from the synthesis prompt (CRITICAL/WARNING are kept). */
 export const MIN_SYNTHESIS_SUGGESTION_CONFIDENCE = 65
+
+// Explore is already a read-only subagent, so Ask denies it and Plan/Code allow it through the subagent permission.
+const REVIEW_AGENT = Agent.ID.make("explore")
+// The child's own agent rules allow shell and external reads; this allowlist is evaluated after them and caps the
+// batch reviewer to reading the diff and submitting findings.
+const REVIEW_PERMISSIONS: Permission.Ruleset = [
+  { action: "*", resource: "*", effect: "deny" },
+  { action: "read", resource: "*", effect: "allow" },
+  // Keep the default secret-file guard after the broad read allow; the review never needs these to judge a diff.
+  { action: "read", resource: "*.env", effect: "deny" },
+  { action: "read", resource: "*.env.*", effect: "deny" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+  { action: "grep", resource: "*", effect: "allow" },
+  { action: "glob", resource: "*", effect: "allow" },
+  { action: "review_get_batch", resource: "*", effect: "allow" },
+  { action: "review_get_callers", resource: "*", effect: "allow" },
+  { action: "review_submit_batch", resource: "*", effect: "allow" },
+]
 
 /** True while a session ID belongs to an ephemeral harness-spawned batch reviewer (never auto-reviewed). */
 export function isHarnessReviewSession(sessionID: string): boolean {
@@ -71,9 +92,11 @@ export const resolveReviewModel = Effect.fn("KiloReview.resolveReviewModel")(fun
   }
   const candidates = yield* collectModelCandidates(ctx, preferSmallModel)
   const available = Option.isSome(modelService)
-    ? yield* modelService.value.available().pipe(
-        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-      )
+    ? yield* modelService.value
+        .available()
+        .pipe(
+          Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+        )
     : undefined
 
   for (const candidate of candidates) {
@@ -110,9 +133,9 @@ export const resolveReviewContextTokens = Effect.fn("KiloReview.resolveReviewCon
   if (!ref) return undefined
   const modelService = yield* Effect.serviceOption(Model.Service)
   if (Option.isNone(modelService)) return undefined
-  const info = yield* modelService.value.get(ref.providerID, ref.id).pipe(
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-  )
+  const info = yield* modelService.value
+    .get(ref.providerID, ref.id)
+    .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))))
   return info?.limit.context
 })
 
@@ -125,9 +148,9 @@ export const validateReviewModelOverride = Effect.fn("KiloReview.validateReviewM
   if (!options.model && !options.variant) return
   const modelService = yield* Effect.serviceOption(Model.Service)
   if (Option.isNone(modelService)) return
-  const available = yield* modelService.value.available().pipe(
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-  )
+  const available = yield* modelService.value
+    .available()
+    .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))))
   if (!available) return
   if (options.model) {
     const info = available.find((m) => m.providerID === options.model!.providerID && m.id === options.model!.id)
@@ -195,19 +218,18 @@ export const resolveTopLevelSessionModel = Effect.fn("KiloReview.resolveTopLevel
   return listed.find((agent) => agent.id === root.agent)?.model
 })
 
-const findTopLevelSession = Effect.fn("KiloReview.findTopLevelSession")(function* (
-  ctx: Context,
-  sessionID: SessionID,
-) {
+const findTopLevelSession = Effect.fn("KiloReview.findTopLevelSession")(function* (ctx: Context, sessionID: SessionID) {
   const visited = new Set<string>()
   let currentID: SessionID = sessionID
   let current: { readonly parentID?: SessionID; readonly model?: Model.Ref; readonly agent?: string } | undefined
   for (let depth = 0; depth < MAX_SESSION_ANCESTRY_DEPTH; depth++) {
     if (visited.has(currentID)) break
     visited.add(currentID)
-    const session = yield* ctx.session.get({ sessionID: currentID }).pipe(
-      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-    )
+    const session = yield* ctx.session
+      .get({ sessionID: currentID })
+      .pipe(
+        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+      )
     if (!session) break
     current = session
     if (!session.parentID) break
@@ -265,9 +287,9 @@ const resolveHarnessSmallModel = Effect.fn("KiloReview.resolveHarnessSmallModel"
       Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
     ))
   if (!providerID) return undefined
-  const small = yield* modelService.value.small(providerID).pipe(
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
-  )
+  const small = yield* modelService.value
+    .small(providerID)
+    .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))))
   if (!small) return undefined
   return Model.Ref.make({ providerID: small.providerID, id: small.id })
 })
@@ -297,9 +319,9 @@ export const resolveReviewParallelism = Effect.fn("KiloReview.resolveReviewParal
   }
   const config = yield* Effect.serviceOption(Config.Service)
   if (Option.isSome(config)) {
-    const entries = yield* config.value.entries().pipe(
-      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]))),
-    )
+    const entries = yield* config.value
+      .entries()
+      .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]))))
     const configured = KiloConfigPolicy.reviewConfig(entries).parallelism
     if (configured !== undefined) return configured
   }
@@ -307,10 +329,10 @@ export const resolveReviewParallelism = Effect.fn("KiloReview.resolveReviewParal
 })
 
 /**
- * Harness-driven vertical batch fan-out: creates child sessions directly via `ctx.session.create({ parentID })`,
- * runs them in deterministic Effect waves bounded by the resolved review parallelism, waits via `ctx.session.wait`,
- * and aggregates validated `ReviewFinding[]` in TypeScript via `summarizeReviewRun`—eliminating Lead Turn 1
- * orchestration overhead completely.
+ * Harness-driven vertical batch fan-out: prepares one restricted child spawn (read-only agent, allowlist and the
+ * initiating session's restrictions), runs the batches in deterministic Effect waves bounded by the resolved review
+ * parallelism, waits via `ctx.session.wait`, and aggregates validated `ReviewFinding[]` in TypeScript via
+ * `summarizeReviewRun`—eliminating Lead Turn 1 orchestration overhead completely.
  */
 export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut")(function* (input: {
   readonly ctx: Context
@@ -350,6 +372,25 @@ export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut
     )
   }
 
+  // Fail closed: a review whose initiating agent cannot delegate, or whose reviewer agent is primary, produces no
+  // child sessions. Callers fall back to the standard review flow instead of widening the parent's permissions.
+  const spawn = yield* KiloSubagentSpawn.prepare(ctx, {
+    parentSessionID,
+    agentID: REVIEW_AGENT,
+    permissions: REVIEW_PERMISSIONS,
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Harness review could not prepare a restricted batch reviewer", {
+            reviewId: run.reviewId,
+            parentSessionID,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(undefined)),
+    ),
+  )
+  if (!spawn) return summarizeReviewRun(run)
+
   let completed = 0
   const total = run.batches.length
   yield* Effect.forEach(
@@ -360,6 +401,7 @@ export const runHarnessBatchFanOut = Effect.fn("KiloReview.runHarnessBatchFanOut
         bus,
         graphStore,
         parentSessionID,
+        spawn,
         run,
         batch,
         scope,
@@ -384,6 +426,7 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
   readonly bus?: Bus.Interface
   readonly graphStore?: ReviewGraphStore
   readonly parentSessionID: SessionID
+  readonly spawn: KiloSubagentSpawn.Plan
   readonly run: ReviewRun
   readonly batch: ReviewBatch
   readonly scope: Scope
@@ -399,6 +442,7 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
     bus,
     graphStore,
     parentSessionID,
+    spawn,
     run,
     batch,
     scope,
@@ -423,18 +467,15 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
     Effect.gen(function* () {
       let completed = false
       const child = yield* Effect.acquireRelease(
-        ctx.session.create({
-          id: KiloQuietChild.createSessionID(),
-          parentID: parentSessionID,
+        KiloSubagentSpawn.spawn(ctx, spawn, {
           title: `Review ${batch.id}${batch.isPureEcho ? " [PURE-ECHO]" : ""} (${batch.files.length} file${batch.files.length === 1 ? "" : "s"})`,
-          ...(model ? { model } : {}),
+          model,
+          quiet: true,
         }),
         (created) =>
           Effect.gen(function* () {
             if (!completed && typeof ctx.session.interrupt === "function") {
-              yield* ctx.session
-                .interrupt({ sessionID: created.id })
-                .pipe(Effect.catchCause(() => Effect.void))
+              yield* ctx.session.interrupt({ sessionID: created.id }).pipe(Effect.catchCause(() => Effect.void))
             }
           }),
       )
@@ -645,7 +686,9 @@ function formatInlineBatchPayload(payload: Extract<BatchPayload, { ok: true }>):
         }
         break
       case "echo":
-        lines.push(`Identical shape to ${hunk.echoOf} (${hunk.shapeClassId}); compare identifiers and literals for outliers.`)
+        lines.push(
+          `Identical shape to ${hunk.echoOf} (${hunk.shapeClassId}); compare identifiers and literals for outliers.`,
+        )
         break
       case "read-from-disk":
         lines.push(
@@ -671,7 +714,9 @@ function formatInlineBatchPayload(payload: Extract<BatchPayload, { ok: true }>):
   if (payload.externalCallers.length > 0) {
     lines.push(`### External callers (${payload.externalCallerTotal})`)
     for (const caller of payload.externalCallers.slice(0, MAX_PROMPT_EXTERNAL_CALLERS)) {
-      lines.push(`- ${caller.id} ${quoted(caller.file)}:${caller.line} [${quoted(caller.symbol)}]: ${JSON.stringify(caller.snippet)}`)
+      lines.push(
+        `- ${caller.id} ${quoted(caller.file)}:${caller.line} [${quoted(caller.symbol)}]: ${JSON.stringify(caller.snippet)}`,
+      )
     }
     lines.push("")
   }
@@ -693,7 +738,9 @@ export function formatBlockingFixDirective(input: {
     "",
   ]
   for (const [idx, f] of input.findings.entries()) {
-    lines.push(`${idx + 1}. [${f.severity}] \`${quoted(f.file)}:${f.line}\` (${f.track}, ${f.confidence}% confidence, target \`${f.targetId}\`): ${f.title}`)
+    lines.push(
+      `${idx + 1}. [${f.severity}] \`${quoted(f.file)}:${f.line}\` (${f.track}, ${f.confidence}% confidence, target \`${f.targetId}\`): ${f.title}`,
+    )
     lines.push(`   - **Problem:** ${f.problem}`)
     lines.push(`   - **Suggestion:** ${f.suggestion}`)
   }
