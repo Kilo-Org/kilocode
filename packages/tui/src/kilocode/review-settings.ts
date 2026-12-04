@@ -1,20 +1,11 @@
-import { dict } from "@kilocode/kilo-i18n/en"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
+import { kiloCopy } from "./copy"
 
 const PARALLELISM_PRESETS = [1, 2, 4, 8, 12, 16, 24, 32] as const
-
-type ReviewCopyKey = keyof typeof dict
-
-function copy(key: ReviewCopyKey, params: Record<string, string | number> = {}): string {
-  return Object.entries(params).reduce<string>(
-    (text, [name, value]) => text.replaceAll(`{{${name}}}`, () => String(value)),
-    dict[key],
-  )
-}
 
 export type ReviewSettingsRpc = {
   getSettings: (input: KiloReviewRpc.GetSettingsInput) => Promise<KiloReviewRpc.ReviewSettings>
@@ -26,42 +17,42 @@ function formatModelLabel(ref: Model.Ref | null, fallback: string): string {
 }
 
 function formatParallelismLabel(value: number | null, fallback: string): string {
-  return value === null ? fallback : copy("review.graph.settings.parallelismValue", { count: value })
+  return value === null ? fallback : kiloCopy("review.graph.settings.parallelismValue", { count: value })
 }
 
 export async function openReviewSettingsPicker(context: Plugin.Context, rpc: ReviewSettingsRpc) {
   const settings = await rpc.getSettings({}).catch(() => undefined)
   if (!settings) {
-    context.ui.toast.show({ message: copy("review.graph.settings.loadFailed"), variant: "error" })
+    context.ui.toast.show({ message: kiloCopy("review.graph.settings.loadFailed"), variant: "error" })
     return
   }
 
   const target = await context.ui.dialog.select<"review" | "autoreview" | "parallelism" | "toggle">({
-    title: copy("review.graph.settings.title"),
+    title: kiloCopy("review.graph.settings.title"),
     options: [
       {
         value: "autoreview",
-        title: copy("settings.review.autoModel.title"),
-        description: formatModelLabel(settings.autoReviewModel, copy("settings.review.autoModel.default")),
+        title: kiloCopy("settings.review.autoModel.title"),
+        description: formatModelLabel(settings.autoReviewModel, kiloCopy("settings.review.autoModel.default")),
       },
       {
         value: "review",
-        title: copy("settings.review.model.title"),
-        description: formatModelLabel(settings.reviewModel, copy("settings.review.model.default")),
+        title: kiloCopy("settings.review.model.title"),
+        description: formatModelLabel(settings.reviewModel, kiloCopy("settings.review.model.default")),
       },
       {
         value: "parallelism",
-        title: copy("settings.review.parallelism.title"),
-        description: formatParallelismLabel(settings.reviewParallelism, copy("settings.review.parallelism.default")),
+        title: kiloCopy("settings.review.parallelism.title"),
+        description: formatParallelismLabel(settings.reviewParallelism, kiloCopy("settings.review.parallelism.default")),
       },
       {
         value: "toggle",
         title: settings.autoReviewEnabled
-          ? copy("review.graph.settings.disableAuto")
-          : copy("review.graph.settings.enableAuto"),
+          ? kiloCopy("review.graph.settings.disableAuto")
+          : kiloCopy("review.graph.settings.enableAuto"),
         description: settings.autoReviewEnabled
-          ? copy("review.graph.settings.enabled")
-          : copy("review.graph.settings.disabled"),
+          ? kiloCopy("review.graph.settings.enabled")
+          : kiloCopy("review.graph.settings.disabled"),
       },
     ],
   })
@@ -70,13 +61,13 @@ export async function openReviewSettingsPicker(context: Plugin.Context, rpc: Rev
   if (target === "toggle") {
     const updated = await rpc.setSettings({ autoReviewEnabled: !settings.autoReviewEnabled }).catch(() => undefined)
     if (!updated) {
-      context.ui.toast.show({ message: copy("review.graph.settings.saveFailed"), variant: "error" })
+      context.ui.toast.show({ message: kiloCopy("review.graph.settings.saveFailed"), variant: "error" })
       return
     }
     context.ui.toast.show({
       message: updated.autoReviewEnabled
-        ? copy("review.graph.settings.autoEnabled")
-        : copy("review.graph.settings.autoDisabled"),
+        ? kiloCopy("review.graph.settings.autoEnabled")
+        : kiloCopy("review.graph.settings.autoDisabled"),
       variant: "info",
     })
     return
@@ -93,7 +84,7 @@ export async function openReviewSettingsPicker(context: Plugin.Context, rpc: Rev
 export async function openReviewParallelismPicker(context: Plugin.Context, rpc: ReviewSettingsRpc) {
   const settings = await rpc.getSettings({}).catch(() => undefined)
   if (!settings) {
-    context.ui.toast.show({ message: copy("review.graph.settings.loadFailed"), variant: "error" })
+    context.ui.toast.show({ message: kiloCopy("review.graph.settings.loadFailed"), variant: "error" })
     return
   }
   await pickParallelism(context, rpc, settings)
@@ -106,13 +97,13 @@ async function pickModel(
   target: "review" | "autoreview",
 ) {
   const fallback =
-    target === "autoreview" ? copy("settings.review.autoModel.default") : copy("settings.review.model.default")
+    target === "autoreview" ? kiloCopy("settings.review.autoModel.default") : kiloCopy("settings.review.model.default")
   const available = (context.data.location.model.list() ?? []).filter((m) => m.enabled)
   const options: DialogSelectOption<string>[] = [
     {
       value: "__default__",
-      title: copy("review.graph.settings.defaultOption", { fallback }),
-      category: copy("review.graph.settings.defaultCategory"),
+      title: kiloCopy("review.graph.settings.defaultOption", { fallback }),
+      category: kiloCopy("review.graph.settings.defaultCategory"),
     },
     ...available.map((m) => ({
       value: `${m.providerID}\u0000${m.id}`,
@@ -125,8 +116,8 @@ async function pickModel(
   const chosen = await context.ui.dialog.select<string>({
     title:
       target === "autoreview"
-        ? copy("review.graph.settings.selectAuto")
-        : copy("review.graph.settings.selectReview"),
+        ? kiloCopy("review.graph.settings.selectAuto")
+        : kiloCopy("review.graph.settings.selectReview"),
     options,
     current: currentRef ? `${currentRef.providerID}\u0000${currentRef.id}` : "__default__",
   })
@@ -143,12 +134,12 @@ async function pickModel(
   const patch = target === "autoreview" ? { autoReviewModel: nextRef } : { reviewModel: nextRef }
   const updated = await rpc.setSettings(patch).catch(() => undefined)
   if (!updated) {
-    context.ui.toast.show({ message: copy("settings.review.saveFailed"), variant: "error" })
+    context.ui.toast.show({ message: kiloCopy("settings.review.saveFailed"), variant: "error" })
     return
   }
   const label = formatModelLabel(nextRef, fallback)
   context.ui.toast.show({
-    message: copy(
+    message: kiloCopy(
       target === "autoreview" ? "review.graph.settings.autoModelSet" : "review.graph.settings.reviewModelSet",
       { label },
     ),
@@ -161,21 +152,21 @@ async function pickParallelism(
   rpc: ReviewSettingsRpc,
   settings: KiloReviewRpc.ReviewSettings,
 ) {
-  const fallback = copy("settings.review.parallelism.default")
+  const fallback = kiloCopy("settings.review.parallelism.default")
   const options: DialogSelectOption<string>[] = [
     {
       value: "__default__",
-      title: copy("review.graph.settings.defaultOption", { fallback }),
-      category: copy("review.graph.settings.defaultCategory"),
+      title: kiloCopy("review.graph.settings.defaultOption", { fallback }),
+      category: kiloCopy("review.graph.settings.defaultCategory"),
     },
     ...PARALLELISM_PRESETS.map((count) => ({
       value: String(count),
-      title: copy("review.graph.settings.parallelismValue", { count }),
+      title: kiloCopy("review.graph.settings.parallelismValue", { count }),
     })),
     {
       value: "__custom__",
-      title: copy("review.graph.settings.parallelismCustom"),
-      description: copy("review.graph.settings.parallelismCustomDesc"),
+      title: kiloCopy("review.graph.settings.parallelismCustom"),
+      description: kiloCopy("review.graph.settings.parallelismCustomDesc"),
     },
   ]
   const current =
@@ -186,7 +177,7 @@ async function pickParallelism(
         : "__custom__"
 
   const chosen = await context.ui.dialog.select<string>({
-    title: copy("review.graph.settings.selectParallelism"),
+    title: kiloCopy("review.graph.settings.selectParallelism"),
     options,
     current,
   })
@@ -197,12 +188,12 @@ async function pickParallelism(
 
   const updated = await rpc.setSettings({ reviewParallelism: next }).catch(() => undefined)
   if (!updated) {
-    context.ui.toast.show({ message: copy("review.graph.settings.saveFailed"), variant: "error" })
+    context.ui.toast.show({ message: kiloCopy("review.graph.settings.saveFailed"), variant: "error" })
     return
   }
   const label = formatParallelismLabel(next, fallback)
   context.ui.toast.show({
-    message: copy("review.graph.settings.parallelismSet", { label }),
+    message: kiloCopy("review.graph.settings.parallelismSet", { label }),
     variant: "info",
   })
 }
@@ -215,7 +206,7 @@ async function resolveChosenParallelism(
   if (chosen === "__default__") return null
   if (chosen !== "__custom__") return Number(chosen)
   const raw = await context.ui.dialog.prompt({
-    title: copy("review.graph.settings.parallelismPrompt"),
+    title: kiloCopy("review.graph.settings.parallelismPrompt"),
     placeholder: current !== null ? String(current) : String(KiloReviewRpc.DEFAULT_PARALLELISM),
     value: current !== null ? String(current) : "",
   })
@@ -223,12 +214,12 @@ async function resolveChosenParallelism(
   const trimmed = raw.trim()
   if (!trimmed) return null
   if (!/^\d+$/.test(trimmed)) {
-    context.ui.toast.show({ message: copy("settings.review.parallelism.invalid"), variant: "error" })
+    context.ui.toast.show({ message: kiloCopy("settings.review.parallelism.invalid"), variant: "error" })
     return undefined
   }
   const parsed = Number(trimmed)
   if (!Number.isInteger(parsed) || parsed < KiloReviewRpc.MIN_PARALLELISM || parsed > KiloReviewRpc.MAX_PARALLELISM) {
-    context.ui.toast.show({ message: copy("settings.review.parallelism.invalid"), variant: "error" })
+    context.ui.toast.show({ message: kiloCopy("settings.review.parallelism.invalid"), variant: "error" })
     return undefined
   }
   return parsed

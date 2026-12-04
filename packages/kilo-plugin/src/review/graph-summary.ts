@@ -4,7 +4,7 @@ import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Cause, Effect } from "effect"
-import type { CausalEdge, ChangeGraph, IndexedHunk } from "./graph"
+import type { ChangeGraph, IndexedHunk } from "./graph"
 import { MAX_EDGES_PER_BATCH, type ReviewBatch } from "./graph-format"
 import { buildChangeGraphMermaid, formatReviewGraphMarkdown, serializeMermaidFlowchart } from "./graph-mermaid"
 import type { ReviewRun } from "./graph-tools"
@@ -12,7 +12,6 @@ import type { ReviewRun } from "./graph-tools"
 export const REVIEW_GRAPH_NOTICE_SOURCE = "kilo.review.graph"
 const MAX_TRACKED_SESSIONS = 32
 const MAX_CALLERS_PER_BATCH_SUMMARY = 10
-const TREE_EDGE_KINDS = new Set<CausalEdge["kind"]>(["def-use", "same-function", "rename"])
 
 export interface ReviewGraphStore {
   readonly get: (sessionID: SessionID) => KiloReviewRpc.GraphSummary | null
@@ -75,22 +74,25 @@ export function buildBatchSummaries(
     })
 
     const edges: KiloReviewRpc.EdgeSummary[] = graph.edges
-      .filter((edge) => TREE_EDGE_KINDS.has(edge.kind) && (hunkSet.has(edge.fromId) || hunkSet.has(edge.toId)))
-      .slice(0, MAX_EDGES_PER_BATCH)
-      .map((edge) => {
+      .flatMap((edge) => {
+        if (!KiloReviewRpc.isSummaryEdgeKind(edge.kind)) return []
+        if (!hunkSet.has(edge.fromId) && !hunkSet.has(edge.toId)) return []
         const other = hunkSet.has(edge.fromId) ? edge.toId : edge.fromId
         const otherBatch = batchByHunk.get(other)
         const otherHunk = graph.hunks[other]
         const cross = otherBatch && otherBatch !== batch.id
-        return {
-          from: edge.fromId,
-          to: edge.toId,
-          kind: edge.kind,
-          ...(edge.symbol ? { symbol: edge.symbol } : {}),
-          ...(cross ? { targetBatch: otherBatch } : {}),
-          ...(cross && otherHunk ? { targetFile: otherHunk.file } : {}),
-        }
+        return [
+          {
+            from: edge.fromId,
+            to: edge.toId,
+            kind: edge.kind,
+            ...(edge.symbol ? { symbol: edge.symbol } : {}),
+            ...(cross ? { targetBatch: otherBatch } : {}),
+            ...(cross && otherHunk ? { targetFile: otherHunk.file } : {}),
+          },
+        ]
       })
+      .slice(0, MAX_EDGES_PER_BATCH)
 
     const callers: KiloReviewRpc.CallerSummary[] = batch.externalCallerIds
       .slice(0, MAX_CALLERS_PER_BATCH_SUMMARY)

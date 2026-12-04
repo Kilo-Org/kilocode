@@ -42,11 +42,17 @@ export const HunkSummary = Schema.Struct({
   echoCount: Schema.Int.pipe(optional),
 }).annotate({ identifier: "KiloReview.HunkSummary" })
 
+export const SummaryEdgeKind = Schema.Literals(["def-use", "same-function", "rename"]).annotate({
+  identifier: "KiloReview.SummaryEdgeKind",
+})
+export type SummaryEdgeKind = typeof SummaryEdgeKind.Type
+export const isSummaryEdgeKind = Schema.is(SummaryEdgeKind)
+
 export interface EdgeSummary extends Schema.Schema.Type<typeof EdgeSummary> {}
 export const EdgeSummary = Schema.Struct({
   from: Schema.String,
   to: Schema.String,
-  kind: Schema.String,
+  kind: SummaryEdgeKind,
   symbol: Schema.String.pipe(optional),
   targetBatch: Schema.String.pipe(optional),
   targetFile: Schema.String.pipe(optional),

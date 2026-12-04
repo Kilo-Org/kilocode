@@ -2,7 +2,6 @@
 // Review change graph `session.panel` + `sidebar.content` plugin: stays in sync with `kilocode.review` RPC
 // (`getGraph` + `graphUpdated`), summarizes live parallel review batches in the right-hand sidebar without
 // hijacking it, and renders a keyboard-navigable vertical tree/DAG in `/review-graph`.
-import { dict } from "@kilocode/kilo-i18n/en"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
@@ -12,6 +11,7 @@ import { Spinner } from "../component/spinner"
 import { useTheme, useThemes } from "../context/theme"
 import { usePlugin } from "../plugin/context"
 import { getScrollAcceleration } from "../util/scroll"
+import { kiloCopy, type KiloCopyKey } from "./copy"
 import { openReviewParallelismPicker, openReviewSettingsPicker } from "./review-settings"
 
 export const REVIEW_GRAPH_PANEL = "review-graph"
@@ -34,13 +34,8 @@ const IDLE_STATUS: Status = {
   totalBatches: 0,
 }
 
-type ReviewCopyKey = keyof typeof dict
-
-function copy(key: ReviewCopyKey, params: Record<string, string | number> = {}): string {
-  return Object.entries(params).reduce<string>(
-    (text, [name, value]) => text.replaceAll(`{{${name}}}`, () => String(value)),
-    dict[key],
-  )
+function countLabel(one: KiloCopyKey, other: KiloCopyKey, count: number): string {
+  return kiloCopy(count === 1 ? one : other, { count })
 }
 
 /** Per-session review graph store with version guards and LRU eviction so stale RPC reads cannot overwrite newer SSE updates. */
@@ -199,12 +194,15 @@ export function reviewGraph(context: Plugin.Context) {
     if (typeof rpc.cancel !== "function") return
     const result = await rpc.cancel({ sessionID }, sessionLocation(sessionID)).catch(() => undefined)
     if (!result) {
-      context.ui.toast.show({ message: copy("review.graph.cancel.failed"), variant: "error" })
+      context.ui.toast.show({ message: kiloCopy("review.graph.cancel.failed"), variant: "error" })
+      void statusStore.load(sessionID)
       return
     }
     if (result.cancelled) {
-      context.ui.toast.show({ message: copy("review.graph.cancel.cancelled"), variant: "info" })
+      context.ui.toast.show({ message: kiloCopy("review.graph.cancel.cancelled"), variant: "info" })
+      return
     }
+    void statusStore.load(sessionID)
   }
 
   const armOrCancel = (sessionID: string) => {
@@ -269,12 +267,12 @@ export function reviewGraph(context: Plugin.Context) {
         const status = current()
         if (!status?.active) return undefined
         if (status.phase === "running" && status.totalBatches > 0) {
-          return copy("review.graph.status.running", {
+          return kiloCopy("review.graph.status.running", {
             completed: status.completedBatches,
             total: status.totalBatches,
           })
         }
-        return copy("review.graph.status.preparing")
+        return kiloCopy("review.graph.status.preparing")
       }
       return (
         <Show when={label()}>
@@ -292,7 +290,7 @@ export function reviewGraph(context: Plugin.Context) {
                 fg={cancelArmed() ? theme.text.feedback.warning.base : theme.text.muted}
                 wrapMode="none"
               >
-                {cancelArmed() ? copy("review.graph.status.escConfirm") : copy("review.graph.status.escCancel")}
+                {cancelArmed() ? kiloCopy("review.graph.status.escConfirm") : kiloCopy("review.graph.status.escCancel")}
               </text>
             </box>
           )}
@@ -334,7 +332,7 @@ export function reviewGraph(context: Plugin.Context) {
         commands: [
           {
             id: "kilo.review.graph",
-            title: dict["review.graph.toggle"],
+            title: kiloCopy("review.graph.toggle"),
             group: "Kilo",
             palette: true,
             slash: { name: "review-graph" },
@@ -353,7 +351,7 @@ export function reviewGraph(context: Plugin.Context) {
           },
           {
             id: "kilo.review.model",
-            title: copy("review.graph.model.command"),
+            title: kiloCopy("review.graph.model.command"),
             group: "Kilo",
             palette: true,
             slash: { name: "review-model", aliases: ["review-settings"] },
@@ -363,7 +361,7 @@ export function reviewGraph(context: Plugin.Context) {
           },
           {
             id: "kilo.review.parallelism",
-            title: copy("review.graph.parallelism.command"),
+            title: kiloCopy("review.graph.parallelism.command"),
             group: "Kilo",
             palette: true,
             slash: { name: "review-parallelism" },
@@ -373,7 +371,7 @@ export function reviewGraph(context: Plugin.Context) {
           },
           {
             id: "kilo.review.cancel",
-            title: copy("review.graph.cancel.command"),
+            title: kiloCopy("review.graph.cancel.command"),
             group: "Kilo",
             palette: true,
             enabled: () => Boolean(activeStatus()?.active),
@@ -397,7 +395,7 @@ export function reviewGraph(context: Plugin.Context) {
         commands: [
           {
             bind: "escape",
-            title: copy("review.graph.cancel.command"),
+            title: kiloCopy("review.graph.cancel.command"),
             group: "Kilo",
             run: () => {
               const id = activeSession()
@@ -468,7 +466,7 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
           }}
         >
           <text fg={theme.text.base} attributes={TextAttributes.BOLD} flexGrow={1} wrapMode="none" truncate>
-            {copy("review.graph.sidebar.title", { completed: completed(), total: batches().length })}
+            {kiloCopy("review.graph.sidebar.title", { completed: completed(), total: batches().length })}
           </text>
           <text fg={theme.text.muted} wrapMode="none">
             /review-graph
@@ -492,7 +490,7 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
               <text fg={theme.text.muted} flexGrow={1} minWidth={0} wrapMode="none" truncate>
                 {batch.files.length}f · {batch.hunks.length}h
                 {batch.findingsCount > 0 ? ` · ${batch.findingsCount}!` : ""}
-                {batch.isPureEcho ? " echo" : ""}
+                {batch.isPureEcho ? ` ${kiloCopy("review.graph.sidebar.echo")}` : ""}
               </text>
             </box>
           )}
@@ -504,7 +502,7 @@ export function SidebarReviewBatches(props: { graph: Summary | undefined; onOpen
             }}
           >
             <text fg={theme.text.muted} wrapMode="none">
-              {copy("review.graph.sidebar.more", { count: overflowCount() })}
+              {kiloCopy("review.graph.sidebar.more", { count: overflowCount() })}
             </text>
           </box>
         </Show>
@@ -602,11 +600,15 @@ function BatchTreeNode(props: {
             {props.batch()!.id}
           </text>
           <text fg={theme.text.muted} flexGrow={1} minWidth={0} wrapMode="none" truncate>
-            {props.batch()!.files.length} file{props.batch()!.files.length === 1 ? "" : "s"} · {props.batch()!.hunks.length} hunk
-            {props.batch()!.hunks.length === 1 ? "" : "s"}
-            {props.batch()!.totalCallers > 0 ? ` · ${props.batch()!.totalCallers} caller${props.batch()!.totalCallers === 1 ? "" : "s"}` : ""}
-            {props.batch()!.findingsCount > 0 ? ` · ${props.batch()!.findingsCount} finding${props.batch()!.findingsCount === 1 ? "" : "s"}` : ""}
-            {props.batch()!.isPureEcho ? " [PURE-ECHO]" : ""}
+            {countLabel("review.graph.batch.files.one", "review.graph.batch.files.other", props.batch()!.files.length)} ·{" "}
+            {countLabel("review.graph.batch.hunks.one", "review.graph.batch.hunks.other", props.batch()!.hunks.length)}
+            {props.batch()!.totalCallers > 0
+              ? ` · ${countLabel("review.graph.batch.callers.one", "review.graph.batch.callers.other", props.batch()!.totalCallers)}`
+              : ""}
+            {props.batch()!.findingsCount > 0
+              ? ` · ${countLabel("review.graph.batch.findings.one", "review.graph.batch.findings.other", props.batch()!.findingsCount)}`
+              : ""}
+            {props.batch()!.isPureEcho ? ` ${kiloCopy("review.graph.batch.pureEcho")}` : ""}
           </text>
         </box>
         <Show when={props.expanded}>
@@ -616,7 +618,7 @@ function BatchTreeNode(props: {
                 <text fg={theme.text.base} wrapMode="none" truncate>
                   ├─ {hunk.id} {hunk.file}:{hunk.range}
                   {hunk.symbol ? ` (${hunk.symbol})` : ""} [{hunk.provenance}]
-                  {hunk.echoCount !== undefined ? ` [echo x${hunk.echoCount}]` : ""}
+                  {hunk.echoCount !== undefined ? ` ${kiloCopy("review.graph.hunk.echo", { count: hunk.echoCount })}` : ""}
                 </text>
               )}
             </For>
@@ -631,14 +633,14 @@ function BatchTreeNode(props: {
               <For each={callers()}>
                 {(caller) => (
                   <text fg={theme.text.muted} wrapMode="none" truncate>
-                    └─ caller {caller.file}:{caller.line} [{caller.symbol}]
+                    └─ {kiloCopy("review.graph.caller.entry", { file: caller.file, line: caller.line, symbol: caller.symbol })}
                   </text>
                 )}
               </For>
               <Show when={(props.batch()?.totalCallers ?? 0) > callers().length}>
                 <text fg={theme.text.muted} wrapMode="none">
                   {"   "}
-                  {copy("review.graph.callers.more", {
+                  {kiloCopy("review.graph.callers.more", {
                     count: (props.batch()?.totalCallers ?? 0) - callers().length,
                   })}
                 </text>
@@ -729,28 +731,28 @@ export function ReviewGraphPanel(props: {
     commands: [
       {
         id: "kilo.review.graph.close",
-        title: dict["review.graph.close"],
+        title: kiloCopy("review.graph.close"),
         group: "Kilo",
         bind: "escape,q",
         run: () => props.panel.close(),
       },
       {
         id: "kilo.review.graph.down",
-        title: copy("review.graph.nav.down"),
+        title: kiloCopy("review.graph.nav.down"),
         group: "Kilo",
         bind: "j,down",
         run: () => moveCursor(1),
       },
       {
         id: "kilo.review.graph.up",
-        title: copy("review.graph.nav.up"),
+        title: kiloCopy("review.graph.nav.up"),
         group: "Kilo",
         bind: "k,up",
         run: () => moveCursor(-1),
       },
       {
         id: "kilo.review.graph.toggle",
-        title: copy("review.graph.nav.toggle"),
+        title: kiloCopy("review.graph.nav.toggle"),
         group: "Kilo",
         bind: "return,space",
         run: () => {
@@ -760,21 +762,21 @@ export function ReviewGraphPanel(props: {
       },
       {
         id: "kilo.review.graph.toggle-all",
-        title: copy("review.graph.nav.toggleAll"),
+        title: kiloCopy("review.graph.nav.toggleAll"),
         group: "Kilo",
         bind: "a",
         run: () => toggleAll(),
       },
       {
         id: "kilo.review.graph.fullscreen",
-        title: copy("review.graph.nav.fullscreen"),
+        title: kiloCopy("review.graph.nav.fullscreen"),
         group: "Kilo",
         bind: "f",
         run: () => props.panel.toggleFullscreen(),
       },
       {
         id: "kilo.review.graph.cancel",
-        title: copy("review.graph.cancel.command"),
+        title: kiloCopy("review.graph.cancel.command"),
         group: "Kilo",
         bind: "c",
         enabled: () => Boolean(props.active && props.onCancel),
@@ -802,7 +804,7 @@ export function ReviewGraphPanel(props: {
         backgroundColor={theme.background.raised.base}
       >
         <text fg={theme.text.base} flexGrow={1} minWidth={0} wrapMode="none" truncate>
-          ◈ {props.graph?.title ?? dict["review.graph.title"]}
+          ◈ {props.graph?.title ?? kiloCopy("review.graph.title")}
         </text>
         <Show when={props.active && props.onCancel}>
           <box
@@ -818,7 +820,7 @@ export function ReviewGraphPanel(props: {
               fg={hoverCancel() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
               wrapMode="none"
             >
-              ■ {copy("review.graph.cancel.command")}
+              ■ {kiloCopy("review.graph.cancel.command")}
             </text>
           </box>
         </Show>
@@ -835,7 +837,7 @@ export function ReviewGraphPanel(props: {
             fg={hoverClose() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
             wrapMode="none"
           >
-            × {dict["review.graph.close"]}
+            × {kiloCopy("review.graph.close")}
           </text>
         </box>
       </box>
@@ -853,7 +855,7 @@ export function ReviewGraphPanel(props: {
             when={props.graph !== undefined}
             fallback={
               <text fg={theme.text.muted} wrapMode="word">
-                {dict["review.graph.empty"]}
+                {kiloCopy("review.graph.empty")}
               </text>
             }
           >
@@ -893,7 +895,7 @@ export function ReviewGraphPanel(props: {
       </scrollbox>
       <box paddingLeft={2} paddingRight={2} paddingTop={0} paddingBottom={1} flexShrink={0}>
         <text fg={theme.text.muted} wrapMode="none" truncate>
-          {props.active ? copy("review.graph.footerActive") : copy("review.graph.footer")}
+          {props.active ? kiloCopy("review.graph.footerActive") : kiloCopy("review.graph.footer")}
         </text>
       </box>
     </box>

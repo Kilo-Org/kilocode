@@ -8,7 +8,6 @@ const MIN_BATCH_TARGET_CHARS = 4_000
 export const MAX_CONCURRENT_BATCHES = KiloReviewRpc.DEFAULT_PARALLELISM
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 export const MAX_EDGES_PER_BATCH = 16
-const SUMMARY_EDGE_KINDS = new Set<CausalEdge["kind"]>(["def-use", "same-function", "rename"])
 
 export const ReviewBatch = Schema.Struct({
   id: Schema.String,
@@ -360,7 +359,7 @@ function formatSummaryEdges(
   batchByHunk: ReadonlyMap<string, string>,
 ): string[] {
   const edges = graph.edges.filter(
-    (edge) => SUMMARY_EDGE_KINDS.has(edge.kind) && (hunkSet.has(edge.fromId) || hunkSet.has(edge.toId)),
+    (edge) => KiloReviewRpc.isSummaryEdgeKind(edge.kind) && (hunkSet.has(edge.fromId) || hunkSet.has(edge.toId)),
   )
   if (edges.length === 0) return []
   const lines = [

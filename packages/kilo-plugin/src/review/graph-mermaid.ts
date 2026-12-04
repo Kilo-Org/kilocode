@@ -1,3 +1,4 @@
+import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import path from "node:path"
 import type { CausalEdge, ChangeGraph, IndexedHunk } from "./graph"
 import { formatExpandableGraphSummary, type ReviewBatch } from "./graph-format"
@@ -6,7 +7,6 @@ const DEFAULT_MAX_NODES_PER_BATCH = 8
 const DEFAULT_MAX_EDGES = 24
 const MAX_LABEL_CHARS = 44
 const MAX_EDGE_LABEL_CHARS = 28
-const MERMAID_EDGE_KINDS = new Set<CausalEdge["kind"]>(["def-use", "same-function", "rename"])
 
 export type MermaidDirection = "TD" | "LR" | "TB" | "BT" | "RL"
 export type MermaidNodeShape = "box" | "rounded" | "subroutine" | "database" | "decision"
@@ -168,7 +168,7 @@ function buildMermaidEdges(graph: ChangeGraph, renderedHunks: ReadonlySet<string
 
   for (const edge of graph.edges) {
     if (edges.length >= maxEdges) break
-    if (!MERMAID_EDGE_KINDS.has(edge.kind)) continue
+    if (!KiloReviewRpc.isSummaryEdgeKind(edge.kind)) continue
     if (!renderedHunks.has(edge.fromId) || !renderedHunks.has(edge.toId)) continue
     const from = sanitizeNodeId(edge.fromId)
     const to = sanitizeNodeId(edge.toId)
@@ -182,10 +182,15 @@ function buildMermaidEdges(graph: ChangeGraph, renderedHunks: ReadonlySet<string
   return edges
 }
 
-function edgeStyleFor(kind: CausalEdge["kind"]): MermaidEdgeStyle {
-  if (kind === "rename") return "thick"
-  if (kind === "same-function") return "dashed"
-  return "solid"
+function edgeStyleFor(kind: KiloReviewRpc.SummaryEdgeKind): MermaidEdgeStyle {
+  switch (kind) {
+    case "rename":
+      return "thick"
+    case "same-function":
+      return "dashed"
+    case "def-use":
+      return "solid"
+  }
 }
 
 function formatEdgeLabel(edge: CausalEdge): string {

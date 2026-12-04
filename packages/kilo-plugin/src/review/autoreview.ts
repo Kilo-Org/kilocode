@@ -17,7 +17,7 @@ import {
   resolveReviewParallelism,
   runHarnessBatchFanOut,
 } from "./graph-runner"
-import { publishReviewGraphNotice, type ReviewGraphStore } from "./graph-summary"
+import { publishReviewGraphNotice, publishReviewStatusNotice, type ReviewGraphStore } from "./graph-summary"
 import type { ReviewStore } from "./graph-tools"
 import { generatePrompt } from "./prompt"
 import { initScope, size, type Scope } from "./scope"
@@ -534,6 +534,9 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                 const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
                 const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
                 const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
+                // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
+                const started = yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
+                if (!started) return false
                 yield* publishReviewGraphNotice({
                   bus,
                   graphStore,
@@ -542,7 +545,6 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   graph,
                   statusText,
                 })
-                yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
 
                 // Prefer harness-driven wave fan-out (zero Lead Turn 1 overhead, zero top-level wakeup when clean).
                 if (typeof ctx.session.create === "function" && typeof ctx.session.wait === "function") {
@@ -661,7 +663,14 @@ const settleAutoReviewOutcome = Effect.fn("KiloReview.settleAutoReviewOutcome")(
     yield* publishNotice(bus, sessionID, "Auto-review cancelled.", "Auto-review cancelled")
     return false
   }
-  if (outcome.kind !== "completed") return false
+  if (outcome.kind === "busy") {
+    yield* publishReviewStatusNotice({
+      bus,
+      sessionID,
+      description: "Auto-review skipped: another review is already running for this session.",
+    })
+    return false
+  }
   if (outcome.value) {
     tracker.clearPendingRerun(sessionID)
     return false

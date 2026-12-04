@@ -26,6 +26,7 @@ import { Flag } from "@opencode/core/flag"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
+import { KiloQuietChild } from "@opencode/core/kilocode/session/quiet-child"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
@@ -188,6 +189,7 @@ export function schedulingOverrides(overrides: string | undefined) {
  */
 export const overrides: LayerNode.Replacements = [
   KiloWorkflowDelivery.override,
+  KiloQuietChild.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
   SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   ToolOutput.node.replace(SessionSyncOutput.node),

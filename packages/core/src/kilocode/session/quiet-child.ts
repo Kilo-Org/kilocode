@@ -1,10 +1,12 @@
 export * as KiloQuietChild from "./quiet-child.js"
 
 import { SessionID } from "@opencode/schema/session-id"
+import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
+import { Layer } from "effect"
+import { SubagentReport } from "../../session/execution/subagent-report.js"
 
 export const QUIET_SESSION_PREFIX = "ses_kilo_quiet_"
-
-const quiet = new Set<string>()
 
 /**
  * Creates a durable SessionID for a harness-coordinated child session so core's automatic sub-agent
@@ -14,18 +16,14 @@ export function createSessionID(): SessionID {
   return SessionID.make(`${QUIET_SESSION_PREFIX}${SessionID.create().slice(4)}`)
 }
 
-/**
- * Mark a child session as harness-coordinated so core's automatic sub-agent completion hook does not wake
- * its parent LLM mid-wave while keeping `parentID` intact for sidebar family tracking and subagent views.
- */
-export function mark(sessionID: string): void {
-  quiet.add(sessionID)
-}
-
-export function unmark(sessionID: string): void {
-  quiet.delete(sessionID)
-}
-
 export function isQuiet(sessionID: string): boolean {
-  return sessionID.startsWith(QUIET_SESSION_PREFIX) || quiet.has(sessionID)
+  return sessionID.startsWith(QUIET_SESSION_PREFIX)
 }
+
+export const override: LayerNode.Replacement = SubagentReport.policyNode.replace(
+  makeGlobalNode({
+    service: SubagentReport.Policy,
+    deps: [],
+    layer: Layer.succeed(SubagentReport.Policy, { isQuiet }),
+  }),
+)

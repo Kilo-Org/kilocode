@@ -39,7 +39,15 @@ export function createReviewStatus(session: Accessor<string | undefined>) {
   const cancel = () => {
     const id = session()
     if (!id) return
-    void rpc.cancel({ sessionID: id }, { location }).catch(v2.report)
+    void rpc
+      .cancel({ sessionID: id }, { location })
+      .then((result) => {
+        if (!result.cancelled && session() === id) load(id)
+      })
+      .catch((error: unknown) => {
+        v2.report(error)
+        if (session() === id) load(id)
+      })
   }
 
   return {

@@ -1,6 +1,6 @@
 export * as SessionExecution from "./execution.js"
 
-import { Cause, Context, Effect, Exit, Layer } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Option } from "effect" // kilocode_change(review) seam - optional quiet child policy
 import { Bus } from "../bus.js"
 import { CodeModeJob } from "../codemode/job.js"
 import { Database } from "../database/database.js"
@@ -66,6 +66,7 @@ export const layer = Layer.effect(
     const inbox = yield* SessionInbox.Service
     const scope = yield* Effect.scope
     const db = (yield* Database.Service).db
+    const reportPolicy = Option.getOrUndefined(yield* Effect.serviceOption(SubagentReport.Policy)) // kilocode_change(review) seam - optional quiet child policy
     const reportLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -98,6 +99,7 @@ export const layer = Layer.effect(
       jobs,
       inbox,
       wake,
+      isQuiet: reportPolicy?.isQuiet, // kilocode_change(review) seam - optional quiet child policy
       draining: Effect.suspend<ReadonlySet<SessionSchema.ID>, never, never>(() =>
         holder.coordinator ? holder.coordinator.draining : Effect.succeed(new Set<SessionSchema.ID>()),
       ),
@@ -231,7 +233,7 @@ function publishTerminal(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [SessionStore.node, Instance.node, Bus.node, Database.node, Job.node, SessionInbox.node],
+  deps: [SessionStore.node, Instance.node, Bus.node, Database.node, Job.node, SessionInbox.node, SubagentReport.policyNode], // kilocode_change(review) seam - optional quiet child policy
 })
 
 /** Low-level compatibility layer for callers that only need durable Session recording. */

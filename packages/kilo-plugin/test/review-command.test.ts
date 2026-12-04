@@ -46,9 +46,9 @@ describe("review command registration", () => {
       }))
       yield* Effect.addFinalizer(() => unsubscribe)
       const context = host({
-        command: { list: () => Effect.die("unused"), transform: command.transform, reload: command.reload },
-        vcs: { ...host({}).vcs, get: () => Effect.die("unexpected vcs.get") },
-        session: { prompt: () => Effect.die("unexpected session.prompt") },
+        command: { list: () => Effect.die(new Error("unused")), transform: command.transform, reload: command.reload },
+        vcs: { ...host({}).vcs, get: () => Effect.die(new Error("unexpected vcs.get")) },
+        session: { prompt: () => Effect.die(new Error("unexpected session.prompt")) },
       })
       yield* KiloReview.Plugin.effect(context)
       yield* command.execute({ name: "review", invocation: { sessionID: Session.ID.make("ses_review_help"), prompt: { text: "--help" }, delivery: "steer" } })
@@ -75,7 +75,7 @@ describe("review command registration", () => {
           branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
         },
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
@@ -156,15 +156,15 @@ describe("review command registration", () => {
       const context = host({
         vcs: {
           ...host({}).vcs,
-          get: () => Effect.die("unexpected vcs.get"),
+          get: () => Effect.die(new Error("unexpected vcs.get")),
           branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
         },
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
-        session: { prompt: () => Effect.die("unexpected session.prompt") },
+        session: { prompt: () => Effect.die(new Error("unexpected session.prompt")) },
       })
       yield* KiloReview.Plugin.effect(context)
 
@@ -200,11 +200,11 @@ describe("review command registration", () => {
             Effect.sync(() => attempted.push(input.base)).pipe(Effect.andThen(Effect.fail(new Error("invalid base")))),
         },
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
-        session: { prompt: () => Effect.die("unexpected session.prompt") },
+        session: { prompt: () => Effect.die(new Error("unexpected session.prompt")) },
       })
       yield* KiloReview.Plugin.effect(context)
 
@@ -252,7 +252,7 @@ describe("review command registration", () => {
               location: publicLocation,
               data: { provider: "git", branch: { current: "feature", default: "main" } },
             }),
-          status: () => Effect.die("unexpected vcs.status"),
+          status: () => Effect.die(new Error("unexpected vcs.status")),
           base: () => Effect.succeed({ location: publicLocation, data: null }),
           branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main", "feature"] }) },
           diff: (input) =>
@@ -261,7 +261,7 @@ describe("review command registration", () => {
               return { location: publicLocation, data: [changed] }
             }),
         },
-        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        command: { list: () => Effect.die(new Error("unused command.list")), transform: command.transform, reload: command.reload },
         session: {
           prompt: (input) =>
             Effect.sync(() => {
@@ -383,7 +383,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           }),
         },
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
@@ -499,11 +499,11 @@ printf '%s\\n' '${JSON.stringify(response)}'
           branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
         },
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
-        session: { prompt: () => Effect.die("unexpected session.prompt") },
+        session: { prompt: () => Effect.die(new Error("unexpected session.prompt")) },
       })
       yield* KiloReview.Plugin.effect(context)
 
@@ -551,7 +551,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           base: () => Effect.succeed({ location: publicLocation, data: null }),
           branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
         },
-        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        command: { list: () => Effect.die(new Error("unused command.list")), transform: command.transform, reload: command.reload },
         session: {
           prompt: (input) =>
             Effect.sync(() => {
@@ -618,7 +618,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           base: () => Effect.succeed({ location: publicLocation, data: null }),
           branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
         },
-        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        command: { list: () => Effect.die(new Error("unused command.list")), transform: command.transform, reload: command.reload },
         session: {
           prompt: (input) =>
             Effect.sync(() => {
@@ -725,7 +725,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           },
         ) as never,
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
@@ -849,7 +849,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           },
         ) as never,
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },
@@ -969,7 +969,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
           },
         ) as never,
         command: {
-          list: () => Effect.die("unused command.list"),
+          list: () => Effect.die(new Error("unused command.list")),
           transform: command.transform,
           reload: command.reload,
         },

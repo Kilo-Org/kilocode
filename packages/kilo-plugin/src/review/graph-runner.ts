@@ -248,7 +248,6 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
             Effect.tap((created) =>
               Effect.sync(() => {
                 activeReviewSessions.add(created.id)
-                KiloQuietChild.mark(created.id)
               }),
             ),
           ),
@@ -260,7 +259,6 @@ const runSingleBatch = Effect.fn("KiloReview.runSingleBatch")(function* (input: 
                 .pipe(Effect.catchCause(() => Effect.void))
             }
             activeReviewSessions.delete(created.id)
-            KiloQuietChild.unmark(created.id)
           }),
       )
       const text = formatBatchSubAgentPrompt({ reviewId, run, batch, scope })

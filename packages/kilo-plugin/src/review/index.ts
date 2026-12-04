@@ -194,6 +194,8 @@ export const Plugin = define({
                   if (handledByHarness) return
 
                   if (run && graph) {
+                    const bound = yield* handle.bindReview(run.reviewId)
+                    if (!bound) return
                     const title = `Review graph: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)`
                     yield* graphStore.publish({ sessionID: input.sessionID, run, graph, title })
                   }
@@ -275,6 +277,9 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
   if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") return false
 
   const statusText = `Running /review: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
+  // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
+  const started = yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
+  if (!started) return true
   yield* publishReviewGraphNotice({
     bus,
     graphStore,
@@ -283,7 +288,6 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
     graph,
     statusText,
   })
-  yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
   const summary = yield* runHarnessBatchFanOut({
     ctx,
     bus,

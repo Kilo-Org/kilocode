@@ -9,7 +9,7 @@ import { Provider } from "@opencode/schema/provider"
 import { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Option, Queue, type Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Option, Queue, type Schema, Stream } from "effect"
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
@@ -1458,6 +1458,127 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             expect(Option.isSome(firstDone)).toBe(true)
             expect(Option.isSome(secondDone)).toBe(true)
             expect(childCount).toBe(2)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("publishes a status notice when controller is busy with another active review", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-busy-"))
+    try {
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src/auth.ts"), "export const strict = true\n")
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+
+      const storage = memoryStorage()
+      await Effect.runPromise(writeAutoReviewEnabled(storage, true))
+
+      const rootSessionID = SessionID.make("ses_root_busy")
+      const events = await Effect.runPromise(
+        Queue.unbounded<{ type: "session.execution.succeeded"; data: { sessionID: SessionID } }>(),
+      )
+      const noticePublished = await Effect.runPromise(Deferred.make<string>())
+      const controller = createReviewController()
+      const releaseManual = await Effect.runPromise(Deferred.make<void>())
+      const manualClaimed = await Effect.runPromise(Deferred.make<void>())
+
+      const ctx = {
+        storage,
+        command: { transform: () => Effect.void },
+        event: { subscribe: () => Stream.fromQueue(events) },
+        session: {
+          get: () =>
+            Effect.succeed({
+              id: rootSessionID,
+              parentID: undefined,
+              location: { directory: dir, workspaceID: undefined },
+            }),
+          context: () =>
+            Effect.succeed([
+              { id: "msg_u1", type: "user", text: "Update auth" },
+              {
+                id: "msg_a1",
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_1",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: { path: path.join(dir, "src/auth.ts"), oldString: "false", newString: "export const strict = true" },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
+          create: () => Effect.die(new Error("should not spawn child when busy")),
+          wait: () => Effect.void,
+          synthetic: () => Effect.void,
+          prompt: () => Effect.void,
+        },
+      } as unknown as Context
+
+      const bus = {
+        publish: (_event: unknown, payload: { description?: string }) =>
+          Effect.gen(function* () {
+            if (payload.description?.includes("Auto-review skipped")) {
+              yield* Deferred.succeed(noticePublished, payload.description).pipe(Effect.ignore)
+            }
+          }),
+      } as unknown as Bus.Interface
+
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" }] }),
+          diff: () =>
+            Effect.succeed({
+              data: [
+                {
+                  file: "src/auth.ts",
+                  patch: "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n",
+                  additions: 1,
+                  deletions: 1,
+                  status: "modified",
+                },
+              ],
+            }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore: createReviewStore(), controller })
+
+            // Hold the session review slot with an in-progress manual review.
+            const manualFiber = yield* controller
+              .run({
+                sessionID: rootSessionID,
+                kind: "manual",
+                work: () =>
+                  Deferred.succeed(manualClaimed, undefined).pipe(Effect.andThen(Deferred.await(releaseManual))),
+              })
+              .pipe(Effect.forkScoped)
+
+            yield* Deferred.await(manualClaimed)
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+
+            const description = yield* Deferred.await(noticePublished)
+            expect(description).toBe("Auto-review skipped: another review is already running for this session.")
+
+            yield* Deferred.succeed(releaseManual, undefined)
+            yield* Fiber.await(manualFiber)
           }),
         ),
       )

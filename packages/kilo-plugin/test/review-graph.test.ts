@@ -9,7 +9,13 @@ import { Effect, Layer, Schema } from "effect"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { buildChangeGraph, buildDeterministicGraph, normalizeLineForShape, type ChangeGraph } from "../src/review/graph"
+import {
+  buildChangeGraph,
+  buildDeterministicGraph,
+  MAX_DEF_USE_EDGES_PER_SYMBOL,
+  normalizeLineForShape,
+  type ChangeGraph,
+} from "../src/review/graph"
 import {
   computeBatchTargetChars,
   formatExpandableGraphSummary,
@@ -1787,5 +1793,131 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(adjacentHunk.symbolsDefined).not.toContain("keepInside")
     expect(adjacentHunk.exportedSymbols).not.toContain("unrelatedTail")
     expect(adjacentHunk.symbolsReferenced).not.toContain("tailRef")
+  })
+
+  test("linear quote scanner handles escaped, mixed, unclosed, and pathological quote-heavy lines without backtracking", () => {
+    const preserve = new Set(["fetchUser"])
+
+    expect(normalizeLineForShape('fetchUser("a \\"b\\" c", \'x \\\'y\\\'\', `tpl \\`z\\``)', preserve)).toBe(
+      'fetchUser("S", "S", "S")',
+    )
+    // Unclosed double quote stays verbatim while a subsequent closed single-quoted string is still normalized.
+    expect(normalizeLineForShape(`fetchUser("unclosed 'closed'`, preserve)).toBe(`fetchUser("I "S"`)
+
+    // Lexical fallback in buildDeterministicGraph strips string contents so identifiers inside strings aren't referenced.
+    const graph = buildDeterministicGraph({
+      patches: [
+        makePatch("notes/config.txt", `@@ -1,1 +1,1 @@\n-old\n+const msg = "secretToken" + realIdentifier + 'otherToken'`),
+      ],
+    })
+    const hunk = Object.values(graph.hunks)[0]!
+    expect(hunk.symbolsReferenced).toContain("realIdentifier")
+    expect(hunk.symbolsReferenced).not.toContain("secretToken")
+    expect(hunk.symbolsReferenced).not.toContain("otherToken")
+
+    // Pathological closed and unclosed escaped-quote lines must finish in linear time.
+    const pathologicalClosed = `fetchUser("${'\\"'.repeat(20_000)}")`
+    const closedStart = performance.now()
+    expect(normalizeLineForShape(pathologicalClosed, preserve)).toBe('fetchUser("S")')
+    expect(performance.now() - closedStart).toBeLessThan(200)
+
+    const pathologicalUnclosed = `fetchUser("${'\\"'.repeat(20_000)}`
+    const unclosedStart = performance.now()
+    const normalized = normalizeLineForShape(pathologicalUnclosed, preserve)
+    expect(normalized).toContain("fetchUser")
+    expect(performance.now() - unclosedStart).toBeLessThan(200)
+  })
+
+  test("addDefUseEdges preserves full bipartite edges below cap and bounds fan-out linearly above MAX_DEF_USE_EDGES_PER_SYMBOL", () => {
+    // Below cap: 4 defs x 4 refs = 16 <= MAX_DEF_USE_EDGES_PER_SYMBOL -> full bipartite product
+    const smallPatches: FileDiff.Info[] = []
+    const smallSymbols: Record<
+      string,
+      {
+        definitions: { name: string; startLine: number; endLine: number; nameLine: number; exported?: boolean }[]
+        references: { name: string; line: number }[]
+      }
+    > = {}
+    for (let i = 0; i < 4; i++) {
+      const defFile = `src/def-${i}.ts`
+      const refFile = `src/ref-${i}.ts`
+      smallPatches.push(makePatch(defFile, `@@ -1,1 +1,1 @@\n-export function shared() {}\n+export function shared() { return ${i} }`))
+      smallPatches.push(makePatch(refFile, `@@ -1,1 +1,1 @@\n-shared()\n+shared(${i})`))
+      smallSymbols[defFile] = {
+        definitions: [{ name: "shared", startLine: 1, endLine: 1, nameLine: 1, exported: true }],
+        references: [],
+      }
+      smallSymbols[refFile] = {
+        definitions: [],
+        references: [{ name: "shared", line: 1 }],
+      }
+    }
+    const smallGraph = buildDeterministicGraph({ patches: smallPatches, fileSymbols: smallSymbols })
+    const smallDefUse = smallGraph.edges.filter((e) => e.kind === "def-use" && e.symbol === "shared")
+    expect(smallDefUse).toHaveLength(16)
+
+    // Above cap: 20 defs x 20 refs = 400 > MAX_DEF_USE_EDGES_PER_SYMBOL -> linear O(D + R) bound
+    const defCount = 20
+    const refCount = 20
+    expect(defCount * refCount).toBeGreaterThan(MAX_DEF_USE_EDGES_PER_SYMBOL)
+    const largePatches: FileDiff.Info[] = []
+    const largeSymbols: typeof smallSymbols = {}
+    for (let i = 0; i < defCount; i++) {
+      const file = `src/mod-${i}.ts`
+      // Place one def hunk and one ref hunk in the same file for i < 5 to verify same-file preference.
+      if (i < 5) {
+        largePatches.push(
+          makePatch(
+            file,
+            `@@ -1,1 +1,1 @@\n-export function common() {}\n+export function common() { return ${i} }\n@@ -10,1 +10,1 @@\n-common()\n+common(${i})`,
+          ),
+        )
+        largeSymbols[file] = {
+          definitions: [{ name: "common", startLine: 1, endLine: 1, nameLine: 1, exported: true }],
+          references: [{ name: "common", line: 10 }],
+        }
+        continue
+      }
+      largePatches.push(makePatch(file, `@@ -1,1 +1,1 @@\n-export function common() {}\n+export function common() { return ${i} }`))
+      largeSymbols[file] = {
+        definitions: [{ name: "common", startLine: 1, endLine: 1, nameLine: 1, exported: true }],
+        references: [],
+      }
+    }
+    for (let i = 5; i < refCount; i++) {
+      const file = `src/caller-${i}.ts`
+      largePatches.push(makePatch(file, `@@ -1,1 +1,1 @@\n-common()\n+common(${i})`))
+      largeSymbols[file] = {
+        definitions: [],
+        references: [{ name: "common", line: 1 }],
+      }
+    }
+
+    const largeGraph = buildDeterministicGraph({ patches: largePatches, fileSymbols: largeSymbols })
+    const largeDefUse = largeGraph.edges.filter((e) => e.kind === "def-use" && e.symbol === "common")
+
+    // Strictly bounded by O(D + R), far below D * R = 400.
+    expect(largeDefUse.length).toBeLessThanOrEqual(defCount + refCount)
+    expect(largeDefUse.length).toBeGreaterThanOrEqual(Math.max(defCount, refCount))
+
+    // Connected component invariant: all 40 hunks still belong to one component.
+    expect(largeGraph.components).toHaveLength(1)
+    expect(largeGraph.components[0]!.hunkIds).toHaveLength(defCount + refCount)
+
+    // Foundation invariant: every definition hunk still has at least one outgoing def-use edge.
+    const defHunkIds = Object.values(largeGraph.hunks)
+      .filter((h) => h.symbolsDefined.includes("common"))
+      .map((h) => h.id)
+    for (const defId of defHunkIds) {
+      expect(largeDefUse.some((e) => e.fromId === defId)).toBe(true)
+    }
+
+    // Same-file preference: ref hunks in mod-0..mod-4 link from their same-file def hunk.
+    for (let i = 0; i < 5; i++) {
+      const file = `src/mod-${i}.ts`
+      const defHunk = Object.values(largeGraph.hunks).find((h) => h.file === file && h.symbolsDefined.includes("common"))!
+      const refHunk = Object.values(largeGraph.hunks).find((h) => h.file === file && h.symbolsReferenced.includes("common"))!
+      expect(largeDefUse.some((e) => e.fromId === defHunk.id && e.toId === refHunk.id)).toBe(true)
+    }
   })
 })

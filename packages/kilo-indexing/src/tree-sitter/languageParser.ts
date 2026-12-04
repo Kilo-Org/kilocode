@@ -167,12 +167,12 @@ const GRAMMAR_SPECS = {
   rdl: { language: "systemrdl", query: systemrdlQuery },
   tla: { language: "tlaplus", query: tlaPlusQuery },
   zig: { language: "zig", query: zigQuery },
-  ejs: { language: "embedded_template", query: embeddedTemplateQuery, key: "embedded_template" },
-  erb: { language: "embedded_template", query: embeddedTemplateQuery, key: "embedded_template" },
+  ejs: { language: "embedded_template", query: embeddedTemplateQuery },
+  erb: { language: "embedded_template", query: embeddedTemplateQuery },
   el: { language: "elisp", query: elispQuery },
   ex: { language: "elixir", query: elixirQuery },
   exs: { language: "elixir", query: elixirQuery },
-} as const satisfies Record<string, { readonly language: string; readonly query: string; readonly key?: string }>
+} as const satisfies Record<string, { readonly language: string; readonly query: string }>
 
 export const SupportedGrammarExtension = Schema.Literals(
   Object.keys(GRAMMAR_SPECS) as (keyof typeof GRAMMAR_SPECS)[],
@@ -213,7 +213,7 @@ export async function loadRequiredLanguageParsers(filesToParse: string[], source
     const query = new Query(language, spec.query)
     const parser = new Parser()
     parser.setLanguage(language)
-    parsers["key" in spec ? spec.key : ext] = { parser, query }
+    parsers[ext] = { parser, query }
   }
 
   return parsers

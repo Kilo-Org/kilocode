@@ -12,7 +12,8 @@ export const IDLE_REVIEW_STATUS: KiloReviewRpc.ReviewStatus = {
 }
 
 export interface ActiveReviewHandle {
-  readonly setRunning: (input: { readonly reviewId: string; readonly totalBatches: number }) => Effect.Effect<void>
+  readonly bindReview: (reviewId: string) => Effect.Effect<boolean>
+  readonly setRunning: (input: { readonly reviewId: string; readonly totalBatches: number }) => Effect.Effect<boolean>
   readonly markBatchCompleted: () => Effect.Effect<void>
 }
 
@@ -97,18 +98,29 @@ export function createReviewController(): ReviewRunController {
         if (!claimed) return { kind: "busy" } as const
 
         const handle: ActiveReviewHandle = {
+          bindReview: (reviewId) =>
+            Effect.sync(() => {
+              if (entries.get(sessionID) !== entry || entry.cancelled) return false
+              entry.status = { ...entry.status, reviewId }
+              return true
+            }),
           setRunning: ({ reviewId, totalBatches }) =>
             Effect.gen(function* () {
-              if (entries.get(sessionID) !== entry || entry.cancelled) return
-              entry.status = {
-                active: true,
-                kind,
-                phase: "running",
-                reviewId,
-                completedBatches: 0,
-                totalBatches,
-              }
+              const active = yield* Effect.sync(() => {
+                if (entries.get(sessionID) !== entry || entry.cancelled) return false
+                entry.status = {
+                  active: true,
+                  kind,
+                  phase: "running",
+                  reviewId,
+                  completedBatches: 0,
+                  totalBatches,
+                }
+                return true
+              })
+              if (!active) return false
               yield* publish(sessionID, entry.status)
+              return true
             }),
           markBatchCompleted: () =>
             Effect.gen(function* () {

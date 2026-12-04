@@ -1,5 +1,6 @@
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { FileDiff } from "@opencode/schema/file-diff"
+import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { parsePatch } from "diff"
@@ -10,6 +11,8 @@ import { deriveSessionProvenance, HunkProvenance } from "./graph-provenance"
 
 /** Minimum identical-shape hunks required before collapsing into an echo class (precision over recall). */
 const ECHO_THRESHOLD = 3
+/** Cap full bipartite def-use expansion per symbol before falling back to linear anchor wiring ($O(D + R)$). */
+export const MAX_DEF_USE_EDGES_PER_SYMBOL = 64
 
 const isExportNodeType = Schema.is(Schema.Literals(["export_statement", "export_declaration"]))
 
@@ -89,7 +92,7 @@ export type ExternalCaller = typeof ExternalCaller.Type
 export const CausalEdge = Schema.Struct({
   fromId: Schema.String,
   toId: Schema.String,
-  kind: Schema.Literals(["rename", "same-function", "same-file", "def-use", "use-use", "external-caller"]),
+  kind: Schema.Literals([...KiloReviewRpc.SummaryEdgeKind.literals, "same-file", "use-use", "external-caller"]),
   symbol: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ChangeGraph.CausalEdge" })
 export type CausalEdge = typeof CausalEdge.Type
@@ -308,10 +311,44 @@ function extractRemovedSymbols(
   return extractSymbolsWithParser(hunk.removed.join("\n"), entry, ext)
 }
 
+/** Linear-time single-pass scanner replacing closed single/double/backtick string literals (no regex backtracking). */
+function replaceQuotedStrings(line: string, replacement: string): string {
+  let out = ""
+  const unclosed = new Set<string>()
+  let i = 0
+  while (i < line.length) {
+    const ch = line[i]!
+    if ((ch !== '"' && ch !== "'" && ch !== "`") || unclosed.has(ch)) {
+      out += ch
+      i += 1
+      continue
+    }
+    let j = i + 1
+    while (j < line.length) {
+      const cur = line[j]!
+      if (cur === "\\") {
+        j += 2
+        continue
+      }
+      if (cur === ch) break
+      j += 1
+    }
+    if (j < line.length) {
+      out += replacement
+      i = j + 1
+      continue
+    }
+    unclosed.add(ch)
+    out += ch
+    i += 1
+  }
+  return out
+}
+
 function extractLexicalIdentifiers(lines: readonly string[]) {
   const found: string[] = []
   for (const line of lines) {
-    const stripped = line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, " ")
+    const stripped = replaceQuotedStrings(line, " ")
     for (const match of stripped.matchAll(/\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g)) {
       found.push(match[0])
     }
@@ -337,8 +374,7 @@ export function normalizeLineForShape(
   const trimmed = line.trim()
   if (!trimmed) return ""
   if (parser) return normalizeLineWithAst(trimmed, preserveSymbols, parser)
-  return trimmed
-    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '"S"')
+  return replaceQuotedStrings(trimmed, '"S"')
     .replace(/\b\d+(?:\.\d+)?\b/g, "N")
     .replace(/\b[A-Za-z_][A-Za-z0-9_]{3,}\b/g, (ident) => (preserveSymbols.has(ident) ? ident : "I"))
     .replace(/\s+/g, " ")
@@ -555,17 +591,44 @@ function addDefUseEdges(
 
   for (const [symbol, defs] of defsBySymbol) {
     const refs = refsBySymbol.get(symbol) ?? []
-    for (const def of defs) {
-      for (const ref of refs) {
-        add({ fromId: def.id, toId: ref.id, kind: "def-use", symbol })
-      }
-    }
+    addSymbolDefUseEdges(symbol, defs, refs, add)
     if (refs.length > 1) {
       const anchor = refs[0]!
       for (const other of refs.slice(1)) {
         add({ fromId: anchor.id, toId: other.id, kind: "use-use", symbol })
       }
     }
+  }
+}
+
+function addSymbolDefUseEdges(
+  symbol: string,
+  defs: readonly IndexedHunk[],
+  refs: readonly IndexedHunk[],
+  add: (edge: CausalEdge) => void,
+) {
+  if (defs.length === 0 || refs.length === 0) return
+  if (defs.length * refs.length <= MAX_DEF_USE_EDGES_PER_SYMBOL) {
+    for (const def of defs) {
+      for (const ref of refs) {
+        add({ fromId: def.id, toId: ref.id, kind: "def-use", symbol })
+      }
+    }
+    return
+  }
+  // Bound worst-case def-use fan-out to O(D + R) while preserving connected components,
+  // outgoing def-use edges on every definition hunk (foundation peeling), and same-file preference.
+  const anchorDef = defs[0]!
+  const defByFile = new Map<string, IndexedHunk>()
+  for (const def of defs) {
+    if (!defByFile.has(def.file)) defByFile.set(def.file, def)
+    const targetRef = refs.find((ref) => ref.id !== def.id)
+    if (targetRef) add({ fromId: def.id, toId: targetRef.id, kind: "def-use", symbol })
+  }
+  for (const ref of refs) {
+    const sameFile = defByFile.get(ref.file)
+    const source = sameFile && sameFile.id !== ref.id ? sameFile : anchorDef
+    add({ fromId: source.id, toId: ref.id, kind: "def-use", symbol })
   }
 }
 
