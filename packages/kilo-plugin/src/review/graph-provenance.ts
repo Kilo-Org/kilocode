@@ -60,7 +60,7 @@ export function deriveSessionProvenance(input: {
   readonly hunks: readonly { readonly id: string; readonly file: string; readonly added: readonly string[] }[]
   readonly directory: string
 }): Record<string, HunkProvenance> {
-  const userPrompts = input.messages.filter((msg) => msg.type === "user" && !isReviewCommandText(msg.text))
+  const userPrompts = input.messages.filter((msg) => msg.type === "user" && !isReviewPrompt(msg.text))
   if (userPrompts.length === 0 || input.hunks.length === 0) return {}
 
   const lineIndex = new Map<string, Map<string, LineTouch>>()
@@ -71,7 +71,7 @@ export function deriveSessionProvenance(input: {
   for (const msg of input.messages) {
     switch (msg.type) {
       case "user":
-        if (isReviewCommandText(msg.text)) break
+        if (isReviewPrompt(msg.text)) break
         promptIndex += 1
         currentPrompt = {
           promptIndex,
@@ -130,7 +130,7 @@ function findLatestTouchStartIndex(messages: readonly SessionMessage.Info[]): nu
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
     if (msg.type === "synthetic" && isAutoReviewText(msg.text)) return i + 1
-    if (msg.type === "user" && !isReviewCommandText(msg.text) && !isAutoReviewText(msg.text)) {
+    if (msg.type === "user" && !isReviewPrompt(msg.text)) {
       return findTurnStartIndex(messages, i)
     }
   }
@@ -355,10 +355,16 @@ function summarizePrompt(text: string) {
   return `${single.slice(0, MAX_PROMPT_SUMMARY_CHARS - 3)}...`
 }
 
-function isReviewCommandText(text: string) {
-  return text.trimStart().startsWith("/review")
+/** True for user-facing `/review` commands and their expanded `<review-scope>` prompts (excluding auto-review cycles). */
+export function isManualReviewPrompt(text: string): boolean {
+  return text.trimStart().startsWith("/review") || (text.includes("<review-scope>") && !isAutoReviewText(text))
 }
 
-function isAutoReviewText(text: string) {
+/** True for autonomous auto-review directives or prompts injected by `/autoreview`. */
+export function isAutoReviewText(text: string): boolean {
   return text.includes("AUTONOMOUS AUTO-REVIEW CYCLE")
+}
+
+function isReviewPrompt(text: string): boolean {
+  return isManualReviewPrompt(text) || isAutoReviewText(text)
 }

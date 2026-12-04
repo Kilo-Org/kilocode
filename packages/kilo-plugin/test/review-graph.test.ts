@@ -1684,4 +1684,108 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(renameSummary).toContain("- H1 --rename:oldAuth--> H2 (B2:src/importer.ts)")
     expect(renameSummary).toContain("- H1 (B1:src/newAuth.ts) --rename:oldAuth--> H2")
   })
+
+  test("deriveSessionProvenance skips expanded <review-scope> prompts and attributes post-review fixes to the originating human prompt", () => {
+    const dir = "/repo"
+    const patches: FileDiff.Info[] = [
+      makePatch("src/auth.ts", "@@ -1,3 +1,4 @@\n export function verify(tok: string) {\n+  if (tok.trim().length < 16) return false\n   return true\n }"),
+    ]
+    const messages = [
+      { id: "msg_1", type: "user", text: "Add token validation in verify" },
+      {
+        id: "msg_2",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_1",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: { path: "/repo/src/auth.ts", oldString: "return true", newString: "if (tok.length < 16) return false\n  return true" },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+      // Injected expanded /review prompt (starts with role prose, carries <review-scope>) followed by post-review fix edit
+      { id: "msg_3", type: "user", text: "You are Kilo Code, finalizing a code review.\n<review-scope>\ntarget: uncommitted\n</review-scope>" },
+      {
+        id: "msg_4",
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_2",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: {
+                path: "/repo/src/auth.ts",
+                oldString: "if (tok.length < 16) return false",
+                newString: "if (tok.trim().length < 16) return false",
+              },
+              content: [{ type: "text", text: "ok" }],
+            },
+          },
+        ],
+      },
+    ] as unknown as SessionMessage.Info[]
+
+    const graph = buildDeterministicGraph({ patches, messages, directory: dir })
+    const authHunk = Object.values(graph.hunks)[0]!
+    expect(authHunk.provenance).toMatchObject({
+      kind: "session",
+      promptIndex: 1,
+      promptId: "msg_1",
+      promptSummary: "Add token validation in verify",
+    })
+    const rendered = formatGraphForReview(graph, packReviewBatches(graph))
+    expect(rendered).toContain('P1: "Add token validation in verify"')
+    expect(rendered).not.toContain("review-scope")
+    expect(rendered).not.toContain("P2:")
+  })
+
+  test("pure-deletion hunks in surviving files use new-file gap coordinates instead of shifted oldStart..oldEnd", () => {
+    const patches: FileDiff.Info[] = [
+      // Pure deletion inside `keepInside` (lines 1-6) after earlier deletions shifted oldStart to 40
+      makePatch("src/shifted.ts", "@@ -40,2 +3,0 @@\n-  const stale = oldHelper()\n-  if (stale) return false"),
+      // Pure deletion of `removedFn` right after `keepInside` (ends at line 6), with oldStart shifted into `unrelatedTail` (lines 20-30)
+      makePatch("src/shifted.ts", "@@ -22,3 +6,0 @@\n-export function removedFn() {\n-  return 1\n-}"),
+    ]
+
+    const graph = buildDeterministicGraph({
+      patches,
+      fileSymbols: {
+        "src/shifted.ts": {
+          definitions: [
+            { name: "keepInside", startLine: 1, endLine: 6, nameLine: 1, exported: true },
+            { name: "unrelatedTail", startLine: 20, endLine: 30, nameLine: 22, exported: true },
+            { name: "farAway", startLine: 38, endLine: 45, nameLine: 40, exported: true },
+          ],
+          references: [
+            { name: "tailRef", line: 23 },
+            { name: "farRef", line: 41 },
+          ],
+        },
+      },
+    })
+
+    const hunks = Object.values(graph.hunks)
+    // `parsePatch` normalizes `+k,0` pure-deletion headers to `newStart = k + 1`.
+    const insideHunk = hunks.find((h) => h.newStart === 4)!
+    const adjacentHunk = hunks.find((h) => h.newStart === 7)!
+
+    expect(insideHunk.enclosingSymbol).toBe("keepInside")
+    expect(insideHunk.symbolsDefined).toEqual(["keepInside"])
+    expect(insideHunk.exportedSymbols).toEqual(["keepInside"])
+    expect(insideHunk.symbolsReferenced).not.toContain("farRef")
+
+    // Deleting right after `keepInside` (line 6) must not attribute `keepInside` OR `unrelatedTail` at oldStart=22
+    expect(adjacentHunk.enclosingSymbol).toBeUndefined()
+    expect(adjacentHunk.symbolsDefined).not.toContain("unrelatedTail")
+    expect(adjacentHunk.symbolsDefined).not.toContain("keepInside")
+    expect(adjacentHunk.exportedSymbols).not.toContain("unrelatedTail")
+    expect(adjacentHunk.symbolsReferenced).not.toContain("tailRef")
+  })
 })

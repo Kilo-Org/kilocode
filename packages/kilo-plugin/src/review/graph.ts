@@ -256,23 +256,33 @@ function attachSymbols(
         symbolsReferenced: unique(refs.filter((name) => !definedSet.has(name))),
       }
     }
-    const start = hunk.newLines > 0 ? hunk.newStart : hunk.oldStart
-    const end = hunk.newLines > 0 ? hunk.newStart + hunk.newLines - 1 : hunk.oldStart + Math.max(hunk.oldLines - 1, 0)
+    const isPureDeletion = hunk.newLines === 0
+    // `symbols` comes from the post-change file on disk. `diff`'s `parsePatch` normalizes `+k,0` pure deletions to
+    // `newStart = k + 1` (the line immediately after the removed block), so a definition straddles that gap iff
+    // `startLine < newStart <= endLine`. Never match old-file coordinates against new-file definitions or references.
+    const start = hunk.newStart
+    const end = hunk.newStart + hunk.newLines - 1
     const enclosing = [...symbols.definitions]
-      .filter((def) => def.startLine <= end && def.endLine >= start)
+      .filter((def) =>
+        isPureDeletion ? def.startLine < start && def.endLine >= start : def.startLine <= end && def.endLine >= start,
+      )
       .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0]
-    const matchedDefs = symbols.definitions.filter((def) => def.nameLine >= start && def.nameLine <= end)
+    const matchedDefs = isPureDeletion
+      ? []
+      : symbols.definitions.filter((def) => def.nameLine >= start && def.nameLine <= end)
     const defined = unique([...matchedDefs.map((def) => def.name), ...removedDefs])
     const definedOrEnclosing = defined.length > 0 ? defined : enclosing ? [enclosing.name] : []
     const exported = unique([
       ...matchedDefs.filter((def) => def.exported !== false).map((def) => def.name),
-      ...(matchedDefs.length === 0 && enclosing?.exported !== false && enclosing ? [enclosing.name] : []),
+      ...(defined.length === 0 && enclosing?.exported !== false && enclosing ? [enclosing.name] : []),
       ...removedExported,
     ])
     const definedSet = new Set(definedOrEnclosing)
-    const astRefs = symbols.references
-      .filter((ref) => ref.line >= start && ref.line <= end && !definedSet.has(ref.name))
-      .map((ref) => ref.name)
+    const astRefs = isPureDeletion
+      ? []
+      : symbols.references
+          .filter((ref) => ref.line >= start && ref.line <= end && !definedSet.has(ref.name))
+          .map((ref) => ref.name)
     const removedRefs =
       removedSymbols.references.length > 0
         ? removedSymbols.references.map((ref) => ref.name).filter((name) => !definedSet.has(name))

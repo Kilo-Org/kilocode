@@ -1332,4 +1332,137 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  test("new human turn completing while an auto-review cycle is in flight triggers a follow-up review once the active cycle settles", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-autoreview-superseded-"))
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" })
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(path.join(dir, "src", "auth.ts"), "export const strict = true\n")
+
+      const storage = memoryStorage()
+      await Effect.runPromise(writeReviewSettings(storage, { autoReviewEnabled: true, reviewParallelism: 1 }))
+      const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+      const rootSessionID = SessionID.make("ses_autoreview_superseded")
+      const controller = createReviewController()
+      const idleEvents = await Effect.runPromise(Queue.unbounded<SessionID>())
+      controller.setEmitter((event) => (!event.status.active ? Queue.offer(idleEvents, event.sessionID) : Effect.void))
+
+      let promptId = "msg_u1"
+      let patchText =
+        "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = true\n"
+      let childCount = 0
+      const cycle1Started = await Effect.runPromise(Deferred.make<void>())
+      const releaseCycle1 = await Effect.runPromise(Deferred.make<void>())
+      const reviewStore = createReviewStore()
+      const [, , submitBatch] = makeReviewTools(reviewStore)
+
+      const ctx = {
+        storage,
+        command: { transform: () => Effect.void },
+        event: { subscribe: () => Stream.fromQueue(events) },
+        session: {
+          get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
+          context: () =>
+            Effect.succeed([
+              { id: promptId, type: "user", text: `Update auth (${promptId})` },
+              {
+                id: `msg_a_${promptId}`,
+                type: "assistant",
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_1",
+                    name: "edit",
+                    state: {
+                      status: "completed",
+                      input: { path: path.join(dir, "src/auth.ts"), oldString: "false", newString: "true" },
+                      content: [{ type: "text", text: "ok" }],
+                    },
+                  },
+                ],
+              },
+            ]),
+          create: () =>
+            Effect.sync(() => {
+              childCount += 1
+              return { id: SessionID.make(`ses_superseded_child_${childCount}`) }
+            }),
+          prompt: (input: { sessionID: SessionID; text: string }) =>
+            Effect.gen(function* () {
+              const reviewIdMatch = input.text.match(/reviewId: "([^"]+)"/)
+              const batchIdMatch = input.text.match(/batchId: "([^"]+)"/)
+              if (childCount === 1) {
+                yield* Deferred.succeed(cycle1Started, undefined)
+                yield* Deferred.await(releaseCycle1)
+              }
+              yield* submitBatch.execute(
+                {
+                  reviewId: reviewIdMatch![1]!,
+                  batchId: batchIdMatch![1]!,
+                  tracksEvaluated: ["business logic"],
+                  tags: ["business logic"],
+                  risk: "low",
+                  findings: [],
+                },
+                {} as never,
+              )
+              return {} as never
+            }),
+          wait: () => Effect.void,
+          interrupt: () => Effect.succeed({ interrupted: true }),
+          synthetic: () => Effect.void,
+        },
+      } as unknown as Context
+
+      const bus = { publish: () => Effect.void } as unknown as Bus.Interface
+      const env = {
+        location: { directory: dir, project: { directory: dir } },
+        directory: dir,
+        vcs: {
+          get: () => Effect.succeed({ data: { provider: "git", branch: { current: "feature", default: "v2" } } }),
+          status: () =>
+            Effect.succeed({ data: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" }] }),
+          diff: () =>
+            Effect.succeed({
+              data: [{ file: "src/auth.ts", patch: patchText, additions: 1, deletions: 1, status: "modified" }],
+            }),
+          base: () => Effect.succeed({ data: { ref: "origin/v2", source: "default" as const } }),
+          branch: { list: () => Effect.succeed({ data: ["v2", "feature"] }) },
+        },
+      } as unknown as Env
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerAutoReview({ ctx, bus, env, reviewStore, controller })
+
+            // 1. Human turn 1 triggers Cycle 1 and pauses mid-fan-out.
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            yield* Deferred.await(cycle1Started)
+            expect(childCount).toBe(1)
+
+            // 2. While Cycle 1 is still in flight, human turn 2 completes with new edits.
+            promptId = "msg_u2"
+            patchText =
+              "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,1 +1,1 @@\n-export const strict = false\n+export const strict = Boolean(1)\n"
+            yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })
+            // Give the forked watcher fiber a moment to hit the in-flight skip and record pendingRerun.
+            yield* Effect.sleep("50 millis")
+            expect(childCount).toBe(1)
+
+            // 3. Releasing Cycle 1 must finish Turn 1 AND automatically run Cycle 1 for Turn 2.
+            yield* Deferred.succeed(releaseCycle1, undefined)
+            const firstDone = yield* Queue.take(idleEvents).pipe(Effect.timeoutOption("500 millis"))
+            const secondDone = yield* Queue.take(idleEvents).pipe(Effect.timeoutOption("500 millis"))
+            expect(Option.isSome(firstDone)).toBe(true)
+            expect(Option.isSome(secondDone)).toBe(true)
+            expect(childCount).toBe(2)
+          }),
+        ),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -6,11 +6,11 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect, Exit, Option, Schema, Stream } from "effect"
-import { createReviewController, type ReviewRunController } from "./controller"
+import { createReviewController, type ReviewRunController, type ReviewRunOutcome } from "./controller"
 import type { Env } from "./env"
 import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
-import { extractCurrentTurnTouchedFiles } from "./graph-provenance"
+import { extractCurrentTurnTouchedFiles, isAutoReviewText, isManualReviewPrompt } from "./graph-provenance"
 import {
   formatBlockingFixDirective,
   isHarnessReviewSession,
@@ -107,6 +107,7 @@ type SessionCycleState = {
   lastUserPromptId?: string
   previousHash?: string
   hasPendingCycle?: boolean
+  pendingRerun?: boolean
 }
 
 export type AutoReviewDecision =
@@ -139,7 +140,13 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       readonly latestUserPromptId?: string
     }): AutoReviewDecision => {
       const state = getOrCreate(input.sessionID)
-      if (state.inFlight) return { kind: "skip", reason: "in-flight" }
+      if (state.inFlight) {
+        // Record a superseded human turn so it is evaluated once the active out-of-band cycle settles.
+        if (input.latestUserPromptId && input.latestUserPromptId !== state.lastUserPromptId) {
+          state.pendingRerun = true
+        }
+        return { kind: "skip", reason: "in-flight" }
+      }
       if (input.latestUserPromptId && input.latestUserPromptId !== state.lastUserPromptId) {
         state.cycles = 0
         state.aborted = false
@@ -153,6 +160,7 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
     beginCycle: (sessionID: string, contentHash: string) => {
       const state = getOrCreate(sessionID)
       state.inFlight = true
+      state.pendingRerun = false
       state.cycles += 1
       state.previousHash = state.lastReviewedHash
       state.hasPendingCycle = true
@@ -165,10 +173,26 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       state.previousHash = undefined
       state.hasPendingCycle = false
     },
+    completeTurn: (sessionID: string) => {
+      const state = getOrCreate(sessionID)
+      state.inFlight = false
+      state.aborted = true
+    },
+    consumePendingRerun: (sessionID: string) => {
+      const state = sessions.get(sessionID)
+      if (!state?.pendingRerun) return false
+      state.pendingRerun = false
+      return true
+    },
+    clearPendingRerun: (sessionID: string) => {
+      const state = sessions.get(sessionID)
+      if (state) state.pendingRerun = false
+    },
     abortCycle: (sessionID: string) => {
       const state = getOrCreate(sessionID)
       state.inFlight = false
       state.aborted = true
+      state.pendingRerun = false
       if (!state.hasPendingCycle) return
       state.cycles = Math.max(0, state.cycles - 1)
       state.lastReviewedHash = state.previousHash
@@ -179,6 +203,7 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       const state = getOrCreate(sessionID)
       state.inFlight = false
       state.aborted = true
+      state.pendingRerun = false
     },
     forget: (sessionID: string) => {
       sessions.delete(sessionID)
@@ -399,7 +424,7 @@ const handleAutoReviewCommand = Effect.fn("KiloReview.handleAutoReviewCommand")(
   }
 })
 
-const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(function* (input: {
+type AutoReviewTriggerInput = {
   readonly sessionID: SessionID
   readonly ctx: Context
   readonly bus: Bus.Interface
@@ -408,11 +433,20 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
   readonly graphStore?: ReviewGraphStore
   readonly controller: ReviewRunController
   readonly tracker: ReturnType<typeof createAutoReviewTracker>
-}) {
+}
+
+const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(function* (input: AutoReviewTriggerInput) {
+  // Re-evaluate immediately when a newer human turn completes during an out-of-band cycle that didn't queue a fix.
+  while (yield* runAutoReviewAttempt(input)) {
+    continue
+  }
+})
+
+const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(function* (input: AutoReviewTriggerInput) {
   const { sessionID, ctx, bus, env, reviewStore, graphStore, controller, tracker } = input
-  if (isHarnessReviewSession(sessionID)) return
+  if (isHarnessReviewSession(sessionID)) return false
   const enabled = yield* readAutoReviewEnabled(ctx.storage)
-  if (!enabled) return
+  if (!enabled) return false
 
   // Never trigger nested auto-reviews on child/sub-agent sessions.
   const session = yield* ctx.session.get({ sessionID }).pipe(
@@ -430,7 +464,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
     session.location.directory !== env.location.directory ||
     session.location.workspaceID !== env.location.workspaceID
   ) {
-    return
+    return false
   }
 
   const scope = yield* initScope({ target: { kind: "uncommitted" }, effort: "normal", guidance: "" }, env).pipe(
@@ -443,7 +477,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
           }).pipe(Effect.as(undefined)),
     ),
   )
-  if (!scope || !("patches" in scope) || !scope.patches || scope.patches.length === 0) return
+  if (!scope || !("patches" in scope) || !scope.patches || scope.patches.length === 0) return false
 
   const messages = yield* ctx.session.context({ sessionID }).pipe(
     Effect.catchCause((cause) =>
@@ -457,11 +491,11 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
   )
 
   // Manual `/review` turns (including fixes applied via the post-review question tool) must not spawn `/autoreview`.
-  if (isLatestUserMessageManualReview(messages)) return
+  if (isLatestUserMessageManualReview(messages)) return false
 
   const touchedFiles = extractCurrentTurnTouchedFiles({ messages, directory: env.directory })
   const scopedPatches = scope.patches.filter((patch) => touchedFiles.has(patch.file))
-  if (scopedPatches.length === 0) return
+  if (scopedPatches.length === 0) return false
 
   const scopedScope = narrowUncommittedScope(scope, scopedPatches)
   const contentHash = computePatchesHash(scopedPatches)
@@ -470,11 +504,11 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
 
   switch (decision.kind) {
     case "skip":
-      return
+      return false
     case "limit-reached": {
       const text = `Auto-review cycle limit (${decision.cycles}/${MAX_AUTOREVIEW_CYCLES}) reached for this turn. Run \`/review\` manually to inspect remaining changes.`
       yield* bus.publish(SessionEvent.Synthetic, { sessionID, text, description: text })
-      return
+      return false
     }
     case "run": {
       const outcome = yield* controller
@@ -493,10 +527,10 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
                       }).pipe(Effect.as(undefined)),
                 ),
               )
-              if (!graph || graph.stats.totalHunks === 0) return
+              if (!graph || graph.stats.totalHunks === 0) return false
 
               tracker.beginCycle(sessionID, contentHash)
-              yield* Effect.gen(function* () {
+              return yield* Effect.gen(function* () {
                 const run = reviewStore.register({ graph, batches: packReviewBatches(graph) })
                 const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
                 const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
@@ -534,18 +568,18 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
                       missingBatches: summary.missingBatches,
                     })
                     yield* ctx.session.synthetic({ sessionID, text: directive, description, delivery: "queue" })
-                    return
+                    return true
                   }
                   // Never report APPROVE for a review that did not finish: a batch that failed, timed out, or never
                   // submitted leaves findings unknown, so the cycle has to say so instead of ending on approval.
                   if (summary.missingBatches.length > 0) {
-                    tracker.abortTurn(sessionID)
+                    tracker.completeTurn(sessionID)
                     const incomplete = `${description}: INCOMPLETE (${summary.submittedBatches.length}/${run.batches.length} batch(es) submitted; missing ${summary.missingBatches.join(", ")}). No approval issued — run \`/review\` to retry.`
                     yield* publishNotice(bus, sessionID, incomplete, description)
-                    return
+                    return false
                   }
                   // Clean pass: mark this human turn complete so no second auto-review cycle can ever fire on it.
-                  tracker.abortTurn(sessionID)
+                  tracker.completeTurn(sessionID)
                   const lowerConfidence = summary.findings.filter(
                     (f) => f.severity === "CRITICAL" || f.severity === "WARNING",
                   )
@@ -555,7 +589,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
                       : ""
                   const approved = `${description}: APPROVE (0 blocking issues across ${summary.submittedBatches.length}/${run.batches.length} batch(es)).${caveat}`
                   yield* publishNotice(bus, sessionID, approved, description)
-                  return
+                  return false
                 }
 
                 if (ctx.tool) {
@@ -576,6 +610,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
                   cycle: decision.cycle,
                 })
                 yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
+                return true
               }).pipe(
                 Effect.onExit((exit) =>
                   Effect.sync(() => {
@@ -597,24 +632,41 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
                   Effect.andThen(
                     Effect.logWarning("Auto-review cycle failed", { sessionID, cause: Cause.pretty(cause) }),
                   ),
-                  Effect.as({ kind: "completed" as const, value: undefined }),
+                  Effect.as({ kind: "completed" as const, value: false }),
                 ),
           ),
         )
-      if (outcome.kind === "cancelled") {
-        tracker.abortTurn(sessionID)
-        if (outcome.reviewId && graphStore) {
-          yield* graphStore.markCancelled({ sessionID, reviewId: outcome.reviewId })
-        }
-        yield* publishNotice(bus, sessionID, "Auto-review cancelled.", "Auto-review cancelled")
-      }
-      return
+      return yield* settleAutoReviewOutcome({ outcome, sessionID, bus, graphStore, tracker })
     }
     default: {
       const _: never = decision
       throw new Error(`Unhandled autoreview decision: ${JSON.stringify(_)}`)
     }
   }
+})
+
+const settleAutoReviewOutcome = Effect.fn("KiloReview.settleAutoReviewOutcome")(function* (input: {
+  readonly outcome: ReviewRunOutcome<boolean>
+  readonly sessionID: SessionID
+  readonly bus: Bus.Interface
+  readonly graphStore?: ReviewGraphStore
+  readonly tracker: ReturnType<typeof createAutoReviewTracker>
+}) {
+  const { outcome, sessionID, bus, graphStore, tracker } = input
+  if (outcome.kind === "cancelled") {
+    tracker.abortTurn(sessionID)
+    if (outcome.reviewId && graphStore) {
+      yield* graphStore.markCancelled({ sessionID, reviewId: outcome.reviewId })
+    }
+    yield* publishNotice(bus, sessionID, "Auto-review cancelled.", "Auto-review cancelled")
+    return false
+  }
+  if (outcome.kind !== "completed") return false
+  if (outcome.value) {
+    tracker.clearPendingRerun(sessionID)
+    return false
+  }
+  return tracker.consumePendingRerun(sessionID)
 })
 
 function narrowUncommittedScope(
@@ -632,13 +684,6 @@ function narrowUncommittedScope(
   return { ...scope, files, patches: patches as typeof scope.patches, size: size(files) }
 }
 
-function isManualReviewPrompt(text: string): boolean {
-  return (
-    text.trimStart().startsWith("/review") ||
-    (text.includes("<review-scope>") && !text.includes("AUTONOMOUS AUTO-REVIEW CYCLE"))
-  )
-}
-
 function isLatestUserMessageManualReview(messages: readonly SessionMessage.Info[]): boolean {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
@@ -650,7 +695,7 @@ function isLatestUserMessageManualReview(messages: readonly SessionMessage.Info[
 function findLatestHumanPromptId(messages: readonly SessionMessage.Info[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
-    if (msg.type === "user" && !msg.text.includes("AUTONOMOUS AUTO-REVIEW CYCLE") && !isManualReviewPrompt(msg.text)) {
+    if (msg.type === "user" && !isAutoReviewText(msg.text) && !isManualReviewPrompt(msg.text)) {
       return msg.id
     }
   }
