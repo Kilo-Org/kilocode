@@ -213,10 +213,16 @@ export async function push(input: Input) {
 
   /** The commit an origin ref names, fetched here: its tree, subject and parents. */
   const peek = async (name: string) => {
-    const got = await git`git fetch --quiet --no-tags ${`+${name}:refs/kilo-release/peek`}`.quiet().nothrow()
-    if (got.exitCode !== 0) return undefined
+    const got = await git`git fetch --quiet --no-tags origin ${`+${name}:refs/kilo-release/peek`}`.quiet().nothrow()
+    if (got.exitCode !== 0) {
+      console.warn(`Could not read ${name} on origin: ${got.stderr.toString().trim()}`)
+      return undefined
+    }
     const log = await git`git log -1 --format=${"%T%x00%s%x00%P"} refs/kilo-release/peek`.nothrow()
-    if (log.exitCode !== 0) return undefined
+    if (log.exitCode !== 0) {
+      console.warn(`Could not read the commit of ${name}: ${log.stderr.toString().trim()}`)
+      return undefined
+    }
     const [found, subject, parents = ""] = log.text().trim().split("\0")
     return { tree: found ?? "", subject: subject ?? "", parents: parents.split(" ").filter(Boolean) }
   }

@@ -3653,7 +3653,7 @@ const server = http.createServer((req, res) => {
         run(["read-tree", body.base_tree], { env: env })
         for (const entry of body.tree || []) {
           if (entry.sha === null) {
-            run(["update-index", "--index-info"], { env: env, input: "0 0000000000000000000000000000000000000000\t" + entry.path + "\n" })
+            run(["update-index", "--index-info"], { env: env, input: "0 0000000000000000000000000000000000000000\\t" + entry.path + "\\n" })
           } else {
             run(["update-index", "--add", "--cacheinfo", entry.mode + "," + entry.sha + "," + entry.path], { env: env })
           }
@@ -3771,7 +3771,6 @@ function setupSurfaceRepo() {
     fs.writeFileSync(p, "# new\n")
   }
   // The stub API writes the surface commits into this origin, as GitHub would.
-  fs.writeFileSync(path.join(stub.dir, "origin"), originDir)
   return { root, repoDir }
 }
 
@@ -4636,7 +4635,7 @@ function case24_legacyDatedPrIgnored() {
   write("packages/kilo-docs/pages/getting-started/new.md", "# new\n")
   const upsertStub = startSurfaceStub({ openPrs: [{ number: 14043, head: "docs/auto-sync-2026-09-11", body: "" }] })
   try {
-    const result = runUpsert(repoDir, root, upsertStub.port)
+    const result = runUpsert(repoDir, root, upsertStub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const log = readStubLog(upsertStub.logFile)

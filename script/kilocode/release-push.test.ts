@@ -621,6 +621,7 @@ describe("release-push", () => {
     expect(parents(f.origin, "v1.0.1")).toEqual([f.base])
     expect(git(f.origin, "log", "-1", "--format=%s", "v1.0.1")).toBe("release: v1.0.1")
     const again = await run(f, result.bundle, result.sha256)
+    if (again.code !== 0) throw new Error(`the second run failed:\n${again.output}`)
     expect(again.code).toBe(0)
     expect(again.output).toContain("already names the release commit")
     expect(refs(f.origin)).toEqual(after)

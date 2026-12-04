@@ -580,7 +580,17 @@ async function buildSurfaceBranch({ name, files, branch, integrationSha, baseMai
       if (update) {
         await api(`/repos/${repo}/git/refs/heads/${branch}`, { method: "PATCH", body: { sha: commit.sha, force: false } })
       } else {
-        await api(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${branch}`, sha: commit.sha } })
+        try {
+          await api(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${branch}`, sha: commit.sha } })
+        } catch (err) {
+          // The branch exists though no open PR names it: the fetch above is the lease the old
+          // force-with-lease push used, so it is reset to this commit.
+          if (err.status !== 422) throw err
+          await api(`/repos/${repo}/git/refs/heads/${branch}`, {
+            method: "PATCH",
+            body: { sha: commit.sha, force: true },
+          })
+        }
       }
       git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
     }
