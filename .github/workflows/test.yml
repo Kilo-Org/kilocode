@@ -131,7 +131,7 @@ jobs:
         if: matrix.settings.run
         id: setup-node
         continue-on-error: ${{ runner.os == 'Windows' }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
       # kilocode_change end
@@ -139,7 +139,7 @@ jobs:
       # kilocode_change start
       - name: Retry Setup Node on Windows
         if: matrix.settings.run && runner.os == 'Windows' && steps.setup-node.outcome == 'failure'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
       # kilocode_change end
@@ -248,7 +248,7 @@ jobs:
         # kilocode_change - diagnostics only: a runner-side network blip here must not
         # fail a job whose tests already passed (seen as ECONNREFUSED on Blacksmith).
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unit-${{ matrix.settings.os }}-${{ matrix.settings.index }}-${{ github.run_attempt }}
           include-hidden-files: true
