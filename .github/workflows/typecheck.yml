@@ -26,7 +26,7 @@ jobs:
     steps:
       - name: Checkout repository
         if: github.event_name != 'workflow_dispatch'
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Detect typecheck changes
@@ -57,7 +57,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     steps:
       - name: Checkout repository
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
@@ -79,20 +79,20 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     steps:
       - name: Checkout repository
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 

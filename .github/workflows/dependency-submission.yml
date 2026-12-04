@@ -55,7 +55,7 @@ jobs:
       bun: ${{ github.event_name != 'push' && 'true' || steps.filter.outputs.bun }}
       gradle: ${{ github.event_name != 'push' && 'true' || steps.filter.outputs.gradle }}
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         if: github.event_name == 'push'
         with:
@@ -88,7 +88,7 @@ jobs:
     permissions:
       contents: write # required by the dependency submission API
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
@@ -117,17 +117,17 @@ jobs:
     permissions:
       contents: write # required by the dependency submission API
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/dependency-submission@v4
+      - uses: gradle/actions/dependency-submission@v6
         env:
           # Only what the plugin ships is `runtime`; build tooling, Gradle
           # plugins and tests are `development`, so alerts can be triaged.

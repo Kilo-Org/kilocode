@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
 
       - name: Setup Bun
@@ -39,7 +39,7 @@ jobs:
           cache: false # job holds security-events: write
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -51,7 +51,7 @@ jobs:
           docker system prune --all --force || true
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           cache-disabled: true # job holds security-events: write
 
