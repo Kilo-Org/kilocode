@@ -5,7 +5,7 @@ import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { TuiEvent } from "@opencode/schema/tui-event"
-import { Effect, type Scope } from "effect"
+import { Effect } from "effect"
 import { help, parseArgs } from "./args"
 import { initEnv } from "./env"
 import { initScope } from "./scope"
@@ -15,7 +15,7 @@ import { generatePrompt } from "./prompt"
 export const name = "review"
 export const description = "review changes; use --help for targets, effort, and guidance"
 
-export const Plugin = define<Bus.Service | Scope.Scope>({
+export const Plugin = define({
   id: "kilocode.review",
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service

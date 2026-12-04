@@ -16,7 +16,7 @@ export const MAX_POLICY_LINE_CHARS = 2000
 
 export type PolicySource =
   | { readonly kind: "git"; readonly revision: string }
-  | { readonly kind: "local" }
+  | { readonly kind: "local"; readonly path: string }
   | { readonly kind: "none"; readonly reason?: string }
 
 /**
@@ -84,19 +84,19 @@ async function checkLocalPolicy(directory: string): Promise<PolicySource> {
   if (failed) return skipped("REVIEW.md could not be read")
   if (total === 0) return { kind: "none" }
   if (total > MAX_POLICY_BYTES) return skipped("REVIEW.md exceeds the 32 KiB limit")
-  return validateLocalBuffer(buffer.subarray(0, total))
+  return validateLocalBuffer(buffer.subarray(0, total), file)
 }
 
-function validateLocalBuffer(data: Buffer): PolicySource {
+function validateLocalBuffer(data: Buffer, file: string): PolicySource {
   if (data.includes(0)) return skipped("REVIEW.md appears to be a binary file")
   const text = data.toString("utf8")
   if (!text.trim()) return { kind: "none" }
-  const lines = text.split(/\r?\n/)
+  const lines = policyLines(text)
   if (lines.length > MAX_POLICY_LINES) return skipped(`REVIEW.md exceeds ${MAX_POLICY_LINES} lines`)
   if (lines.some((line) => line.length > MAX_POLICY_LINE_CHARS)) {
     return skipped(`REVIEW.md has a line exceeding ${MAX_POLICY_LINE_CHARS} characters`)
   }
-  return { kind: "local" }
+  return { kind: "local", path: file }
 }
 
 async function checkGitPolicy(
@@ -104,7 +104,8 @@ async function checkGitPolicy(
   scope: Scope | undefined,
   pathEnv: string | undefined,
 ): Promise<PolicySource> {
-  const git = (args: readonly string[]) => run({ directory, path: pathEnv, command: "git", args })
+  const git = (args: readonly string[], trim = true) =>
+    run({ directory, path: pathEnv, command: "git", args, trim })
   const base = await trustedBaseRevision(git, scope)
   if (!base) return { kind: "none" }
   const commit = await git(["rev-parse", "--verify", `${base}^{commit}`])
@@ -115,13 +116,21 @@ async function checkGitPolicy(
   const size = Number(await git(["cat-file", "-s", parsed.object]))
   if (!Number.isFinite(size) || size <= 0) return { kind: "none" }
   if (size > MAX_POLICY_BYTES) return skipped("REVIEW.md at the base revision exceeds the 32 KiB limit")
-  const content = await git(["cat-file", "blob", parsed.object])
-  if (!content) return { kind: "none" }
+  // Untrimmed: a trailing blank line is a physical line that `git show` prints and the shell preview counts.
+  const content = await git(["cat-file", "blob", parsed.object], false)
+  if (content === undefined || !content.trim()) return { kind: "none" }
   if (content.includes("\0")) return skipped("REVIEW.md at the base revision appears to be a binary file")
-  if (content.split(/\r?\n/).length > MAX_POLICY_LINES) {
+  if (policyLines(content).length > MAX_POLICY_LINES) {
     return skipped(`REVIEW.md at the base revision exceeds ${MAX_POLICY_LINES} lines`)
   }
   return { kind: "git", revision: commit }
+}
+
+/** Physical lines: the empty string after a final newline is not a line, but a trailing blank line is. */
+function policyLines(text: string) {
+  const lines = text.split(/\r?\n/)
+  if (lines.at(-1) === "") lines.pop()
+  return lines
 }
 
 async function trustedBaseRevision(

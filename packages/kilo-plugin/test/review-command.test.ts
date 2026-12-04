@@ -17,7 +17,6 @@ import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Location as LocationSchema } from "@opencode/schema/location"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { FSUtil } from "@opencode/util/fs-util"
 import { location } from "../../core/test/fixture/location"
 import { emptyMcpLayer } from "../../core/test/fixture/mcp"
 import { testEffect } from "../../core/test/lib/effect"
@@ -28,7 +27,7 @@ import { generatePrompt } from "../src/review/prompt"
 const directory = AbsolutePath.make("/repo")
 const locationLayer = Layer.succeed(Location.Service, Location.Service.of(location({ directory })))
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node, FSUtil.node]), [
+  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node]), [
     Mcp.node.replace(emptyMcpLayer),
     Location.node.replace(locationLayer),
   ]),
@@ -527,16 +526,19 @@ printf '%s\\n' '${JSON.stringify(response)}'
 
       yield* run()
       expect(prompts.at(-1)).toContain("the only permitted review topics")
-      expect(prompts.at(-1)).not.toContain("Read `REVIEW.md` with the `read` tool")
+      expect(prompts.at(-1)).not.toContain("with the `read` tool")
 
       // Without --local-policy, an uncommitted REVIEW.md in a non-git directory is ignored (falls back to built-in).
       writeFileSync(path.join(root, "REVIEW.md"), "Flag AGENTS.md style violations.\n")
       yield* run()
       expect(prompts.at(-1)).toContain("the only permitted review topics")
 
-      // With --local-policy, REVIEW.md is detected at execute time and read via the read tool (never injected).
+      // With --local-policy, REVIEW.md is detected at execute time and read via the read tool (never injected). The
+      // read targets the exact root file the harness validated, not a path relative to the session subdirectory.
       yield* run("staged --local-policy")
-      expect(prompts.at(-1)).toContain("Read `REVIEW.md` with the `read` tool before reviewing the changes.")
+      expect(prompts.at(-1)).toContain(
+        `Read it with the \`read\` tool using these exact arguments: \`${JSON.stringify({ path: path.join(root, "REVIEW.md") })}\`.`,
+      )
       expect(prompts.at(-1)).not.toContain("Flag AGENTS.md style violations.")
       expect(prompts.at(-1)).not.toContain("the only permitted review topics")
 

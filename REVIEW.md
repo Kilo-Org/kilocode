@@ -54,7 +54,7 @@ Skip in sync PRs: style, OpenCode branding in upstream code (a rename script han
 
 Do not comment on what CI reports: workflow allowlist, `kilocode_change` markers, shared-patch counts and the migration progress map (`kilo-v2.yml`), lint and typecheck (`check.yml`), unit and e2e tests and generated SDK freshness (`check-test.yml`). If a CI job did not run, or passed with all steps skipped, say so in the summary.
 
-Additionally, do not run tests or other check / lint processes. Those are out-of-scope; the role of the code reviewer is to evaluate the nature and semantics of the changeset - not the parts that lend themselves to mechanical verification.
+Do not rerun checks solely to duplicate CI. Run a targeted check when needed to confirm a suspected defect or verify behavior that CI did not cover.
 
 ### Flag (high confidence only)
 

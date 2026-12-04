@@ -71,7 +71,10 @@ Effort:
   --effort <1-10>      1-3 quick, 4-7 normal, 8-10 deep (default: normal)
 
 Policy:
-  --local-policy       use REVIEW.md from the live working tree instead of the base revision
+  REVIEW.md is read from the base revision. PRs named by number or URL
+  use the built-in policy by default.
+  --local-policy       use REVIEW.md from the live working tree when available.
+                       Only use this flag in a checkout you trust.
 
 Guidance:
   Any other text is passed to the reviewer as focus instructions.

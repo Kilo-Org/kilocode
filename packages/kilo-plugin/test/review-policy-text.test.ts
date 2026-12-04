@@ -4,15 +4,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { FSUtil } from "@opencode/util/fs-util"
-import { testEffect } from "../../core/test/lib/effect"
+import { it } from "../../core/test/lib/effect"
 import { parseArgs } from "../src/review/args"
 import { githubPullRequestRepo, githubRepo, githubRepoSpec } from "../src/review/github"
 import { MAX_POLICY_BYTES, MAX_POLICY_LINE_CHARS, MAX_POLICY_LINES, resolvePolicySource } from "../src/review/policyText"
 import type { Scope } from "../src/review/scope"
 
-const it = testEffect(AppNodeBuilder.build(FSUtil.node))
 const unreadable = process.platform === "win32" || process.getuid?.() === 0 ? it.live.skip : it.live
 const unixOnly = process.platform === "win32" ? it.live.skip : it.live
 
@@ -145,6 +142,35 @@ describe("resolvePolicySource", () => {
     }),
   )
 
+  it.live("counts physical lines the same way for Git blobs and --local-policy files", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmp
+      const git = initGitRepo(dir)
+      const file = path.join(dir, "REVIEW.md")
+      const commit = (text: string) => {
+        writeFileSync(file, text)
+        git("add", "REVIEW.md")
+        git("commit", "-m", "policy")
+        return git("rev-parse", "HEAD")
+      }
+      const atLimit = "rule\n".repeat(MAX_POLICY_LINES)
+      const head = commit(atLimit)
+      // Exactly 2,000 newline-terminated lines: accepted by both sources.
+      expect(yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })).toEqual({
+        kind: "git",
+        revision: head,
+      })
+      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "local", path: file })
+
+      // A trailing blank line is a 2,001st physical line: rejected by both sources, not trimmed away.
+      commit(`${atLimit}\n`)
+      const git2001 = yield* resolvePolicySource({ directory: dir, scope: { target: "staged" } })
+      expect(git2001.kind === "none" && git2001.reason).toContain(`${MAX_POLICY_LINES} lines`)
+      const local2001 = yield* resolvePolicySource({ directory: dir, localPolicy: true })
+      expect(local2001.kind === "none" && local2001.reason).toContain(`${MAX_POLICY_LINES} lines`)
+    }),
+  )
+
   it.live("supports SHA-256 Git repositories (64-character commit IDs)", () =>
     Effect.gen(function* () {
       const dir = yield* tmp
@@ -211,7 +237,7 @@ describe("resolvePolicySource", () => {
       expect(tooManyLines.kind === "none" && tooManyLines.reason).toContain(`${MAX_POLICY_LINES} lines`)
 
       writeFileSync(path.join(dir, "REVIEW.md"), "# Local Policy\n")
-      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "local" })
+      expect(yield* resolvePolicySource({ directory: dir, localPolicy: true })).toEqual({ kind: "local", path: path.join(dir, "REVIEW.md") })
     }),
   )
 
@@ -258,6 +284,7 @@ describe("resolvePolicySource", () => {
       const sameUrl: Scope = { target: "pull-request", ref: "https://github.com/Kilo-Org/kilocode/pull/99" }
       expect(yield* resolvePolicySource({ directory: dir, scope: sameUrl, githubRepos: repos, localPolicy: true })).toEqual({
         kind: "local",
+        path: path.join(dir, "REVIEW.md"),
       })
 
       const bareNumber: Scope = { target: "pull-request", ref: "99" }
@@ -279,7 +306,7 @@ describe("resolvePolicySource", () => {
           localPolicy: true,
           ghRepo: "Kilo-Org/kilocode",
         }),
-      ).toEqual({ kind: "local" })
+      ).toEqual({ kind: "local", path: path.join(dir, "REVIEW.md") })
     }),
   )
 })
