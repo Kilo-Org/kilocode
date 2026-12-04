@@ -7,9 +7,9 @@ import { createEffect, createRoot, createSignal, on, onCleanup, Show } from "sol
 import { usePromptRef } from "../context/prompt"
 import { useTheme } from "../context/theme"
 import { SplitBorder } from "../ui/border"
+import { createSessionStore, type SessionLocation } from "./session-store"
 
 type State = KiloRecapRpc.State
-type Location = { location: { directory: string } } | undefined
 
 const DUMMY_SESSION = "dummy"
 // Terminals without focus reporting cannot tell an idle prompt from a focused one, so only a long typing gap counts
@@ -24,66 +24,35 @@ function visible(state: State | null | undefined): State | undefined {
 /** Per-session recap store with token guards so stale reads cannot overwrite newer SSE updates or dismissals. */
 export function createRecapStore(input: {
   stored: (sessionID: string) => string | undefined
-  get: (sessionID: string, location: Location) => Promise<State | null>
-  check: (sessionID: string, awayMs: number | undefined, location: Location) => Promise<State | null>
-  dismiss: (sessionID: string, location: Location) => Promise<unknown>
+  get: (sessionID: string, location: SessionLocation) => Promise<State | null>
+  check: (sessionID: string, awayMs: number | undefined, location: SessionLocation) => Promise<State | null>
+  dismiss: (sessionID: string, location: SessionLocation) => Promise<unknown>
 }) {
-  const [items, setItems] = createSignal<ReadonlyMap<string, State>>(new Map())
-  const versions = new Map<string, number>()
-
-  const location = (sessionID: string): Location => {
-    const directory = input.stored(sessionID)
-    return directory ? { location: { directory } } : undefined
-  }
-
-  const version = (sessionID: string) => versions.get(sessionID) ?? 0
-
-  const apply = (sessionID: string, state: State | null | undefined) => {
-    const next = visible(state)
-    setItems((current) => {
-      const existing = current.get(sessionID)
-      if (!next && !existing) return current
-      const updated = new Map(current)
-      if (next) updated.set(sessionID, next)
-      else updated.delete(sessionID)
-      return updated
-    })
-  }
-
-  const set = (sessionID: string, state: State | null | undefined) => {
-    versions.set(sessionID, version(sessionID) + 1)
-    apply(sessionID, state)
-  }
-
-  const load = (sessionID: string) => {
-    const start = version(sessionID)
-    return input.get(sessionID, location(sessionID)).then(
-      (state) => {
-        if (version(sessionID) === start) apply(sessionID, state)
-      },
-      () => undefined,
-    )
-  }
+  const store = createSessionStore({
+    stored: input.stored,
+    read: input.get,
+    retain: (value): value is State => visible(value) !== undefined,
+  })
 
   const check = (sessionID: string, awayMs?: number) => {
-    const start = version(sessionID)
-    return input.check(sessionID, awayMs, location(sessionID)).then(
+    const start = store.version(sessionID)
+    return input.check(sessionID, awayMs, store.location(sessionID)).then(
       (state) => {
-        if (state && version(sessionID) === start) apply(sessionID, state)
+        if (state && store.version(sessionID) === start) store.apply(sessionID, state)
       },
       () => undefined,
     )
   }
 
   const dismiss = (sessionID: string) => {
-    set(sessionID, null)
-    return input.dismiss(sessionID, location(sessionID)).catch(() => undefined)
+    store.set(sessionID, null)
+    return input.dismiss(sessionID, store.location(sessionID)).catch(() => undefined)
   }
 
   return {
-    get: (sessionID: string) => items().get(sessionID),
-    set,
-    load,
+    get: store.get,
+    set: store.set,
+    load: store.load,
     check,
     dismiss,
   }

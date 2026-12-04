@@ -6,7 +6,7 @@ import { isSupportedGrammarExtension } from "@kilocode/kilo-indexing/tree-sitter
 import { parsePatch } from "diff"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
-import { findExternalCallers, loadCachedLanguageParsers, type ParserMap } from "./graph-callers"
+import { findExternalCallers, loadCachedLanguageParsers, type ParserMap, type SyntaxNode } from "./graph-callers"
 import { deriveSessionProvenance, HunkProvenance } from "./graph-provenance"
 
 /** Minimum identical-shape hunks required before collapsing into an echo class (precision over recall). */
@@ -74,6 +74,16 @@ export const IndexedHunk = Schema.Struct({
 }).annotate({ identifier: "ChangeGraph.IndexedHunk" })
 export type IndexedHunk = typeof IndexedHunk.Type
 
+/** A parsed hunk before echo classification assigns its `shapeClassId`. */
+export type IndexedHunkDraft = Omit<IndexedHunk, "shapeClassId">
+
+/** The one hunk line-range rule: new-file coordinates, or the removed old-file lines for a deletion-only hunk. */
+export function hunkLineRange(hunk: Pick<IndexedHunk, "newStart" | "newLines" | "oldStart" | "oldLines">) {
+  return hunk.newLines > 0
+    ? { start: hunk.newStart, end: hunk.newStart + hunk.newLines - 1, side: "new" as const }
+    : { start: hunk.oldStart, end: hunk.oldStart + Math.max(hunk.oldLines - 1, 0), side: "old" as const }
+}
+
 export const ShapeClass = Schema.Struct({
   id: Schema.String,
   hunkIds: Schema.Array(Schema.String),
@@ -127,6 +137,17 @@ export const ChangeGraph = Schema.Struct({
 }).annotate({ identifier: "ChangeGraph" })
 export type ChangeGraph = typeof ChangeGraph.Type
 
+/** Resolves a batch's external caller IDs in order, dropping stale IDs. */
+export function batchExternalCallers(
+  graph: ChangeGraph,
+  batch: { readonly externalCallerIds: readonly string[] },
+): ExternalCaller[] {
+  return batch.externalCallerIds.flatMap((id) => {
+    const caller = graph.externalCallers[id]
+    return caller ? [caller] : []
+  })
+}
+
 export const FileSymbols = Schema.Struct({
   definitions: Schema.Array(
     Schema.Struct({
@@ -160,8 +181,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   const rawHunks = indexHunks(input.patches)
   const files = unique(input.patches.map((patch) => patch.file))
   const { fileSymbols, parsers } = yield* Effect.promise((signal) => parseFileSymbols(files, input.directory, signal))
-  const enriched = attachSymbols(rawHunks, fileSymbols, parsers)
-  const changedSymbols = collectChangedSymbols(enriched)
+  const { enriched, changedSymbols } = enrichHunks(rawHunks, fileSymbols, parsers)
   const exportedSymbols = new Set(enriched.flatMap((hunk) => hunk.exportedSymbols))
   const serviceRipgrep = yield* Effect.serviceOption(Ripgrep.Service)
   const externalCallers = yield* findExternalCallers({
@@ -187,6 +207,12 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   })
 })
 
+/** The shared index -> symbol -> changed-symbol pipeline used by both graph entrypoints. */
+function enrichHunks(rawHunks: readonly IndexedHunkDraft[], fileSymbols: Readonly<Record<string, FileSymbols>>, parsers?: ParserMap) {
+  const enriched = attachSymbols(rawHunks, fileSymbols, parsers)
+  return { enriched, changedSymbols: collectChangedSymbols(enriched) }
+}
+
 /** Pure synchronous builder for deterministic tests and headless callers that already have symbols & callers. */
 export function buildDeterministicGraph(input: {
   readonly patches: readonly FileDiff.Info[]
@@ -194,10 +220,10 @@ export function buildDeterministicGraph(input: {
   readonly externalCallers?: readonly ExternalCaller[]
   readonly messages?: readonly SessionMessage.Info[]
   readonly directory?: string
+  readonly parsers?: ParserMap
 }): ChangeGraph {
   const rawHunks = indexHunks(input.patches)
-  const enriched = attachSymbols(rawHunks, input.fileSymbols ?? {})
-  const changedSymbols = collectChangedSymbols(enriched)
+  const { enriched, changedSymbols } = enrichHunks(rawHunks, input.fileSymbols ?? {}, input.parsers)
   const provenance =
     input.messages && input.messages.length > 0
       ? deriveSessionProvenance({ messages: input.messages, hunks: enriched, directory: input.directory ?? "." })
@@ -208,6 +234,7 @@ export function buildDeterministicGraph(input: {
     changedSymbols,
     externalCallers: input.externalCallers ?? [],
     provenance,
+    parsers: input.parsers,
   })
 }
 
@@ -242,7 +269,7 @@ function attachSymbols(
   rawHunks: ReturnType<typeof indexHunks>,
   fileSymbols: Readonly<Record<string, FileSymbols>>,
   parsers?: ParserMap,
-): Omit<IndexedHunk, "shapeClassId">[] {
+): IndexedHunkDraft[] {
   return rawHunks.map((hunk) => {
     const removedSymbols = extractRemovedSymbols(hunk, parsers)
     const removedDefs = removedSymbols.definitions.map((def) => def.name)
@@ -275,14 +302,17 @@ function attachSymbols(
     const matchedDefs = isPureDeletion
       ? []
       : symbols.definitions.filter((def) => def.nameLine >= start && def.nameLine <= end)
-    const defined = unique([...matchedDefs.map((def) => def.name), ...removedDefs])
-    const definedOrEnclosing = defined.length > 0 ? defined : enclosing ? [enclosing.name] : []
+    const matchedNames = matchedDefs.map((def) => def.name)
+    // A removed nested local is parsed from the hunk fragment as if it were top-level. Prefer the enclosing
+    // definition for attribution, and always keep an exported enclosing symbol in the caller-search set.
+    const definedOrEnclosing = matchedNames.length > 0 ? unique(matchedNames) : enclosing ? [enclosing.name] : unique(removedDefs)
     const exported = unique([
       ...matchedDefs.filter((def) => def.exported !== false).map((def) => def.name),
-      ...(defined.length === 0 && enclosing?.exported !== false && enclosing ? [enclosing.name] : []),
+      ...(enclosing && enclosing.exported !== false ? [enclosing.name] : []),
       ...removedExported,
     ])
-    const definedSet = new Set(definedOrEnclosing)
+    // Keep removed names out of reference attribution even when they are not the hunk's defining symbol.
+    const definedSet = new Set([...definedOrEnclosing, ...removedDefs])
     const astRefs = isPureDeletion
       ? []
       : symbols.references
@@ -358,7 +388,7 @@ function extractLexicalIdentifiers(lines: readonly string[]) {
   return unique(found)
 }
 
-function collectChangedSymbols(hunks: readonly Omit<IndexedHunk, "shapeClassId">[]) {
+function collectChangedSymbols(hunks: readonly IndexedHunkDraft[]) {
   return new Set(hunks.flatMap((hunk) => hunk.symbolsDefined))
 }
 
@@ -450,7 +480,7 @@ function computeShapeKey(
 }
 
 function classifyShapes(
-  raw: readonly Omit<IndexedHunk, "shapeClassId">[],
+  raw: readonly IndexedHunkDraft[],
   changedSymbols: ReadonlySet<string>,
   parsers?: ParserMap,
 ) {
@@ -720,7 +750,7 @@ export function computePatchesHash(patches: readonly FileDiff.Info[]): string {
 
 function assembleGraph(input: {
   readonly patches: readonly FileDiff.Info[]
-  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly hunks: readonly IndexedHunkDraft[]
   readonly changedSymbols: ReadonlySet<string>
   readonly externalCallers: readonly ExternalCaller[]
   readonly provenance?: Readonly<Record<string, HunkProvenance>>
@@ -841,7 +871,7 @@ function buildSymbolSpans(
 }
 
 function hasExportAncestor(
-  node: NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"],
+  node: SyntaxNode,
 ): boolean {
   let cursor = node.parent
   while (cursor) {
@@ -853,7 +883,7 @@ function hasExportAncestor(
 
 /** Excludes local declarations/arrows nested inside a function or test callback body (e.g. `const fetch = () => ...`). */
 function isNestedInsideFunctionBody(
-  node: NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"],
+  node: SyntaxNode,
 ): boolean {
   let cursor = node.parent?.parent
   while (cursor) {
@@ -864,7 +894,7 @@ function isNestedInsideFunctionBody(
 }
 
 function collectIdentifierReferences(
-  root: NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"],
+  root: SyntaxNode,
 ) {
   const refs: { name: string; line: number }[] = []
   const stack = [root]

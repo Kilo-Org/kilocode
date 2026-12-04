@@ -1,6 +1,7 @@
 export * as KiloReview from "./index"
 
 import { define, type Context } from "@opencode/plugin/effect/plugin"
+import type { CommandInvocation } from "@opencode/plugin/effect/command"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
@@ -14,10 +15,11 @@ import { publishNotice, registerAutoReview } from "./autoreview"
 import { createReviewController, type ActiveReviewHandle } from "./controller"
 import { initEnv } from "./env"
 import { buildChangeGraph, type ChangeGraph } from "./graph"
-import { MAX_CONCURRENT_BATCHES, packReviewBatches } from "./graph-format"
+import { MAX_CONCURRENT_BATCHES, packReviewBatches, unindexedFiles } from "./graph-format"
 import {
   formatCleanApprovalReport,
   formatManualReviewSynthesisPrompt,
+  hasConfiguredReviewModel,
   resolveReviewModel,
   resolveReviewParallelism,
   runHarnessBatchFanOut,
@@ -32,7 +34,7 @@ import {
 } from "./graph-summary"
 import { createReviewStore, makeReviewTools, type ReviewRun } from "./graph-tools"
 import { initScope, type Scope } from "./scope"
-import { generatePrompt } from "./prompt"
+import { generatePrompt, isSmallScope } from "./prompt"
 import { readReviewSettings, writeReviewSettings } from "./settings"
 
 export const name = "review"
@@ -275,15 +277,11 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
   readonly run: ReviewRun | undefined
   readonly graphStore: ReviewGraphStore
   readonly handle: ActiveReviewHandle
-  readonly input: {
-    readonly sessionID: SessionID
-    readonly delivery: "steer" | "queue"
-    readonly prompt: { readonly text: string } & Record<string, unknown>
-  }
+  readonly input: CommandInvocation
 }) {
   const { ctx, bus, scope, args, graph, run, graphStore, handle, input } = params
   if (!run || !graph || args.effort === "deep") return false
-  const isSmallSingleBatch = "size" in scope && scope.size.tier === "small" && run.batches.length <= 1
+  const isSmallSingleBatch = run.batches.length <= 1 && isSmallScope(scope)
   if (isSmallSingleBatch) return false
   if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") return false
 
@@ -326,8 +324,7 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
     return false
   }
 
-  const indexed = new Set(Object.values(graph.hunks).map((h) => h.file))
-  const unindexed = "files" in scope ? scope.files.map((f) => f.file).filter((f) => !indexed.has(f)) : []
+  const unindexed = unindexedFiles(scope, graph)
   if (summary.findings.length === 0 && unindexed.length === 0 && summary.missingBatches.length === 0) {
     const report = formatCleanApprovalReport({ scope, summary })
     yield* bus.publish(SessionEvent.Synthetic, {
@@ -369,13 +366,6 @@ const resolvePromptSubagentModel = Effect.fn("KiloReview.resolvePromptSubagentMo
       inheritModel: args.inheritModel,
     })
   }
-  const stored = ctx.storage ? yield* readReviewSettings(ctx.storage) : undefined
-  if (stored?.reviewModel) return yield* resolveReviewModel(ctx, sessionID, false)
-  if (!ctx.agent || typeof ctx.agent.list !== "function") return undefined
-  const listed = yield* ctx.agent.list().pipe(
-    Effect.map((res) => res.data),
-    Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]))),
-  )
-  if (!listed.some((agent) => agent.id === "review" && agent.model)) return undefined
+  if (!(yield* hasConfiguredReviewModel(ctx))) return undefined
   return yield* resolveReviewModel(ctx, sessionID, false)
 })

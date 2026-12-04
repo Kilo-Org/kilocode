@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import type { DialogSelectOption } from "@opencode/plugin/tui/context"
+import type { RpcClient } from "@opencode/client"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -7,13 +8,10 @@ import { kiloCopy } from "./copy"
 
 const PARALLELISM_PRESETS = [1, 2, 4, 8, 12, 16, 24, 32] as const
 
-export type ReviewSettingsRpc = {
-  getSettings: (input: KiloReviewRpc.GetSettingsInput) => Promise<KiloReviewRpc.ReviewSettings>
-  setSettings: (input: KiloReviewRpc.SetSettingsInput) => Promise<KiloReviewRpc.ReviewSettings>
-}
+export type ReviewSettingsRpc = Pick<RpcClient<typeof KiloReviewRpc.Definition>, "getSettings" | "setSettings">
 
 function formatModelLabel(ref: Model.Ref | null, fallback: string): string {
-  return ref ? `${ref.providerID}/${ref.id}` : fallback
+  return Model.Ref.format(ref, fallback)
 }
 
 function formatParallelismLabel(value: number | null, fallback: string): string {
@@ -128,7 +126,13 @@ async function pickModel(
       ? null
       : (() => {
           const [providerID, id] = chosen.split("\u0000")
-          return Model.Ref.make({ providerID: Provider.ID.make(providerID!), id: Model.ID.make(id!) })
+          const variant =
+            currentRef && currentRef.providerID === providerID && currentRef.id === id ? currentRef.variant : undefined
+          return Model.Ref.make({
+            providerID: Provider.ID.make(providerID!),
+            id: Model.ID.make(id!),
+            ...(variant ? { variant } : {}),
+          })
         })()
 
   const patch = target === "autoreview" ? { autoReviewModel: nextRef } : { reviewModel: nextRef }

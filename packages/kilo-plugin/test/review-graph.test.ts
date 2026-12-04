@@ -23,6 +23,7 @@ import {
   formatGraphForReview,
   MAX_CONCURRENT_BATCHES,
   MAX_EDGES_PER_BATCH,
+  MAX_FILES_PER_BATCH,
   packReviewBatches,
   ReviewBatch,
 } from "../src/review/graph-format"
@@ -1124,6 +1125,9 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(prompt).toContain("- export function checkAuth(tok: string) {")
     expect(prompt).toContain("+ export function checkAuth(tok: string, strict: boolean) {")
     expect(prompt).toContain('E1 "src/legacy-a.ts":10 ["checkAuth"]')
+    expect(prompt).toContain("## Exploration Budget")
+    expect(prompt).toContain("do NOT run repo-wide `shell` or `grep` sweeps")
+    expect(prompt).toContain("~12–15 steps")
     expect(prompt).toContain("review_submit_batch")
     expect(prompt).not.toContain("1. Call `review_get_batch`")
 
@@ -1248,6 +1252,10 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(synthesis).toContain("- export function checkAuth(tok: string) {")
     expect(synthesis).toContain('**Caller snippet** ("src/legacy-a.ts":10 ["checkAuth"])')
     expect(synthesis).toContain("checkAuth(a)")
+    expect(synthesis).toContain("Reconcile candidate findings primarily from the inlined snippets")
+    expect(synthesis).toContain("Do NOT re-read every high-confidence finding from disk one file at a time")
+    expect(synthesis).toContain("prefer multi-file/multi-hunk `patch` calls")
+    expect(synthesis).toContain("delegate independent file groups to sub-agents")
 
     // 3. Live graph summaries cap per-batch edges so `graphUpdated` SSE payloads stay bounded.
     const hunkId = Object.keys(graph.hunks)[0]!
@@ -2029,6 +2037,75 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       const refHunk = Object.values(largeGraph.hunks).find((h) => h.file === file && h.symbolsReferenced.includes("common"))!
       expect(largeDefUse.some((e) => e.fromId === defHunk.id && e.toId === refHunk.id)).toBe(true)
     }
+  })
+
+  test("packReviewBatches caps non-echo batches at MAX_FILES_PER_BATCH while keeping pure-echo batching intact", () => {
+    // 7 unrelated small non-echo files (distinct shapes so they are not collapsed as echoes, total well under 12k
+    // targetChars) -> split into [3, 3, 1] batches.
+    const distinctBodies = [
+      "@@ -1,1 +1,2 @@\n-export const a = 1\n+export const a = 2\n+export function fnA() { return a }",
+      "@@ -1,1 +1,2 @@\n-export let b = 'x'\n+export let b = 'y'\n+if (!b) throw new Error('empty')",
+      "@@ -1,1 +1,3 @@\n-export const c = []\n+export const c = [1, 2]\n+export const sumC = c.reduce((acc, n) => acc + n, 0)\n+export const hasC = sumC > 0",
+      "@@ -1,1 +1,2 @@\n-export class Box {}\n+export class Box { readonly id = 1\n+  read() { return this.id } }",
+      "@@ -1,1 +1,2 @@\n-export type Mode = 'a'\n+export type Mode = 'a' | 'b'\n+export const DEFAULT_MODE: Mode = 'b'",
+      "@@ -1,1 +1,2 @@\n-export function f(x: number) { return x }\n+export function f(x: number, y: number) { return x * y }\n+export const fZero = f(0, 1)",
+      "@@ -1,1 +1,2 @@\n-export const map = new Map()\n+export const map = new Map([['k', 1]])\n+export const hasK = map.has('k')",
+    ]
+    const unrelatedPatches: FileDiff.Info[] = distinctBodies.map((body, idx) => makePatch(`src/mod-${idx}.ts`, body))
+    const unrelatedGraph = buildDeterministicGraph({ patches: unrelatedPatches })
+    const unrelatedBatches = packReviewBatches(unrelatedGraph)
+    expect(unrelatedBatches).toHaveLength(3)
+    expect(unrelatedBatches.map((b) => b.files.length)).toEqual([MAX_FILES_PER_BATCH, MAX_FILES_PER_BATCH, 1])
+    expect(unrelatedBatches.every((b) => !b.isPureEcho)).toBe(true)
+    expect(unrelatedBatches.flatMap((b) => b.hunkIds).sort()).toEqual(Object.keys(unrelatedGraph.hunks).sort())
+
+    // Single connected non-echo component spanning 6 files (1 foundation + 5 distinct non-echo callers, small total chars)
+    // must peel & split so no non-echo batch exceeds MAX_FILES_PER_BATCH.
+    const consumerBodies = [
+      "@@ -1,1 +1,2 @@\n-coreOp()\n+coreOp(true)\n+export const tag = 'first'",
+      "@@ -1,1 +1,3 @@\n-coreOp()\n+if (ready) {\n+  coreOp(false)\n+}",
+      "@@ -1,1 +1,1 @@\n-coreOp()\n+export function runConsumer() { return coreOp(true) }",
+      "@@ -1,1 +1,2 @@\n-coreOp()\n+const list = [coreOp(false), 1]\n+export const count = list.length",
+      "@@ -1,1 +1,1 @@\n-coreOp()\n+try { coreOp(true) } catch (err) { throw err }",
+    ]
+    const connectedPatches: FileDiff.Info[] = [
+      makePatch("src/core.ts", "@@ -1,1 +1,1 @@\n-export function coreOp() {}\n+export function coreOp(flag: boolean) {}"),
+      ...consumerBodies.map((body, idx) => makePatch(`src/consumer-${idx}.ts`, body)),
+    ]
+    const connectedGraph = buildDeterministicGraph({
+      patches: connectedPatches,
+      fileSymbols: {
+        "src/core.ts": {
+          definitions: [{ name: "coreOp", startLine: 1, endLine: 1, nameLine: 1, exported: true }],
+          references: [],
+        },
+        ...Object.fromEntries(
+          Array.from({ length: 5 }, (_, idx) => [
+            `src/consumer-${idx}.ts`,
+            { definitions: [], references: [{ name: "coreOp", line: idx === 1 ? 2 : 1 }] },
+          ]),
+        ),
+      },
+    })
+    expect(connectedGraph.components).toHaveLength(1)
+    const connectedBatches = packReviewBatches(connectedGraph)
+    expect(connectedBatches.every((b) => !b.isPureEcho && b.files.length <= MAX_FILES_PER_BATCH)).toBe(true)
+    expect(connectedBatches[0]!.files).toEqual(["src/core.ts"])
+    expect(connectedBatches.slice(1).map((b) => b.files.length)).toEqual([MAX_FILES_PER_BATCH, 2])
+    expect(connectedBatches.flatMap((b) => b.hunkIds).sort()).toEqual(Object.keys(connectedGraph.hunks).sort())
+
+    // 6 pure-echo files well under targetChars stay together in ONE pure-echo batch (file cap does not split pure-echo).
+    const pureEchoPatches: FileDiff.Info[] = Array.from({ length: 6 }, (_, idx) =>
+      makePatch(
+        `src/echo-${idx}.ts`,
+        `@@ -2,1 +2,1 @@\n-const res${idx} = legacyCall(item${idx}.tok)\n+const res${idx} = modernCall(item${idx}.tok, true)`,
+      ),
+    )
+    const pureEchoGraph = buildDeterministicGraph({ patches: pureEchoPatches })
+    const pureEchoBatches = packReviewBatches(pureEchoGraph)
+    expect(pureEchoBatches).toHaveLength(1)
+    expect(pureEchoBatches[0]!.isPureEcho).toBe(true)
+    expect(pureEchoBatches[0]!.files).toHaveLength(6)
   })
 
   test("loadCachedLanguageParsers reuses WASM parser and query instances across review runs", async () => {

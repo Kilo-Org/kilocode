@@ -156,8 +156,7 @@ export function parseParallelismFlag(raw: string): ParsedParallelismFlag {
 }
 
 export function formatModelRef(ref: Model.Ref | null | undefined, fallbackLabel = "default"): string {
-  if (!ref) return fallbackLabel
-  return ref.variant && ref.variant !== "default" ? `${ref.providerID}/${ref.id}#${ref.variant}` : `${ref.providerID}/${ref.id}`
+  return Model.Ref.format(ref, fallbackLabel)
 }
 
 export function formatParallelism(value: number | null | undefined, fallbackLabel = `default (${DEFAULT_REVIEW_PARALLELISM})`): string {

@@ -1,7 +1,7 @@
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import path from "node:path"
-import type { CausalEdge, ChangeGraph, IndexedHunk } from "./graph"
-import { formatExpandableGraphSummary, type ReviewBatch } from "./graph-format"
+import { hunkLineRange, type CausalEdge, type ChangeGraph, type IndexedHunk } from "./graph"
+import { formatBatchSummaryHeader, formatExpandableGraphSummary, type ReviewBatch } from "./graph-format"
 
 const DEFAULT_MAX_NODES_PER_BATCH = 8
 const DEFAULT_MAX_EDGES = 24
@@ -9,7 +9,7 @@ const MAX_LABEL_CHARS = 44
 const MAX_EDGE_LABEL_CHARS = 28
 
 export type MermaidDirection = "TD" | "LR" | "TB" | "BT" | "RL"
-export type MermaidNodeShape = "box" | "rounded" | "subroutine" | "database" | "decision"
+export type MermaidNodeShape = "box" | "rounded"
 export type MermaidEdgeStyle = "solid" | "dashed" | "thick"
 
 export interface MermaidNode {
@@ -148,10 +148,21 @@ export function formatReviewGraphMarkdown(
   batches: readonly ReviewBatch[],
   options?: MermaidBuildOptions,
 ): string {
-  if (batches.length === 0) return ""
+  return projectReviewGraph(graph, batches, options).markdown
+}
 
-  const diagram = buildChangeGraphMermaid(graph, batches, options)
-  const mermaid = serializeMermaidFlowchart(diagram)
+/** Projects one graph into its Mermaid source and Markdown body from a single diagram build. */
+export function projectReviewGraph(
+  graph: ChangeGraph,
+  batches: readonly ReviewBatch[],
+  options?: MermaidBuildOptions,
+): { readonly mermaid: string; readonly markdown: string } {
+  if (batches.length === 0) return { mermaid: "", markdown: "" }
+  const mermaid = serializeMermaidFlowchart(buildChangeGraphMermaid(graph, batches, options))
+  return { mermaid, markdown: renderReviewGraphMarkdown(mermaid, graph, batches) }
+}
+
+function renderReviewGraphMarkdown(mermaid: string, graph: ChangeGraph, batches: readonly ReviewBatch[]): string {
   const sections: string[] = []
 
   if (mermaid) {
@@ -208,20 +219,14 @@ function formatEdgeLabel(edge: CausalEdge): string {
 
 function formatNodeLabel(hunk: IndexedHunk): string {
   const base = path.posix.basename(hunk.file.replaceAll("\\", "/"))
-  const range =
-    hunk.newLines > 0
-      ? `${hunk.newStart}-${hunk.newStart + hunk.newLines - 1}`
-      : `del ${hunk.oldStart}-${hunk.oldStart + Math.max(hunk.oldLines - 1, 0)}`
+  const range = hunkLineRange(hunk)
+  const text = range.side === "new" ? `${range.start}-${range.end}` : `del ${range.start}-${range.end}`
   const sym = hunk.enclosingSymbol ? ` · ${hunk.enclosingSymbol}` : ""
-  return truncateText(sanitizeMermaidText(`${hunk.id} ${base}:${range}${sym}`), MAX_LABEL_CHARS)
+  return truncateText(sanitizeMermaidText(`${hunk.id} ${base}:${text}${sym}`), MAX_LABEL_CHARS)
 }
 
 function formatSubgraphLabel(batch: ReviewBatch): string {
-  const files = `${batch.files.length} ${batch.files.length === 1 ? "file" : "files"}`
-  const hunks = `${batch.hunkIds.length} ${batch.hunkIds.length === 1 ? "hunk" : "hunks"}`
-  const callers = batch.externalCallerIds.length > 0 ? ` · ${batch.externalCallerIds.length} callers` : ""
-  const echo = batch.isPureEcho ? " · echo" : ""
-  return sanitizeMermaidText(`${batch.id} · ${files} · ${hunks}${callers}${echo}`)
+  return sanitizeMermaidText(formatBatchSummaryHeader(batch))
 }
 
 function formatMermaidNode(node: MermaidNode): string {
@@ -229,12 +234,6 @@ function formatMermaidNode(node: MermaidNode): string {
   switch (node.shape) {
     case "rounded":
       return `${node.id}("${label}")`
-    case "subroutine":
-      return `${node.id}[["${label}"]]`
-    case "database":
-      return `${node.id}[("${label}")]`
-    case "decision":
-      return `${node.id}{"${label}"}`
     case "box":
       return `${node.id}["${label}"]`
   }

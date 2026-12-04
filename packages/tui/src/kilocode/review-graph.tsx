@@ -13,166 +13,52 @@ import { usePlugin } from "../plugin/context"
 import { getScrollAcceleration } from "../util/scroll"
 import { kiloCopy, kiloPlural } from "./copy"
 import { openReviewParallelismPicker, openReviewSettingsPicker } from "./review-settings"
+import { createSessionStore, sessionLocation, type SessionLocation } from "./session-store"
 
 export const REVIEW_GRAPH_PANEL = "review-graph"
 
 type Summary = KiloReviewRpc.GraphSummary
 type Batch = KiloReviewRpc.BatchSummary
 type Status = KiloReviewRpc.ReviewStatus
-type Location = { location: { directory: string } } | undefined
 
 const DUMMY_SESSION = "dummy"
-const MAX_STORED_SESSIONS = 32
 const MAX_SIDEBAR_BATCHES = 8
 const CANCEL_ARM_MS = 5_000
-const IDLE_STATUS: Status = {
-  active: false,
-  kind: null,
-  phase: null,
-  reviewId: null,
-  completedBatches: 0,
-  totalBatches: 0,
-}
 
 /** Per-session review graph store with version guards and LRU eviction so stale RPC reads cannot overwrite newer SSE updates. */
 export function createReviewGraphStore(input: {
   stored: (sessionID: string) => string | undefined
-  getGraph: (sessionID: string, location: Location) => Promise<Summary | null>
+  getGraph: (sessionID: string, location: SessionLocation) => Promise<Summary | null>
 }) {
-  const [items, setItems] = createSignal<ReadonlyMap<string, Summary>>(new Map())
-  const versions = new Map<string, number>()
-
-  const location = (sessionID: string): Location => {
-    const directory = input.stored(sessionID)
-    return directory ? { location: { directory } } : undefined
-  }
-
-  const version = (sessionID: string) => versions.get(sessionID) ?? 0
-
-  const apply = (sessionID: string, graph: Summary | null | undefined) => {
-    setItems((current) => {
-      const existing = current.get(sessionID)
-      if (!graph && !existing) return current
-      const updated = new Map(current)
-      updated.delete(sessionID)
-      if (graph) {
-        updated.set(sessionID, graph)
-        if (updated.size > MAX_STORED_SESSIONS) {
-          const oldest = updated.keys().next().value
-          if (oldest !== undefined) {
-            updated.delete(oldest)
-            versions.delete(oldest)
-          }
-        }
-      }
-      return updated
-    })
-  }
-
-  const set = (sessionID: string, graph: Summary | null | undefined) => {
-    const next = version(sessionID) + 1
-    versions.delete(sessionID)
-    versions.set(sessionID, next)
-    if (versions.size > MAX_STORED_SESSIONS) {
-      const oldest = versions.keys().next().value
-      if (oldest !== undefined && oldest !== sessionID) versions.delete(oldest)
-    }
-    apply(sessionID, graph)
-  }
-
-  const load = (sessionID: string) => {
-    const start = version(sessionID)
-    return input.getGraph(sessionID, location(sessionID)).then(
-      (graph) => {
-        if (version(sessionID) === start) apply(sessionID, graph)
-      },
-      () => undefined,
-    )
-  }
-
-  return {
-    get: (sessionID: string) => items().get(sessionID),
-    set,
-    load,
-  }
+  return createSessionStore({
+    stored: input.stored,
+    read: input.getGraph,
+    retain: (value): value is Summary => value !== null && value !== undefined,
+  })
 }
 
 /** Per-session active review status store with version guards so stale RPC reads cannot overwrite newer SSE updates. */
 export function createReviewStatusStore(input: {
   stored: (sessionID: string) => string | undefined
-  getStatus: (sessionID: string, location: Location) => Promise<Status>
+  getStatus: (sessionID: string, location: SessionLocation) => Promise<Status>
 }) {
-  const [items, setItems] = createSignal<ReadonlyMap<string, Status>>(new Map())
-  const versions = new Map<string, number>()
-
-  const location = (sessionID: string): Location => {
-    const directory = input.stored(sessionID)
-    return directory ? { location: { directory } } : undefined
-  }
-
-  const version = (sessionID: string) => versions.get(sessionID) ?? 0
-
-  const apply = (sessionID: string, status: Status | null | undefined) => {
-    setItems((current) => {
-      const updated = new Map(current)
-      updated.delete(sessionID)
-      if (status?.active) {
-        updated.set(sessionID, status)
-        if (updated.size > MAX_STORED_SESSIONS) {
-          const oldest = updated.keys().next().value
-          if (oldest !== undefined) {
-            updated.delete(oldest)
-            versions.delete(oldest)
-          }
-        }
-      }
-      return updated
-    })
-  }
-
-  const set = (sessionID: string, status: Status) => {
-    const next = version(sessionID) + 1
-    versions.delete(sessionID)
-    versions.set(sessionID, next)
-    if (versions.size > MAX_STORED_SESSIONS) {
-      const oldest = versions.keys().next().value
-      if (oldest !== undefined && oldest !== sessionID) versions.delete(oldest)
-    }
-    apply(sessionID, status)
-  }
-
-  const load = (sessionID: string) => {
-    const start = version(sessionID)
-    return input.getStatus(sessionID, location(sessionID)).then(
-      (status) => {
-        if (version(sessionID) === start) apply(sessionID, status)
-      },
-      () => undefined,
-    )
-  }
-
-  return {
-    get: (sessionID: string) => items().get(sessionID),
-    set,
-    load,
-  }
+  return createSessionStore({
+    stored: input.stored,
+    read: input.getStatus,
+    retain: (value): value is Status => value?.active === true,
+  })
 }
 
 export function reviewGraph(context: Plugin.Context) {
   const rpc = context.client.rpc(KiloReviewRpc.Definition)
   const storedDirectory = (sessionID: string) => context.data.session.get(sessionID)?.location.directory
-  const sessionLocation = (sessionID: string): Location => {
-    const directory = storedDirectory(sessionID)
-    return directory ? { location: { directory } } : undefined
-  }
   const store = createReviewGraphStore({
     stored: storedDirectory,
     getGraph: (sessionID, location) => rpc.getGraph({ sessionID }, location),
   })
   const statusStore = createReviewStatusStore({
     stored: storedDirectory,
-    getStatus: (sessionID, location) =>
-      typeof rpc.getStatus === "function" ? rpc.getStatus({ sessionID }, location) : Promise.resolve(IDLE_STATUS),
+    getStatus: (sessionID, location) => rpc.getStatus({ sessionID }, location),
   })
 
   const [cancelArmed, setCancelArmed] = createSignal(false)
@@ -187,8 +73,7 @@ export function reviewGraph(context: Plugin.Context) {
 
   const cancelReview = async (sessionID: string) => {
     clearArm()
-    if (typeof rpc.cancel !== "function") return
-    const result = await rpc.cancel({ sessionID }, sessionLocation(sessionID)).catch(() => undefined)
+    const result = await rpc.cancel({ sessionID }, sessionLocation(storedDirectory(sessionID))).catch(() => undefined)
     if (!result) {
       context.ui.toast.show({ message: kiloCopy("review.graph.cancel.failed"), variant: "error" })
       void statusStore.load(sessionID)
@@ -383,7 +268,7 @@ export function reviewGraph(context: Plugin.Context) {
           const id = activeSession()
           if (!id || !activeStatus()?.active) return false
           if (context.ui.panel.current()) return false
-          if (typeof context.data.session.status === "function" && context.data.session.status(id) === "running") {
+          if (context.data.session.status(id) === "running") {
             return false
           }
           return true

@@ -13,12 +13,16 @@ import SettingsRow from "./SettingsRow"
 
 function toPickerValue(ref: Model.Ref | null | undefined): ModelPickerValue | undefined {
   if (!ref) return undefined
-  return { providerID: ref.providerID, modelID: ref.id }
+  return { providerID: ref.providerID, modelID: ref.id, ...(ref.variant ? { variant: ref.variant } : {}) }
 }
 
 function toModelRef(value: ModelPickerValue | undefined): Model.Ref | null {
   if (!value) return null
-  return Model.Ref.make({ providerID: Provider.ID.make(value.providerID), id: Model.ID.make(value.modelID) })
+  return Model.Ref.make({
+    providerID: Provider.ID.make(value.providerID),
+    id: Model.ID.make(value.modelID),
+    ...(value.variant ? { variant: Model.VariantID.make(value.variant) } : {}),
+  })
 }
 
 const ReviewModelRows: Component = () => {
@@ -97,6 +101,7 @@ const ReviewModelRows: Component = () => {
           value={toPickerValue(settings()?.reviewModel)}
           onChange={(next) => save({ reviewModel: toModelRef(next) })}
           clearable
+          preserveVariantOnReselect
           clearLabel={language.t("settings.review.model.default")}
           showVariants={false}
         />
@@ -109,6 +114,7 @@ const ReviewModelRows: Component = () => {
           value={toPickerValue(settings()?.autoReviewModel)}
           onChange={(next) => save({ autoReviewModel: toModelRef(next) })}
           clearable
+          preserveVariantOnReselect
           clearLabel={language.t("settings.review.autoModel.default")}
           showVariants={false}
         />

@@ -3,10 +3,9 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import { KiloSandboxRpc } from "@opencode/schema/kilocode/sandbox"
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
+import { sessionLocation, type SessionLocation } from "./session-store"
 
 type Status = KiloSandboxRpc.Status
-
-type Location = { location: { directory: string } } | undefined
 
 export function indicator(status?: Status) {
   return status?.enabled ? "◆ Sandbox on" : undefined
@@ -19,8 +18,8 @@ export function indicator(status?: Status) {
 export function createSandboxStatus(input: {
   /** The directory the event-fed store knows for the session, once it knows the session. */
   stored: (sessionID: string) => string | undefined
-  read: (sessionID: string, location: Location) => Promise<Status>
-  write: (sessionID: string, location: Location) => Promise<Status>
+  read: (sessionID: string, location: SessionLocation) => Promise<Status>
+  write: (sessionID: string, location: SessionLocation) => Promise<Status>
 }) {
   const [status, setStatus] = createSignal<ReadonlyMap<string, Status>>(new Map())
   const loads = new Map<string, symbol>()
@@ -28,12 +27,8 @@ export function createSandboxStatus(input: {
   // created in until the store supplies the session.
   const [created, setCreated] = createSignal<ReadonlyMap<string, string>>(new Map())
 
-  const location = (sessionID: string): Location => {
-    const stored = input.stored(sessionID)
-    if (stored) return { location: { directory: stored } }
-    const directory = created().get(sessionID)
-    return directory ? { location: { directory } } : undefined
-  }
+  const location = (sessionID: string): SessionLocation =>
+    sessionLocation(input.stored(sessionID) ?? created().get(sessionID))
 
   const set = (sessionID: string, value: Status) => {
     loads.delete(sessionID)

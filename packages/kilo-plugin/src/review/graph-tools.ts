@@ -1,9 +1,14 @@
-import { FileDiff } from "@opencode/schema/file-diff"
 import type { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
-import type { CausalEdge, ChangeGraph, ExternalCaller } from "./graph"
+import {
+  batchExternalCallers,
+  hunkLineRange,
+  IndexedHunk,
+  type CausalEdge,
+  type ChangeGraph,
+  type ExternalCaller,
+} from "./graph"
 import type { ReviewBatch } from "./graph-format"
-import { HunkProvenance } from "./graph-provenance"
 
 const MAX_STORED_RUNS = 16
 const DEFAULT_CALLER_LIMIT = 50
@@ -62,17 +67,17 @@ export const BatchSubmission = Schema.Struct({
 export type BatchSubmission = typeof BatchSubmission.Type
 
 const BatchHunkHeader = {
-  id: Schema.String,
-  file: Schema.String,
-  oldFile: Schema.optionalKey(Schema.String),
-  status: FileDiff.Info.fields.status,
-  oldStart: Schema.Int,
-  oldLines: Schema.Int,
-  newStart: Schema.Int,
-  newLines: Schema.Int,
-  enclosingSymbol: Schema.optionalKey(Schema.String),
-  symbolsDefined: Schema.Array(Schema.String),
-  provenance: Schema.optionalKey(HunkProvenance),
+  id: IndexedHunk.fields.id,
+  file: IndexedHunk.fields.file,
+  oldFile: IndexedHunk.fields.oldFile,
+  status: IndexedHunk.fields.status,
+  oldStart: IndexedHunk.fields.oldStart,
+  oldLines: IndexedHunk.fields.oldLines,
+  newStart: IndexedHunk.fields.newStart,
+  newLines: IndexedHunk.fields.newLines,
+  enclosingSymbol: IndexedHunk.fields.enclosingSymbol,
+  symbolsDefined: IndexedHunk.fields.symbolsDefined,
+  provenance: IndexedHunk.fields.provenance,
 }
 
 export const BatchHunkPayload = Schema.Union([
@@ -142,10 +147,10 @@ export type ReviewStore = {
 
 let reviewRunSequence = 0
 
-/** Distinguishes two registrations of identical patches within one process; the first run keeps the bare ID shape. */
+/** Distinguishes two registrations of identical patches within one process. */
 function nextReviewRunId() {
   reviewRunSequence += 1
-  return reviewRunSequence === 1 ? "r1" : `r${reviewRunSequence}`
+  return `r${reviewRunSequence}`
 }
 
 /** Bounded LRU in-memory store for active `/review` ChangeGraph runs shared across lead + child sub-agents. */
@@ -228,7 +233,7 @@ export function buildBatchPayload(
   const edges = run.graph.edges.filter(
     (e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)),
   )
-  const allCallers = batch.externalCallerIds.map((id) => run.graph.externalCallers[id]).filter((c) => c !== undefined)
+  const allCallers = batchExternalCallers(run.graph, batch)
 
   return {
     ok: true,
@@ -363,9 +368,7 @@ function makeGetCallersTool(store: ReviewStore): Tool.Info<typeof GetCallersInpu
           return { output: JSON.stringify({ ok: false, error: `Unknown batchId: ${params.batchId}` }) }
         }
 
-        const pool = batch
-          ? batch.externalCallerIds.map((id) => run.graph.externalCallers[id]).filter((c) => c !== undefined)
-          : Object.values(run.graph.externalCallers)
+        const pool = batch ? batchExternalCallers(run.graph, batch) : Object.values(run.graph.externalCallers)
         const filtered = params.symbol ? pool.filter((c) => c.symbol === params.symbol) : pool
         const offset = Math.max(0, params.offset ?? 0)
         const limit = Math.min(MAX_CALLER_LIMIT, Math.max(1, params.limit ?? DEFAULT_CALLER_LIMIT))
@@ -468,12 +471,10 @@ function validateSubmission(graph: ChangeGraph, batch: ReviewBatch, findings: re
         errors.push(`findings[${idx}]: file "${finding.file}" does not match hunk ${finding.targetId} ("${hunk.file}")`)
         continue
       }
-      const rangeStart = hunk.newLines > 0 ? hunk.newStart : hunk.oldStart
-      const rangeEnd =
-        hunk.newLines > 0 ? hunk.newStart + hunk.newLines - 1 : hunk.oldStart + Math.max(hunk.oldLines - 1, 0)
-      if (finding.line < rangeStart || finding.line > rangeEnd) {
+      const range = hunkLineRange(hunk)
+      if (finding.line < range.start || finding.line > range.end) {
         errors.push(
-          `findings[${idx}]: line ${finding.line} is outside hunk ${finding.targetId} range ${rangeStart}-${rangeEnd}`,
+          `findings[${idx}]: line ${finding.line} is outside hunk ${finding.targetId} range ${range.start}-${range.end}`,
         )
       }
       continue

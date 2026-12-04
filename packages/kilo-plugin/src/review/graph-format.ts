@@ -1,11 +1,22 @@
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { Schema } from "effect"
 import path from "node:path"
-import { indexCallersByHunk, type CausalEdge, type ChangeGraph, type GraphComponent, type IndexedHunk } from "./graph"
+import {
+  batchExternalCallers,
+  hunkLineRange,
+  indexCallersByHunk,
+  type CausalEdge,
+  type ChangeGraph,
+  type GraphComponent,
+  type IndexedHunk,
+} from "./graph"
+import type { Scope } from "./scope"
 
 const DEFAULT_BATCH_TARGET_CHARS = 12_000
 const MIN_BATCH_TARGET_CHARS = 4_000
 export const MAX_CONCURRENT_BATCHES = KiloReviewRpc.DEFAULT_PARALLELISM
+/** Caps distinct files in a single non-echo batch so multi-file grab-bags do not multiply sub-agent exploration. */
+export const MAX_FILES_PER_BATCH = 3
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 export const MAX_EDGES_PER_BATCH = 16
 
@@ -24,6 +35,7 @@ export type ReviewBatch = typeof ReviewBatch.Type
 type PackedGroup = {
   readonly componentIds: string[]
   readonly hunkIds: string[]
+  readonly files: Set<string>
   chars: number
   readonly locked: boolean
 }
@@ -55,9 +67,10 @@ export function computeBatchTargetChars(contextTokens?: number): number {
  */
 export function packReviewBatches(
   graph: ChangeGraph,
-  options?: { readonly targetChars?: number; readonly contextTokens?: number },
+  options?: { readonly targetChars?: number; readonly contextTokens?: number; readonly maxFilesPerBatch?: number },
 ): ReviewBatch[] {
   const targetChars = options?.targetChars ?? computeBatchTargetChars(options?.contextTokens)
+  const maxFiles = resolveMaxFilesPerBatch(options?.maxFilesPerBatch)
   const callersByHunk = indexCallersByHunk(graph.edges)
   const hunkChars = buildHunkCharMap(graph)
   const foundationIds = buildFoundationIds(graph.edges)
@@ -73,18 +86,21 @@ export function packReviewBatches(
 
   for (const comp of active) {
     const chars = sumHunkChars(hunkChars, comp.hunkIds)
-    if (chars <= targetChars) {
-      appendToPackedGroups(activeGroups, comp.id, comp.hunkIds, chars, targetChars)
+    const files = distinctFiles(graph, comp.hunkIds)
+    if (chars <= targetChars && files.size <= maxFiles) {
+      appendToPackedGroups(activeGroups, comp.id, comp.hunkIds, files, chars, targetChars, maxFiles)
       continue
     }
-    for (const slice of splitOversizedComponent(graph, comp, targetChars, hunkChars, foundationIds)) {
+    for (const slice of splitOversizedComponent(graph, comp, targetChars, hunkChars, foundationIds, maxFiles)) {
+      const sliceFiles = distinctFiles(graph, slice.hunkIds)
       if (slice.isPureEcho) {
-        appendToPackedGroups(echoGroups, comp.id, slice.hunkIds, slice.chars, targetChars)
+        appendToPackedGroups(echoGroups, comp.id, slice.hunkIds, sliceFiles, slice.chars, targetChars)
         continue
       }
       activeGroups.push({
         componentIds: [comp.id],
         hunkIds: [...slice.hunkIds],
+        files: sliceFiles,
         chars: slice.chars,
         locked: true,
       })
@@ -94,13 +110,14 @@ export function packReviewBatches(
   for (const comp of pureEcho) {
     const chars = sumHunkChars(hunkChars, comp.hunkIds)
     if (chars <= targetChars) {
-      appendToPackedGroups(echoGroups, comp.id, comp.hunkIds, chars, targetChars)
+      appendToPackedGroups(echoGroups, comp.id, comp.hunkIds, distinctFiles(graph, comp.hunkIds), chars, targetChars)
       continue
     }
     for (const ids of splitHunksByFileLocality(graph, comp.hunkIds, targetChars, hunkChars)) {
       echoGroups.push({
         componentIds: [comp.id],
         hunkIds: ids,
+        files: distinctFiles(graph, ids),
         chars: sumHunkChars(hunkChars, ids),
         locked: true,
       })
@@ -124,21 +141,43 @@ export function packReviewBatches(
   return [...activeBatches, ...echoBatches]
 }
 
+function resolveMaxFilesPerBatch(value?: number): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return MAX_FILES_PER_BATCH
+  return Math.floor(value)
+}
+
+function distinctFiles(graph: ChangeGraph, hunkIds: readonly string[]): Set<string> {
+  return new Set(hunkIds.map((id) => graph.hunks[id]!.file))
+}
+
+function fitsFileCap(existing: ReadonlySet<string>, incoming: ReadonlySet<string>, maxFiles?: number): boolean {
+  if (maxFiles === undefined) return true
+  let total = existing.size
+  for (const file of incoming) {
+    if (!existing.has(file)) total += 1
+    if (total > maxFiles) return false
+  }
+  return true
+}
+
 function appendToPackedGroups(
   groups: PackedGroup[],
   componentId: string,
   hunkIds: readonly string[],
+  files: ReadonlySet<string>,
   chars: number,
   targetChars: number,
+  maxFiles?: number,
 ) {
   const last = groups[groups.length - 1]
-  if (last && !last.locked && last.chars + chars <= targetChars) {
+  if (last && !last.locked && last.chars + chars <= targetChars && fitsFileCap(last.files, files, maxFiles)) {
     last.componentIds.push(componentId)
     last.hunkIds.push(...hunkIds)
+    for (const file of files) last.files.add(file)
     last.chars += chars
     return
   }
-  groups.push({ componentIds: [componentId], hunkIds: [...hunkIds], chars, locked: false })
+  groups.push({ componentIds: [componentId], hunkIds: [...hunkIds], files: new Set(files), chars, locked: false })
 }
 
 function splitOversizedComponent(
@@ -147,11 +186,18 @@ function splitOversizedComponent(
   targetChars: number,
   hunkChars: ReadonlyMap<string, number>,
   foundationIds: ReadonlySet<string>,
+  maxFiles?: number,
 ): SplitSlice[] {
   const buckets = partitionComponentHunks(graph, comp.hunkIds, foundationIds)
   return buckets.flatMap((hunkIds) => {
+    const isEchoBucket = hunkIds.length > 0 && hunkIds.every((id) => isEchoHunk(graph, id))
+    const bucketMaxFiles = isEchoBucket ? undefined : maxFiles
     const chars = sumHunkChars(hunkChars, hunkIds)
-    const slices = chars > targetChars ? splitHunksByFileLocality(graph, hunkIds, targetChars, hunkChars) : [hunkIds]
+    const needsSplit =
+      chars > targetChars || (bucketMaxFiles !== undefined && distinctFiles(graph, hunkIds).size > bucketMaxFiles)
+    const slices = needsSplit
+      ? splitHunksByFileLocality(graph, hunkIds, targetChars, hunkChars, bucketMaxFiles)
+      : [hunkIds]
     return slices.map((ids) => ({
       hunkIds: ids,
       chars: sumHunkChars(hunkChars, ids),
@@ -185,6 +231,7 @@ function splitHunksByFileLocality(
   hunkIds: readonly string[],
   targetChars: number,
   hunkChars: ReadonlyMap<string, number>,
+  maxFiles?: number,
 ): string[][] {
   const byFile = new Map<string, string[]>()
   for (const hunkId of hunkIds) {
@@ -202,7 +249,7 @@ function splitHunksByFileLocality(
   let pending: { readonly item: string[]; readonly chars: number }[] = []
   const flushPending = () => {
     if (pending.length === 0) return
-    slices.push(...packByBudget(pending, targetChars).map((group) => group.flat()))
+    slices.push(...packByBudget(pending, targetChars, maxFiles).map((group) => group.flat()))
     pending = []
   }
 
@@ -223,12 +270,18 @@ function splitHunksByFileLocality(
   return slices
 }
 
-function packByBudget<T>(items: readonly { readonly item: T; readonly chars: number }[], targetChars: number): T[][] {
+function packByBudget<T>(
+  items: readonly { readonly item: T; readonly chars: number }[],
+  targetChars: number,
+  maxItems?: number,
+): T[][] {
   const groups: T[][] = []
   let current: T[] = []
   let currentChars = 0
   for (const entry of items) {
-    if (current.length > 0 && currentChars + entry.chars > targetChars) {
+    const overChars = currentChars + entry.chars > targetChars
+    const overItems = maxItems !== undefined && current.length >= maxItems
+    if (current.length > 0 && (overChars || overItems)) {
       groups.push(current)
       current = []
       currentChars = 0
@@ -360,7 +413,7 @@ function formatExpandableBatch(
   return lines.join("\n")
 }
 
-function formatBatchSummaryHeader(batch: ReviewBatch): string {
+export function formatBatchSummaryHeader(batch: ReviewBatch): string {
   const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
   return `${batch.id} · ${plural(batch.files.length, "file")} · ${plural(batch.hunkIds.length, "hunk")} · ${plural(batch.externalCallerIds.length, "external caller")}${tag}`
 }
@@ -394,9 +447,7 @@ function formatSummaryEdges(
 }
 
 function formatSummaryExternalCallers(graph: ChangeGraph, batch: ReviewBatch): string[] {
-  const callers = batch.externalCallerIds
-    .map((id) => graph.externalCallers[id])
-    .filter((caller) => caller !== undefined)
+  const callers = batchExternalCallers(graph, batch)
   if (callers.length === 0) return []
   const lines = [
     "",
@@ -419,7 +470,13 @@ function indexBatchesByHunk(batches: readonly ReviewBatch[]): Map<string, string
   return batchByHunk
 }
 
-function plural(count: number, noun: string): string {
+export function unindexedFiles(scope: Scope, graph: ChangeGraph): string[] {
+  if (!("files" in scope)) return []
+  const indexed = new Set(Object.values(graph.hunks).map((hunk) => hunk.file))
+  return scope.files.map((file) => file.file).filter((file) => !indexed.has(file))
+}
+
+export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
@@ -482,9 +539,10 @@ function formatCausalEdge(
 
 function formatHunkRange(hunk: IndexedHunk): string {
   // A deletion-only hunk has no lines in the new file, so its range is the removed old lines.
-  return hunk.newLines > 0
-    ? `${hunk.newStart}-${hunk.newStart + hunk.newLines - 1}`
-    : `${hunk.newStart} (deletes old lines ${hunk.oldStart}-${hunk.oldStart + Math.max(hunk.oldLines - 1, 0)})`
+  const range = hunkLineRange(hunk)
+  return range.side === "new"
+    ? `${range.start}-${range.end}`
+    : `${hunk.newStart} (deletes old lines ${range.start}-${range.end})`
 }
 
 function formatHunkLine(graph: ChangeGraph, hunkId: string) {

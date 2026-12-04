@@ -1,16 +1,17 @@
 import type { Bus } from "@opencode/core/bus"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import type { FileDiff } from "@opencode/schema/file-diff"
 import type { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import type { SessionID } from "@opencode/schema/session-id"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
-import { Cause, Effect, Exit, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Stream } from "effect"
 import { createReviewController, type ReviewRunController, type ReviewRunOutcome } from "./controller"
 import type { Env } from "./env"
 import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
 import { packReviewBatches } from "./graph-format"
-import { extractCurrentTurnTouchedFiles, isAutoReviewText, isManualReviewPrompt } from "./graph-provenance"
+import { extractCurrentTurnTouchedFiles, isManualReviewPrompt, isReviewPrompt } from "./graph-provenance"
 import {
   formatBlockingFixDirective,
   isHarnessReviewSession,
@@ -46,16 +47,14 @@ export const MAX_AUTOREVIEW_CYCLES = 2
 /** A `CRITICAL`/`WARNING` below this confidence is surfaced to the operator but never auto-fixed. */
 export const MIN_BLOCKING_CONFIDENCE = 80
 
-const AutoReviewAction = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("enable") }),
-  Schema.Struct({ kind: Schema.Literal("disable") }),
-  Schema.Struct({ kind: Schema.Literal("status") }),
-  Schema.Struct({ kind: Schema.Literal("cancel") }),
-  Schema.Struct({ kind: Schema.Literal("model"), value: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("parallelism"), value: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("help"), error: Schema.optionalKey(Schema.String) }),
-]).pipe(Schema.toTaggedUnion("kind"))
-export type AutoReviewAction = typeof AutoReviewAction.Type
+export type AutoReviewAction =
+  | { readonly kind: "enable" }
+  | { readonly kind: "disable" }
+  | { readonly kind: "status" }
+  | { readonly kind: "cancel" }
+  | { readonly kind: "model"; readonly value: string }
+  | { readonly kind: "parallelism"; readonly value: string }
+  | { readonly kind: "help"; readonly error?: string }
 
 export function parseAutoReviewArgs(raw: string): AutoReviewAction {
   const token = raw.trim()
@@ -662,19 +661,11 @@ const settleAutoReviewOutcome = Effect.fn("KiloReview.settleAutoReviewOutcome")(
   return tracker.consumePendingRerun(sessionID)
 })
 
-function narrowUncommittedScope(
-  scope: Scope,
-  patches: readonly {
-    readonly file: string
-    readonly additions: number
-    readonly deletions: number
-    readonly status: "added" | "deleted" | "modified"
-  }[],
-): Scope {
+function narrowUncommittedScope(scope: Scope, patches: readonly FileDiff.Info[]): Scope {
   if (scope.target !== "uncommitted") return scope
   const fileSet = new Set(patches.map((p) => p.file))
   const files = scope.files.filter((f) => fileSet.has(f.file))
-  return { ...scope, files, patches: patches as typeof scope.patches, size: size(files) }
+  return { ...scope, files, patches, size: size(files) }
 }
 
 function isLatestUserMessageManualReview(messages: readonly SessionMessage.Info[]): boolean {
@@ -688,7 +679,7 @@ function isLatestUserMessageManualReview(messages: readonly SessionMessage.Info[
 function findLatestHumanPromptId(messages: readonly SessionMessage.Info[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
-    if (msg.type === "user" && !isAutoReviewText(msg.text) && !isManualReviewPrompt(msg.text)) {
+    if (msg.type === "user" && !isReviewPrompt(msg.text)) {
       return msg.id
     }
   }

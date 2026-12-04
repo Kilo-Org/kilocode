@@ -1,7 +1,11 @@
 import type { SessionMessage } from "@opencode/schema/session-message"
+import { Input as EditToolInput } from "@opencode/core/tool/plugin/edit"
+import { Input as PatchToolInput } from "@opencode/core/tool/plugin/patch"
+import { Input as WriteToolInput } from "@opencode/core/tool/plugin/write"
 import { Patch } from "@opencode/util/patch"
 import { Option, Result, Schema } from "effect"
 import path from "node:path"
+import { AUTO_REVIEW_CYCLE_MARKER, REVIEW_SCOPE_MARKER } from "./prompt-safety"
 
 const MAX_PROMPT_SUMMARY_CHARS = 120
 
@@ -25,18 +29,9 @@ export const HunkProvenance = Schema.Union([SessionHunkProvenance, ManualHunkPro
 export type HunkProvenance = typeof HunkProvenance.Type
 
 const FileToolCall = Schema.Union([
-  Schema.Struct({
-    name: Schema.Literal("edit"),
-    input: Schema.Struct({ path: Schema.String, newString: Schema.String }),
-  }),
-  Schema.Struct({
-    name: Schema.Literal("write"),
-    input: Schema.Struct({ path: Schema.String, content: Schema.String }),
-  }),
-  Schema.Struct({
-    name: Schema.Literal("patch"),
-    input: Schema.Struct({ patchText: Schema.String }),
-  }),
+  Schema.Struct({ name: Schema.Literal("edit"), input: EditToolInput }),
+  Schema.Struct({ name: Schema.Literal("write"), input: WriteToolInput }),
+  Schema.Struct({ name: Schema.Literal("patch"), input: PatchToolInput }),
 ]).pipe(Schema.toTaggedUnion("name"))
 
 const decodeFileToolCall = Schema.decodeUnknownOption(FileToolCall)
@@ -378,14 +373,15 @@ function summarizePrompt(text: string) {
 
 /** True for user-facing `/review` commands and their expanded `<review-scope>` prompts (excluding auto-review cycles). */
 export function isManualReviewPrompt(text: string): boolean {
-  return text.trimStart().startsWith("/review") || (text.includes("<review-scope>") && !isAutoReviewText(text))
+  return text.trimStart().startsWith("/review") || (text.includes(REVIEW_SCOPE_MARKER) && !isAutoReviewText(text))
 }
 
 /** True for autonomous auto-review directives or prompts injected by `/autoreview`. */
 export function isAutoReviewText(text: string): boolean {
-  return text.includes("AUTONOMOUS AUTO-REVIEW CYCLE")
+  return text.includes(AUTO_REVIEW_CYCLE_MARKER)
 }
 
-function isReviewPrompt(text: string): boolean {
+/** One predicate for every review prompt flavor, shared by provenance and the auto-review turn boundary. */
+export function isReviewPrompt(text: string): boolean {
   return isManualReviewPrompt(text) || isAutoReviewText(text)
 }

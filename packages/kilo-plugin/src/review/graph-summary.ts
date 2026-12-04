@@ -5,8 +5,9 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Cause, Effect } from "effect"
 import type { ChangeGraph, IndexedHunk } from "./graph"
+import { batchExternalCallers, hunkLineRange } from "./graph"
 import { MAX_EDGES_PER_BATCH, type ReviewBatch } from "./graph-format"
-import { buildChangeGraphMermaid, formatReviewGraphMarkdown, serializeMermaidFlowchart } from "./graph-mermaid"
+import { projectReviewGraph } from "./graph-mermaid"
 import type { ReviewRun } from "./graph-tools"
 
 export const REVIEW_GRAPH_NOTICE_SOURCE = "kilo.review.graph"
@@ -36,12 +37,8 @@ export interface ReviewGraphStore {
 }
 
 function formatHunkRange(hunk: IndexedHunk): string {
-  if (hunk.newLines === 0) {
-    const end = Math.max(hunk.oldStart, hunk.oldStart + hunk.oldLines - 1)
-    return `del ${hunk.oldStart}-${end}`
-  }
-  const end = Math.max(hunk.newStart, hunk.newStart + hunk.newLines - 1)
-  return `${hunk.newStart}-${end}`
+  const range = hunkLineRange(hunk)
+  return range.side === "old" ? `del ${range.start}-${range.end}` : `${range.start}-${range.end}`
 }
 
 export function buildBatchSummaries(
@@ -94,12 +91,9 @@ export function buildBatchSummaries(
       })
       .slice(0, MAX_EDGES_PER_BATCH)
 
-    const callers: KiloReviewRpc.CallerSummary[] = batch.externalCallerIds
+    const callers: KiloReviewRpc.CallerSummary[] = batchExternalCallers(graph, batch)
       .slice(0, MAX_CALLERS_PER_BATCH_SUMMARY)
-      .flatMap((id) => {
-        const caller = graph.externalCallers[id]
-        return caller ? [{ file: caller.file, line: caller.line, symbol: caller.symbol }] : []
-      })
+      .map((caller) => ({ file: caller.file, line: caller.line, symbol: caller.symbol }))
 
     return {
       id: batch.id,
@@ -135,9 +129,7 @@ export function createReviewGraphStore(): ReviewGraphStore {
     },
     publish: ({ sessionID, run, graph, title }) =>
       Effect.gen(function* () {
-        const diagram = buildChangeGraphMermaid(graph, run.batches)
-        const mermaid = serializeMermaidFlowchart(diagram)
-        const markdown = formatReviewGraphMarkdown(graph, run.batches)
+        const { mermaid, markdown } = projectReviewGraph(graph, run.batches)
         const summary: KiloReviewRpc.GraphSummary = {
           sessionID,
           reviewId: run.reviewId,
@@ -265,13 +257,7 @@ export const publishReviewGraphNotice = Effect.fn("KiloReview.publishReviewGraph
         graph: input.graph,
         title: input.statusText,
       })
-    : (() => {
-        const diagram = buildChangeGraphMermaid(input.graph, input.run.batches)
-        return {
-          markdown: formatReviewGraphMarkdown(input.graph, input.run.batches),
-          mermaid: serializeMermaidFlowchart(diagram),
-        }
-      })()
+    : projectReviewGraph(input.graph, input.run.batches)
 
   yield* publishReviewStatusNotice({
     bus: input.bus,

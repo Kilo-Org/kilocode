@@ -2,7 +2,7 @@ import type { Ripgrep } from "@opencode/core/ripgrep"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
-import type { ExternalCaller, IndexedHunk } from "./graph"
+import type { ExternalCaller, IndexedHunkDraft } from "./graph"
 
 const MAX_MATCHES_PER_CHUNK = 1_000
 const SYMBOLS_PER_SCAN = 20
@@ -22,21 +22,47 @@ const isImportNodeType = Schema.is(
   ]),
 )
 
+const MAX_SNIPPET_CHARS = 2_000
+
+// rg reports non-UTF-8 lines as base64 `bytes` instead of `text`.
+const RgData = Schema.Union([Schema.Struct({ text: Schema.String }), Schema.Struct({ bytes: Schema.String })])
+
 const RgMatchEvent = Schema.fromJsonString(
   Schema.Struct({
     type: Schema.Literal("match"),
     data: Schema.Struct({
-      path: Schema.Struct({ text: Schema.String }),
+      path: RgData,
       line_number: Schema.Int,
-      lines: Schema.Struct({ text: Schema.String }),
+      lines: RgData,
     }),
   }),
 )
 
 const decodeRgMatch = Schema.decodeUnknownOption(RgMatchEvent)
 
+const rgText = (data: typeof RgData.Type) =>
+  "text" in data ? data.text : Buffer.from(data.bytes, "base64").toString("utf8")
+
+type SymbolRegex = { readonly symbol: string; readonly re: RegExp }
+
+/** The one row-classification rule shared by the service and fallback rg scans. */
+function collectSymbolMatches(input: {
+  readonly file: string
+  readonly line: number
+  readonly text: string
+  readonly hunks: readonly IndexedHunkDraft[]
+  readonly symbolRegexes: readonly SymbolRegex[]
+}): Omit<ExternalCaller, "id">[] {
+  if (!isSupportedGrammarExtension(path.extname(input.file).toLowerCase().slice(1))) return []
+  if (isInsideChangedHunk(input.file, input.line, input.hunks)) return []
+  const snippet = input.text.trim().slice(0, MAX_SNIPPET_CHARS)
+  return input.symbolRegexes
+    .filter(({ re }) => re.test(input.text))
+    .map(({ symbol }) => ({ file: input.file, line: input.line, symbol, snippet }))
+}
+
 export type ParserMap = Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
-type SyntaxNode = NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"]
+export type SyntaxNode = NonNullable<ReturnType<ParserMap[string]["parser"]["parse"]>>["rootNode"]
 
 const cachedParsers: ParserMap = {}
 let pendingParserLoad: Promise<void> = Promise.resolve()
@@ -84,7 +110,7 @@ export async function loadCachedLanguageParsers(
  */
 export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(function* (input: {
   readonly symbols: ReadonlySet<string>
-  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly hunks: readonly IndexedHunkDraft[]
   readonly directory: string
   readonly path: string | undefined
   readonly ripgrep?: Ripgrep.Interface
@@ -139,7 +165,7 @@ function searchChunkWithService(input: {
   readonly ripgrep: Ripgrep.Interface
   readonly symbols: readonly string[]
   readonly directory: string
-  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly hunks: readonly IndexedHunkDraft[]
 }) {
   const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
   const symbolRegexes = input.symbols.map((symbol) => ({ symbol, re: new RegExp(`\\b${escapeRegex(symbol)}\\b`) }))
@@ -154,14 +180,15 @@ function searchChunkWithService(input: {
       Effect.map((rows) => {
         const matches: Omit<ExternalCaller, "id">[] = []
         for (const row of rows) {
-          const file = row.entry.path.replace(/^\.\//, "")
-          const ext = path.extname(file).toLowerCase().slice(1)
-          if (!isSupportedGrammarExtension(ext)) continue
-          if (isInsideChangedHunk(file, row.line, input.hunks)) continue
-          const snippet = row.text.trim()
-          for (const { symbol, re } of symbolRegexes) {
-            if (re.test(row.text)) matches.push({ file, line: row.line, symbol, snippet })
-          }
+          matches.push(
+            ...collectSymbolMatches({
+              file: row.entry.path.replace(/^\.\//, ""),
+              line: row.line,
+              text: row.text,
+              hunks: input.hunks,
+              symbolRegexes,
+            }),
+          )
         }
         return matches
       }),
@@ -171,7 +198,7 @@ function searchChunkWithService(input: {
 
 const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeSitter")(function* (input: {
   readonly matches: readonly Omit<ExternalCaller, "id">[]
-  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly hunks: readonly IndexedHunkDraft[]
   readonly directory: string
   readonly existingParsers?: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
@@ -314,7 +341,7 @@ async function searchChunkWithRg(input: {
   readonly symbols: readonly string[]
   readonly directory: string
   readonly path: string | undefined
-  readonly hunks: readonly Omit<IndexedHunk, "shapeClassId">[]
+  readonly hunks: readonly IndexedHunkDraft[]
   readonly signal?: AbortSignal
 }) {
   if (input.signal?.aborted) return []
@@ -370,16 +397,15 @@ async function searchChunkWithRg(input: {
       if (!rawLine.trim()) return
       const decoded = decodeRgMatch(rawLine)
       if (Option.isNone(decoded)) return
-      const file = decoded.value.data.path.text.replace(/^\.\//, "")
-      const ext = path.extname(file).toLowerCase().slice(1)
-      if (!isSupportedGrammarExtension(ext)) return
-      const line = decoded.value.data.line_number
-      if (isInsideChangedHunk(file, line, input.hunks)) return
-      const text = decoded.value.data.lines.text
-      const snippet = text.trim()
-      for (const { symbol, re } of symbolRegexes) {
-        if (re.test(text)) matches.push({ file, line, symbol, snippet })
-      }
+      matches.push(
+        ...collectSymbolMatches({
+          file: rgText(decoded.value.data.path).replace(/^\.\//, ""),
+          line: decoded.value.data.line_number,
+          text: rgText(decoded.value.data.lines),
+          hunks: input.hunks,
+          symbolRegexes,
+        }),
+      )
     }
     try {
       // Stream instead of buffering the whole rg output: a broad symbol over a large tree can exceed memory before
@@ -419,7 +445,7 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
   return chunks
 }
 
-function isInsideChangedHunk(file: string, line: number, hunks: readonly Omit<IndexedHunk, "shapeClassId">[]) {
+function isInsideChangedHunk(file: string, line: number, hunks: readonly IndexedHunkDraft[]) {
   return hunks.some(
     (hunk) => hunk.file === file && hunk.newLines > 0 && line >= hunk.newStart && line <= hunk.newStart + hunk.newLines - 1,
   )
