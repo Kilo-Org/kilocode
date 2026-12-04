@@ -10,7 +10,7 @@ import { compatible, organization, token } from "@/kilocode/provider/catalog"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
 import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
-import { resolve, type PolicyState } from "@/kilocode/permission/managed-context"
+import { catalog } from "@/kilocode/permission/managed-context" // kilocode_change
 import { gatewayURL } from "@/kilocode/provider/managed-inference"
 import * as UtsGateway from "@/kilocode/provider/uts-gateway"
 
@@ -29,7 +29,7 @@ export type Member =
 
 export interface Interface extends Core.Interface {
   readonly get: (scoped?: Member) => ReturnType<Core.Interface["get"]>
-  readonly member: (policy?: PolicyState) => Effect.Effect<Member>
+  readonly member: () => Effect.Effect<Member> // kilocode_change
   readonly getFailure: ModelCache.Interface["getFailure"]
 }
 
@@ -52,7 +52,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
       const auth = yield* Auth.Service
       const cache = yield* ModelCache.Service
 
-      const member = Effect.fn("ModelsDev.member")(function* (known?: PolicyState): Effect.fn.Return<Member> {
+      const member = Effect.fn("ModelsDev.member")(function* (): Effect.fn.Return<Member> {
         const cfg = yield* config.get()
         if (
           cfg.disabled_providers?.includes("kilo") ||
@@ -62,25 +62,24 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
         if (usesManagedKiloAccount()) {
           return (yield* Effect.promise(() => UtsGateway.readCatalog())) ?? { status: "unavailable" }
         }
-        const policy = known ?? (yield* resolve(auth, config))
-        if (policy.status === "personal" || policy.status === "unavailable") return { status: policy.status }
-        const info = yield* auth.get("kilo").pipe(Effect.orElseSucceed(() => undefined))
-        const bearer = token(cfg.provider?.kilo?.options, info)
-        const url = `${resolveKiloAiGatewayBase()}/organizations/${policy.organization}`
-        if (!bearer || !policy.matchesBearer(bearer) || !gatewayURL(URL.parse(url))) return { status: "unavailable" }
+        // kilocode_change start - catalog authority is independent of permission-policy admission
+        const selected = yield* catalog(auth, config)
+        if (selected.status !== "member") return { status: selected.status }
+        const url = `${resolveKiloAiGatewayBase()}/organizations/${selected.organization}`
+        if (!gatewayURL(URL.parse(url))) return { status: "unavailable" }
         const models = yield* cache
           .fetch("kilo", {
             baseURL: url,
-            kilocodeOrganizationId: policy.organization,
-            kilocodeToken: bearer,
+            kilocodeOrganizationId: selected.organization,
+            kilocodeToken: selected.bearer,
             memberOnly: true,
-            policyStamp: policy.stamp,
+            policyStamp: selected.scope,
           })
           .pipe(Effect.orElseSucceed(() => ({})))
-        const current = yield* resolve(auth, config)
-        if ((current.status !== "active" && current.status !== "disabled") || current.stamp !== policy.stamp)
-          return { status: "unavailable" }
-        return { status: "member", scope: policy.scope, stamp: policy.stamp, models }
+        const current = yield* catalog(auth, config)
+        if (current.status !== "member" || current.scope !== selected.scope) return { status: "unavailable" }
+        return { status: "member", scope: selected.scope, stamp: selected.scope, models }
+        // kilocode_change end
       })
 
       const get = Effect.fn("ModelsDev.get")(function* (known?: Member) {
@@ -118,10 +117,15 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
 
         const scoped = known ?? (yield* member())
         if (usesManagedKiloAccount()) {
-          if (scoped.status === "managed") providers.kilo = {
-            id: "kilo", name: "Kilo Gateway", env: [], api: UtsGateway.gatewayBase(),
-            npm: "@kilocode/kilo-gateway", models: scoped.models,
-          }
+          if (scoped.status === "managed")
+            providers.kilo = {
+              id: "kilo",
+              name: "Kilo Gateway",
+              env: [],
+              api: UtsGateway.gatewayBase(),
+              npm: "@kilocode/kilo-gateway",
+              models: scoped.models,
+            }
           yield* addApertis()
           return providers
         }
@@ -141,7 +145,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
                   const fetch = url ? { baseURL: url } : {}
                   if (!compatible({ ...fetch, kilocodeToken: token(opts, info.value) })) return {}
                   const fetched = yield* cache.fetch("kilo", fetch).pipe(Effect.orElseSucceed(() => ({})))
-                  if ((yield* resolve(auth, config)).status !== "personal") return {}
+                  if ((yield* catalog(auth, config)).status !== "personal") return {} // kilocode_change
                   if (Object.keys(fetched).length > 0) return fetched
                   yield* cache.refresh("kilo", fetch).pipe(Effect.ignore, Effect.forkDetach)
                   return fallback?.models ?? {}

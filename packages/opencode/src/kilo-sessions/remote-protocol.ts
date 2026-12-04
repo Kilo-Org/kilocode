@@ -146,8 +146,11 @@ export namespace RemoteProtocol {
     type: z.literal("heartbeat_ack"),
     confirmationId: z.uuid().optional(),
     confirmedSessionIds: z.array(z.string()).max(MAX_HEARTBEAT_SESSIONS).optional(),
+    confirmedClaims: z.array(z.object({ sessionId: z.string(), fence: z.uuid() })).max(MAX_HEARTBEAT_SESSIONS).optional(),
   })
   export type HeartbeatAck = z.infer<typeof HeartbeatAck>
+
+  export const RosterInterrupt = z.object({ fence: z.uuid(), expiresAt: z.number().int().positive() })
 
   export const Inbound = z.discriminatedUnion("type", [Subscribe, Unsubscribe, Command, System, HeartbeatAck])
   export type Inbound = z.infer<typeof Inbound>

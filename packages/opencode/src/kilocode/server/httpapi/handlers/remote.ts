@@ -3,16 +3,35 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { HttpServerResponse } from "effect/unstable/http"
 import { EffectBridge } from "@/effect/bridge"
 import { KiloSessions } from "@/kilo-sessions/kilo-sessions"
-import { remoteAccessError } from "@/kilo-sessions/remote-access"
+import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
+import { RemoteEnableQuery } from "@/kilocode/server/httpapi/groups/remote"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
+import * as Log from "@opencode-ai/core/util/log"
+
+const log = Log.create({ service: "remote" })
 
 export const remoteHandlers = HttpApiBuilder.group(InstanceHttpApi, "remote", (handlers) =>
   Effect.gen(function* () {
-    const enable = Effect.fn("RemoteHttpApi.enable")(function* () {
+    const enable = Effect.fn("RemoteHttpApi.enable")(function* (ctx: { query: typeof RemoteEnableQuery.Type }) {
       return yield* EffectBridge.fromPromise(async () => {
         try {
-          await KiloSessions.enableRemote()
-          return HttpServerResponse.jsonUnsafe(KiloSessions.remoteStatus())
+          const { tenant } = ctx.query
+          await KiloSessions.enableRemote(tenant === undefined ? undefined : async () => {
+            const [{ openTenantRoster }, { openUrl }] = await Promise.all([
+              import("@/kilocode/account/tenant-roster"),
+              import("@opencode-ai/core/open"),
+            ])
+            return openTenantRoster(
+              tenant,
+              ({ url }) => log.info("authorize the Kilo roster in your browser", { url }),
+              openUrl,
+            )
+          })
+          const status = KiloSessions.remoteStatus()
+          if (ctx.query.tenant !== undefined && !status.connected) {
+            throw new RemoteAccessError("unavailable", "Could not connect to the personal roster. Try again.")
+          }
+          return HttpServerResponse.jsonUnsafe(status)
         } catch (error) {
           const { outcome, message, retryAfterSeconds } = remoteAccessError(error)
           const status = { signed_out: 401, reconnect_required: 403, rate_limited: 429, unavailable: 503 }[outcome]

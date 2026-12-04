@@ -14,9 +14,11 @@ import {
   resolveKiloOpenRouterBaseUrl,
 } from "@kilocode/kilo-gateway"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
-import { resolve, type PolicyState } from "@/kilocode/permission/managed-context"
+import { Current, matches, resolve, type PolicyState, type WorkPin } from "@/kilocode/permission/managed-context"
+import type { WorkDenied } from "@/kilocode/permission/account-context-wire"
+import { loopbackGateway } from "./catalog"
 
-type Credential = {
+export type Credential = {
   local: boolean
   gateway?: { bearer?: string; organization?: string; pathOrganization?: string; trusted: boolean }
 }
@@ -40,15 +42,24 @@ const apiOrigin = () =>
 
 export class ManagedInferenceError extends APICallError {
   public readonly reason: keyof typeof messages
+  public readonly denial?: WorkDenied
 
-  constructor(reason: keyof typeof messages) {
-    super({ message: messages[reason], url: "", requestBodyValues: undefined, statusCode: 403, isRetryable: false })
+  constructor(reason: keyof typeof messages, denial?: WorkDenied) {
+    super({
+      message: denial?.message ?? messages[reason],
+      url: "",
+      requestBodyValues: undefined,
+      statusCode: 403,
+      isRetryable: false,
+    })
     this.reason = reason
+    this.denial = denial
   }
 }
 
 export function gatewayURL(url?: URL | null) {
   if (!url || url.username || url.password || url.search || url.hash) return false
+  if (loopbackGateway(url)) return true
   if (url.origin === new URL(DEFAULT_KILO_AI_GATEWAY_URL).origin) return /^\/api\/v1(?:\/|$)/.test(url.pathname)
   return (
     (url.origin === DEFAULT_KILO_API_URL || url.origin === apiOrigin()) &&
@@ -165,50 +176,90 @@ export function sdk(input: {
 }
 
 export type Check = (input: {
-  credential: Credential
+  credential?: Credential
   headers?: unknown
   options?: unknown
   scope?: string
+  binding?: WorkPin | null
   verify?: (policy: Policy) => Effect.Effect<boolean>
 }) => Effect.Effect<string, ManagedInferenceError>
 
 export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
   Effect.fnUntraced(function* (input) {
     const state = yield* resolve(auth, cfg)
-    if (state.status === "unavailable") return yield* Effect.fail(new ManagedInferenceError("policy"))
-    const scope = state.status === "personal" ? "personal" : state.scope
+    if (state.status === "unavailable") return yield* Effect.fail(new ManagedInferenceError("policy", state.denial))
+    const binding = input.binding === undefined ? yield* Current : input.binding
+    if (binding !== undefined && !matches(binding, state.binding)) {
+      return yield* Effect.fail(
+        new ManagedInferenceError("scope", {
+          reason: "session_scope_changed",
+          message: "The session's Kilo account or billing organization changed. Restore it or start a new session.",
+        }),
+      )
+    }
+    const scope = state.scope ?? "personal"
     if (input.scope !== undefined && scope !== input.scope)
       return yield* Effect.fail(new ManagedInferenceError("scope"))
 
-    const { gateway: transport, local } = input.credential
+    const { gateway: transport, local } = input.credential ?? {}
     const org = (organization(input.headers) ?? transport?.organization)?.toLowerCase()
     const path = transport?.pathOrganization?.toLowerCase()
+    const member = !!transport?.bearer && state.matchesBearer?.(transport.bearer)
     if (state.status === "personal") {
-      if (transport?.trusted && (org || path)) return yield* Effect.fail(new ManagedInferenceError("scope"))
+      if (
+        (transport?.trusted &&
+          (org ||
+            path ||
+            (!member && !!transport.bearer && transport.bearer !== "anonymous") ||
+            (state.binding && !member))) ||
+        (transport && !transport.trusted && member)
+      )
+        return yield* Effect.fail(new ManagedInferenceError("scope"))
       return scope
     }
 
+    if (input.credential && state.locked && (!transport?.trusted || !member)) {
+      return yield* Effect.fail(
+        new ManagedInferenceError("scope", {
+          reason: "organization_locked",
+          message:
+            "Inference must use the organization that restricts this account. Select one of its Kilo Gateway models.",
+        }),
+      )
+    }
     const restriction = state.status === "active" && state.policy.policy.client_configuration?.disable_client_byok
     if (restriction && (local || headers(input.headers, !!transport?.bearer) || optionSecret(input.options))) {
       return yield* Effect.fail(new ManagedInferenceError("byok"))
     }
-    const member = !!transport?.bearer && state.matchesBearer(transport.bearer)
     if (
       (transport?.trusted && (!member || org !== state.organization || (path && path !== state.organization))) ||
       (transport && !transport.trusted && member)
     ) {
       return yield* Effect.fail(new ManagedInferenceError("scope"))
     }
-    if (input.verify && !(yield* input.verify(state))) return yield* Effect.fail(new ManagedInferenceError("catalog"))
+    if (input.verify) {
+      const verified = yield* input.verify(state)
+      const current = yield* resolve(auth, cfg)
+      if (current.status === "unavailable")
+        return yield* Effect.fail(new ManagedInferenceError("policy", current.denial))
+      if (current.status === "personal" || current.stamp !== state.stamp)
+        return yield* Effect.fail(new ManagedInferenceError("scope"))
+      if (!verified) return yield* Effect.fail(new ManagedInferenceError("catalog"))
+    }
     return scope
   })
 
 export const verify = (models: ModelsDev.Interface, choice: string) => (policy: Policy) =>
-  models.member(policy).pipe(
+  models.member().pipe(
     Effect.map((catalog) => {
       if (catalog.status === "managed")
         return catalog.stamp === policy.managedVersion && Object.hasOwn(catalog.models, choice)
-      return policy.managedVersion === undefined && catalog.status === "member" && Object.hasOwn(catalog.models, choice)
+      return (
+        policy.managedVersion === undefined &&
+        catalog.status === "member" &&
+        catalog.scope === policy.scope &&
+        Object.hasOwn(catalog.models, choice)
+      )
     }),
   )
 
