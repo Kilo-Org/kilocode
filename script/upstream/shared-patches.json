@@ -1,12 +1,60 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 169,
-    "markedLines": 3152,
-    "unmarkedLines": 560,
+    "files": 201,
+    "markedLines": 4690,
+    "unmarkedLines": 845,
     "deletedFiles": 0
   },
   "files": {
+    "packages/tui/src/context/prompt.tsx": {
+      "rung": 3,
+      "seam": "Expose an opt-in reactive accessor for the mounted prompt. The composer-top plugin slot outlives individual prompts, and neither the plugin API nor host composition exposes prompt replacement. Existing current reads stay untracked."
+    },
+    "packages/tui/src/ui/dialog-confirm.tsx": {
+      "rung": 3,
+      "seam": "Allow a confirmation that still owns asynchronous work to keep its dialog open. The default continues to close immediately; a plugin cannot retain this component's dialog on confirmation."
+    },
+    "packages/tui/test/cli/tui/dialog-integration.test.tsx": {
+      "rung": 4,
+      "seam": "Exercise a held Reconnect and confirm request through the mounted TUI dialog stack, including cancel during confirmation and resuming the original connection after cleanup. Server-side tests cannot see which dialog owns the attempt or whether the model picker is re-opened."
+    },
+    "packages/schema/src/integration.ts": {
+      "rung": 4,
+      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema."
+    },
+    "packages/server/src/handlers/integration.ts": {
+      "rung": 4,
+      "seam": "The core-facing HTTP dispatch preserves the explicit reconnect selector and maps managed failures onto typed HTTP refusals or the bounded rate-limit response. Confirm requires the local peer; cancel passes that peer decision to the core attempt-map operation so it applies to the attempt's captured owner. A plugin cannot change HTTP dispatch."
+    },
+    "packages/server/src/handlers/credential.ts": {
+      "rung": 4,
+      "seam": "The raw credential routes (`GET/POST/PATCH/DELETE /api/credential`) read and write the global credential store directly, including secret values. A managed integration's stored legacy rows would hand back authority its plugin owns, so the handler waits for global Location plugin activation before checking `Integration.managed`, hides those rows from the list, refuses create with the already-declared `InvalidRequestError`, and answers update/activate/remove with a raw 403 `{ error: \"not_available_in_this_mode\" }` so their declared schemas stay unchanged. No seam: these routes are the only generic credential surface and no plugin/host hook filters them; behavior for every non-managed integration is unchanged, and the managed account state stays in Kilo-owned modules."
+    },
+    "packages/core/src/integration.ts": {
+      "rung": 4,
+      "seam": "Credentialless completion and held confirmation for a plugin-owned account. The core attempt map records whether the original OAuth method was managed, applies the cancel guard atomically to that owner, and keeps a claimed confirmation pending beyond the hold deadline. Settlement writes no credential, and saved credentials and environment variables stay hidden from selection and refused by resolve. The signed-in account is exposed only by the plugin's own RPC. A plugin cannot change the lifetime or atomic transitions of the core attempt map; ordinary OAuth is unchanged."
+    },
+    "packages/core/src/plugin/host.ts": {
+      "rung": 4,
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins."
+    },
+    "packages/core/test/plugin/host.ts": {
+      "rung": 4,
+      "seam": "The shared test host mirrors the production registration mapping, so it must forward `managed` and map a managed completion the same way; without it, Kilo plugin tests through this fixture would silently drop the marker. Test-only fixture; no upstream product behavior and no upstream test files change."
+    },
+    "packages/plugin/src/effect/integration.ts": {
+      "rung": 4,
+      "seam": "The public plugin registration surface gains the opt-in `managed` marker and the `IntegrationOAuthResult` union, so a plugin can complete an authorization without returning token material. Rung 3 cannot add a public plugin type from core, and rung 1/2 have no registration extension point for new OAuth result kinds. Types only; every existing registration stays valid."
+    },
+    "packages/plugin/src/promise/integration.ts": {
+      "rung": 4,
+      "seam": "The promise registration facade mirrors the effect one: `managed` marker and `IntegrationOAuthResult`. Same reason as `packages/plugin/src/effect/integration.ts`."
+    },
+    "packages/plugin/src/promise/adapter.ts": {
+      "rung": 4,
+      "seam": "The promise→effect registration adapter must convert the promise-shaped `managed` marker to Effects instead of spreading it through. Adapter seam; no upstream default changes."
+    },
     "packages/cli/src/run/run.ts": {
       "rung": 4,
       "seam": "The shared one-shot run handler owns target preparation, including resumed-session model selection. Neither a plugin nor the Kilo host can wait there before admission. The Kilo-only call checks the resolved location's catalog without changing upstream run behavior."
@@ -50,11 +98,11 @@
     },
     ".github/workflows/check.yml": {
       "rung": 3,
-      "seam": "CI triggers and gates: run `check` on push to Kilo's `v2` integration branch (upstream's v2 line is `dev`) and for every pull request, so stacked v2 PRs that target another PR branch are checked; skip `lint:changed` on upstream sync PRs (branch `sync-v*`), whose changed files are upstream's and fail upstream's lint too. No seam: workflow triggers and step conditions cannot be extended from outside the file. Also pins `actions/checkout` (v7.0.1) to the current release; upstream's pin lags. A workflow-level `permissions: contents: read` gives the job a read-only token instead of the repository default (+4 marked lines, which raise only the markedLines budget)."
+      "seam": "CI triggers and gates: run `check` on push to Kilo's `v2` integration branch (upstream's v2 line is `dev`) and for every pull request, so stacked v2 PRs that target another PR branch are checked; skip `lint:changed` on upstream sync PRs (branch `sync-v*`), whose changed files are upstream's and fail upstream's lint too. No seam: workflow triggers, step conditions and checkout providers cannot be extended from outside the file. Use pinned Blacksmith checkout without its shared Git mirror and run the Kilo-owned workflow policy test on every check. A workflow-level `permissions: contents: read` gives the job a read-only token instead of the repository default."
     },
     ".github/workflows/check-test.yml": {
       "rung": 3,
-      "seam": "Upstream renamed `test.yml` to `check-test.yml` in v2.2. CI triggers: run the unit and e2e matrix on push to Kilo's `v2` integration branch (upstream's v2 line is `dev`). Skip the `affected` job, and with it the `e2e-suite` jobs that need it and the `e2e` result check that requires `affected` to succeed: they test only `packages/app` and `packages/session-ui`, which Kilo removed (`skipFiles` in script/upstream/utils/config.ts). Job-level lines, so upstream changes to the e2e steps still merge cleanly. `Build workspace libraries` in upstream's `build` job filters only on `@opencode/cli^...`, because turbo fails on the `@opencode/app^...` filter when the package does not exist. CI speed: `Verify packed workerd SDK` runs in its own `sdk` job (at the end of the file), so it no longer waits for the unit tests in `unit`. Jobs that hold the workflow's `checks: write` restore no cache: `unit`, `build`, `sdk` and `e2e-suite` pass `cache: false` to setup-bun, their bare `actions/setup-node` steps set `package-manager-cache: false`, `unit`, `build` and `sdk` run turbo with `TURBO_CACHE=local:w`, so they read no local or remote Turbo cache (Kilo's former Turbo cache step is gone; upstream removed its broken one in v2.0.31), and `e2e-suite` (skipped with `affected`) installs the Playwright browsers instead of restoring upstream's browser cache. Test shards: a `shard` matrix dimension in `unit` (2 Linux, 4 Windows) sets `KILO_TEST_SHARD` and `KILO_TEST_CONCURRENCY`; core, tui and cli run `test:ci` (the Kilo runner, script/kilocode/test/test-runner.ts) at turbo concurrency 3, and the `packages` leg runs the other packages with `test` alongside the Kilo host suite: that suite uses `test:ci` unsplit at concurrency 4 because its one heavy file would be a long pole inside a shard job; failing cases from the runner's JUnit reports become annotations, and the reports are an artifact from every leg that refreshes the shard weights. No seam: workflow triggers, job conditions, jobs, steps, matrix dimensions and job environments cannot be extended from outside the file. Upstream has no cache switch or test shard option. Action pins track current releases (`actions/checkout` v7.0.1, `actions/setup-node` v7.1.0, `actions/upload-artifact` v7.0.2, `mikepenz/action-junit-report` v6.6.1) and the generated protocol client is checked next to the generated client. Required-check barriers: `unit-required` (name `unit (linux)`) and `required` (name `test (linux)`) aggregate the `unit` matrix, `build` and `sdk`, so a branch ruleset has stable check names; a draft pull request and a quarantine dispatch skip the matrix and the build on purpose, so both barriers accept `skipped` for exactly those two cases and still fail on any other skip; `--affected` now applies to pull requests only, so pushes and manual runs test the full suite; `test:lint-rules` runs next to the Effect rule tests. No seam: a matrix job cannot publish one stable check name, a ruleset cannot require a job that does not exist, and the test invocation is a run step inside the job."
+      "seam": "Upstream renamed `test.yml` to `check-test.yml` in v2.2. CI triggers: run the unit and e2e matrix on push to Kilo's `v2` integration branch (upstream's v2 line is `dev`). Skip the `affected` job, and with it the `e2e-suite` jobs that need it and the `e2e` result check that requires `affected` to succeed: they test only `packages/app` and `packages/session-ui`, which Kilo removed (`skipFiles` in script/upstream/utils/config.ts). Job-level lines, so upstream changes to the e2e steps still merge cleanly. `Build workspace libraries` in upstream's `build` job filters only on `@opencode/cli^...`, because turbo fails on the `@opencode/app^...` filter when the package does not exist. CI speed: `Verify packed workerd SDK` runs in its own `sdk` job (at the end of the file), so it no longer waits for the unit tests in `unit`. Jobs that hold the workflow's `checks: write` restore no cache: `unit`, `build`, `sdk` and `e2e-suite` pass `cache: false` to setup-bun, their bare `actions/setup-node` steps set `package-manager-cache: false`, `unit`, `build` and `sdk` run turbo with `TURBO_CACHE=local:w`, so they read no local or remote Turbo cache (Kilo's former Turbo cache step is gone; upstream removed its broken one in v2.0.31), and `e2e-suite` (skipped with `affected`) installs the Playwright browsers instead of restoring upstream's browser cache. Test shards: a `shard` matrix dimension in `unit` (2 Linux, 4 Windows) sets `KILO_TEST_SHARD` and `KILO_TEST_CONCURRENCY`; core, tui and cli run `test:ci` (the Kilo runner, script/kilocode/test/test-runner.ts) at turbo concurrency 3, and the `packages` leg runs the other packages with `test` alongside the Kilo host suite: that suite uses `test:ci` unsplit at concurrency 4 because its one heavy file would be a long pole inside a shard job; failing cases from the runner's JUnit reports become annotations, and the reports are an artifact from every leg that refreshes the shard weights. No seam: workflow triggers, job conditions, jobs, steps, matrix dimensions and job environments cannot be extended from outside the file. Upstream has no cache switch or test shard option. Runner labels use Blacksmith, and checkout uses the pinned Blacksmith action without its shared Git mirror. The other action pins track current releases (`actions/setup-node` v7.1.0, `actions/upload-artifact` v7.0.2, `mikepenz/action-junit-report` v6.6.1) and the generated protocol client is checked next to the generated client. Required-check barriers: `unit-required` (name `unit (linux)`) and `required` (name `test (linux)`) aggregate the `unit` matrix, `build` and `sdk`, so a branch ruleset has stable check names; a draft pull request and a quarantine dispatch skip the matrix and the build on purpose, so both barriers accept `skipped` for exactly those two cases and still fail on any other skip; `--affected` now applies to pull requests only, so pushes and manual runs test the full suite; `test:lint-rules` runs next to the Effect rule tests. No seam: a matrix job cannot publish one stable check name, a ruleset cannot require a job that does not exist, and the test invocation is a run step inside the job."
     },
     ".gitignore": {
       "rung": 3,
@@ -137,7 +185,7 @@
     },
     "packages/core/src/config.ts": {
       "rung": 3,
-      "seam": "Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService`, a global node with upstream defaults (`opencode.json`, `opencode.jsonc`, `.opencode`, no walk bound) that discovery and `Config` read for the root file names, the project directory names, the file order inside those directories, the upward-walk bound and the global write target (the last existing name). Optional systemFiles and parse hooks let a host select managed file order and decode its own config schema from raw and normalized fields; the decoder also preserves host fields when managed policies split from settings. Optional input normalization and command document composition let the host apply model-only overrides after file discovery. Upstream's integration reloads (v2.2) run discovery with a captured layer context, so that context also carries the layout service. Without the hooks, the default graph and canonical schema behave as upstream. The Kilo host supplies kilo2 names, file orders, a worktree boundary and Kilo-owned config policy. Rungs 1 and 2 cannot do it alone: config parsing precedes plugins, the command editor cannot update captured definitions, and replacing Config.node would lose the server's configured options. Codebase indexing (feature `indexing`): an optional `reload` re-reads the config sources after a host write, so a saved `indexing` key applies also when `fs.filewatcher` is false. It runs the same reload as the watcher and publishes `config.updated` when the result changes. Without a caller nothing changes. Rungs 1 and 2 cannot do it: the reload is a closure inside the Config layer."
+      "seam": "Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService`, a global node with upstream defaults (`opencode.json`, `opencode.jsonc`, `.opencode`, no walk bound) that discovery and `Config` read for the root file names, the project directory names, the file order inside those directories, the upward-walk bound and the global write target (the last existing name). Optional systemFiles and parse hooks let a host select managed file order and decode its own config schema from raw and normalized fields; the decoder also preserves host fields when managed policies split from settings. The host decoder can request WARN for its own actionable diagnostics; routine upstream normalization still logs at DEBUG. Optional input normalization and command document composition let the host apply model-only overrides after file discovery. Upstream's integration reloads (v2.2) run discovery with a captured layer context, so that context also carries the layout service. Without the hooks, the default graph and canonical schema behave as upstream. The Kilo host supplies kilo2 names, file orders, a worktree boundary and Kilo-owned config policy. Rungs 1 and 2 cannot do it alone: config parsing precedes plugins, the command editor cannot update captured definitions, and replacing Config.node would lose the server's configured options. Codebase indexing (feature `indexing`): an optional `reload` re-reads the config sources after a host write, so a saved `indexing` key applies also when `fs.filewatcher` is false. It runs the same reload as the watcher and publishes `config.updated` when the result changes. Without a caller nothing changes. Rungs 1 and 2 cannot do it: the reload is a closure inside the Config layer."
     },
     "packages/core/src/automation.ts": {
       "rung": 3,
@@ -149,7 +197,7 @@
     },
     "packages/core/src/config/discovery.ts": {
       "rung": 3,
-      "seam": "Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService` supplies names, discovery, parsing and optional managed directories with upstream defaults. Optional input normalization and command document composition let a host validate extensions and apply overrides after command discovery. Without these hooks the upstream behavior is unchanged; a caller that does not provide the layout node (upstream discovery tests) gets the upstream defaults. The Kilo host supplies kilo2 paths and Kilo-owned policy. Rungs 1 and 2 cannot reach native normalization or update captured command definitions, and replacing Config.node would lose the server's configured options."
+      "seam": "Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService` supplies names, discovery, parsing and optional managed directories with upstream defaults. A host decoder's diagnostics can optionally request WARN without changing their kind. Optional input normalization and command document composition let a host validate extensions and apply overrides after command discovery. Without these hooks the upstream behavior is unchanged; a caller that does not provide the layout node (upstream discovery tests) gets the upstream defaults. The Kilo host supplies kilo2 paths and Kilo-owned policy. Rungs 1 and 2 cannot reach native normalization or update captured command definitions, and replacing Config.node would lose the server's configured options."
     },
     "packages/core/src/command.ts": {
       "rung": 3,
@@ -201,7 +249,51 @@
     },
     "packages/core/src/credential.ts": {
       "rung": 3,
-      "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. No plugin or host hook owns the pending refresh table."
+      "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. It also exposes a scoped removal against the original database and exact confirmed credential IDs for migration retries; the store owns the database connection and can use it without treating the current profile as the original. No plugin or host hook owns either boundary."
+    },
+    "packages/core/src/effect/app-node-platform.ts": {
+      "rung": 3,
+      "seam": "Compose Bun timeout handling with the caller's fetch options rather than replacing them. The platform layer owns the FetchHttpClient service used by core requests."
+    },
+    "packages/core/src/model-resolver.ts": {
+      "rung": 4,
+      "seam": "Resolve Kilo models against the live managed catalog and preserve the account-bound endpoint and options. A plugin cannot change the generic resolver's credential lookup or stop a stale resolved Kilo model from being reused."
+    },
+    "packages/core/src/model.ts": {
+      "rung": 4,
+      "seam": "Discover the managed catalog before reading Kilo provider models, without serving an upstream or config model in its place. The model service owns picker snapshots and has no provider-read hook."
+    },
+    "packages/core/src/session/runner/model.ts": {
+      "rung": 4,
+      "seam": "Carry the selected account's model settings to the guarded send path and consult the live managed catalog when a Kilo model is missing from the runner's snapshot. The runner captures both before session hooks run."
+    },
+    "packages/core/test/aisdk.test.ts": {
+      "rung": 4,
+      "seam": "Exercise refusal of a redirected managed Gateway request using the real native session HTTP transport. The existing transport suite supplies the upstream runner fixture."
+    },
+    "packages/core/test/config/config.test.ts": {
+      "rung": 3,
+      "seam": "Complete the shared config test's local credential service fixture with the integration-scoped cleanup method. No config assertion changes."
+    },
+    "packages/core/test/fixture/config-nodes.ts": {
+      "rung": 3,
+      "seam": "Keep the shared config credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/fixture/policy.ts": {
+      "rung": 3,
+      "seam": "Keep the shared policy credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/generate.test.ts": {
+      "rung": 4,
+      "seam": "Exercise the managed send boundary with real stateless generation, proving that installing the privacy policy alone does not disable ordinary transport and that a managed host without a sender fails closed. The shared fixture supplies the app and request services used by the production path."
+    },
+    "packages/core/test/integration.test.ts": {
+      "rung": 3,
+      "seam": "Keep the failing credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/mcp-oauth.test.ts": {
+      "rung": 3,
+      "seam": "Keep the shared MCP credential fixture compatible with integration-scoped cleanup without performing it."
     },
     "packages/core/src/mcp/host.ts": {
       "rung": 3,
@@ -427,6 +519,14 @@
       "rung": 4,
       "seam": "Statistics construct their grouping SQL locally with no model-identity hook or service override. One Kilo-owned SQL expression reads the durable actual route for Kilo steps and keeps the requested model fallback and all non-Kilo grouping unchanged."
     },
+    "packages/tui/src/component/dialog-workspaces.tsx": {
+      "rung": 3,
+      "seam": "Expose an optional typed destination in the workspace picker. A supplied destination replaces fuzzy search so confirming a path cannot pick a different worktree. Plugins and host composition cannot change the private recovery picker. Without the option, the upstream worktree picker is unchanged."
+    },
+    "packages/tui/src/routes/session/location-missing.tsx": {
+      "rung": 4,
+      "seam": "Opt the Kilo missing-location recovery action into explicit directory input. The recovery form has no plugin or host hook and owns the picker invocation; Kilo policy lives in src/kilocode/recovery-directory-input.ts and leaves the upstream path unchanged."
+    },
     "packages/tui/src/routes/session/index.tsx": {
       "rung": 4,
       "seam": "The production transcript has no plugin renderer slot for assistant footers, token usage rows, or intermediate step labels. Narrow call-outs render Kilo-owned actual-route components while preserving requested Auto identity and upstream rendering. The same closed tool renderers need three transcript behaviors that upstream does not expose: a dismissed question summary, a moved label for a renamed patch target, and a live child line for a subagent with its current tool, retry, tool count, and duration. The Kilo Swarm board_read and board_post tools render through a Kilo-owned BoardTool (packages/tui/src/kilocode/board-tool.tsx) from one import and one Match call-out. No tool renderer hook or generic knob reaches these rows. Browser tool rows (feature `browser`) mask typed text: the tool props, the Code Mode call rows, the subagent live child line and the expanded turn-token table (`turnTokenToolSummary`, exported for its test) pass the input through the Kilo-owned `browserDisplayInput`/`browserDisplayCalls`/`browserDisplayText` (packages/tui/src/kilocode/browser-display.ts), the live child line also leaves out the keys in `ROW_INPUT_OMIT` (Code Mode's `code`, whose program can type text inline), and the turn-token table shows no input at all for Code Mode's own tool (`ROW_PROGRAM_TOOL`, whose whole input is that program, streaming or not), because no renderer hook sees a row's input before it is drawn. Auto-accept mode (feature `sandbox`) replies `once` to every pending permission request in this route and hides the prompt; a request whose metadata sets `interactive: true` (a Kilo sandbox escalation, a sensitive browser step) must still be answered by a person, as `run --auto` already enforces. The auto-approve effect, the prompted list and the tool-row highlight call the Kilo-owned `requiresPerson` predicate (packages/tui/src/kilocode/permission-mode.ts) so the three cannot drift. The TUI plugin API has no hook into this route's permission replies or prompt selection (rung 1), the host cannot reach the TUI process (rung 2), and an inline generic check would repeat the same condition three times (rung 3). Only this route knows when it seeds a resumed --prompt; neither the host nor a plugin can defer that one-shot submission until the saved model appears. Two Match call-outs (assistant footer and idle execution error) plus one import (+3 marked lines) render Kilo-owned `KiloErrorBlock` (`packages/tui/src/kilocode/kilo-errors.tsx`) when the Kilo Gateway rejects a stored credential (`401 INVALID_TOKEN`) or returns a Kilo sign-in/sign-up code, showing `/connect` and `kilo auth login` hints instead of a generic error line; no TUI plugin hook reaches transcript error rendering and non-Kilo errors fall through unchanged."
@@ -590,6 +690,10 @@
       "rung": 4,
       "seam": "Test timing only, Kilo CI stability: the OpenAI OAuth tests wait up to 15 s instead of 2 s for the `chatgpt-browser` method to appear in `/api/integration` (the pending-requests test gets the same 15 s for its identical wait on the build agent's permission policy), and the file uses `setDefaultTimeout(30_000)` (the 'both ports busy' test goes from 10 s to 30 s) so bun's deadline stays above that wait plus the fixed 2 s or 3.6 s port retries in `listen`. The wait covers plugin activation of a cold Location: about 0.3 s on macOS and more than 2 s on the Windows `packages` leg, where the Kilo host suite runs beside three package suites on four vCPUs. The 10 ms retry cadence is unchanged, so a passing run returns as soon as the method appears. No assertion and no product code changes; the production `/cancel` probe keeps its 2 s abort. Rung 4: the deadlines are literals inside the upstream test file, and no seam reaches them from Kilo code."
     },
+    "packages/server/test/session-instances.test.ts": {
+      "rung": 4,
+      "seam": "Kilo CI stability: the two same-directory Sessions start their plugin activations from independent permission/form HTTP reads, so completion order follows scheduling. The boot assertion compares sorted Session IDs, which keeps exact multiplicity and wrong-selector detection while accepting either completion order. The seam is inside an upstream test file; no production code or assertion semantics change."
+    },
     "packages/server/test/vcs.test.ts": {
       "rung": 4,
       "seam": "Test timing only: the review-base VCS test uses the existing in-process route fixture to await Location plugin activation before sending real requests through the VCS handlers. This replaces the two-second readiness poll that failed on Windows and preserves the base, committed diff and error assertions. No production changes. Plugin hooks and host composition cannot synchronize the upstream test's private fixture setup."
@@ -701,6 +805,30 @@
     "packages/cli/src/services/standalone.ts": {
       "rung": 4,
       "seam": "An opted-in private TUI lease receives the real bound URL before route readiness, with a separate scoped readiness wait. Other stdio owners retain their original single ready line; a server plugin cannot change process negotiation."
+    },
+    "packages/client/test/promise.test.ts": {
+      "rung": 4,
+      "seam": "The generated promise client intentionally exposes the Kilo-owned `integration.oauth.confirm` route, so the upstream surface assertion lists that method beside the generated ones. Test-only expectation; no client behavior changes and no other client surface entry moves."
+    },
+    "packages/core/test/credential.test.ts": {
+      "rung": 4,
+      "seam": "The upstream credential store test covers the Kilo-only optional `present` lookup, which detects a stored entry for an integration without materializing its value. Test-only addition to the existing store contract; no upstream product behavior and no existing assertion changes."
+    },
+    "packages/protocol/src/groups/integration.ts": {
+      "rung": 4,
+      "seam": "The generated HTTP group adds the held-confirmation route, explicit reconnect selector and local-peer error. A shared endpoint factory derives the released switch-off document without those additions. A plugin cannot add or substitute generated endpoint schemas."
+    },
+    "packages/server/src/api.ts": {
+      "rung": 4,
+      "seam": "The runtime legacy OpenAPI projection replaces only the integration group, retaining the same middleware annotations as the generated opt-in contract. Named declaration types preserve the inferred API without expanding its endpoint union. The server owns the API composition, outside any plugin seam."
+    },
+    "packages/server/src/options.ts": {
+      "rung": 3,
+      "seam": "The server option carries the embedding host's managed reconnect selection to runtime OpenAPI generation; it is absent by default."
+    },
+    "packages/server/src/routes.ts": {
+      "rung": 4,
+      "seam": "The OpenAPI route serves the released contract by default and the generated opt-in contract when selected by the host. Plugin activation is location scoped and cannot choose this global document."
     }
   }
 }

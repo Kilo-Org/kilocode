@@ -4,6 +4,14 @@ import { KiloDefaults, KiloModels } from "../src/index.js"
 import { fixture } from "../src/testing.js"
 
 describe("KiloModels", () => {
+  test("distinguishes a decoded catalog with no chat model from malformed catalog rows", () => {
+    const onlyMedia = { id: "fixture/image", name: "Fixture", context_length: 8192, supported_parameters: ["temperature"], architecture: { output_modalities: ["image"] } }
+    const catalog = KiloModels.catalogDecode({ data: [onlyMedia, { id: 9 }] }, false)
+    expect(catalog).toMatchObject({ models: [], decoded: 1 })
+    expect(catalog.images.map((model) => model.id)).toEqual([onlyMedia.id])
+    expect(KiloModels.catalogDecode({ data: [{ id: 9 }] }, false)).toEqual({ models: [], images: [], decoded: 0 })
+  })
+
   test("fetches personal models with pricing, variants, dialect, prompt, autoRouting, and terminalBench", async () => {
     using backend = fixture()
     const result = await Effect.runPromise(KiloModels.get({ server: backend.url, token: "token" }))

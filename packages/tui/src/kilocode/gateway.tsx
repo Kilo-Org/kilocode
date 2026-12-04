@@ -3,11 +3,13 @@
 import type { LocationRef } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { createSignal, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { DialogIntegration } from "../component/dialog-integration"
 import { useClient } from "../context/client"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
+import { DialogConfirm } from "../ui/dialog-confirm"
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
@@ -194,6 +196,50 @@ function profileErrorMessage(error: unknown, surface: "profile" | "teams") {
     : "Could not load your Kilo teams. Kilo may be unreachable, try again later."
 }
 
+export function DialogKiloLegacyCleanup(props: {
+  location: LocationRef
+  onFinished?: (active: () => boolean) => Promise<void>
+}) {
+  const client = useClient()
+  const dialog = useDialog()
+  const toast = useToast()
+  const rpc = client.api.rpc(KiloGatewayRpc.Definition)
+  let busy = false
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
+  return (
+    <DialogConfirm
+      title="Finish reconnecting to Kilo"
+      message="You are signed in, but the old Kilo token could not be removed. Retry to finish reconnecting."
+      label={{ confirm: "Retry", cancel: "Not now" }}
+      closeOnConfirm={false}
+      onConfirm={() => {
+        if (busy || disposed) return
+        busy = true
+        void rpc["auth.retryLegacyCleanup"]({}, { location: { directory: props.location.directory } })
+          .then(async (status) => {
+            if (disposed) return
+            if (status.uts?.state !== "signed_in" || status.uts.cleanupPending)
+              throw new Error("Could not finish reconnecting to Kilo")
+            if (props.onFinished) return props.onFinished(() => !disposed)
+            toast.show({ variant: "success", message: "Reconnected to Kilo" })
+            dialog.clear()
+          })
+          .catch(() => {
+            if (!disposed)
+              toast.show({ variant: "error", message: "Could not finish reconnecting to Kilo. Try again." })
+          })
+          .finally(() => {
+            busy = false
+          })
+      }}
+    />
+  )
+}
+
 async function accountStatus(context: Plugin.Context) {
   const rpc = context.client.rpc(KiloGatewayRpc.Definition)
   const location = context.location ?? context.data.location.default()
@@ -211,7 +257,21 @@ async function accountStatus(context: Plugin.Context) {
       message: profileErrorMessage(status.error, "profile"),
     })
   }
+  if (status.value.uts?.state === "signed_in" && status.value.uts.cleanupPending) {
+    return context.ui.dialog.show(() => <DialogKiloLegacyCleanup location={location} />)
+  }
   if (!status.value.authenticated) {
+    // D312: a stored legacy row is an existing account. Offer the guided Reconnect, which signs in to UTS and
+    // removes the legacy row only after a verified publish.
+    if (status.value.legacyAccount) {
+      const reconnect = await context.ui.dialog.confirm({
+        title: "Reconnect to Kilo",
+        message: "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+        label: { confirm: "Reconnect", cancel: "Not now" },
+      })
+      if (reconnect !== true) return
+      return context.ui.dialog.show(() => <DialogIntegration integrationID="kilo" autoConnect reconnect />)
+    }
     return context.ui.dialog.alert({
       title: "Kilo Gateway (Signed Out)",
       message: `Server: ${status.value.server}\nUse /connect to sign in to Kilo Gateway.`,

@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { URL } from "node:url"
 import { stripVTControlCharacters } from "node:util"
-import type { BrowserContext } from "playwright-core"
-import type { BrowserContextFactory } from "./browser-broker"
+import type { BrowserContext, BrowserContextOptions } from "playwright-core"
 import { BrowserProxy, type BrowserProxyHandle } from "./browser-proxy"
 import { startBrowserProxyWorker } from "./browser-proxy-client"
+import { identity } from "./browser-runtime"
 
 const MAX_BODY = 32 * 1024
 export const TIMEOUT = /ERR_CONNECTION_TIMED_OUT|ETIMEDOUT|Timeout \d+ms exceeded/i
@@ -104,6 +104,15 @@ export function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
+export interface BrowserContextFactory {
+  debugging?: number
+  version?: () => string
+  newContext(options: BrowserContextOptions): Promise<BrowserContext>
+  close(): Promise<void>
+  isConnected?(): boolean
+  on?(event: "disconnected", listener: () => void): unknown
+}
+
 export async function openBrowserPage(
   browser: BrowserContextFactory,
   url: URL,
@@ -123,7 +132,10 @@ export async function openBrowserPage(
   let context: BrowserContext | undefined
   try {
     options.available()
+    const version = browser.version?.()
+    const id = version ? identity(version) : undefined
     context = await browser.newContext({
+      ...(id ? { userAgent: id.userAgent } : {}),
       serviceWorkers: "block",
       viewport: { width: 1280, height: 720 },
       deviceScaleFactor: 2,
@@ -135,7 +147,28 @@ export async function openBrowserPage(
     failure.signal.throwIfAborted()
     const page = await context.newPage()
     failure.signal.throwIfAborted()
-    return { context, page, proxy, failure: failure.signal }
+    const session = await (async () => {
+      if (!id || typeof context.newCDPSession !== "function") return undefined
+      const session = await context.newCDPSession(page).catch((error: unknown) => {
+        options.log("Browser identity session failed", error)
+        return undefined
+      })
+      if (!session) return undefined
+      try {
+        await session.send("Emulation.setUserAgentOverride", {
+          userAgent: id.userAgent,
+          platform: id.platform,
+          userAgentMetadata: id.userAgentMetadata,
+        })
+        return session
+      } catch (error) {
+        await session.detach().catch(() => undefined)
+        options.log("Browser identity override failed", error)
+        return undefined
+      }
+    })()
+    failure.signal.throwIfAborted()
+    return { context, page, proxy, failure: failure.signal, identity: session }
   } catch (error) {
     await proxy.close()
     options.proxies.delete(proxy)

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { createServer } from "node:http"
 import * as vscode from "vscode"
 import { wire } from "../src/chat"
 import { profile } from "../src/profile-panel"
 import type { ToHost, ToWebview } from "../src/protocol"
 import type { Manager } from "../src/server"
+import { transport } from "../webview-ui/src/v2/transport"
 
 const window = vscode.window as unknown as Record<string, unknown>
 const commands = vscode.commands as unknown as Record<string, unknown>
@@ -17,8 +19,18 @@ function fakePanel() {
   const disposers: Array<() => void> = []
   const receivers: Array<(message: ToHost) => void> = []
   const posted: ToWebview[] = []
+  const visibilityListeners = new Set<(event: { webviewPanel: { visible: boolean } }) => void>()
   const panel = {
     reveals: 0,
+    visible: true,
+    setVisible(visible: boolean) {
+      panel.visible = visible
+      for (const listener of visibilityListeners) listener({ webviewPanel: panel })
+    },
+    onDidChangeViewState(listener: (event: { webviewPanel: { visible: boolean } }) => void) {
+      visibilityListeners.add(listener)
+      return { dispose: () => visibilityListeners.delete(listener) }
+    },
     posted,
     receive: (message: ToHost) => receivers.forEach((callback) => callback(message)),
     iconPath: undefined as unknown,
@@ -86,6 +98,133 @@ describe("profile panel auto-login", () => {
 
   const create = () => profile({ context, server: {} as Manager, directory: "/tmp/project" })
 
+  it("releases the panel's exact reconnect when closed with its recovery GET in flight", async () => {
+    const recovery = Promise.withResolvers<void>()
+    const unblock = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<{ path: string; authorized: boolean }>()
+    const connectPath = "/api/integration/kilo/connect/oauth"
+    const attemptPath = `${connectPath}/con_owned?directory=%2Ftmp%2Fproject`
+    const authorization = "Basic synthetic-panel-proof"
+    let deletes = 0
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url)
+        if (request.method === "POST" && url.pathname === connectPath)
+          return Response.json({ data: { attemptID: "con_owned" } })
+        if (request.method === "GET") {
+          recovery.resolve()
+          await unblock.promise
+          return Response.json({ data: { status: "confirm" } })
+        }
+        if (request.method !== "DELETE") return new Response(null, { status: 405 })
+        if (++deletes === 1) return new Response(null, { status: 503 })
+        released.resolve({ path: url.pathname + url.search, authorized: request.headers.get("authorization") === authorization })
+        return new Response(null, { status: 204 })
+      },
+    })
+    const manager = { get: async () => ({ url: server.url.origin, authorization }) } as Manager
+    const owner = profile({ context, server: manager, directory: "/tmp/project" })
+    owner.open()
+    const panel = state.created[0]
+    const web = transport(panel.receive)
+    panel.webview.postMessage = async (message) => {
+      queueMicrotask(() => web.receive(message))
+      return true
+    }
+    const abort = new AbortController()
+    try {
+      const origin = "http://kilo.invalid"
+      const attempt = origin + attemptPath
+      const connected = await web.fetch(`${origin}${connectPath}?directory=%2Ftmp%2Fproject`, {
+        method: "POST",
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+      expect(await connected.json()).toEqual({ data: { attemptID: "con_owned" } })
+      expect((await web.fetch(attempt, { method: "DELETE" })).status).toBe(503)
+      const checking = web.fetch(attempt, { signal: abort.signal }).catch(() => undefined)
+      const deadline = Promise.withResolvers<never>()
+      AbortSignal.timeout(3_000).addEventListener("abort", () => deadline.reject(new Error("Panel close did not release its attempt")), { once: true })
+      await Promise.race([recovery.promise, deadline.promise])
+      panel.dispose()
+      expect(await Promise.race([released.promise, deadline.promise])).toEqual({ path: attemptPath, authorized: true })
+      abort.abort()
+      await checking
+    } finally {
+      unblock.resolve()
+      abort.abort()
+      panel.dispose()
+      owner.dispose()
+    }
+  })
+
+  it("releases a reconnect decoded after close without reviving other panel requests", async () => {
+    const prefix = "/api/integration/kilo/connect/oauth"
+    const query = "?directory=%2Ftmp%2Fproject"
+    const authorization = "Basic synthetic-panel-proof"
+    const connect = Promise.withResolvers<void>()
+    const generic = Promise.withResolvers<void>()
+    const genericClosed = Promise.withResolvers<void>()
+    const finishBody = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<{ path: string | undefined; authorized: boolean }>()
+    const server = createServer((request, response) => {
+      if (request.method === "POST" && request.url === `${prefix}${query}`) {
+        request.resume()
+        response.writeHead(200, { "content-type": "application/json" })
+        response.write('{"data":{"attemptID":"')
+        connect.resolve()
+        void finishBody.promise.then(() => response.end('con_late"}}'))
+      } else if (request.url === "/api/info") {
+        response.once("close", () => genericClosed.resolve())
+        generic.resolve()
+      } else if (request.method === "DELETE") {
+        released.resolve({ path: request.url, authorized: request.headers.authorization === authorization })
+        response.writeHead(204).end()
+      } else {
+        response.writeHead(404).end()
+      }
+    })
+    const listening = Promise.withResolvers<void>()
+    server.listen(0, "127.0.0.1", () => listening.resolve())
+    await listening.promise
+    const address = server.address()
+    if (typeof address !== "object" || !address) throw new Error("Fixture did not bind a loopback port")
+    const manager = { get: async () => ({ url: `http://127.0.0.1:${address.port}`, authorization }) } as Manager
+    const owner = profile({ context, server: manager, directory: "/tmp/project" })
+    owner.open()
+    const panel = state.created[0]
+    const deadline = Promise.withResolvers<never>()
+    AbortSignal.timeout(3_000).addEventListener(
+      "abort",
+      () => deadline.reject(new Error("Expected host to release late exact attempt")),
+      { once: true },
+    )
+    try {
+      panel.receive({
+        type: "fetch",
+        id: 1,
+        method: "POST",
+        headers: [],
+        path: `${prefix}${query}`,
+        body: JSON.stringify({ methodID: "device", reconnect: true }),
+      })
+      panel.receive({ type: "fetch", id: 2, method: "GET", headers: [], path: "/api/info" })
+      await Promise.race([Promise.all([connect.promise, generic.promise]), deadline.promise])
+      panel.dispose()
+      await Promise.race([genericClosed.promise, deadline.promise])
+      finishBody.resolve()
+      expect(await Promise.race([released.promise, deadline.promise])).toEqual({ path: `${prefix}/con_late${query}`, authorized: true })
+      expect(panel.posted.filter((message) => "id" in message && (message.id === 1 || message.id === 2))).toEqual([])
+    } finally {
+      finishBody.resolve()
+      panel.dispose()
+      owner.dispose()
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
   it("opens fresh panel with login: true and starts login once profileReady arrives", () => {
     const panel = create()
     panel.open({ login: true })
@@ -107,6 +246,27 @@ describe("profile panel auto-login", () => {
     state.created[0]!.receive({ type: "profileReady" })
     expect(state.created[0]!.posted.filter((msg) => msg.type === "profileLogin")).toEqual([])
     panel.dispose()
+  })
+
+  it("delivers current visibility on ready and later changes only while attached", () => {
+    const controller = create()
+    controller.open()
+    const panel = state.created[0]
+    if (!panel) throw new Error("Profile panel did not open")
+    const visibility = () => panel.posted.filter((message) => message.type === "profileVisibility")
+    panel.setVisible(false)
+    expect(visibility()).toEqual([])
+    panel.receive({ type: "profileReady" })
+    panel.setVisible(true)
+    panel.setVisible(false)
+    panel.dispose()
+    panel.setVisible(true)
+    expect(visibility()).toEqual([
+      { type: "profileVisibility", visible: false },
+      { type: "profileVisibility", visible: true },
+      { type: "profileVisibility", visible: false },
+    ])
+    controller.dispose()
   })
 
   it("reveals an already-open ready panel with login: true and starts login immediately", () => {

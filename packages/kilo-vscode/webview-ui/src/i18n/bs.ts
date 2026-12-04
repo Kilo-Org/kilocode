@@ -709,7 +709,13 @@ export const dict = {
   "profile.expired": "Vaša Kilo prijava je istekla ili je opozvana. Prijavite se ponovo da nastavite.",
   "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
   "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
+  "profile.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{seconds}} sekundi.",
   "profile.action.login": "Prijavite se putem Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
   "profile.usage.title": "Planovi i korištenje",
@@ -768,9 +774,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Omogućite web pretragu modelima svih pružalaca.",
   "settings.checkpoints.title": "Kontrolne tačke",
   "settings.display.title": "Prikaz",
-  "settings.autocomplete.title": "Automatsko dovršavanje",
-  "settings.autocomplete.model.title": "Model za automatsko dovršavanje",
-  "settings.autocomplete.model.description": "Odaberite model koji se koristi za inline dovršavanje koda",
   "settings.notifications.title": "Obavještenja",
   "settings.context.title": "Kontekst",
 
@@ -936,14 +939,6 @@ export const dict = {
 
   "common.add": "Dodaj",
 
-  "settings.autocomplete.autoTrigger.title": "Omogući automatsko inline dovršavanje",
-  "settings.autocomplete.autoTrigger.description": "Automatski prikaži prijedloge inline dovršavanja tokom tipkanja",
-  "settings.autocomplete.smartKeybinding.title": "Omogući pametnu prečicu inline zadatka",
-  "settings.autocomplete.smartKeybinding.description": "Koristi pametnu prečicu za pokretanje inline zadataka",
-  "settings.autocomplete.chatAutocomplete.title": "Omogući automatsko dovršavanje chata",
-  "settings.autocomplete.chatAutocomplete.description": "Prikaži prijedloge automatskog dovršavanja u polju chata",
-  "settings.autocomplete.modelsHint":
-    "Da odaberete koji se model koristi za automatsko dovršavanje, pogledajte postavke Modela.",
   "settings.notifications.sounds": "Zvukovi",
   "settings.notifications.enable.title": "Omogući zvučne obavijesti",
   "settings.notifications.enable.description":
@@ -1326,7 +1321,7 @@ export const dict = {
 
   "settings.display.preview.title": "Pregled",
   "settings.display.presets.title": "Preseti prikaza",
-  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole. Sačuvajte da primijenite.",
+  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole.",
   "settings.display.preview.model": "Primjer modela",
   "settings.display.preview.prompt": "Uklonite dodatne razmake iz pozdrava i provjerite testove.",
   "settings.display.preview.reasoning":

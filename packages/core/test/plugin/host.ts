@@ -1,5 +1,11 @@
 import { Plugin } from "@opencode/plugin/effect"
-import type { IntegrationMethod } from "@opencode/plugin/effect/integration"
+// kilocode_change start - managed-account: the test host mirrors the managed registration mapping
+import type {
+  IntegrationManagedCompletion,
+  IntegrationMethod,
+  IntegrationOAuthResult,
+} from "@opencode/plugin/effect/integration"
+// kilocode_change end
 import { Agent } from "@opencode/core/agent"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
@@ -96,6 +102,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
         connect: () => Effect.die("unused integration.oauth.connect"),
         status: () => Effect.die("unused integration.oauth.status"),
         complete: () => Effect.die("unused integration.oauth.complete"),
+        confirm: () => Effect.die("unused integration.oauth.confirm"), // kilocode_change
         cancel: () => Effect.die("unused integration.oauth.cancel"),
       },
       command: {
@@ -327,6 +334,7 @@ export function integrationHost(integration: Integration.Interface): Plugin.Cont
       connect: () => Effect.die("unused integration.oauth.connect"),
       status: () => Effect.die("unused integration.oauth.status"),
       complete: () => Effect.die("unused integration.oauth.complete"),
+      confirm: () => Effect.die("unused integration.oauth.confirm"), // kilocode_change
       cancel: () => Effect.die("unused integration.oauth.cancel"),
     },
     command: {
@@ -367,36 +375,27 @@ export function integrationHost(integration: Integration.Interface): Plugin.Cont
               if ("authorize" in input) {
                 const methodID = Integration.MethodID.make(input.method.id)
                 const refresh = input.refresh
+                // kilocode_change start - managed-account: map a managed completion without branding it as OAuth
+                const result = (value: IntegrationOAuthResult): Integration.OAuthResult =>
+                  value.type === "oauth"
+                    ? Credential.OAuth.make({ ...value, methodID: Integration.MethodID.make(value.methodID) })
+                    : managedCompletion(value)
+                // kilocode_change end
                 editor.method.update({
                   integrationID: Integration.ID.make(input.integrationID),
                   method: { ...input.method, id: methodID },
-                  authorize: (answer) =>
-                    input.authorize(answer).pipe(
+                  authorize: (answer, selection) => // kilocode_change(managed-account)
+                    input.authorize(answer, selection).pipe( // kilocode_change(managed-account)
                       Effect.map((authorization) => {
                         if (authorization.mode === "auto") {
                           return {
                             ...authorization,
-                            callback: authorization.callback.pipe(
-                              Effect.map((credential) =>
-                                Credential.OAuth.make({
-                                  ...credential,
-                                  methodID: Integration.MethodID.make(credential.methodID),
-                                }),
-                              ),
-                            ),
+                            callback: authorization.callback.pipe(Effect.map(result)), // kilocode_change(managed-account)
                           }
                         }
                         return {
                           ...authorization,
-                          callback: (code: string) =>
-                            authorization.callback(code).pipe(
-                              Effect.map((credential) =>
-                                Credential.OAuth.make({
-                                  ...credential,
-                                  methodID: Integration.MethodID.make(credential.methodID),
-                                }),
-                              ),
-                            ),
+                          callback: (code: string) => authorization.callback(code).pipe(Effect.map(result)), // kilocode_change(managed-account)
                         }
                       }),
                     ),
@@ -414,6 +413,7 @@ export function integrationHost(integration: Integration.Interface): Plugin.Cont
                       }
                     : {}),
                   ...(input.label ? { label: input.label } : {}),
+                  ...(input.managed ? { managed: input.managed } : {}), // kilocode_change(managed-account) - forward the marker
                 })
                 return
               }
@@ -499,6 +499,22 @@ function internalMethod(value: IntegrationMethod): Integration.Method {
   }
   return value
 }
+
+// kilocode_change start - managed-account: mirror the host completion mapping
+function managedCompletion(value: IntegrationManagedCompletion): Integration.ManagedCompletion {
+  if (value.type === "confirm")
+    return {
+      type: "confirm",
+      displayName: value.displayName,
+      email: value.email,
+      ...(value.name === undefined ? {} : { name: value.name }),
+      confirm: () => value.confirm().pipe(Effect.map(managedCompletion)),
+    }
+  return value.type === "active"
+    ? value
+    : { type: "failed", failure: new Integration.ManagedFailure({ cause: new Error(value.failure.message) }) }
+}
+// kilocode_change end
 
 function agentInfo(value: Agent.Info) {
   return {

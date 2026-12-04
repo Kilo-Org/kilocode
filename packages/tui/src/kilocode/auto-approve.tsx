@@ -163,6 +163,8 @@ export default Plugin.define({
     })
 
     return createRoot((dispose) => {
+      // On a cold Location the first read can arrive before the server plugin registers its RPC.
+      onCleanup(context.data.on("plugin.updated", () => void readServer()))
       onCleanup(context.data.on("config.updated", () => void readServer()))
       onCleanup(() => {
         generation++

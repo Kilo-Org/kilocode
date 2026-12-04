@@ -228,4 +228,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Sitzungsprotokoll als Markdown exportiert.",
   "session.export.error": "Fehler beim Exportieren des Sitzungsprotokolls",
+
+  // Session recap
+  "session.recap.label": "Zusammenfassung",
+  "session.recap.generating": "Fasse zusammen, wo du aufgehört hast…",
+  "session.recap.dismiss": "Verwerfen",
 }

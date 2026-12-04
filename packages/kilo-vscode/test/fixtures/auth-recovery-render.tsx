@@ -37,6 +37,7 @@ const { createSignal } = await import("solid-js")
 const { render } = await import("solid-js/web")
 const { LanguageContext } = await import("../../webview-ui/src/context/language")
 const { resolveTemplate } = await import("../../webview-ui/src/context/language-utils")
+const { ModelPreferencesProvider } = await import("../../webview-ui/src/context/model-preferences")
 const { VSCodeProvider } = await import("../../webview-ui/src/context/vscode")
 const { dict } = await import("../../webview-ui/src/i18n/en")
 const { ErrorCard } = await import("../../webview-ui/src/v2/assistant")
@@ -243,6 +244,9 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
     limit: { context: 200_000, output: 32_000 },
   })
   const [models, setModels] = createSignal<ReturnType<typeof makeModel>[]>([])
+  const [session, setSession] = createSignal<string>()
+  const sentModel = { providerID: "kilo", id: "sent" }
+  const nextModel = { providerID: "kilo", id: "next" }
   const [kiloFailure, setKiloFailure] = createSignal<{ kind: "unauthorized"; status: 401 } | undefined>({
     kind: "unauthorized",
     status: 401,
@@ -260,9 +264,9 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
       model: { default: async () => ({ data: undefined }) },
     },
     data: {
-      session: { get: () => undefined },
+      session: { get: (id: string) => (id === "sent-session" ? { agent: "code", model: sentModel } : undefined) },
       location: {
-        agent: { list: () => [], sync: async () => {} },
+        agent: { list: () => [{ id: "code", name: "Code", mode: "primary" }], sync: async () => {} },
         model: { list: models, sync: async () => {} },
         provider: { list: () => [], sync: async () => {} },
         config: { list: () => [], sync: async () => {} },
@@ -276,12 +280,14 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
     () => (
       <VSCodeProvider>
         <LanguageContext.Provider value={language}>
-          <V2Scope value={scope as never}>
-            {(() => {
-              selection = createSelection(() => undefined)
-              return <Selectors selection={selection} blocked={false} />
-            })()}
-          </V2Scope>
+          <ModelPreferencesProvider>
+            <V2Scope value={scope as never}>
+              {(() => {
+                selection = createSelection(session)
+                return <Selectors selection={selection} blocked={false} />
+              })()}
+            </V2Scope>
+          </ModelPreferencesProvider>
         </LanguageContext.Provider>
       </VSCodeProvider>
     ),
@@ -312,6 +318,17 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   // Wave 2 settles with "free" disabled and "paid" enabled -> stale draftModel drops to new catalog.
   setModels([makeModel("kilo", "free", "Free", false), makeModel("kilo", "paid", "Paid", true)])
   assert.notEqual(selection.model()?.id, "free")
+
+  // Reopen a sent session, pick another model without sending, then start a new sidebar draft.
+  setModels([makeModel("kilo", sentModel.id, "Sent"), makeModel("kilo", nextModel.id, "Next")])
+  selection.selectModel(sentModel.providerID, sentModel.id)
+  setSession("sent-session")
+  assert.deepEqual(selection.model(), sentModel)
+  selection.selectModel(nextModel.providerID, nextModel.id)
+  assert.deepEqual(selection.draft("sent-session"), { ...nextModel, variant: "default" })
+  assert.deepEqual(scope.data.session.get("sent-session")?.model, sentModel)
+  setSession(undefined)
+  assert.deepEqual(selection.model(), nextModel, "a new draft follows the last pick from the reopened session")
 
   dispose()
   host.remove()

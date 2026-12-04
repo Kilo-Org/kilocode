@@ -1,17 +1,14 @@
 export * as SessionSync from "./index"
 
-import { KiloAccount } from "@kilocode/gateway-core"
 import { KiloSessionSync } from "@kilocode/kilo-plugin"
 import { Bus } from "@opencode/core/bus"
-import { Credential } from "@opencode/core/credential"
 import { Database } from "@opencode/core/database/database"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionEvent } from "@opencode/core/session/event"
-import { IntegrationID } from "@opencode/schema/integration-id"
 import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
-import { Cause, Effect, Layer, Schedule, Schema, Semaphore } from "effect"
+import { Cause, Effect, Layer, Schema, Semaphore } from "effect"
 import { sql } from "drizzle-orm"
 import path from "node:path"
 import { Store } from "./store"
@@ -35,6 +32,7 @@ import {
   request,
   retryTime,
 } from "./protocol"
+import { credential, refuse } from "./managed"
 
 const BlobRefs = Schema.fromJsonString(Schema.Array(Schema.Struct({ hash: Schema.String, bytes: Schema.Number })))
 const decodeBlobs = Schema.decodeUnknownSync(BlobRefs)
@@ -48,48 +46,13 @@ const authenticationErrors = [
   "credential_unavailable",
 ]
 
-// Install semantic intent before native projection, then clear it in the global service's AFTER
-// hooks. Both happen in the bus transaction; unrelated direct/maintenance deletes remain refused.
-// The host provides this layer before the original SessionProjector layer, without replacing it.
 export const captureLayer = <A, E, R>(native: Layer.Layer<A, E, R>) =>
-  native.pipe(
-    Layer.provideMerge(
-      Layer.effectDiscard(
-        Effect.gen(function* () {
-          // mapLayer preserves an opaque native environment; these are the projector's existing deps,
-          // not new graph inputs. Fail closed if that upstream contract ever changes.
-          const database = yield* Effect.serviceOption(Database.Service)
-          const events = yield* Effect.serviceOption(Bus.Service)
-          if (database._tag === "None" || events._tag === "None")
-            return yield* Effect.die("Session sync capture requires the native projector Database and Bus")
-          const db = database.value.db
-          const bus = events.value
-          yield* Store.initialize(db)
-          yield* bus.project(SessionEvent.InboxDelivered, (event) =>
-            db
-              .run(
-                sql`INSERT OR REPLACE INTO _kilo_sync_intent(session_id,cause,target_id) VALUES(${event.data.sessionID},'consumed',${event.data.inboxID})`,
-              )
-              .pipe(Effect.orDie, Effect.asVoid),
-          )
-          yield* bus.project(SessionEvent.InboxCancelled, (event) =>
-            db
-              .run(
-                sql`INSERT OR REPLACE INTO _kilo_sync_intent(session_id,cause,target_id) VALUES(${event.data.sessionID},'cancel',${event.data.inboxID})`,
-              )
-              .pipe(Effect.orDie, Effect.asVoid),
-          )
-          yield* bus.project(SessionEvent.RevertEvent.Committed, (event) =>
-            db
-              .run(
-                sql`INSERT OR REPLACE INTO _kilo_sync_intent(session_id,cause) VALUES(${event.data.sessionID},'revert')`,
-              )
-              .pipe(Effect.orDie, Effect.asVoid),
-          )
-        }),
-      ),
-    ),
-  )
+  native.pipe(Layer.provideMerge(Layer.effectDiscard(Effect.gen(function* () {
+    const database = yield* Effect.serviceOption(Database.Service)
+    if (database._tag === "None") return yield* Effect.die("Session sync capture requires the native Database")
+    yield* Store.initialize(database.value.db)
+    yield* Store.pauseCapture(database.value.db)
+  }))))
 
 // Public for scoped consumer tests: the same database, filesystem and HTTP implementation used by
 // the global host node, with explicit live services rather than a second native runtime.
@@ -97,10 +60,9 @@ export const make = Effect.fn("SessionSync.make")(function* (
   options: { background?: boolean; flushTimeout?: number; destination?: string; organizationID?: string | null } = {},
 ) {
   const { db } = yield* Database.Service
-  const credentials = yield* Credential.Service
+
   const global = yield* Global.Service
   const bus = yield* Bus.Service
-  const scope = yield* Effect.scope
   // Only code constructing a scoped service can inject a peer. No RPC, config or environment input
   // selects the service destination.
   const origin = yield* destination(options.destination ?? "https://session-sync.kiloapps.io", options.destination !== undefined).pipe(Effect.orDie)
@@ -176,6 +138,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     reconciledAt = Date.now()
   })
   yield* Store.initialize(db)
+  yield* Store.pauseCapture(db)
   yield* reportPrune(true)
   for (const definition of [
     SessionEvent.InboxDelivered,
@@ -209,36 +172,8 @@ export const make = Effect.fn("SessionSync.make")(function* (
     observedCredential = current
   })
 
-  const credential = Effect.fn("SessionSync.credential")(function* () {
-    const override = KiloAccount.envToken() ?? KiloAccount.authContent()
-    if (override) return override.token
-    if (override === null)
-      return yield* fail("credential_unavailable", "Sign in with a personal Kilo account to synchronize sessions")
-    const saved = (yield* credentials.list(IntegrationID.make("kilo"))).at(-1)?.value
-    if (!saved || saved.type === "external")
-      return yield* fail("credential_unavailable", "Sign in with a personal Kilo account to synchronize sessions")
-    return saved.type === "oauth" ? saved.access : saved.key
-  })
-
-  // This gate is local-only, including during construction. A transient unreadable setting retains
-  // the last capture state but never starts transport; an explicit off or sign-out pauses both.
-  const admission = Effect.gen(function* () {
-    const setting = yield* preference.enabled.pipe(Effect.result)
-    if (setting._tag === "Failure") {
-      backgroundError = setting.failure
-      return
-    }
-    if (backgroundError?.code === "settings_unavailable") backgroundError = undefined
-    const token = setting.success ? yield* credential().pipe(Effect.option) : undefined
-    if (!token || token._tag === "None") {
-      verified.clear()
-      enrollmentErrors.clear()
-      yield* db.run("UPDATE _kilo_sync_consent SET enabled=0 WHERE enabled=1").pipe(Effect.orDie)
-      return
-    }
-    yield* observeCredential(digest(token.value))
-    return token.value
-  })
+  // The legacy cloud transport never starts: local capture keeps working, and `credential()` always refuses.
+  const admission = Effect.succeed<string | undefined>(undefined)
 
   const exchange = (input: { destination: string; local: boolean; organizationID: string | null; minValidityMs?: number }) =>
     exchangeLock.withPermit(
@@ -870,22 +805,13 @@ export const make = Effect.fn("SessionSync.make")(function* (
     )))
   })
 
-
   const service = KiloSessionSync.Service.of({
     live,
     liveTicket,
     livePosition,
-    organization: (input) => Effect.gen(function* () {
-      activeOrganization = input.organizationID
-      verified.clear()
-      if (input.organizationID === undefined) return
-      yield* db.run(sql`UPDATE _kilo_sync_consent SET enabled=0
-        WHERE enabled=1 AND organization_id IS NOT ${input.organizationID}`).pipe(Effect.orDie)
-      if (options.background !== false)
-        yield* lock.withPermit(ready(input.directory)).pipe(Effect.forkIn(scope), Effect.asVoid)
-    }),
+    organization: () => Effect.void,
     enable: (input) =>
-      Effect.gen(function* () {
+      refuse(() => Effect.gen(function* () {
         const intent = consentIntent
         return yield* lock.withPermit(
           Effect.gen(function* () {
@@ -944,7 +870,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
             return yield* status({ directory })
           }).pipe(Effect.scoped),
         )
-      }),
+      })),
     disable: (input) =>
       Effect.gen(function* () {
         ++consentIntent
@@ -963,7 +889,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       }),
     status,
     flush: (input) =>
-      lock.withPermit(
+      refuse(() => lock.withPermit(
         Effect.gen(function* () {
           const current = yield* status(input)
           if (!current.enabled) {
@@ -990,14 +916,9 @@ export const make = Effect.fn("SessionSync.make")(function* (
                 ),
           ),
         ),
-      ),
+      )),
   })
   yield* admission
-  if (options.background !== false) {
-    const background = lock.withPermit(runPass()).pipe(Effect.catch(() => Effect.void))
-    yield* background.pipe(Effect.repeat(Schedule.spaced(1000)), Effect.forkScoped)
-    yield* Effect.addFinalizer(() => background.pipe(Effect.timeoutOption(1500), Effect.asVoid))
-  }
   return service
 })
 
@@ -1005,5 +926,5 @@ export const layer = Layer.effect(KiloSessionSync.Service, make())
 export const node = makeGlobalNode({
   service: KiloSessionSync.Service,
   layer,
-  deps: [Database.node, Bus.node, SessionProjector.node, Credential.node, Global.node],
+  deps: [Database.node, Bus.node, SessionProjector.node, Global.node],
 })

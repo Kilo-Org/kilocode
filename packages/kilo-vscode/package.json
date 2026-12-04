@@ -18,8 +18,7 @@
     "ai",
     "agent",
     "coding agent",
-    "chat",
-    "autocomplete"
+    "chat"
   ],
   "galleryBanner": {
     "color": "#FFFFFF",
@@ -290,45 +289,6 @@
             "فارسی"
           ]
         },
-        "kilo-code.v2.autocomplete.model": {
-          "type": "string",
-          "enum": [
-            "mistralai/codestral-2508",
-            "codestral-2508"
-          ],
-          "enumDescriptions": [
-            "Codestral via Kilo Gateway",
-            "Codestral via your connected Mistral provider API key"
-          ],
-          "markdownDescription": "Model to use for inline autocomplete suggestions. If unset, the recommended default is used."
-        },
-        "kilo-code.v2.autocomplete.provider": {
-          "type": "string",
-          "enum": [
-            "kilo",
-            "mistral"
-          ],
-          "enumDescriptions": [
-            "Use autocomplete models through Kilo Gateway",
-            "Use autocomplete models through your connected Mistral provider API key"
-          ],
-          "markdownDescription": "Provider to use for inline autocomplete suggestions. If unset, Kilo Gateway is used."
-        },
-        "kilo-code.v2.autocomplete.enableAutoTrigger": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Enable automatic inline completion suggestions."
-        },
-        "kilo-code.v2.autocomplete.enableSmartInlineTaskKeybinding": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Enable the smart inline task keybinding (`Ctrl+L` / `Cmd+L`) that generates a suggestion at the cursor."
-        },
-        "kilo-code.v2.autocomplete.enableChatAutocomplete": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Enable autocomplete suggestions in the chat input."
-        },
         "kilo-code.v2.agentManager.autoBranchNaming": {
           "type": "boolean",
           "default": true,
@@ -477,16 +437,6 @@
           "light": "assets/icons/kilo-light.svg",
           "dark": "assets/icons/kilo-dark.svg"
         }
-      },
-      {
-        "command": "kilo-code.v2.autocomplete.generateSuggestions",
-        "title": "Generate Suggested Edits",
-        "category": "Kilo Code (v2)"
-      },
-      {
-        "command": "kilo-code.v2.autocomplete.cancelSuggestions",
-        "title": "Cancel Suggested Edits",
-        "category": "Kilo Code (v2)"
       },
       {
         "command": "kilo-code.v2.agentManager.open",
@@ -740,23 +690,6 @@
         "key": "ctrl+f",
         "mac": "cmd+f",
         "when": "activeWebviewPanelId == 'kilo-code.v2.settingsPanel'"
-      },
-      {
-        "command": "kilo-code.v2.autocomplete.cancelSuggestions",
-        "key": "escape",
-        "when": "editorTextFocus && !editorTabMovesFocus && !inSnippetMode && kilo-code.v2.autocomplete.hasSuggestions"
-      },
-      {
-        "command": "kilo-code.v2.autocomplete.generateSuggestions",
-        "key": "ctrl+l",
-        "mac": "cmd+l",
-        "when": "editorTextFocus && !editorTabMovesFocus && !inSnippetMode && kilo-code.v2.autocomplete.enableSmartInlineTaskKeybinding && !github.copilot.completions.enabled"
-      },
-      {
-        "command": "kilo-code.v2.autocomplete.showIncompatibilityExtensionPopup",
-        "key": "ctrl+l",
-        "mac": "cmd+l",
-        "when": "editorTextFocus && !editorTabMovesFocus && !inSnippetMode && kilo-code.v2.autocomplete.enableSmartInlineTaskKeybinding && github.copilot.completions.enabled"
       },
       {
         "command": "-workbench.actions.view.problems",
@@ -1093,7 +1026,6 @@
   },
   "dependencies": {
     "@kilocode/caffeination": "workspace:*",
-    "@kilocode/gateway-core": "workspace:*",
     "@kilocode/kilo-i18n": "workspace:*",
     "@kilocode/kilo-ui": "workspace:*",
     "@kilocode/sandbox": "workspace:*",
@@ -1106,24 +1038,20 @@
     "@pierre/diffs": "1.2.10",
     "@thisbeyond/solid-dnd": "0.7.5",
     "diff": "catalog:",
-    "fastest-levenshtein": "1.0.16",
+    "effect": "catalog:",
     "friendly-words": "1.3.1",
     "fuzzysort": "catalog:",
     "ghostty-web": "https://codeload.github.com/anomalyco/ghostty-web/tar.gz/6eae54491912ca1404578f5b9371a51cf9101977",
     "ignore": "7.0.5",
     "ipaddr.js": "1.9.1",
-    "js-tiktoken": "1.0.21",
     "jsonc-parser": "3.3.1",
     "lru-cache": "11.5.2",
     "marked": "catalog:",
     "minimatch": "10.2.6",
     "playwright-core": "1.57.0",
-    "quick-lru": "7.3.0",
     "simple-git": "4.0.2",
     "solid-js": "catalog:",
-    "uri-js": "4.4.1",
     "virtua": "0.49.1",
-    "web-tree-sitter": "0.25.10",
     "ws": "8.21.0"
   },
   "devDependencies": {

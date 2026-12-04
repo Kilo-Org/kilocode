@@ -16,6 +16,7 @@ export function editorPanel(input: {
   title: string
   view: "settings" | "profile" | "marketplace"
   handle?: (message: ToHost) => boolean
+  onVisibilityChange?: (visible: boolean) => void
   onReset?: () => void
   agentManager?: () => SettingsHandler
   /** The browser tools' settings, for the Settings panel that edits them. */
@@ -74,7 +75,11 @@ export function editorPanel(input: {
       onSpeechAuthChange: input.onSpeechAuthChange,
     })
     state.post = surface.post
+    const onVisibilityChange = input.onVisibilityChange
+    const visibility =
+      onVisibilityChange && panel.onDidChangeViewState(({ webviewPanel }) => onVisibilityChange(webviewPanel.visible))
     panel.onDidDispose(() => {
+      visibility?.dispose()
       surface.dispose()
       if (state.panel === panel) state.panel = undefined
       state.post = undefined

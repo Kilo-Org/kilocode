@@ -1,6 +1,8 @@
 // Messages between the webview and the extension host. The webview has no server credentials: it sends HTTP
 // requests through the host (`fetch`), and the host streams each response back in order.
 import type { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
+import type { OpenCodeEvent } from "@opencode/client"
+import type { ManagedSessionState } from "./managed-sessions"
 import type { ReviewCommentData, ReviewCommentEntry } from "./shared/review-comments"
 import { getDisplayPreset, type WorkStyle, type WorkStyleState } from "./shared/work-style-presets"
 
@@ -535,6 +537,8 @@ export type ToWebview =
   | { type: "end"; id: number }
   | { type: "error"; id: number; message: string }
   | { type: "serverStatus"; status: "ready" | "stopped" | "failed" }
+  | { type: "managedSessionEvent"; event: OpenCodeEvent }
+  | { type: "managedSessions"; state: ManagedSessionState }
   | {
       type: "command"
       name:
@@ -557,6 +561,7 @@ export type ToWebview =
   | ({ type: "navigate" } & SettingsNavigation)
   /** Tells the Profile panel to start the Kilo Gateway device login immediately. */
   | { type: "profileLogin" }
+  | { type: "profileVisibility"; visible: boolean }
   | { type: "keybindings"; bindings: Record<string, string>; selection: boolean }
   | { type: "clipboardWriteResult"; id: string; ok: boolean; error?: string }
   | { type: "modelSelectorExpandedLoaded"; value: boolean }
@@ -572,6 +577,7 @@ export type ToWebview =
     }
   | { type: "dismissedNotificationsLoaded"; ids: string[] }
   | { type: "webviewActiveChanged"; active: boolean }
+  | { type: "windowFocusChanged"; focused: boolean }
   | { type: "validateFilesResult"; id: string; existing: string[] }
   /** Review comments for the composer from the Changes or a document tab. `autoSend` sends an otherwise empty draft. */
   | { type: "appendReviewComments"; comments: ReviewCommentEntry[]; autoSend: boolean }

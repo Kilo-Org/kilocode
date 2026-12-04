@@ -228,4 +228,9 @@ export const dict = {
   // Session transcript export
   "session.export.success": "Transkript sesije je izvezen kao Markdown.",
   "session.export.error": "Izvoz transkripta sesije nije uspio",
+
+  // Session recap
+  "session.recap.label": "Sažetak",
+  "session.recap.generating": "Sažimanje mjesta gdje ste stali…",
+  "session.recap.dismiss": "Odbaci",
 }

@@ -210,6 +210,103 @@
 }
 
 /* ============================================
+   Session Recap Banner
+   ============================================ */
+
+/* Keep the outer banner at the inherited chat font-size so `--chat-readable-width` (98ch)
+   resolves to the exact same pixel width as `.prompt-input-container`. */
+.session-recap-banner {
+  margin-block: 6px 4px;
+  margin-inline: var(--prompt-gutter, 6px);
+  padding: 8px 8px 8px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: 6px;
+  background: var(--surface-inset-base, var(--vscode-editorWidget-background, #252526));
+  border: 1px solid var(--border-base, var(--vscode-panel-border, #454545));
+  animation: session-recap-enter 160ms ease-out;
+}
+
+@keyframes session-recap-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-recap-banner {
+    animation: none;
+  }
+}
+
+.session-recap-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 18px;
+  color: var(--text-weak, var(--vscode-descriptionForeground));
+  --icon-base: currentColor;
+}
+
+.session-recap-spinner {
+  width: 13px;
+  height: 13px;
+}
+
+.session-recap-body {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted, var(--vscode-descriptionForeground));
+  font-size: var(--kilo-font-size-12);
+  line-height: var(--line-height-large, 1.45);
+  overflow-wrap: anywhere;
+}
+
+.session-recap-label {
+  color: var(--text-base, var(--vscode-foreground));
+  font-weight: var(--font-weight-medium, 500);
+}
+
+.session-recap-banner[data-status="generating"] .session-recap-text {
+  font-style: italic;
+}
+
+.session-recap-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-top: -1px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-weak, var(--vscode-descriptionForeground));
+  --icon-base: currentColor;
+  cursor: pointer;
+}
+
+.session-recap-dismiss:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+  color: var(--text-base, var(--vscode-foreground));
+}
+
+.session-recap-dismiss:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+/* ============================================
    Diff Viewer Picker Header (source dropdown)
    ============================================ */
 

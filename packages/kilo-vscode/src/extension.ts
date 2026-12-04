@@ -32,7 +32,6 @@ import { command, indexingEnvironment, manager, serverPlans, settingsEnvironment
 import { usePlanDir } from "./documents/document-reader"
 import { readKiloSettings } from "./settings-host"
 import { resolveDataDir, resolveKiloProfile, resolveStateDir } from "./settings-paths"
-import { registerAutocompleteProvider } from "./services/autocomplete"
 import { BrowserBroker } from "./services/browser-automation"
 import { browserSettingsService } from "./browser-settings"
 import { cancelChromiumInstall } from "./browser-settings/install-chromium"
@@ -44,7 +43,6 @@ import {
   integratedBrowserUseSystemChrome,
   migrateIntegratedBrowserUseSystemChrome,
 } from "./services/browser-automation/chrome-setting"
-import { createConnection } from "./services/autocomplete/connection"
 import { createSpeechAuthWatcher } from "./speech-to-text/host"
 import {
   createChatTarget,
@@ -196,12 +194,10 @@ export function activate(context: ExtensionContext) {
     env: process.env,
     settings: serverSettings,
     log: (text) => output.append(text),
-    // The autocomplete connection is declared below; the server starts asynchronously while activation finishes.
     onStart: (started) => {
       shutdown.started(started)
       connection.started(started)
       alerts.start(started)
-      autocomplete.started()
       // Boot the workspace Location's plugins immediately in trusted workspaces so catalogs and Kilo RPCs warm up before webviews ask.
       if (workspace.isTrusted) {
         void local(new URL(`/api/plugin?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, started.url), {
@@ -217,7 +213,6 @@ export function activate(context: ExtensionContext) {
       shutdown.stopped()
       connection.stopped()
       alerts.stop()
-      autocomplete.stopped()
     },
     onError: (error) => {
       output.appendLine(error.message)
@@ -278,10 +273,7 @@ export function activate(context: ExtensionContext) {
   const connection = createAgentManagerConnection({ server })
   const speechAuth = createSpeechAuthWatcher(connection)
   context.subscriptions.push({ dispose: speechAuth.dispose })
-  const autocomplete = createConnection({ server, directory })
-  context.subscriptions.push({ dispose: autocomplete.dispose })
   context.subscriptions.push({ dispose: disposeGitChangesTarget })
-  registerAutocompleteProvider(context, autocomplete)
   // The Changes editor tab diffs the workspace, the staged and unstaged tree, a session, or one turn. Its catalog
   // reads server session diffs through the same connection as the Agent Manager.
   const diffCatalog = new DiffSourceCatalog(connection)

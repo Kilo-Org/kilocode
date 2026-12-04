@@ -8,6 +8,7 @@ import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import type { Provider } from "@opencode/schema/provider"
 import { Effect, Schema } from "effect"
+import { GatewayRefusal } from "./refusal.js"
 
 // Custom auto routers (ADR 0005, v1 #15183 and #15245). The routing decision and the Cloud contract live in
 // KiloCustomRouter (@kilocode/gateway-core); this file maps v2 requests, catalog models, and credentials onto them.
@@ -145,7 +146,7 @@ export interface HandlerInput {
 }
 
 // The `routers.*` methods of the `kilocode.gateway` RPC: the Cloud routes in the resolved Gateway account scope.
-export function handlers(input: HandlerInput): Pick<Methods, RouterMethod> {
+export function handlers(input: HandlerInput): Pick<Methods, RouterMethod | "auth.logout"> {
   const call = <A>(context: RouterContext, run: (account: KiloCustomRouter.Account) => Effect.Effect<A, Error>) =>
     Effect.gen(function* () {
       const account = input.account()
@@ -178,6 +179,7 @@ export function handlers(input: HandlerInput): Pick<Methods, RouterMethod> {
       : Effect.fail(new Error(`Expected <provider>/<model>, got "${model}"`))
   }
   return {
+    ...GatewayRefusal.legacyAccountHandlers,
     "routers.list": (_, context) => call(context, (account) => KiloCustomRouter.list(account)),
     "routers.add": (args, context) =>
       call(context, (account) =>

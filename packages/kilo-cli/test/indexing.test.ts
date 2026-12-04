@@ -106,6 +106,14 @@ test(
   30_000,
 )
 
+test("retains OpenAI-compatible indexing settings without a Kilo account", boot(
+  { project: { indexing: { provider: "openai-compatible", "openai-compatible": { baseUrl: "http://127.0.0.1:1/v1" } } } },
+  async (client, directory) => {
+    const settings = await rpc(client).config({}, { location: { directory } })
+    expect(settings).toMatchObject({ kilo: false, project: { provider: "openai-compatible", "openai-compatible": { baseUrl: "http://127.0.0.1:1/v1" } } })
+  },
+), 30_000)
+
 test(
   "an invalid field empties the config answer like the engine instead of failing the read",
   boot({ project: { indexing: { enabled: true, provider: "ollama", searchMinScore: 2 } } }, async (client, directory) => {

@@ -256,3 +256,24 @@ test("auto_approve is an optional boolean Kilo setting preserved by config parsi
   expect(KiloConfigPolicy.parse({}, {})?.auto_approve).toBeUndefined()
   expect(Option.isNone(decode({ auto_approve: "true" }))).toBe(true)
 })
+
+test("session_recap accepts a boolean or config object and merges across documents", () => {
+  const decode = Schema.decodeUnknownOption(KiloConfigPolicy.Info)
+  expect(Option.isSome(decode({ session_recap: false }))).toBe(true)
+  expect(Option.isSome(decode({ session_recap: { enabled: true, away_minutes: 5, min_turns: 2 } }))).toBe(true)
+  expect(Option.isNone(decode({ session_recap: "yes" }))).toBe(true)
+
+  const first = KiloConfigPolicy.parse({ session_recap: { enabled: true, away_minutes: 5, min_turns: 4 } }, {})
+  const second = KiloConfigPolicy.parse({ session_recap: false }, {})
+  const third = KiloConfigPolicy.parse({ session_recap: { enabled: true, min_turns: 2 } }, {})
+  expect(first).toBeDefined()
+  expect(second).toBeDefined()
+  expect(third).toBeDefined()
+
+  const merged = KiloConfigPolicy.sessionRecapConfig([
+    new Document({ type: "document", info: first! }),
+    new Document({ type: "document", info: second! }),
+    new Document({ type: "document", info: third! }),
+  ])
+  expect(merged).toEqual({ enabled: true, away_minutes: 5, min_turns: 2 })
+})

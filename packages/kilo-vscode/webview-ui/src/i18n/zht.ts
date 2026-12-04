@@ -640,7 +640,13 @@ export const dict = {
   "profile.expired": "你的 Kilo 登入已過期或已被撤銷。請重新登入以繼續。",
   "profile.unavailable": "無法載入你的 Kilo 個人資料。Kilo 目前可能無法連線。",
   "profile.stale": "無法重新整理你的個人資料。正在顯示上次載入的資訊。",
+  "profile.rateLimited": "登入嘗試次數過多。請在 {{seconds}} 秒後重試。",
   "profile.action.login": "使用 Kilo Code 登入",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "餘額",
   "profile.balance.refresh": "重新整理餘額",
   "profile.usage.title": "方案與用量",
@@ -699,9 +705,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "讓所有供應商的模型都可使用網頁搜尋。",
   "settings.checkpoints.title": "檢查點",
   "settings.display.title": "顯示",
-  "settings.autocomplete.title": "自動完成",
-  "settings.autocomplete.model.title": "自動補全模型",
-  "settings.autocomplete.model.description": "選擇用於內聯程式碼補全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -857,13 +860,6 @@ export const dict = {
 
   "common.add": "新增",
 
-  "settings.autocomplete.autoTrigger.title": "啟用自動內嵌補全",
-  "settings.autocomplete.autoTrigger.description": "在您輸入時自動顯示內嵌補全建議",
-  "settings.autocomplete.smartKeybinding.title": "啟用智慧內嵌任務快捷鍵",
-  "settings.autocomplete.smartKeybinding.description": "使用智慧快捷鍵觸發內嵌任務",
-  "settings.autocomplete.chatAutocomplete.title": "啟用聊天文字方塊自動補全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文字方塊中顯示自動補全建議",
-  "settings.autocomplete.modelsHint": "若要選擇用於自動補全的模型，請參閱模型設定。",
   "settings.notifications.sounds": "聲音",
   "settings.notifications.enable.title": "啟用聲音通知",
   "settings.notifications.enable.description": "在工作階段完成、遇到錯誤或需要你輸入時播放聲音",
@@ -1209,7 +1205,7 @@ export const dict = {
 
   "settings.display.preview.title": "預覽",
   "settings.display.presets.title": "顯示預設集",
-  "settings.display.presets.description": "變更下方的顯示選項，而非權限。儲存後套用。",
+  "settings.display.presets.description": "變更下方的顯示選項，而非權限。",
   "settings.display.preview.model": "範例模型",
   "settings.display.preview.prompt": "移除問候語中的多餘空格，並檢查測試。",
   "settings.display.preview.reasoning":

@@ -1,0 +1,704 @@
+import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import { rejects } from "node:assert/strict"
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { z } from "zod"
+import { accountLocation } from "../src/account/location"
+import { client, RateLimitError } from "../src/account/uts"
+
+const issuer = "http://localhost:8800"
+const scope = "kilo-api:profile.read"
+const sub = "synthetic-subject"
+const sid = randomUUID()
+const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  .privateKey.export({ type: "pkcs8", format: "der" })
+  .toString("base64url")
+const refreshOf = (id: string) =>
+  "kilo_rt_" + Buffer.from(id.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+const grant = { sid, sub, key, refresh: refreshOf(sid) }
+const signal = new AbortController().signal
+
+test.each([
+  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo-uts"],
+  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo-uts"],
+  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo-uts"],
+  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo-uts"],
+] as const)("isolates the %s managed account in the configured fixture home", (platform, env, dir) => {
+  expect(accountLocation(platform, { ...env, KILO_CLI_UTS_ENVIRONMENT: "development" })).toEqual({
+    dir,
+    env: "development",
+  })
+})
+
+function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
+  const tokenScope = audience === "kilo-gateway" ? "kilo-gateway:inference" : scope
+  const claims = {
+    iss: issuer,
+    env: "development",
+    client_id: "kilo-cli",
+    sub,
+    sid,
+    aud: audience,
+    scope: tokenScope,
+    exp: Math.floor(Date.now() / 1000) + 600,
+    ...extra,
+  }
+  const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: tokenScope }
+  return Response.json({
+    ...standard,
+    issued_tokens: [{ ...standard, audience }],
+    ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
+  })
+}
+
+function transport(fn: (request: Request) => Response | Promise<Response>) {
+  return async (url: string, init: RequestInit) => fn(new Request(url, init))
+}
+
+test("Gateway authorization refuses foreign destinations and profile-audience tokens", async () => {
+  const mintCalls: string[] = []
+  let gateway = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      mintCalls.push(request.url)
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe("kilo-gateway:inference")
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-gateway")
+      return tokens(undefined, {}, gateway ? "kilo-gateway" : "kilo-api")
+    }),
+  )
+  const check = async () => {}
+  await expect(
+    oauth.authorizeGateway(grant, new Request("https://foreign.invalid/api/v1/models"), signal, check),
+  ).rejects.toThrow()
+  expect(mintCalls).toEqual([])
+  const pinned = new Request("http://localhost:3010/api/v1/models")
+  await expect(oauth.authorizeGateway(grant, pinned, signal, check)).rejects.toThrow()
+  expect(pinned.headers.has("Authorization")).toBe(false)
+  gateway = true
+  await oauth.authorizeGateway(grant, pinned, signal, check)
+  expect(pinned.headers.has("Authorization")).toBe(true)
+  expect(mintCalls).toEqual([`${issuer}/token`, `${issuer}/token`])
+})
+
+test("a late Gateway refusal cannot evict a newer bearer for the same grant", async () => {
+  let mints = 0
+  const oauth = client("development", transport(() => tokens(undefined, { jti: String(++mints) }, "kilo-gateway")))
+  const request = () => new Request("http://localhost:3010/api/v1/models")
+  const check = async () => {}
+  const first = request()
+  const old = await oauth.authorizeGateway(grant, first, signal, check)
+  oauth.invalidate(grant, old)
+  const replacement = request()
+  await oauth.authorizeGateway(grant, replacement, signal, check)
+  expect(replacement.headers.get("authorization")).not.toBe(first.headers.get("authorization"))
+  oauth.invalidate(grant, old)
+  const next = request()
+  await oauth.authorizeGateway(grant, next, signal, check)
+  expect(next.headers.get("authorization")).toBe(replacement.headers.get("authorization"))
+  expect(mints).toBe(2)
+})
+
+function proof(request: Request) {
+  const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
+  if (!header || !claims || !signature) throw new Error("Missing DPoP proof")
+  const decode = (value: string): unknown => JSON.parse(Buffer.from(value, "base64url").toString())
+  const { jwk } = z
+    .object({
+      typ: z.literal("dpop+jwt"),
+      alg: z.literal("ES256"),
+      jwk: z.object({
+        crv: z.literal("P-256"),
+        kty: z.literal("EC"),
+        x: z.string(),
+        y: z.string(),
+      }),
+    })
+    .parse(decode(header))
+  expect(
+    verify(
+      "sha256",
+      Buffer.from(header + "." + claims),
+      {
+        key: createPublicKey({ format: "jwk", key: jwk }),
+        dsaEncoding: "ieee-p1363",
+      },
+      Buffer.from(signature, "base64url"),
+    ),
+  ).toBe(true)
+  const payload = z.object({ htu: z.string(), htm: z.literal("POST"), jti: z.string().uuid() }).parse(decode(claims))
+  expect(payload.htu).toBe(request.url)
+  return { jti: payload.jti, jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url") }
+}
+
+function device() {
+  return Response.json({
+    device_code: "device_code",
+    user_code: "BCDF-GHJK",
+    verification_uri: issuer + "/device",
+    interval: 1,
+    expires_in: 60,
+  })
+}
+
+function failure(error: string, status = 400, retry = "0") {
+  return Response.json({ error }, { status, headers: { "Retry-After": retry } })
+}
+
+test("a stored profile-only grant asks to reauthorize and attaches no bearer", async () => {
+  const oauth = client("development", transport(() => failure("invalid_scope")))
+  const request = new Request("http://localhost:3010/api/v1/models")
+  await expect(oauth.authorizeGateway(grant, request, signal, async () => {})).rejects.toMatchObject({
+    reason: "reauthorize_required",
+    message: "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+  })
+  expect(request.headers.has("authorization")).toBe(false)
+})
+
+test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
+  const auth = Promise.withResolvers<URL>()
+  const ids = new Set<string>()
+  const waits: number[] = []
+  let previous: string | undefined
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      const text = await request.text()
+      if (previous) expect(text).toBe(previous)
+      previous = text
+      const body = new URLSearchParams(text)
+      const authorize = await auth.promise
+      expect(body.get("grant_type")).toBe("authorization_code")
+      expect(body.get("redirect_uri")).toBe(authorize.searchParams.get("redirect_uri"))
+      expect(body.get("code")).toBe("approved_code")
+      const verifier = body.get("code_verifier")
+      if (!verifier) throw new Error("Missing code verifier")
+      expect(authorize.searchParams.get("code_challenge")).toBe(
+        createHash("sha256").update(verifier).digest("base64url"),
+      )
+      expect(body.getAll("resource")).toEqual(["urn:kilo:service:kilo-api"])
+      const signed = proof(request)
+      expect(authorize.searchParams.get("dpop_jkt")).toBe(signed.jkt)
+      expect(ids.has(signed.jti)).toBe(false)
+      ids.add(signed.jti)
+      return ids.size === 1 ? failure("temporarily_unavailable", 503, "3") : tokens(grant.refresh)
+    }),
+    async (ms) => {
+      waits.push(ms)
+    },
+  )
+  const session = oauth.acquire(
+    "browser",
+    key,
+    () => {},
+    async (url) => {
+      auth.resolve(new URL(url))
+    },
+    signal,
+  )
+  const authorize = await auth.promise
+  const redirect = authorize.searchParams.get("redirect_uri")
+  if (!redirect) throw new Error("Missing redirect")
+  const callback = new URL(redirect)
+  expect(callback.hostname).toBe("127.0.0.1")
+  expect(callback.pathname).toBe("/callback")
+  callback.searchParams.set("code", "approved_code")
+  callback.searchParams.set("state", "foreign")
+  callback.searchParams.set("iss", issuer)
+  expect((await fetch(callback)).status).toBe(400)
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+  callback.searchParams.set("iss", "https://foreign.invalid")
+  expect((await fetch(callback)).status).toBe(400)
+  callback.searchParams.set("iss", issuer)
+  callback.searchParams.append("code", "duplicate")
+  expect((await fetch(callback)).status).toBe(400)
+  expect(ids.size).toBe(0)
+  callback.searchParams.set("code", "approved_code")
+  expect((await fetch(callback)).status).toBe(200)
+  expect(await session).toEqual(grant)
+  expect(ids.size).toBe(2)
+  expect(waits).toEqual([3000])
+})
+
+test("reports a bounded rate limit from device authorization with the server Retry-After", async () => {
+  const oauth = client(
+    "development",
+    transport((request) => {
+      expect(request.url).toBe(issuer + "/device_authorization")
+      return Response.json({ error: "slow_down" }, { status: 429, headers: { "Retry-After": "60" } })
+    }),
+  )
+  const error = await oauth
+    .acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    )
+    .catch((failure: unknown) => failure)
+  expect(error).toBeInstanceOf(RateLimitError)
+  expect((error as RateLimitError).retryAfterSeconds).toBe(60)
+  expect((error as Error).message).not.toContain("60")
+})
+
+test("backs off pending, slowdown and explicit temporary device responses; uses a fresh signing proof each time", async () => {
+  const waits: number[] = []
+  const proofs = new Set<string>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url.endsWith("/device_authorization")) {
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          "kilo-gateway:inference",
+        ])
+        return device()
+      }
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("device_code")).toBe("device_code")
+      expect(fields.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      const signed = proof(request)
+      expect(proofs.has(signed.jti)).toBe(false)
+      proofs.add(signed.jti)
+      if (proofs.size === 1) return failure("authorization_pending")
+      if (proofs.size === 2) return failure("slow_down")
+      if (proofs.size === 3) return failure("temporarily_unavailable", 503, "8")
+      return tokens(grant.refresh)
+    }),
+    async (ms) => {
+      waits.push(ms)
+    },
+  )
+  expect(
+    await oauth.acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    ),
+  ).toEqual(grant)
+  expect(waits).toEqual([1000, 1000, 6000, 8000])
+})
+
+test.each([
+  { error: "access_denied", status: 400, retry: "0", message: /sign-in was denied/ },
+  { error: "expired_token", status: 400, retry: "0", message: /code expired/ },
+  { error: "temporarily_unavailable", status: 503, retry: "60", message: /temporarily unavailable/ },
+])("device flow stops on $error when it cannot retry", async ({ error, status, retry, message }) => {
+  let polls = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      polls++
+      return failure(error, status, retry)
+    }),
+    async () => {},
+  )
+  await rejects(
+    oauth.acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    ),
+    message,
+  )
+  expect(polls).toBe(1)
+})
+
+test.each(["kilo_rt_short", refreshOf(randomUUID()), grant.refresh.slice(0, -1) + "B"])(
+  "does not return a persistable grant with an invalid refresh token",
+  async (refresh) => {
+    const oauth = client(
+      "development",
+      transport((request) => (request.url.endsWith("/device_authorization") ? device() : tokens(refresh))),
+      async () => {},
+    )
+    await rejects(
+      oauth.acquire(
+        "device",
+        key,
+        () => {},
+        async () => {},
+        signal,
+      ),
+      /Invalid response|refresh grant binding/,
+    )
+  },
+)
+
+test("keeps profile refresh private to the pinned receiver and reports inactive status", async () => {
+  const fresh = tokens()
+  const receivers = ["http://localhost:3000/api/profile", "http://localhost:3000/api/profile/balance"]
+  let mints = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/introspect") return Response.json({ active: false })
+      if (request.url === issuer + "/token") {
+        mints++
+        const fields = new URLSearchParams(await request.text())
+        expect(fields.get("grant_type")).toBe("refresh_token")
+        expect(fields.get("scope")).toBe(scope)
+        expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        return fresh.clone()
+      }
+      expect(request.url).toBe(receivers.shift()!)
+      expect(mints).toBe(2 - receivers.length)
+      expect(request.headers.get("DPoP")).toBeNull()
+      expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
+      expect(request.redirect).toBe("error")
+      if (request.url.endsWith("/balance")) return Response.json({ balance: 12.5, isDepleted: false })
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 12.5, isDepleted: false })
+  expect(receivers).toEqual([])
+  expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("single-flights per grant and destination while a sibling destination mints independently", async () => {
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        await gate.promise
+        return tokens()
+      }
+      if (request.url.endsWith("/balance")) return Response.json({ balance: 9, isDepleted: false })
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const first = oauth.profile(grant, signal)
+  const second = oauth.profile(grant, signal)
+  const sibling = oauth.balance(grant, signal)
+  await Promise.resolve()
+  gate.resolve()
+  expect(await first).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await second).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(await sibling).toEqual({ balance: 9, isDepleted: false })
+  expect(mints).toBe(2)
+})
+
+test("a waiter abort does not cancel a sibling shared mint", async () => {
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  let receivers = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        await gate.promise
+        return tokens()
+      }
+      receivers++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const first = new AbortController()
+  const aborted = oauth.profile(grant, first.signal).catch((failure: unknown) => failure)
+  const second = oauth.profile(grant, signal)
+  await Promise.resolve()
+  first.abort()
+  gate.resolve()
+  const error = await aborted
+  expect((error as Error).name).toBe("AbortError")
+  expect(await second).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(mints).toBe(1)
+  expect(receivers).toBe(1)
+})
+
+test("the last waiter abort aborts the shared internal mint", async () => {
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  let receivers = 0
+  let aborted = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        await gate.promise
+        if (request.signal.aborted) {
+          aborted = true
+          throw new DOMException("aborted", "AbortError")
+        }
+        return tokens()
+      }
+      receivers++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const only = new AbortController()
+  const call = oauth.profile(grant, only.signal).catch((failure: unknown) => failure)
+  await Promise.resolve()
+  only.abort()
+  gate.resolve()
+  const error = await call
+  expect((error as Error).name).toBe("AbortError")
+  expect(mints).toBe(1)
+  expect(aborted).toBe(true)
+  expect(receivers).toBe(0)
+})
+
+test("reuses the destination token for fresh balances and forget mints again", async () => {
+  let mints = 0
+  const receivers: string[] = []
+  const balances = [{ balance: 4, isDepleted: false }, { balance: 0, isDepleted: true }]
+  const balanceTokens: (string | null)[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        expect(fields.get("grant_type")).toBe("refresh_token")
+        expect(fields.get("scope")).toBe(scope)
+        expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        return tokens(undefined, { jti: String(++mints) })
+      }
+      receivers.push(request.url)
+      if (request.url.endsWith("/balance")) {
+        balanceTokens.push(request.headers.get("Authorization"))
+        return Response.json(balances.shift())
+      }
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
+  expect(mints).toBe(1)
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 4, isDepleted: false })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 0, isDepleted: true })
+  expect(balanceTokens[0]).toMatch(/^Bearer eyJ/)
+  expect(balanceTokens[1]).toBe(balanceTokens[0])
+  expect(mints).toBe(2)
+  oauth.forget()
+  await oauth.profile(grant, signal)
+  expect(mints).toBe(3)
+  expect(receivers).toEqual([
+    "http://localhost:3000/api/profile",
+    "http://localhost:3000/api/profile/balance",
+    "http://localhost:3000/api/profile/balance",
+    "http://localhost:3000/api/profile",
+  ])
+})
+
+test("does not send a receiver request when the caller rejects a stale mint", async () => {
+  let mints = 0
+  let receivers = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        return tokens()
+      }
+      receivers++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  await rejects(
+    oauth.profileSession(grant, signal, () => {
+      throw new Error("stale")
+    }),
+    /stale/,
+  )
+  expect(mints).toBe(1)
+  expect(receivers).toBe(0)
+})
+
+test("distinguishes a closed receiver from a transient receiver failure", async () => {
+  const statuses = [401, 403, 503]
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/token") return tokens()
+      const status = statuses.shift()!
+      return new Response("refused", { status })
+    }),
+  )
+  await rejects(oauth.profile(grant, signal), /does not accept UTS/)
+  await rejects(oauth.profile(grant, signal), /does not accept UTS/)
+  await rejects(oauth.profile(grant, signal), /profile request failed \(HTTP 503\)/)
+})
+
+test("refuses a profile identity that does not match the grant subject", async () => {
+  let receivers = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/token") return tokens()
+      receivers++
+      expect(request.url).toBe("http://localhost:3000/api/profile")
+      return Response.json({ user: { id: "foreign-subject", email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  await rejects(oauth.profile(grant, signal), /Unexpected Kilo profile identity/)
+  expect(receivers).toBe(1)
+})
+
+test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }])(
+  "refuses the wrong token binding before sending a receiver request",
+  async (claims) => {
+    const called: string[] = []
+    const oauth = client(
+      "development",
+      transport((request) => {
+        called.push(request.url)
+        return tokens(undefined, claims)
+      }),
+    )
+    await rejects(oauth.profile(grant, signal))
+    expect(called).toEqual([issuer + "/token"])
+  },
+)
+
+test("does not replay an ambiguous browser exchange failure", async () => {
+  let exchanges = 0
+  const oauth = client(
+    "development",
+    transport(() => {
+      exchanges++
+      throw new TypeError("connection reset")
+    }),
+  )
+  await rejects(
+    oauth.acquire(
+      "browser",
+      key,
+      () => {},
+      async (url) => {
+        const authorize = new URL(url)
+        const redirect = authorize.searchParams.get("redirect_uri")
+        if (!redirect) throw new Error("Missing redirect")
+        const callback = new URL(redirect)
+        callback.searchParams.set("code", "approved_code")
+        callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+        callback.searchParams.set("iss", issuer)
+        expect((await fetch(callback)).status).toBe(200)
+      },
+      signal,
+    ),
+    /connection reset/,
+  )
+  expect(exchanges).toBe(1)
+})
+
+test("retries revoke only on explicit unavailability and does not refresh an inactive grant", async () => {
+  const delays: number[] = []
+  let revoked = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") return failure("invalid_grant")
+      expect(request.url).toBe(issuer + "/revoke")
+      expect(new URLSearchParams(await request.text()).get("token")).toBe(grant.refresh)
+      expect(request.headers.get("DPoP")).toBeNull()
+      return ++revoked === 1 ? failure("temporarily_unavailable", 503, "2") : new Response(null, { status: 200 })
+    }),
+    async (ms) => {
+      delays.push(ms)
+    },
+  )
+  await rejects(oauth.profile(grant, signal), /inactive.*account logout/)
+  await oauth.revoke(grant.refresh, signal)
+  expect(delays).toEqual([2000])
+  expect(revoked).toBe(2)
+})
+
+const compiledBinary = process.env.KILO_TEST_BINARY
+test.skipIf(!compiledBinary || process.platform !== "linux")(
+  "the compiled account login and status drain retired files before exiting",
+  async () => {
+    if (!compiledBinary) throw new Error("Expected a compiled test binary")
+    let enrollments = 0
+    let statusChecks = 0
+    const home = await mkdtemp(join(tmpdir(), "kilo-compiled-account-"))
+    const servers: Bun.Server<undefined>[] = []
+    try {
+      servers.push(Bun.serve({
+        hostname: "127.0.0.1",
+        port: 8800,
+        async fetch(request) {
+          const path = new URL(request.url).pathname
+          const form = new URLSearchParams(await request.text())
+          if (path === "/device_authorization") {
+            enrollments++
+            return device()
+          }
+          proof(request)
+          if (path === "/token") {
+            if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
+            expect(form.get("refresh_token") === grant.refresh).toBe(true)
+            return tokens()
+          }
+          if (path === "/introspect") {
+            statusChecks++
+            expect(form.get("token") === grant.refresh).toBe(true)
+            return Response.json({
+              active: true, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token",
+              scope: scope + " kilo-gateway:inference", sub, sid, exp: Math.floor(Date.now() / 1000) + 600,
+            })
+          }
+          return new Response(null, { status: 404 })
+        },
+      }))
+      servers.push(Bun.serve({
+        hostname: "127.0.0.1",
+        port: 3000,
+        fetch(request) {
+          expect(new URL(request.url).pathname).toBe("/api/profile")
+          return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+        },
+      }))
+      const env = {
+        HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"),
+        XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"), XDG_RUNTIME_DIR: join(home, "no-dbus"),
+        KILO2_DB: join(home, "native.sqlite"), KILO_CLI_UTS_ENVIRONMENT: "development", KILO_TELEMETRY_LEVEL: "off",
+        KILO_API_BASE: "http://127.0.0.1:3000", KILO_AI_GATEWAY_URL: "http://127.0.0.1:1",
+      }
+      const command = (action: string, ...options: string[]) => Bun.spawn([compiledBinary, "account", action, ...options], {
+        cwd: home, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", signal: AbortSignal.timeout(10_000),
+      }).exited
+      expect(await command("login", "--device")).toBe(0)
+      expect(enrollments).toBe(1)
+      const custody = join(env.XDG_DATA_HOME, "kilo-uts")
+      const records = join(custody, "development.secrets")
+      using metadata = new Database(join(custody, "development.keyring.sqlite"))
+      const row = metadata.query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1").get()
+      if (!row || row.backend !== "file") throw new Error("Expected file custody")
+      const live = row.handle + ".json"
+      expect(await readdir(records)).toHaveLength(1)
+      expect(await readdir(records)).toEqual([live])
+      expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+
+      const abandoned = randomUUID()
+      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
+      await writeFile(join(records, abandoned + "." + randomUUID() + ".tmp"), "synthetic interrupted write", { mode: 0o600 })
+      expect(await command("status")).toBe(0)
+      expect(statusChecks).toBe(1)
+      expect(await readdir(records)).toEqual([live])
+      expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+    } finally {
+      for (const server of servers) server.stop(true)
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)
