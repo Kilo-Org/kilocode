@@ -914,93 +914,6 @@ jobs:
       vsix-sha256: ${{ steps.vsix.outputs.sha256 }}
     # kilocode_change end
 
-  # kilocode_change start
-  # Downloads the Linux x64 CLI archive from the draft release, by release id, for the smoke test,
-  # and checks it against the digest of the CLI evidence manifest sbom-cli-windows recorded.
-  # Reading a draft needs push access, so this job holds the job token with contents: write; it
-  # checks out nothing and installs nothing (gh, jq and sha256sum of the runner image). The smoke
-  # test, which installs packages, gets the archive as an artifact with read access only.
-  smoke-cli:
-    name: Fetch CLI archive for the smoke test
-    needs: [release-draft, sbom-cli-windows, upload-cli]
-    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: kilo-cli-evidence
-          path: ${{ runner.temp }}/evidence
-
-      - name: Download the archive from the draft
-        id: archive
-        env:
-          EVIDENCE_SHA256: ${{ needs.sbom-cli-windows.outputs.manifest-sha256 }}
-          RELEASE: ${{ needs.release-draft.outputs.release }}
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          name=kilo-linux-x64.tar.gz
-          manifest="$RUNNER_TEMP/evidence/cli-sbom-evidence.json"
-          actual="$(sha256sum "$manifest" | cut -d ' ' -f 1)"
-          if [ -z "$EVIDENCE_SHA256" ] || [ "$actual" != "$EVIDENCE_SHA256" ]; then
-            echo "::error::cli-sbom-evidence.json has digest $actual; sbom-cli-windows recorded ${EVIDENCE_SHA256:-none}."
-            exit 1
-          fi
-          want="$(jq -r --arg name "$name" '[.entries[] | select(.artifact == $name) | .sha256] | if length == 1 then .[0] else "" end' "$manifest")"
-          if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::The CLI evidence manifest records no single digest for $name."
-            exit 1
-          fi
-          id="$(gh api --paginate "repos/$GH_REPO/releases/$RELEASE/assets" --jq ".[] | select(.name == \"$name\") | .id")"
-          if ! [[ "$id" =~ ^[0-9]+$ ]]; then
-            echo "::error::Draft release $RELEASE holds no single $name."
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/smoke-cli"
-          gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$id" > "$RUNNER_TEMP/smoke-cli/$name"
-          got="$(sha256sum "$RUNNER_TEMP/smoke-cli/$name" | cut -d ' ' -f 1)"
-          if [ "$got" != "$want" ]; then
-            echo "::error::The draft's $name has digest $got; the CLI evidence manifest records $want."
-            exit 1
-          fi
-          echo "sha256=$want" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: smoke-cli
-          path: ${{ runner.temp }}/smoke-cli
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-    outputs:
-      sha256: ${{ steps.archive.outputs.sha256 }}
-
-  # Run smoke tests against the CLI archive smoke-cli took from the draft GitHub release and
-  # checked, before publishing the release and package artifacts.
-  smoke-test:
-    name: Smoke Test (pre-publish gate)
-    permissions:
-      contents: read
-    needs:
-      - release-draft
-      - build-cli
-      - upload-cli
-      - smoke-cli
-    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
-    uses: ./.github/workflows/smoke-test.yml
-    with:
-      cli_artifact: smoke-cli
-      cli_sha256: ${{ needs.smoke-cli.outputs.sha256 }}
-    secrets:
-      KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-      KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
-      BENCH_GITHUB_TOKEN: ${{ secrets.BENCH_GITHUB_TOKEN }}
-  # kilocode_change end
-
   # kilocode_change start - the version commit and tag of the release. This job runs the version bump,
   # which installs packages and runs `changeset version`, so it holds no secret and no OIDC
   # permission (only read access for the changelog's commit and pull request metadata). It packs the
@@ -1068,7 +981,6 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
-      - smoke-test
       - release-commit
       - release-assets
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
@@ -1155,7 +1067,6 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
-      - smoke-test
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15

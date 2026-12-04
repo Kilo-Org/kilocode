@@ -11,6 +11,7 @@ import { described } from "@/server/routes/instance/httpapi/groups/metadata"
 import { ProviderUsage } from "@opencode-ai/schema/kilocode/provider-usage"
 import { AnacondaDesktopApi } from "./anaconda-desktop"
 import { AccountUnavailable } from "@/kilocode/account/wire"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import {
   Failure as AgentManagerFailure,
   Request as AgentManagerRequest,
@@ -186,7 +187,7 @@ export const KilocodeApi = HttpApi.make("kilocode")
           query: WorkspaceRoutingQuery,
           payload: ResumeSessionPayload,
           success: described(Schema.Boolean, "Session continuation accepted"),
-          error: [ApiNotFoundError, InvalidRequestError],
+          error: [ApiNotFoundError, InvalidRequestError, AccountContextError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilocode.resumeSession",

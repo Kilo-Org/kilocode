@@ -1,8 +1,8 @@
 import path from "node:path"
 import os from "node:os"
 import fs from "node:fs"
-import { expect } from "bun:test"
-import { Effect, Exit, Layer, Schema } from "effect"
+import { expect, spyOn } from "bun:test"
+import { Cause, Effect, Exit, Fiber, Latch, Layer, Schema } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
@@ -48,7 +48,7 @@ import { SessionResumeImport } from "../../src/kilocode/session-resume/import"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
 import { MemoryService } from "@kilocode/kilo-memory/effect/service"
 import { provideTmpdirServer, TestInstance, disposeAllInstances } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -345,6 +345,36 @@ it.instance(
       expect(last.info.role).toBe("assistant")
       const text = last.parts.find((p) => p.type === "text")
       expect(text?.type === "text" && text.text).toContain("imported from an external session")
+    }),
+  { config: cfg },
+  30_000,
+)
+
+it.instance(
+  "Stop during the final resume admission leaves the transcript unimported",
+  () =>
+    Effect.gen(function* () {
+      const { dir } = yield* useServerConfig(providerCfg)
+      const { prompt, chat, sessions } = yield* boot()
+      const content = yield* Effect.promise(() => claudeFixture())
+      yield* withClaudeFixture(dir, content, fixtureUUID)
+      const ready = yield* Latch.make()
+      const release = yield* Latch.make()
+      const admit = sessions.admit
+      using stub = spyOn(sessions, "admit")
+        .mockImplementationOnce(admit)
+        .mockImplementationOnce((id) => ready.open.pipe(Effect.andThen(release.await), Effect.andThen(admit(id))))
+      const pending = yield* prompt
+        .command({ sessionID: chat.id, command: "resume-claude", arguments: fixtureUUID, agent: "build" })
+        .pipe(Effect.forkChild)
+      yield* awaitWithTimeout(ready.await, "resume command did not reach final admission")
+      yield* awaitWithTimeout(prompt.cancel(chat.id), "Stop waited for transcript admission")
+      yield* release.open
+      const result = yield* awaitWithTimeout(Fiber.await(pending), "resume command did not finish")
+      expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
+      expect(stub).toHaveBeenCalledTimes(2)
+      expect(yield* prompt.paused(chat.id)).toBe(true)
+      expect(yield* sessionMessages(chat.id)).toEqual([])
     }),
   { config: cfg },
   30_000,
