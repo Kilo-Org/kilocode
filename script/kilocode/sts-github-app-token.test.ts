@@ -40,7 +40,7 @@ else
   n=$(($(cat "$dir/oidc.count" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$dir/oidc.count"
   prefix="$dir/oidc.$n"
-  [[ -f $prefix.status ]] || prefix="$dir/oidc"
+  [[ -f $prefix.status ]] || prefix="$dir/oidc.1"
 fi
 if [[ -f $prefix.exit ]]; then exit "$(cat "$prefix.exit")"; fi
 [[ -z $output ]] || cp "$prefix.body" "$output"

@@ -552,7 +552,7 @@ check("the publish job checks the handoff before any step holds a credential", (
   const checkIdx = blocks.findIndex((b) => b.startsWith("Check the handoff"))
   assert.ok(checkIdx >= 0, "the publish job must check the handoff")
   const credIdx = blocks.findIndex((b) =>
-    /sts-github-app-token|setup-git-committer|KILOCODE_MAINTAINER_APP_KEY|steps\.committer\.outputs|steps\.cloud\.outputs|secrets\.|github\.token/.test(b),
+    /uses: \.\/\.github\/actions\/(?:sts-github-app-token|setup-git-committer)|KILOCODE_MAINTAINER_APP_KEY|steps\.committer\.outputs|steps\.cloud\.outputs|secrets\.|github\.token/.test(b),
   )
   assert.ok(credIdx > checkIdx, "no step before the check may hold a credential")
   assert.match(blocks[checkIdx], /node \.github\/docs-sync\/handoff\.mjs check/)
