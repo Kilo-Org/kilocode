@@ -2,7 +2,7 @@ import { Component, createSignal, createMemo, createEffect, Switch, Match, Show,
 import { DataProvider } from "@kilocode/kilo-ui/context/data"
 import { BoardNavigationProvider } from "@kilocode/kilo-ui/context/board-navigation"
 import Settings from "./components/settings/Settings"
-import ProfileView from "./components/profile/ProfileView"
+import MountedProfileView from "./components/profile/MountedProfileView"
 import { useVSCode } from "./context/vscode"
 import { useServer } from "./context/server"
 import { useProvider } from "./context/provider"
@@ -401,7 +401,13 @@ const AppContent: Component = () => {
         console.log("[Kilo New] App: 🧭 navigate:", message.view, message.tab ? `tab=${message.tab}` : "")
         if (message.tab) setSettingsTab(message.tab)
         if (message.subtab) setSettingsSubtab(message.subtab)
-        if (message.focus) setSettingsFocus((prev) => ({ token: (prev?.token ?? 0) + 1, value: message.focus! }))
+        if (message.view === "profile" && message.focus === "login") {
+          setMigration(false)
+          vscode.postMessage({ type: "refreshProfile" })
+          server.startLogin()
+        } else if (message.focus) {
+          setSettingsFocus((prev) => ({ token: (prev?.token ?? 0) + 1, value: message.focus! }))
+        }
         setAgentManagerProjectId(message.projectId)
         setCurrentView(message.view as ViewType)
         vscode.postMessage({ type: "settingsTabChanged", tab: message.tab })
@@ -495,16 +501,7 @@ const AppContent: Component = () => {
               <HistoryView onSelectSession={handleSelectSession} onBack={() => setCurrentView("newTask")} />
             </Match>
             <Match when={currentView() === "profile"}>
-              <ProfileView
-                profileData={server.profileData()}
-                providerUsage={server.providerUsage()}
-                providerUsageLoading={server.providerUsageLoading()}
-                providerUsageError={server.providerUsageError()}
-                deviceAuth={server.deviceAuth()}
-                onLogin={server.startLogin}
-                onRequestProviderUsage={server.requestProviderUsage}
-                onRefreshProviderUsage={server.refreshProviderUsage}
-              />
+              <MountedProfileView profileStatus={server.profileStatus()} />
             </Match>
             <Match when={currentView() === "settings"}>
               <Settings

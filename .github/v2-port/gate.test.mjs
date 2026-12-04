@@ -170,7 +170,11 @@ test("skipReason passes a normal merged human PR", () => {
 
 test("track checkout never persists the write-capable workflow token", () => {
   const workflow = fs.readFileSync(path.join(HERE, "..", "workflows", "v2-port-tracker.yml"), "utf8")
-  assert.match(workflow, /- name: Checkout\n\s+uses: actions\/checkout@v6\n\s+with:[\s\S]*?persist-credentials: false/)
+  const track = /^ {2}track:\n((?: {4}.*\n|\n)*)/m.exec(workflow)?.[1] ?? ""
+  const checkout = /^ {6}- name: Checkout\n((?: {8}.*\n)*)/m.exec(track)?.[1] ?? ""
+  assert.match(checkout, /^ {8}uses: useblacksmith\/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b$/m)
+  assert.match(checkout, /^ {8}env: \{ BLACKSMITH_VM_ID: "" \}$/m)
+  assert.match(checkout, /^ {10}persist-credentials: false$/m)
 })
 
 test("truncateDiff leaves a short diff untouched", () => {

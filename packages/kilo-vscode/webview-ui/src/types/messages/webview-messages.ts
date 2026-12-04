@@ -219,6 +219,23 @@ export interface ValidateFilesRequest {
 
 export interface CancelLoginRequest {
   type: "cancelLogin"
+  /** The exact reconnect attempt to cancel, when the card or chooser being cancelled names one. */
+  attemptID?: string
+}
+
+export interface ReconnectKiloRequest {
+  type: "reconnectKilo"
+}
+
+/** Approve the account the CLI verified for exactly the held reconnect attempt the chooser displayed. */
+export interface ConfirmReconnectRequest {
+  type: "confirmReconnect"
+  attemptID: string
+}
+
+/** Ask whether this CLI/account may offer Reconnect Kilo. */
+export interface RequestReconnectAvailability {
+  type: "requestReconnectAvailability"
 }
 
 export interface SetOrganizationRequest {
@@ -294,6 +311,8 @@ export interface ConfigureAgentManagerSetupScriptMessage {
 
 export interface OpenProfilePanelRequest {
   type: "openProfilePanel"
+  /** Start the device login once the Profile panel is open. */
+  login?: boolean
 }
 
 export interface OpenConfigFileRequest {
@@ -473,16 +492,6 @@ export interface ExportSessionTranscriptRequest {
   sessionID: string
 }
 
-export interface RequestAutocompleteSettingsMessage {
-  type: "requestAutocompleteSettings"
-}
-
-export interface RequestChatCompletionMessage {
-  type: "requestChatCompletion"
-  text: string
-  requestId: string
-}
-
 export interface SpeechToTextPrewarmMessage {
   type: "speechToTextPrewarm"
 }
@@ -536,10 +545,6 @@ export interface RequestGitChangesContextMessage {
   agentManagerContext?: string
 }
 
-export interface ChatCompletionAcceptedMessage {
-  type: "chatCompletionAccepted"
-  suggestionLength?: number
-}
 export interface UpdateSettingRequest {
   type: "updateSetting"
   key: string
@@ -1814,6 +1819,9 @@ export type WebviewMessage =
   | OpenFileRequest
   | ValidateFilesRequest
   | CancelLoginRequest
+  | ReconnectKiloRequest
+  | ConfirmReconnectRequest
+  | RequestReconnectAvailability
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
@@ -1845,8 +1853,6 @@ export type WebviewMessage =
   | DeleteSessionRequest
   | RenameSessionRequest
   | ExportSessionTranscriptRequest
-  | RequestAutocompleteSettingsMessage
-  | RequestChatCompletionMessage
   | SpeechToTextPrewarmMessage
   | SpeechToTextStartMessage
   | SpeechToTextStopMessage
@@ -1856,7 +1862,6 @@ export type WebviewMessage =
   | RequestFilePickerMessage
   | RequestTerminalContextMessage
   | RequestGitChangesContextMessage
-  | ChatCompletionAcceptedMessage
   | UpdateSettingRequest
   | RequestTimelineSettingMessage
   | RequestAutoCleanupStateMessage

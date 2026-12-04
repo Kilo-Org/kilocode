@@ -26,6 +26,7 @@ import { SessionStore } from "@opencode-ai/core/session/store"
 import { WorkspaceV2 } from "@opencode-ai/core/workspace"
 import { testEffect } from "./lib/effect"
 import { tmpdir } from "./fixture/tmpdir"
+import { signedOutAdmission } from "./kilocode/session-admission-fixture" // kilocode_change
 
 const projects = Layer.succeed(
   ProjectV2.Service,
@@ -41,6 +42,7 @@ const it = testEffect(
     [
       [ProjectV2.node, projects],
       [SessionExecution.node, SessionExecution.noopLayer],
+      signedOutAdmission, // kilocode_change
     ],
   ),
 )

@@ -647,6 +647,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Venter på autorisasjon...",
   "deviceAuth.status.success": "Pålogging vellykket!",
   "deviceAuth.status.failed": "Pålogging mislyktes",
+  "deviceAuth.error.rateLimited": "For mange påloggingsforsøk. Prøv igjen om {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detaljer om påloggingsfeil",
   "deviceAuth.status.cancelled": "Pålogging avbrutt",
   "deviceAuth.action.tryAgain": "Prøv igjen",
@@ -660,7 +661,20 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Ikke pålogget",
+  "profile.expired": "Kilo-påloggingen din har utløpt eller blitt tilbakekalt. Logg på igjen for å fortsette.",
+  "profile.unavailable": "Kunne ikke laste inn Kilo-profilen din. Kilo er kanskje ikke tilgjengelig akkurat nå.",
+  "profile.stale": "Kunne ikke oppdatere profilen din. Viser de sist innlastede opplysningene.",
   "profile.action.login": "Logg inn med Kilo Code",
+  "profile.reconnect.title": "Kilo-kontomodus",
+  "profile.reconnect.description":
+    "Koble til Kilo på nytt for å flytte denne kontoen til den nye sikre påloggingen. Kontoen forblir den samme.",
+  "profile.reconnect.action": "Koble til Kilo på nytt",
+  "profile.reconnect.confirm.title": "Er dette Kilo-kontoen din?",
+  "profile.reconnect.confirm.description":
+    "Kilo kunne ikke bekrefte kontoen som er lagret på denne enheten, og kontrollerte derfor kontoen du logget inn med. Godkjenning beholder samme konto.",
+  "profile.reconnect.confirm.account": "Koble til på nytt som {account}",
+  "profile.reconnect.cancel": "Avbryt",
+  "deviceAuth.title.reconnect": "Kobler til Kilo-kontoen din på nytt",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Oppdater saldo",
   "profile.usage.title": "Abonnementer og forbruk",
@@ -720,9 +734,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Gjør nettsøk tilgjengelig for modeller fra alle leverandører.",
   "settings.checkpoints.title": "Kontrollpunkter",
   "settings.display.title": "Visning",
-  "settings.autocomplete.title": "Autofullfør",
-  "settings.autocomplete.model.title": "Autocomplete-modell",
-  "settings.autocomplete.model.description": "Velg modellen som brukes for inline kodefullføring",
   "settings.notifications.title": "Varslinger",
   "settings.context.title": "Kontekst",
 
@@ -780,6 +791,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Ingen leverandører",
   "dialog.model.unavailable": "Kilo-modeller er utilgjengelige",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) er utilgjengelig. Koble til leverandøren på nytt, eller velg en annen modell.",
   "dialog.model.loadFailed": "Kunne ikke laste inn leverandører for dette prosjektet.",
 
   "prompt.placeholder.connecting": "Kobler til server...",
@@ -858,14 +871,6 @@ export const dict = {
 
   "common.add": "Legg til",
 
-  "settings.autocomplete.autoTrigger.title": "Aktiver automatisk innebygd fullføring",
-  "settings.autocomplete.autoTrigger.description": "Vis automatisk innebygde fullføringsforslag ved skriving",
-  "settings.autocomplete.smartKeybinding.title": "Aktiver smart innebygd oppgavetastbinding",
-  "settings.autocomplete.smartKeybinding.description": "Bruk en smart tastbinding for å utløse innebygde oppgaver",
-  "settings.autocomplete.chatAutocomplete.title": "Aktiver chat-autofullføring",
-  "settings.autocomplete.chatAutocomplete.description": "Vis autofullføringsforslag i chatfeltet",
-  "settings.autocomplete.modelsHint":
-    "For å velge hvilken modell som brukes til autofullføring, se Modellinnstillinger.",
   "settings.notifications.sounds": "Lyder",
   "settings.notifications.enable.title": "Aktiver lydvarsler",
   "settings.notifications.enable.description":

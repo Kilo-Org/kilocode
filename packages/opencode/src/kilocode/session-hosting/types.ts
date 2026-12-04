@@ -1,5 +1,6 @@
 import { SessionV1 } from "@opencode-ai/core/v1/session"
-import { Effect, Redacted, Schema } from "effect"
+import type { HostedAccount } from "@/kilocode/account/serve"
+import { Effect, Schema } from "effect"
 import path from "node:path"
 
 /**
@@ -106,6 +107,8 @@ export const FailureCode = Schema.Literals([
   "invalid_response",
   "auth_unavailable",
   "rejected",
+  // An organization was selected, but organization hosted sessions need an organization sign-in.
+  "organization_sign_in_required",
   "unavailable",
   "unknown_provider",
   // Continue-in-Cloud local preconditions and Cloud continuation outcomes.
@@ -251,6 +254,8 @@ export const HostedWorkspace = Schema.Struct({
   id: HostedWorkspaceID,
   name: Schema.optional(Schema.String),
   repository: WorkspaceRepository,
+  // Explicit null marks a workspace returned by the Personal list; legacy responses omit it.
+  organizationID: Schema.optionalKey(Schema.Null),
   profileID: Schema.optional(Schema.String),
   deletionState: Schema.Literals(["active", "deleting", "deleted"]),
   created: Schema.Finite,
@@ -473,7 +478,15 @@ export const WorkspacePullRequestResult = Schema.Struct({
   .annotate({ identifier: "SessionHostWorkspacePullRequestResult" })
 export type WorkspacePullRequestResult = Schema.Schema.Type<typeof WorkspacePullRequestResult>
 
-export function pullRequestFailure(id: HostedWorkspaceID, err: HostedFailure): WorkspacePullRequestResult {
+/**
+ * A failed PR observation becomes a result state, except the organization sign-in refusal: it stays an error so
+ * the caller receives its remedy (clear the organization selection) instead of a generic state.
+ */
+export function pullRequestFailure(
+  id: HostedWorkspaceID,
+  err: HostedFailure,
+): Effect.Effect<WorkspacePullRequestResult, HostedFailure> {
+  if (err.code === "organization_sign_in_required") return Effect.fail(err)
   const state = ((): WorkspacePullRequestState => {
     if (err.status === 429) return "rate_limited"
     if (err.status === 404 || err.status === 408 || (err.status != null && err.status >= 500)) return "unavailable"
@@ -491,7 +504,7 @@ export function pullRequestFailure(id: HostedWorkspaceID, err: HostedFailure): W
         return "unavailable"
     }
   })()
-  return { id, state, pullRequest: null }
+  return Effect.succeed({ id, state, pullRequest: null })
 }
 
 export const WorkspaceChangeScope = Schema.Literals(["uncommitted", "against-base-branch"]).annotate({
@@ -905,6 +918,7 @@ export type WorkspaceProfileDefaultResult = Schema.Schema.Type<typeof WorkspaceP
 export const GitHubRepositoryName = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/))
 export const WorkspaceIntegrationID = Schema.String.check(Schema.isUUID())
 const RepositoryID = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
+const GitHubRepository = Schema.Struct({ id: RepositoryID, fullName: GitHubRepositoryName, private: Schema.Boolean })
 
 export const WorkspaceRepositoryListInput = Schema.Struct({
   organizationID: Schema.String.check(Schema.isUUID()),
@@ -917,12 +931,30 @@ export type WorkspaceRepositoryListInput = Schema.Schema.Type<typeof WorkspaceRe
 export const WorkspaceRepositoryPage = Schema.Struct({
   hostedAdditionalRepositoriesVersion: Schema.Literal(1),
   integrationID: WorkspaceIntegrationID,
-  repositories: Schema.Array(
-    Schema.Struct({ id: RepositoryID, fullName: GitHubRepositoryName, private: Schema.Boolean }),
-  ).check(Schema.isMaxLength(100)),
+  repositories: Schema.Array(GitHubRepository).check(Schema.isMaxLength(100)),
   nextPage: WorkspaceRepositoryListInput.fields.page,
 }).annotate({ identifier: "SessionHostWorkspaceRepositoryPage" })
 export type WorkspaceRepositoryPage = Schema.Schema.Type<typeof WorkspaceRepositoryPage>
+
+export const WorkspaceRepositoryCatalogInput = Schema.Struct({
+  organizationID: Schema.optional(WorkspaceRepositoryListInput.fields.organizationID),
+  personal: Schema.optional(Schema.Literal(true)),
+}).check(
+  Schema.makeFilter((input) =>
+    input.personal && input.organizationID !== undefined
+      ? "personal cannot be combined with organizationID"
+      : undefined,
+  ),
+)
+export type WorkspaceRepositoryCatalogInput = Schema.Schema.Type<typeof WorkspaceRepositoryCatalogInput>
+
+export const WorkspaceRepositoryCatalog = Schema.Struct({
+  organizationID: Schema.optional(OrganizationID),
+  repositories: Schema.Array(GitHubRepository),
+  hasIntegration: Schema.Boolean,
+  partial: Schema.Boolean,
+}).annotate({ identifier: "SessionHostWorkspaceRepositoryCatalog" })
+export type WorkspaceRepositoryCatalog = Schema.Schema.Type<typeof WorkspaceRepositoryCatalog>
 
 export const WorkspaceListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
@@ -930,7 +962,16 @@ export const WorkspaceListInput = Schema.Struct({
   cursor: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
   repositoryUrl: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048))),
   organizationID: Schema.optional(OrganizationID),
-}).annotate({ identifier: "SessionHostWorkspaceListInput" })
+  personal: Schema.optional(Schema.Literal(true)),
+})
+  .check(
+    Schema.makeFilter((input) =>
+      input.personal && input.organizationID !== undefined
+        ? "personal cannot be combined with organizationID"
+        : undefined,
+    ),
+  )
+  .annotate({ identifier: "SessionHostWorkspaceListInput" })
 export type WorkspaceListInput = Schema.Schema.Type<typeof WorkspaceListInput>
 
 export const WorkspaceGetInput = Schema.Struct({
@@ -980,6 +1021,7 @@ export const CreateWorkspaceInput = Schema.Struct({
   operationKey: Schema.String.check(Schema.isUUID()),
   messageID: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255))),
   organizationID: Schema.optional(OrganizationID),
+  personal: Schema.optional(Schema.Literal(true)),
   additionalRepositoryIDs: Schema.optional(Schema.Array(RepositoryID).check(Schema.isMaxLength(5))),
   integrationID: Schema.optional(WorkspaceIntegrationID),
 })
@@ -988,6 +1030,11 @@ export const CreateWorkspaceInput = Schema.Struct({
       (input.prompt === undefined) === (input.messageID === undefined)
         ? undefined
         : "prompt and messageID must be supplied together",
+    ),
+    Schema.makeFilter((input) =>
+      input.personal && (input.organizationID !== undefined || input.additionalRepositoryIDs?.length)
+        ? "personal cannot be combined with organizationID or nonempty additionalRepositoryIDs"
+        : undefined,
     ),
   )
   .annotate({ identifier: "SessionHostCreateWorkspaceInput" })
@@ -1099,13 +1146,22 @@ export const WorkspaceSessionStartBody = Schema.Struct({
   operationKey: Schema.String.check(Schema.isUUID()),
   messageID: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255)),
   organizationID: Schema.optional(OrganizationID),
-}).annotate({ identifier: "SessionHostWorkspaceSessionStartBody" })
+  personal: Schema.optional(Schema.Literal(true)),
+})
+  .check(
+    Schema.makeFilter((input) =>
+      input.personal && input.organizationID !== undefined
+        ? "personal cannot be combined with organizationID"
+        : undefined,
+    ),
+  )
+  .annotate({ identifier: "SessionHostWorkspaceSessionStartBody" })
 export type WorkspaceSessionStartBody = Schema.Schema.Type<typeof WorkspaceSessionStartBody>
 
-export const WorkspaceSessionStartInput = Schema.Struct({
-  ...WorkspaceSessionStartBody.fields,
-  id: HostedWorkspaceID,
-}).annotate({ identifier: "SessionHostWorkspaceSessionStartInput" })
+export const WorkspaceSessionStartInput = WorkspaceSessionStartBody.mapFields(
+  (fields) => ({ ...fields, id: HostedWorkspaceID }),
+  { unsafePreserveChecks: true },
+).annotate({ identifier: "SessionHostWorkspaceSessionStartInput" })
 export type WorkspaceSessionStartInput = Schema.Schema.Type<typeof WorkspaceSessionStartInput>
 
 export const WorkspaceSessionStartResult = Schema.Struct({
@@ -1240,17 +1296,21 @@ export interface Provider {
   readonly listWorkspaceRepositories?: (
     input: WorkspaceRepositoryListInput,
   ) => Effect.Effect<WorkspaceRepositoryPage, HostedFailure>
+  readonly listWorkspaceRepositoryCatalog?: (
+    input: WorkspaceRepositoryCatalogInput,
+  ) => Effect.Effect<WorkspaceRepositoryCatalog, HostedFailure>
   /**
    * Copy local root sessions into one hosted workspace. The input is the exact
    * Cloud body; the provider validates it, resolves auth without an
    * organization, posts it unchanged, and maps the response source order.
-   * `opts.token` pins the dispatch bearer to the credential that already read
-   * the principal, so identity and dispatch never resolve different tokens.
+   * Continuation pins the managed account it used to prepare its local sessions.
    */
   readonly continueWorkspace: (
     input: ProviderContinueWorkspaceInput,
-    opts?: { readonly token?: Redacted.Redacted },
+    account?: HostedAccount,
   ) => Effect.Effect<ProviderContinueWorkspaceResult, HostedFailure>
+  readonly continuationAccount: Effect.Effect<HostedAccount, HostedFailure>
+  readonly continuationDefaultModel: Effect.Effect<string, HostedFailure>
   readonly startWorkspaceSession: (
     input: WorkspaceSessionStartInput,
   ) => Effect.Effect<WorkspaceSessionStartResult, HostedFailure>

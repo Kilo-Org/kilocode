@@ -669,6 +669,59 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertTrue(rpc.removes.isEmpty())
     }
 
+    fun `test dragging a section over the upper half of another section moves the whole group before it`() {
+        val current = main()
+        val a = worktree("aardvark")
+        val b = worktree("badger")
+        val c = worktree("caribou")
+        rpc.listed += listOf(current, a, b, c)
+        val props = PropertiesComponent.getInstance(project)
+        val (shipping, planning) = edt {
+            val state = AgentManagerLayout(props)
+            val shipping = state.create("Shipping")
+            val planning = state.create("Planning")
+            state.move(a.id, shipping.key)
+            state.move(b.id, shipping.key)
+            state.move(c.id, planning.key)
+            shipping to planning
+        }
+        val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        flush()
+        val view = tree(panel)
+        layout(view)
+
+        edt {
+            val entry = view.hierarchy.entries.getValue(planning.key)
+            val path = TreePath(entry.path)
+            val target = view.hierarchy.entries.getValue(shipping.key)
+            val child = view.hierarchy.entries.getValue(c.id)
+            view.collapsePath(path)
+            assertEquals(listOf(current.id, shipping.key, planning.key), roots(view))
+            assertEquals(planning.key, view.pickable(center(view.regions.cell(entry))))
+
+            // The first child's top edge is below the header but still in the section's upper half.
+            val bounds = view.regions.cell(view.hierarchy.entries.getValue(a.id))
+            val point = Point(bounds.x + bounds.width / 2, bounds.y)
+            repeat(2) { view.over(planning.key, point) }
+            assertEquals(listOf(current.id, planning.key, shipping.key), roots(view))
+            assertSame(entry, child.parent)
+            view.drop()
+
+            assertEquals(planning.key, view.selected()?.key)
+            assertFalse(view.isExpanded(path))
+            assertTrue(view.isExpanded(TreePath(target.path)))
+            assertEquals(listOf(current.id, a.id, b.id), leaves(view).map { it.key })
+            val restored = AgentManagerLayout(props)
+            assertEquals(listOf(planning, shipping), restored.sections())
+            assertEquals(planning.key, restored.parent(c.id))
+            assertEquals(shipping.key, restored.parent(a.id))
+            assertEquals(shipping.key, restored.parent(b.id))
+        }
+        assertTrue(rpc.reorders.isEmpty())
+    }
+
     fun `test worktrees drag into a section and back below the primary checkout using the shared tree`() {
         val current = main()
         val item = worktree("aardvark")
@@ -2780,6 +2833,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
         edt { controller.reload() }
         waitUntil { rows(panel) == 4 }
+        waitUntil { row(panel, 3).icon === SpinnerIcon.icon }
         val view = tree(panel)
         edt {
             assertEquals(listOf(main().id, worktree("aardvark").id, ref.key, other.key), leaves(view).map { it.key })
@@ -2788,7 +2842,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             val row = row(panel, 2) as AgentManagerWorkspaceRow<*>
             assertEquals(row(panel, 1)::class, row::class)
             assertTrue(row(panel, 1) is AgentManagerWorkspaceRow<*>)
-            assertEquals("Active", row.badges.single().text)
+            assertEmpty(row.badges)
             assertSame(HostedWorkspaceIcons.cloud, row.icon)
             assertSame(SpinnerIcon.icon, row(panel, 3).icon)
             assertEquals("Cloud", row.section)
@@ -2985,7 +3039,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertFalse(PropertiesComponent.getInstance(project).getValue("kilo.agentManager.layout")!!.contains(createdRef.key))
     }
 
-    fun `test cloud create keeps its row through a stale discovery`() {
+    fun `test new cloud workspace shows and clears running activity before discovery catches up`() {
         val createdRef = HostedWorkspaceRefDto("cloud", "created")
         val session = HostedWorkspaceSessionDto(
             HostedIDs.session(createdRef.providerID, createdRef.workspaceID, "root"),
@@ -3033,9 +3087,10 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             override suspend fun deleteWorkspace(ref: HostedWorkspaceRefDto, organizationID: String?) =
                 HostedDeleteResultDto(ref, success = true)
         }, gate = { true }, log = TestLog(), repo = { "https://github.com/kilo-org/example" })
+        val sessions = FakeSessionRpcApi()
         project.replaceService(KiloHostedService::class.java, hosted, testRootDisposable)
         project.replaceService(KiloSessionService::class.java,
-            KiloSessionService(project, coroutines.scope, FakeSessionRpcApi()), testRootDisposable)
+            KiloSessionService(project, coroutines.scope, sessions), testRootDisposable)
         val section = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Planning") }
         rpc.listed += main()
         val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
@@ -3061,6 +3116,10 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
 
         create.complete(Unit)
         waitUntil { rows(panel) == 2 && edt { selectedValue(view)?.key } == createdRef.key }
+        sessions.statuses.value = mapOf(session.id to SessionStatusDto("busy"))
+        waitUntil { row(panel, 1).icon === SpinnerIcon.icon }
+        sessions.statuses.value = mapOf(session.id to SessionStatusDto("idle"))
+        waitUntil { row(panel, 1).icon === HostedWorkspaceIcons.cloud }
 
         first.complete(Unit)
         waitUntil { calls.get() == 2 }
@@ -3163,7 +3222,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             branch = "kilo/branch",
             sessions = listOf(old, latest),
         )
-        val row = hostedWorkspaceRow(HostedWorkspaceRowData(dto, null), FakeAgentManagerFacade())
+        val row = hostedWorkspaceRow(HostedWorkspaceRowData(dto), FakeAgentManagerFacade())
         assertEquals("OpenRouter API access", row.title)
         assertEquals("kilo/branch", row.description)
         assertTrue(row.search.contains("OpenRouter API access"))
@@ -3275,7 +3334,9 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
         edt { controller.reload() }
         waitUntil {
-            leaves(tree(panel)).any { ((it.item as? AgentManagerWorkspaceRow<*>)?.element as? AgentManagerElement.Cloud)?.dto?.ref == ref }
+            leaves(tree(panel)).map { it.item }.filterIsInstance<AgentManagerWorkspaceRow<*>>().any {
+                (it.element as? AgentManagerElement.Cloud)?.dto?.ref == ref && it.icon === SpinnerIcon.icon
+            }
         }
 
         val row = leaves(tree(panel)).map { it.item }.filterIsInstance<AgentManagerWorkspaceRow<*>>()

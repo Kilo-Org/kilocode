@@ -42,10 +42,8 @@ internal class ActiveTreeGeometry(private val view: ActiveTreeView, private val 
 
     @RequiresEdt
     private fun paint(g: Graphics, entry: ActiveEntry, row: Int) {
+        val frame = frame(entry) ?: return
         val state = view.state(entry, view.isRowSelected(row), view.hasFocus())
-        val frame = frame(entry)
-        val content = bounds(entry)
-        if (frame == null || content == null) return
         val placeholder = view.placeholder(entry)
         if (placeholder || g.clipBounds?.intersects(frame) == false) {
             if (placeholder) activePlaceholder(g, area(entry, cell(entry)))

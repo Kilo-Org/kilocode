@@ -17,9 +17,6 @@ import { formatBrowserFeedback } from "./shared/browser-feedback"
 import { EXTENSION_DISPLAY_NAME } from "./constants"
 import { KiloConnectionService } from "./services/cli-backend"
 import { retention } from "./services/task-cleanup/retention"
-import { registerAutocompleteProvider } from "./services/autocomplete"
-import { ensureBackendForAutocomplete } from "./services/autocomplete/ensure-backend"
-import { AutocompleteServiceManager } from "./services/autocomplete/AutocompleteServiceManager"
 import { AttentionService, showOSNotification } from "./services/attention"
 import { CaffeinationService } from "./services/caffeination"
 import { confirmCaffeination } from "./services/caffeination/confirm"
@@ -44,6 +41,7 @@ import { isCursorHost } from "./utils"
 import { sameDirectory } from "./kilo-provider-utils"
 import { mcpAuth } from "./services/mcp-auth"
 import { showAuthUrl } from "./kilo-provider/mcp-oauth"
+import { handleIdeEnrollmentUri } from "./ide-enrollment"
 
 let agentManager: AgentManagerProvider | undefined
 let caffeination: CaffeinationService | undefined
@@ -60,9 +58,9 @@ const panelTitleHandler = (panel: vscode.WebviewPanel) => (title: string) => {
 }
 
 // Activated via "onStartupFinished" and "onUri" (package.json) so that commands, code actions,
-// keybindings, autocomplete, commit-message generation, and URI deep links all work immediately —
+// keybindings, commit-message generation, and URI deep links all work immediately —
 // without requiring the user to open a Kilo sidebar or panel first. The CLI backend is NOT spawned here;
-// it starts lazily when a webview connects or when ensureBackendForAutocomplete() triggers it.
+// it starts lazily when a webview or another feature first needs it.
 export async function activate(context: vscode.ExtensionContext) {
   console.log("Kilo Code extension is now active")
   shuttingDown = false
@@ -137,7 +135,6 @@ export async function activate(context: vscode.ExtensionContext) {
       } catch {
         remoteService.setClient(null)
       }
-      AutocompleteServiceManager.getInstance()?.load()
     } else {
       remoteService.clearState()
       remoteService.setClient(null)
@@ -438,9 +435,6 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   })
 
-  // Prewarm only after all global event consumers are ready.
-  ensureBackendForAutocomplete(connectionService)
-
   provider.setAutoApproveController(autoApprove)
   agentManagerHost.setAutoApproveController(autoApprove)
 
@@ -686,8 +680,14 @@ export async function activate(context: vscode.ExtensionContext) {
       else provider.postMessage({ type: "action", action: "cyclePreviousAgentMode" })
       agentManagerProvider.postMessage({ type: "action", action: "cyclePreviousAgentMode" })
     }),
-    vscode.commands.registerCommand("kilo-code.new.profileButtonClicked", () => {
-      settingsEditorProvider.openPanel("profile")
+    vscode.commands.registerCommand("kilo-code.new.profileButtonClicked", (opts?: { login?: boolean }) => {
+      settingsEditorProvider.openPanel(
+        "profile",
+        undefined,
+        undefined,
+        undefined,
+        opts?.login === true ? "login" : undefined,
+      )
     }),
     vscode.commands.registerCommand("kilo-code.new.settingsButtonClicked", (tab?: string, projectId?: string) => {
       settingsEditorProvider.openPanel("settings", tab, projectId)
@@ -860,6 +860,18 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.window.registerUriHandler({
       async handleUri(uri: vscode.Uri) {
+        const params = new URLSearchParams(uri.query)
+        if (
+          await handleIdeEnrollmentUri(uri, {
+            focus: async () => {
+              await vscode.commands.executeCommand(`${KiloProvider.viewType}.focus`)
+            },
+            showSignIn: () => provider.showSignIn(),
+          })
+        ) {
+          return
+        }
+
         const sessionMatch = uri.path.match(/^\/kilocode\/s\/([a-zA-Z0-9_-]+)$/)
         const sessionId = sessionMatch?.[1]
         if (sessionId) {
@@ -870,7 +882,6 @@ export async function activate(context: vscode.ExtensionContext) {
         }
 
         if (uri.path !== "/kilocode/switch" && uri.path !== "/kilocode/model") return
-        const params = new URLSearchParams(uri.query)
         const modelID = params.get("model") || undefined
         const agent = params.get("agent") || undefined
         if (!modelID && !agent) return
@@ -880,9 +891,6 @@ export async function activate(context: vscode.ExtensionContext) {
       },
     }),
   )
-
-  // Register autocomplete provider
-  void registerAutocompleteProvider(context, connectionService)
 
   // Register commit message generation
   registerCommitMessageService(context, connectionService)
