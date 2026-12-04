@@ -1,9 +1,11 @@
-import { afterEach, expect } from "bun:test"
+import { afterEach, expect, spyOn } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Effect, Layer } from "effect"
 import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { Auth } from "../../../src/auth"
+import { serveAccount } from "../../../src/kilocode/account/serve"
+import { readCatalog } from "../../../src/kilocode/provider/uts-gateway"
 import { ModelCache } from "../../../src/provider/model-cache"
 import { Server } from "../../../src/server/server"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
@@ -141,6 +143,50 @@ it.live("excludes Kilo while staged Kilo auth exists", () =>
     expect(all.text).not.toContain("staged-token")
     expect(connected.text).not.toContain("staged-token")
     expect(paths).toEqual([])
+  }),
+)
+
+it.live("loads only the enabled managed catalog independently of legacy account and policy endpoints", () =>
+  Effect.gen(function* () {
+    const paths = yield* stagedAuth()
+    yield* offline()
+    const version = "allowlist-account-version"
+    const calls: string[] = []
+    yield* Effect.acquireRelease(
+      Effect.sync(() => ({
+        read: spyOn(serveAccount, "read").mockResolvedValue({
+          state: { state: "signed_in", version, displayName: "Fixture" },
+          profile: { email: "fixture@example.invalid", name: null },
+        }),
+        gateway: spyOn(serveAccount, "gateway").mockImplementation(async (stamp, url) => {
+          calls.push(new URL(url).pathname)
+          expect(stamp).toBe(version)
+          return Response.json({ data: [{ id: "managed/smoke", name: "Smoke", context_length: 32000 }] })
+        }),
+      })),
+      (spies) =>
+        Effect.promise(async () => {
+          spies.read.mockResolvedValue({ state: { state: "signed_out" } })
+          await readCatalog()
+          spies.read.mockRestore()
+          spies.gateway.mockRestore()
+        }),
+    )
+    const tmp = yield* workspace(["external", "kilo"])
+    const all = yield* request("/provider", tmp.path)
+    const connected = yield* request("/config/providers", tmp.path)
+    expect(all.status).toBe(200)
+    expect(connected.status).toBe(200)
+    expect(new Set(ids(all.body, "all"))).toEqual(new Set(["external", "kilo"]))
+    expect(new Set(ids(connected.body, "providers"))).toEqual(new Set(["external", "kilo"]))
+    expect(all.text).not.toContain("staged-token")
+    expect(connected.text).not.toContain("staged-token")
+    expect(all.text).toContain("managed/smoke")
+    expect(connected.text).toContain("managed/smoke")
+    expect(all.text).not.toContain("configured-only")
+    expect(connected.text).not.toContain("configured-only")
+    expect(paths).toEqual([])
+    expect(calls).toEqual(["/api/v1/models"])
   }),
 )
 

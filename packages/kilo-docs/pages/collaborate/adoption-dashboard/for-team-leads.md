@@ -89,7 +89,7 @@ Low Frequency suggests AI hasn't become a daily habit.
 
 1. Map AI to existing daily tasks (stand-ups, PRs, documentation)
 2. Ensure the CLI is installed for terminal workflows
-3. Run a "try autocomplete for a week" challenge
+3. Run a "try the CLI for a week" challenge
 
 ---
 
@@ -112,7 +112,7 @@ Use the score tiers as milestones:
 
 **For Frequency:**
 
-- "Autocomplete Week" — Everyone commits to using autocomplete daily
+- "Agent Week" — Everyone commits to using a coding agent daily
 - CLI onboarding session — 30-minute walkthrough of terminal AI
 - Daily AI tip in Slack — Share one use case per day
 

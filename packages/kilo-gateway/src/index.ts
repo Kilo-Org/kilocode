@@ -35,6 +35,13 @@ export {
   getKiloDefaultModel,
   promptOrganizationSelection,
 } from "./api/profile.js"
+export {
+  resolveClientContext,
+  invalidateClientContext,
+  type ClientContextReason,
+  type ClientContextResult,
+  type ClientContextState,
+} from "./api/client-context.js"
 export { fetchKiloPassState } from "./api/kilo-pass.js"
 export {
   fetchKiloModels,
@@ -55,16 +62,6 @@ export {
   type KiloEmbeddingModelCatalogIssue,
 } from "./api/embedding-models.js"
 export { resolveKiloGatewayBaseUrl, resolveKiloGatewayUrl, resolveKiloOpenRouterBaseUrl } from "./api/url.js"
-export {
-  AUTOCOMPLETE_MODELS,
-  DEFAULT_AUTOCOMPLETE_MODEL,
-  getAutocompleteModel,
-  getAutocompleteModelById,
-  validAutocompleteModel,
-  validAutocompleteProvider,
-  type AutocompleteModelDef,
-  type AutocompleteProviderID,
-} from "./autocomplete.js"
 export {
   fetchOrganizationModes,
   clearModesCache,

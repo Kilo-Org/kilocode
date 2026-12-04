@@ -51,6 +51,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     pending: null as string | null,
   }
   const store: AccountStore = {
+    location: { dir: join(tmpdir(), `kilo-account-fixture-${randomUUID()}`), env: "development" },
     version: () => storeState.version,
     backend: () => null,
     verifiedSubject: () => storeState.subject,
@@ -111,6 +112,8 @@ function fixture(timeout?: number, oauth?: AccountClient) {
       throw new Error("unexpected Session Ingest call")
     },
     async eventTicket() { counts.events++; return Response.json({ ticket: "fixture-ticket" }) },
+    async acquireRoster() { throw new Error("unexpected roster grant") },
+    async liveRosterCredential() { throw new Error("unexpected roster mint") },
     forget() {},
   }
   const create = () => managedAccount(async (run) => {

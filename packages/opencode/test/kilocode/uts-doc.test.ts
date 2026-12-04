@@ -42,3 +42,43 @@ test("serve exposes the managed account document with no legacy transform", asyn
     "boolean",
   )
 }, 20_000)
+
+test("the SDK spec documents contextual account reads and organization refusals", async () => {
+  const spec = await Server.openapi()
+  const schema = ["responses", "200", "content", media, "schema", "properties"]
+  const context = "#/components/schemas/KiloClientContext"
+  const denial = "#/components/schemas/KiloWorkDenied"
+  for (const path of [authStatus, profile]) {
+    const operation = spec.paths[path]?.get
+    expect(operation?.parameters).toContainEqual(
+      expect.objectContaining({
+        name: "refresh",
+        in: "query",
+        required: false,
+        schema: { anyOf: [{ type: "boolean" }, { type: "string", enum: ["true", "false"] }] },
+      }),
+    )
+    expect(operation).toHaveProperty([...schema, "clientContext", "$ref"], context)
+    expect(operation).toHaveProperty([...schema, "workDenied", "$ref"], denial)
+  }
+  const available = spec.components.schemas.KiloClientContext
+  expect(available).toHaveProperty(
+    "anyOf",
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({ lockedOrganizationId: { type: "null" } }),
+      }),
+    ]),
+  )
+  const operation = spec.paths["/kilo/organization"]?.post
+  expect(operation).toHaveProperty("operationId", "kilo.organization.set")
+  expect(operation).toHaveProperty(["responses", "200", "content", media, "schema", "type"], "boolean")
+  expect(operation).toHaveProperty(
+    ["responses", "409", "content", media, "schema", "$ref"],
+    "#/components/schemas/KiloAccountContextError",
+  )
+  expect(operation).toHaveProperty(
+    ["requestBody", "content", media, "schema", "properties", "organizationId", "anyOf"],
+    expect.arrayContaining([{ type: "null" }]),
+  )
+}, 20_000)

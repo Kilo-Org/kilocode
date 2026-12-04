@@ -1,3 +1,5 @@
+import { QueryBooleanOpenApi } from "@/server/routes/instance/httpapi/groups/query"
+
 type Schema = {
   $ref?: string
   additionalProperties?: Schema | boolean
@@ -141,6 +143,13 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   if (profile?.currentOrgId) profile.currentOrgId = nullable(profile.currentOrgId)
   if (profile?.accountVersion) profile.accountVersion = nullable(profile.accountVersion)
 
+  for (const path of ["/kilo/profile", "/kilo/auth-status"]) {
+    const refresh = spec.paths?.[path]?.get?.parameters?.find(
+      (param) => param.in === "query" && param.name === "refresh",
+    )
+    if (refresh) refresh.schema = QueryBooleanOpenApi
+  }
+
   const sessions = json("/kilo/cloud-sessions")?.schema?.properties
   const session = sessions?.cliSessions?.items?.properties
   if (session?.title) session.title = nullable(session.title)
@@ -162,44 +171,6 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   const name = update?.$ref?.replace("#/components/schemas/", "")
   const fields = name ? spec.components?.schemas?.[name]?.properties : update?.properties
   if (fields?.sessionID) fields.sessionID = nullable(fields.sessionID)
-
-  const fim = spec.paths?.["/kilo/fim"]?.post?.responses
-  if (!fim) return
-  fim["200"] = {
-    description: "Streaming FIM completion response",
-    content: {
-      "text/event-stream": {
-        schema: {
-          type: "object",
-          properties: {
-            choices: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  delta: {
-                    type: "object",
-                    properties: {
-                      content: { type: "string" },
-                    },
-                  },
-                  text: { type: "string" },
-                },
-              },
-            },
-            usage: {
-              type: "object",
-              properties: {
-                prompt_tokens: { type: "number" },
-                completion_tokens: { type: "number" },
-              },
-            },
-            cost: { type: "number" },
-          },
-        },
-      },
-    },
-  }
 }
 
 function rebrand(value: unknown): void {
