@@ -503,13 +503,13 @@ function formatBatchLines(
     lines.push(`  edge: ${formatCausalEdge(graph, edge, hunkSet, batchByHunk)}`)
   }
   if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
-  for (const callerId of batch.externalCallerIds.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
-    const c = graph.externalCallers[callerId]!
+  const callers = batchExternalCallers(graph, batch)
+  for (const c of callers.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
     lines.push(`  external-caller ${c.id}: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
   }
-  if (batch.externalCallerIds.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
+  if (callers.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
     lines.push(
-      `  ... +${batch.externalCallerIds.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${batch.externalCallerIds.length}; use review_get_callers to inspect more)`,
+      `  ... +${callers.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${callers.length}; use review_get_callers to inspect more)`,
     )
   }
   return lines

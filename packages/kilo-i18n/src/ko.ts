@@ -259,7 +259,7 @@ export const dict = {
   "review.graph.settings.selectReview": "코드 리뷰 모델 선택",
   "review.graph.settings.selectAuto": "자동 리뷰 모델 선택",
   "review.graph.settings.selectParallelism": "리뷰 에이전트 병렬 수 선택",
-  "review.graph.settings.parallelismCustom": "사용자 지정…",
+  "review.graph.settings.parallelismCustom": "사용자 정의…",
   "review.graph.settings.parallelismCustomDesc": "1에서 64 사이의 숫자 입력",
   "review.graph.settings.parallelismPrompt": "최대 병렬 리뷰 에이전트 수 (1–64)",
   "review.graph.settings.parallelismSet": "리뷰 에이전트 병렬 수: {{label}}",

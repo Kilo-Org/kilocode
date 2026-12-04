@@ -240,8 +240,12 @@ export function parseCommand(text: string): ReviewCommand | { readonly reason: s
   if (Exit.isFailure(decoded)) {
     const error = Cause.squash(decoded.cause)
     const message =
-      error instanceof Schema.SchemaError ? formatIssue(error.issue).issues[0]?.message : undefined
-    return { reason: message ?? "Invalid `/review` arguments. Use `--help` for usage." }
+      error instanceof Schema.SchemaError
+        ? formatIssue(error.issue)
+            .issues.flatMap((issue) => (issue.message ? [issue.message] : []))
+            .join(" ")
+        : ""
+    return { reason: message || "Invalid `/review` arguments. Use `--help` for usage." }
   }
   return toReviewCommand(decoded.value)
 }
@@ -377,8 +381,12 @@ function validateFlagCombinations(flags: {
   }
   const targetError = checkTargetConflict(flags)
   if (targetError) return targetError
-  const effortCount = [flags.quick, flags.deep, flags.effort !== undefined].filter(Boolean).length
-  if (effortCount > 1) return "Specify only one effort option (`--quick`, `--deep`, or `--effort`)."
+  const efforts = [
+    flags.quick === true && "--quick",
+    flags.deep === true && "--deep",
+    flags.effort !== undefined && "--effort",
+  ].filter((name): name is string => typeof name === "string")
+  if (efforts.length > 1) return "Specify only one effort option (`--quick`, `--deep`, or `--effort`)."
   if (flags.model !== undefined && flags["inherit-model"]) {
     return "`--model` and `--inherit-model` cannot be used together."
   }

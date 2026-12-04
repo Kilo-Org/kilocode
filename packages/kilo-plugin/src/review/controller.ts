@@ -135,15 +135,29 @@ export function createReviewController(): ReviewRunController {
 
         return yield* Effect.gen(function* () {
           yield* publish(sessionID, entry.status)
+          let completedBeforeCancel = false
           const outcome = yield* Effect.raceFirst(
-            work(handle).pipe(Effect.map((value) => ({ kind: "completed" as const, value }))),
+            work(handle).pipe(
+              // Read `entry.cancelled` and store the value in one synchronous step: whichever of work/signal settles
+              // first, no `cancel()` can interleave between the final value and the observation of the flag.
+              Effect.flatMap((value) =>
+                Effect.sync(() => {
+                  completedBeforeCancel = !entry.cancelled
+                  return { kind: "completed" as const, value }
+                }),
+              ),
+            ),
             Deferred.await(cancelSignal).pipe(
               Effect.map(() => ({ kind: "cancelled" as const, reviewId: entry.status.reviewId })),
             ),
           )
-          // If work observed `entry.cancelled` (e.g. `setRunning`/`bindReview` returned false) and exited before the
-          // `cancelSignal` fiber won `raceFirst`, still report cancellation so callers emit the cancelled notice.
-          if (entry.cancelled) return { kind: "cancelled" as const, reviewId: entry.status.reviewId }
+          // A workflow that completed before any `cancel()` must keep its result: cancelling a near-complete review
+          // must not discard the value the harness already produced or mark its already-landed graph cancelled.
+          // Otherwise work that observed `entry.cancelled` (e.g. `setRunning`/`bindReview` returned false) and exited
+          // before the `cancelSignal` fiber won `raceFirst` still reports cancellation, so callers emit the notice.
+          if (outcome.kind === "completed" && completedBeforeCancel) return outcome
+          if (outcome.kind === "completed" || entry.cancelled)
+            return { kind: "cancelled" as const, reviewId: entry.status.reviewId }
           return outcome
         }).pipe(
           Effect.ensuring(
