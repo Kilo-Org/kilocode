@@ -58,7 +58,7 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
 ### 4. Release Commit (`release-commit`, then `release-push`)
 
 - `release-commit` runs right after `release-draft`, holds no secret and no OIDC permission, and checks out the dispatch commit with its commit history. It updates the `version` field in the `package.json` files (not the JetBrains CLI pin, and none under `.github/`, `script/`, `bin/` or `nix/`), updates the Zed extension manifest (`extension.toml`), consumes the changesets into the changelogs, updates `bun.lock`, and commits only those changes as `release: v<version>` with the tag `v<version>`. Other changes in the working tree, tracked or new, stay out of the commit, with a warning. It uploads the commit and tag as a git bundle (artifact `release-commit`) and records the bundle's sha256.
-- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-keys` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then writes the release commit itself from the checked tree (parent the dispatch commit, the kilo-maintainer identity) and pushes it to `main` with the tag in one atomic push, with the kilo-maintainer app key from the STS bundle of `ci-kilocode-release`. If `main` moved since the dispatch, it merges `main` and the release commit with git alone, refuses a conflict, checks the merge the same way, and pushes the merge; the tag stays on the release commit, which is exactly the built source plus the version commit. A re-run that finds the tag on origin at that commit pushes nothing.
+- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-keys` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then has GitHub create the release commit from the checked tree (`createCommitOnBranch`, with the kilo-maintainer app key from the STS bundle of `ci-kilocode-release`), so the commit carries GitHub's signature, which `main` requires, and creates the tag once on that commit. If `main` moved since the dispatch, the same changes are applied on the current `main`: `git` writes and checks the resulting tree first, and a path `main` changed that the release changes refuses the run. A re-run that finds the tag on origin names a commit with that tree and the subject `release: v<version>` creates nothing; any other tag refuses the run, and a `v*` tag is never moved or deleted.
 
 ### 5. Release Assets (`release-assets`)
 
@@ -165,13 +165,13 @@ The `publish` job inherits the workflow's `id-token: write` permission. The Open
 
 ### Required Secrets
 
-The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key and the kilo-maintainer app key come from Kilo STS, not from GitHub secrets; no job reads `KILO_MAINTAINER_APP_SECRET`.
+The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key comes from Kilo STS (`kilo-credentials`) and Kilo Maintainer GitHub App installation tokens are minted directly by Kilo STS (`sts-github-app-token`); no job reads `KILO_MAINTAINER_APP_SECRET`.
 
 | Secret | Purpose |
 |---|---|
 | `NPM_TOKEN` | npm authentication token for publishing packages |
 
-The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id, which is public.
+The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id (public), used only by `kilo-v2.yml` on branch `v2`.
 
 ### Environments
 
