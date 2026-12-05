@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { Redacted } from "effect"
 import z from "zod"
+import { readErrorDetail, withDetail } from "./error-detail"
 import type { ServiceOrigin } from "./origin"
 import { readBoundedJson } from "./response-json"
 
@@ -134,8 +135,14 @@ async function issue(
     throw new ControlTokenError("unavailable", "Kilo control token could not be issued")
   }
 
+  // The issuer's rejection body names the reason; read it before the shared
+  // reader consumes the stream so the user sees it.
+  if (!response.ok) {
+    const detail = await readErrorDetail(response, [Redacted.value(request.source)])
+    throw errorForStatus(response.status, detail)
+  }
+
   const payload = await readBoundedJson(response, MAX_CONTROL_TOKEN_RESPONSE_BYTES).catch(() => undefined)
-  if (!response.ok) throw errorForStatus(response.status)
   const parsed = ResponseSchema.safeParse(payload)
   if (!parsed.success) {
     throw new ControlTokenError("invalid_response", "Kilo control token response is invalid")
@@ -146,16 +153,24 @@ async function issue(
   return { token: Redacted.make(parsed.data.token), expiresAt: parsed.data.expiresAt }
 }
 
-function errorForStatus(status: number) {
+function errorForStatus(status: number, detail?: string) {
   if (status === 401 || status === 403) {
-    return new ControlTokenError("unauthorized", "Kilo Cloud denied the control token request", status)
+    return new ControlTokenError(
+      "unauthorized",
+      withDetail("Kilo Cloud denied the control token request", status, detail),
+      status,
+    )
   }
   if (status === 408 || status === 429 || status >= 500) {
-    return new ControlTokenError("unavailable", "Kilo Cloud token issuance is temporarily unavailable", status)
+    return new ControlTokenError(
+      "unavailable",
+      withDetail("Kilo Cloud token issuance is temporarily unavailable", status, detail),
+      status,
+    )
   }
   return new ControlTokenError(
     "invalid_response",
-    `Kilo control token issuer returned an unexpected HTTP status: ${status}`,
+    withDetail("Kilo control token issuer rejected the request", status, detail),
     status,
   )
 }

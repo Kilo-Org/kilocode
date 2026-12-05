@@ -394,14 +394,20 @@ jobs:
           tar --zstd -xf /tmp/kilo-cli-signed.tar.zst -C dist
 
       - name: Run CLI smoke test
+        env:
+          MATRIX_UNAME: ${{ matrix.uname }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_MODE: ${{ matrix.mode }}
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_PLATFORM: ${{ matrix.platform }}
         run: |
-          test "$(uname -m)" = "${{ matrix.uname }}"
+          test "$(uname -m)" = "$MATRIX_UNAME"
 
           smoke_host() {
             binary="$1"
             "$binary" --version
             helper="$(dirname "$binary")/bwrap"
-            if [[ "${{ matrix.target }}" == linux-* ]]; then
+            if [[ "$MATRIX_TARGET" == linux-* ]]; then
               test -x "$helper"
               grep -q '^SPDX-License-Identifier: LGPL-2.0-or-later$' "$(dirname "$binary")/licenses/bubblewrap/NOTICE"
               "$helper" --version
@@ -430,15 +436,15 @@ jobs:
             )
           }
 
-          if [ "${{ matrix.mode }}" = "host" ]; then
-            smoke_host "./dist/${{ matrix.package }}/bin/kilo"
+          if [ "$MATRIX_MODE" = "host" ]; then
+            smoke_host "./dist/${MATRIX_PACKAGE}/bin/kilo"
             exit 0
           fi
 
           docker run --rm \
-            --platform "${{ matrix.platform }}" \
+            --platform "$MATRIX_PLATFORM" \
             -v "$PWD/dist:/dist:ro" \
-            -e PACKAGE="${{ matrix.package }}" \
+            -e PACKAGE="$MATRIX_PACKAGE" \
             alpine:3.22 \
             sh -c '
               set -eu
@@ -513,8 +519,13 @@ jobs:
 
       - name: Run CLI smoke test
         shell: pwsh
+        # kilocode_change start
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_ARCH: ${{ matrix.arch }}
+        # kilocode_change end
         run: |
-          $package = "${{ matrix.package }}".Replace("/", "\")
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\") # kilocode_change
           $binary = ".\dist\$package\bin\kilo.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -533,7 +544,7 @@ jobs:
             $env:KILO_DISABLE_PROJECT_CONFIG = "1"
             $env:KILO_CONFIG_CONTENT = '{"enabled_providers":["anthropic"]}'
             $env:ANTHROPIC_API_KEY = "dummy"
-            if ("${{ matrix.arch }}" -eq "x64") {
+            if ($env:MATRIX_ARCH -eq "x64") { # kilocode_change
               $env:KILO_PTY_SMOKE = "1"
               & $binary --pure __pty-smoke
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -962,15 +973,16 @@ jobs:
     outputs:
       bundle-sha256: ${{ steps.commit.outputs.bundle-sha256 }}
 
-  # Pushes the release commit to main and its tag, once every gate before publishing passed. It
-  # reads the Kilo Maintainer app key from the STS bundle of ci-kilocode-release (environment
+  # Creates the release commit on main and its tag, once every gate before publishing passed. It
+  # mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release (environment
   # release-keys, main only) and runs only pinned actions from GitHub's actions organisation and this
   # repository's code: Bun from setup-bun without installing packages, and
-  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), writes the release
-  # commit from the checked tree and pushes it. Read .github/actions/kilo-credentials/README.md
-  # before adding or moving a step.
+  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), has GitHub create
+  # the release commit from the checked tree (GitHub signs what it creates; main refuses unsigned
+  # commits) and creates the tag. Read .github/actions/kilo-credentials/README.md before adding or
+  # moving a step.
   release-push:
-    name: Push release commit
+    name: Create release commit
     needs:
       - release-draft
       - build-cli
@@ -1002,9 +1014,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/actions/kilo-credentials/
             /.github/actions/setup-bun/
             /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
             /script/kilocode/bun.json
             /script/kilocode/bun.ts
             /script/kilocode/release-check.ts
@@ -1024,27 +1036,19 @@ jobs:
       - name: Fetch the history of the dispatch commit
         run: git fetch --quiet --no-tags --filter=tree:0 --unshallow origin "$GITHUB_SHA"
 
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-release
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Setup Git Committer
+        id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
-
-      - name: Push the release commit and tag
+      - name: Create the release commit and tag
         id: push
         env:
           BUNDLE_SHA256: ${{ needs.release-commit.outputs.bundle-sha256 }}
           VERSION: ${{ needs.release-draft.outputs.version }}
           BASE: ${{ github.sha }}
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
         run: bun script/kilocode/release-push.ts "$RUNNER_TEMP/release-commit/release.bundle"
     outputs:
       commit: ${{ steps.push.outputs.commit }}
@@ -1423,12 +1427,13 @@ jobs:
           NPM_CONFIG_PROVENANCE: true
 
   # kilocode_change start - stable releases update the AUR package kilo-bin and the Homebrew formula
-  # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key and the Kilo
-  # Maintainer app key from the STS bundle of ci-kilocode-release, which needs environment
-  # release-keys (main only) and id-token: write. STS tells jobs apart only by their environment, so
-  # only release-push, package-managers and jetbrains-pin use release-keys, and each runs only pinned
-  # actions from GitHub's actions organisation and this repository's code: none installs packages.
-  # Read .github/actions/kilo-credentials/README.md before adding or moving a step.
+  # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key from the STS
+  # bundle and mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release, which
+  # needs environment release-keys (main only) and id-token: write. STS tells jobs apart only by
+  # their environment, so only release-push, package-managers and jetbrains-pin use release-keys,
+  # and each runs only pinned actions from GitHub's actions organisation and this repository's code:
+  # none installs packages. Read .github/actions/kilo-credentials/README.md before adding or moving a
+  # step.
   package-managers:
     name: Update AUR and Homebrew
     needs: [release-draft, build-cli, publish]
@@ -1448,8 +1453,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/kilo-credentials/
             /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
             /script/kilocode/package-managers.ts
-
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24"
@@ -1477,20 +1482,15 @@ jobs:
         uses: ./.github/actions/kilo-credentials
         with:
           workload: ci-kilocode-release
-          secrets: |
-            KILOCODE_AUR_KEY
-            KILOCODE_MAINTAINER_APP_KEY
+          secrets: KILOCODE_AUR_KEY
 
       # Also sets the git identity of the AUR and Homebrew commits.
       - name: Setup Git Committer
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: homebrew-tap
           permission-contents: write
-
       - name: Update AUR
         env:
           AUR_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_AUR_KEY_FILE }}
@@ -1517,7 +1517,7 @@ jobs:
 
   # Opens or updates the pull request that bumps the JetBrains CLI pin to this release, once the
   # release and its assets are public. A pull request opened with the job token starts no checks, so
-  # it uses a Kilo Maintainer app token from the STS bundle of ci-kilocode-release (environment
+  # it mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release (environment
   # release-keys) and runs only pinned actions from GitHub's actions organisation and this
   # repository's code: Bun from setup-bun without installing packages, and set-pin.ts, which imports
   # only Bun and Node built-ins and script/kilocode/jetbrains-version.ts. Read
@@ -1545,9 +1545,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/actions/kilo-credentials/
             /.github/actions/setup-bun/
             /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
             /.kilo/skills/release-jetbrains/script/pin-common.ts
             /.kilo/skills/release-jetbrains/script/set-pin.ts
             /script/kilocode/bun.json
@@ -1558,23 +1558,13 @@ jobs:
         with:
           install: false
 
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-release
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Setup Git Committer
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
           permission-pull-requests: write
-
       # A failure only warns: the release is complete at this point.
       - name: Open the JetBrains CLI pin bump PR
         env:
