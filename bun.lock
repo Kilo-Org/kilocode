@@ -257,6 +257,16 @@
         "@typescript/native": "catalog:",
       },
     },
+    "packages/kilo-antigravity": {
+      "name": "@kilocode/kilo-antigravity",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
+      },
+    },
     "packages/kilo-caffeination": {
       "name": "@kilocode/caffeination",
       "version": "0.0.0",
@@ -1477,6 +1487,8 @@
     "@kilocode/caffeination": ["@kilocode/caffeination@workspace:packages/kilo-caffeination"],
 
     "@kilocode/gateway-core": ["@kilocode/gateway-core@workspace:packages/kilo-gateway-core"],
+
+    "@kilocode/kilo-antigravity": ["@kilocode/kilo-antigravity@workspace:packages/kilo-antigravity"],
 
     "@kilocode/kilo-cli": ["@kilocode/kilo-cli@workspace:packages/kilo-cli"],
 
