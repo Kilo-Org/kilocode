@@ -70,6 +70,16 @@ Once configured, the Review Agent runs automatically on PR/MR events. For platfo
 - [GitHub Code Reviews](./github)
 - [GitLab Code Reviews](./gitlab)
 
+## Settings layout
+
+The Code Reviews settings page is grouped into three sections:
+
+- **Review scope** — which repositories get automatic reviews, the review mode, and, on GitLab, the webhook setup. Changing the scope also changes which repositories are authorized to run reviews, so settings-only saves never resend it.
+- **Global defaults** — the settings that apply to every repository: model, thinking effort, gate threshold, review style, REVIEW.md, guideline sources, bot-PR skipping, focus areas, global skip branches, and the shared council settings (specialists, governance, and labels).
+- **Per-repository overrides** — one card per repository, each holding a model and thinking-effort override, extra skip branches (added to the global list), and a council opt-in where the owner can use council.
+
+A repository override is created and removed on its own, so you can configure a repository before it is enrolled for automatic reviews. When a repository leaves the review scope, its saved overrides stay visible, labelled **Outside automatic review scope**, and apply again if the repository returns.
+
 ## Repository Guidance with REVIEW.md
 
 Use `REVIEW.md` when review policy should live with the repository instead of only in the Kilo dashboard. This is the best place to document domain-specific rules, severity calibration, files to skip, verification expectations, summary style, and how Kilo should use sub-agents.

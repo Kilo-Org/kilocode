@@ -33,7 +33,7 @@ The dashboard displays five key metrics at the top:
 
 ## Time Period Filters
 
-Select from four time period options to view usage data:
+The dashboard opens on **Past Week** by default. Select from four time period options to view usage data:
 
 - **Past Week** - Last 7 days of usage
 - **Past Month** - Last 30 days of usage
@@ -41,6 +41,12 @@ Select from four time period options to view usage data:
 - **All** - Complete usage history
 
 ## Usage View Options
+
+### Dashboard tabs
+
+Use the view switcher above the dashboard to move between sections. A non-enterprise organization shows **Usage**, **Compute charges**, and **Spend alerts**. An enterprise organization shows **Overview**, **Feature adoption**, **AI usage**, **Compute charges**, and **Spend alerts**. Each tab is deep-linkable through the `?view=` parameter (`compute` and `spend-alerts`).
+
+The **Spend alerts** tab appears only for callers who can manage billing, so members do not get an empty tab. The sidebar keeps only the controls that apply to the current tab: on **Compute charges** it shows Scope and Period, and it is hidden on **Spend alerts**.
 
 ### Only My Usage Toggle
 
@@ -108,7 +114,7 @@ To set the project identifier to `my-project`, create a `.kilo/config.json` file
 
 ### Compute usage
 
-Cloud Agent compute usage appears in its own section of the dashboard, separate from model inference, so you can track container usage and its cost over the selected period. Compute is billed per second while a container is awake; see [Cloud Agent cost](/docs/code-with-ai/platforms/cloud-agent#cost) for the rates. Compute also counts toward [spend alerts](/docs/collaborate/teams/billing#spend-alerts).
+Cloud Agent compute usage appears in the **Compute charges** tab, separate from model inference, so you can track container usage and its cost over the selected period. Compute is billed per second while a container is awake; see [Cloud Agent cost](/docs/code-with-ai/platforms/cloud-agent#cost) for the rates. Compute also counts toward [spend alerts](/docs/collaborate/teams/billing#spend-alerts).
 
 ## Understanding the Data
 
@@ -119,6 +125,8 @@ The analytics track usage across different AI models, showing the specific model
 - `anthropic/claude-sonnet-4`
 - `openai/gpt-5`
 - `x-ai/grok-code-fast-1`
+
+The model shown is the one that was requested. Routed models — those the gateway forwards to a different upstream model — show the model that actually served the request instead, matching how the gateway names the model in its responses.
 
 ### User Attribution
 
