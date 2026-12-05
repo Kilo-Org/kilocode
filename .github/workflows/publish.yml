@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
 
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -100,7 +100,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     if: github.repository == 'Kilo-Org/kilocode'
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           fetch-tags: true
@@ -219,7 +219,7 @@ jobs:
     timeout-minutes: 30
     steps:
       # Only trusted transfer code from the workflow commit. No dependency install.
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -231,7 +231,7 @@ jobs:
             /script/kilocode/sbom/artifact.ts
             /script/kilocode/sbom/policy.ts
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -599,7 +599,7 @@ jobs:
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Az login
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -703,7 +703,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -827,7 +827,7 @@ jobs:
     timeout-minutes: 60 # kilocode_change
     if: github.repository == 'Kilo-Org/kilocode'
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         # kilocode_change start
         with:
@@ -842,7 +842,7 @@ jobs:
 
       - uses: ./.github/actions/setup-sbom # kilocode_change - VSIX sidecars scan the packaged archive
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 # kilocode_change
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.5.0 # kilocode_change
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -931,7 +931,7 @@ jobs:
       # The commit history of the dispatch commit without file contents: changesets looks up the
       # commit that added each changeset, and the release commit check follows its links into the
       # history. Only that history, not every branch and tag.
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -996,7 +996,7 @@ jobs:
       GIT_HTTP_LOW_SPEED_LIMIT: "1000"
       GIT_HTTP_LOW_SPEED_TIME: "30"
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -1066,7 +1066,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -1143,7 +1143,7 @@ jobs:
       contents: read
       packages: write # Push to GHCR.
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -1166,7 +1166,7 @@ jobs:
       - uses: ./.github/actions/setup-sbom # npm and OCI sidecars scan the published bytes
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -1175,7 +1175,7 @@ jobs:
       # Restore nothing from the shared cache and run the binfmt image by digest (the action's
       # default tag, latest on 2026-11-26).
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           cache-image: false
           image: docker.io/tonistiigi/binfmt:latest@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -1183,12 +1183,12 @@ jobs:
       # Restore nothing from the shared cache and run BuildKit by digest (buildx's default tag,
       # buildx-stable-1 on 2026-11-26).
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cache-binary: false
           driver-opts: image=moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -1269,7 +1269,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -1339,7 +1339,7 @@ jobs:
     timeout-minutes: 30 # kilocode_change
     environment: release # kilocode_change - VS Code Marketplace trusted publishing policy
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         # kilocode_change start - the pushed release tag: the built source plus the version commit
         with:
@@ -1363,7 +1363,7 @@ jobs:
           cache: false
         # kilocode_change end
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 # kilocode_change
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.5.0 # kilocode_change
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -1434,7 +1434,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -1444,7 +1444,7 @@ jobs:
             /.github/actions/setup-git-committer/
             /.github/actions/sts-github-app-token/
             /script/kilocode/package-managers.ts
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -1527,7 +1527,7 @@ jobs:
       GIT_HTTP_LOW_SPEED_LIMIT: "1000"
       GIT_HTTP_LOW_SPEED_TIME: "30"
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
