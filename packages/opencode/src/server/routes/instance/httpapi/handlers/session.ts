@@ -305,12 +305,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof SummarizePayload.Type
     }) {
-      // kilocode_change start
+      // kilocode_change start - summarize already declares the generic 400 response
       const info = yield* requireSession(ctx.params.sessionID)
       const ticket = yield* promptSvc.checkpoint(ctx.params.sessionID)
       yield* session.admit(ctx.params.sessionID)
       if (!ticket.current()) return false
-      yield* revertSvc.cleanup(info)
+      yield* revertSvc
+        .cleanup(info)
+        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       // kilocode_change end
       const messages = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
       const defaultAgent = yield* agentSvc.defaultAgent()
@@ -326,7 +328,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         },
         auto: ctx.payload.auto ?? false,
       })
-      yield* promptSvc.loop({ sessionID: ctx.params.sessionID }, ticket) // kilocode_change
+      yield* promptSvc
+        .loop({ sessionID: ctx.params.sessionID }, ticket)
+        .pipe(Effect.catchTag("SessionBusyError", () => Effect.fail(new HttpApiError.BadRequest({})))) // kilocode_change - a descendant that turns busy after cleanup is still a client error
       return ticket.current() // kilocode_change
     })
 
@@ -360,7 +364,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
             if (
               error instanceof Image.InvalidDataUrlError ||
               error instanceof Image.DecodeError ||
-              error instanceof Image.SizeError
+              error instanceof Image.SizeError ||
+              error instanceof Session.BusyError
             )
               return Effect.fail(new InvalidRequestError({ message: error.message, kind: "attachment" })) // kilocode_change - carry a readable message instead of an empty BadRequest
             return Effect.die(error)

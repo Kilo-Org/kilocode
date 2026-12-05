@@ -16,7 +16,7 @@ import { EventV2 } from "@opencode-ai/core/event"
 import { SessionV2 } from "@opencode-ai/core/session"
 import { SessionExecution } from "@opencode-ai/core/session/execution"
 
-import { NotFoundError } from "@/storage/storage"
+import { NotFoundError } from "@/storage/storage" // kilocode_change - retire auxiliary revert metadata on removal
 import { eq, and, gte, isNull, desc, like, sql, inArray, lt, or } from "drizzle-orm"
 import type { SQL } from "drizzle-orm"
 import { PartTable, SessionTable } from "@opencode-ai/core/session/sql"
@@ -37,6 +37,7 @@ import { Global } from "@opencode-ai/core/global"
 import { BackgroundProcess } from "@/kilocode/background-process"
 import * as SandboxInheritance from "@/kilocode/sandbox/inheritance"
 import { KiloSession } from "@/kilocode/session"
+import { KiloSessionRevert } from "@/kilocode/session/revert"
 import { forkWriter } from "@/kilocode/session/fork"
 import { GoalState } from "@/kilocode/session/goal/state"
 import { kiloSessionFork } from "@/kilocode/session/fork-command"
@@ -774,6 +775,7 @@ export const layer: Layer.Layer<
             const workspaceKey = hasInstance ? yield* InstanceState.directory : undefined // kilocode_change
             yield* Effect.promise(() => SessionExport.onSessionClose(sessionID, workspaceKey)) // kilocode_change
             yield* events.remove(sessionID)
+            yield* KiloSessionRevert.remove(storage, sessionID)
             yield* SessionVisibility.forget(storage, sessionID)
           }),
         )
@@ -957,6 +959,7 @@ export const layer: Layer.Layer<
         sessionID: session.id,
         remapped: new Map([[input.sessionID, session.id]]),
         ops: writer,
+        invalidated: (child) => KiloSessionRevert.invalidated(storage, child), // kilocode_change - do not clone invalidated checkpoints
       })
       yield* writer.flush
       // kilocode_change end
