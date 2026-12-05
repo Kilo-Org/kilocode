@@ -10,3 +10,5 @@ Refresh the active organization policy with `/reload` without restarting the edi
 Select an organization's policy from VS Code and use that organization's authorized Gateway models and billing. Hosted history is unchanged.
 
 Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.
+
+Prompt VS Code users with a legacy Kilo login to sign in again using the new account flow instead of blocking sign-in.

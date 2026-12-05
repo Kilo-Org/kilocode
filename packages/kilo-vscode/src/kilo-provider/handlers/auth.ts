@@ -24,6 +24,7 @@ export interface AuthContext {
   /** False when this flow's CLI backend was replaced; a retired client may not claim or invalidate the account. */
   ownsBackend?(): boolean
   postMessage(msg: unknown): void
+  notifyLegacyLogin?(): void
   getWorkspaceDirectory(): string
   disposeGlobal(canPublishProfile?: () => boolean): Promise<void>
   invalidateProviderUsage(): void
@@ -953,6 +954,7 @@ export async function handleRefreshProfile(ctx: AuthContext): Promise<void> {
       (generation === undefined || ctx.accountCurrent?.(generation) !== false) &&
       accountScope() === scope &&
       ctx.cliAccountVersion?.() === version,
+    ctx.notifyLegacyLogin,
   )
 }
 
@@ -973,12 +975,19 @@ async function loadProfile(read: () => ReturnType<KiloClient["kilo"]["profile"]>
   return load()
 }
 
+export function legacyLogin(status: unknown): boolean {
+  if (!record(status) || status.legacyAccount !== true || !record(status.uts)) return false
+  const uts = status.uts
+  return uts.state === "signed_out" || (uts.state === "failed" && uts.version === null)
+}
+
 /** Publish profile status without overwriting details owned by a newer account transition. */
 export async function sendProfile(
   client: KiloClient,
   post: (msg: unknown) => void,
   read = () => client.kilo.profile({ scope: "policy" }),
   canPublish?: () => boolean,
+  notifyLegacyLogin?: () => void,
 ): Promise<void> {
   const result = await loadProfile(read, canPublish)
   if (canPublish?.() === false) return
@@ -994,4 +1003,5 @@ export async function sendProfile(
   const auth = await client.kilo.authStatus().catch(() => undefined)
   if (canPublish?.() === false) return
   if (auth?.data?.type === "oauth") post({ type: "profileStatus", status: "expired" })
+  if (legacyLogin(auth?.data)) notifyLegacyLogin?.()
 }

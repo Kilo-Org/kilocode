@@ -239,11 +239,6 @@ export interface ConfirmReconnectRequest {
   attemptID: string
 }
 
-/** Ask whether this CLI/account may offer Reconnect Kilo. */
-export interface RequestReconnectAvailability {
-  type: "requestReconnectAvailability"
-}
-
 export interface SetOrganizationRequest {
   type: "setOrganization"
   organizationId: string | null
@@ -1831,7 +1826,6 @@ export type WebviewMessage =
   | CancelLoginRequest
   | ReconnectKiloRequest
   | ConfirmReconnectRequest
-  | RequestReconnectAvailability
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest

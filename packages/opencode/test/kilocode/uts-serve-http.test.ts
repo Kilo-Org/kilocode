@@ -679,7 +679,10 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
 // The source CLI uses file custody on macOS; do not enroll test credentials with a compiled CLI there.
 const enroll = process.platform === "darwin" && !compiled ? test : linux
 
-enroll("a refused enrollment settles and permits reconnect on the same CLI server", async () => {
+enroll("a legacy login does not block a fresh managed sign-in", () => enrollWithLegacy(false), 15_000)
+enroll("a refused enrollment settles and permits reconnect on the same CLI server", () => enrollWithLegacy(true), 15_000)
+
+async function enrollWithLegacy(reconnect: boolean) {
   const root = await mkdtemp(join(tmpdir(), "kilo-uts-reconnect-refusal-"))
   const sub = "reconnect-fixture"
   const sid = randomUUID()
@@ -754,9 +757,11 @@ enroll("a refused enrollment settles and permits reconnect on the same CLI serve
 
   let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
   try {
-    const auth = join(root, "data", "kilo")
-    await mkdir(auth, { recursive: true })
-    await writeFile(join(auth, "auth.json"), JSON.stringify(persisted), { mode: 0o600 })
+    const data = join(root, "data", "kilo")
+    const file = join(data, "auth.json")
+    const auth = { ...persisted, another: { type: "api", key: "another-provider" } }
+    await mkdir(data, { recursive: true })
+    await writeFile(file, JSON.stringify(auth), { mode: 0o600 })
     child = serve(root, {
       DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(root, "no-secret-service")}`,
       KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
@@ -766,7 +771,13 @@ enroll("a refused enrollment settles and permits reconnect on the same CLI serve
     })
     const base = await listening(child.stdout)
     const host = (path: string, method: string, payload?: object) => request(base, root, path, method, payload, basic(password))
-    const authorize = { method: 0, reconnect: true }
+    expect(await (await host("/kilo/auth-status", "GET")).json()).toMatchObject({
+      authenticated: false,
+      legacyAccount: true,
+      uts: { state: "signed_out" },
+    })
+    expect((await host("/kilo/profile", "GET")).status).toBe(401)
+    const authorize = { method: 0, ...(reconnect && { reconnect: true }) }
     const refused = await host("/provider/kilo/oauth/authorize", "POST", authorize)
     expect(refused.status).toBe(400)
     expect(enrollments).toBe(1)
@@ -775,15 +786,21 @@ enroll("a refused enrollment settles and permits reconnect on the same CLI serve
       legacyAccount: true,
       uts: { state: "failed", reason: "unavailable", version: null },
     })
+    expect(await Bun.file(file).json()).toEqual(auth)
 
     const retry = await host("/provider/kilo/oauth/authorize", "POST", authorize)
     expect(retry.status).toBe(200)
     const { attemptID } = await retry.json()
     const callback = await host("/provider/kilo/oauth/callback", "POST", { method: 0, attemptID })
     expect(callback.status).toBe(200)
-    expect(await callback.json()).toMatchObject({ confirmationRequired: true })
-    const confirm = await host("/provider/kilo/oauth/confirm", "POST", { attemptID })
-    expect(confirm.status).toBe(200)
+    const completed = await callback.json()
+    if (reconnect) {
+      expect(completed).toMatchObject({ confirmationRequired: true })
+      expect((await host("/provider/kilo/oauth/confirm", "POST", { attemptID })).status).toBe(200)
+    } else {
+      expect(completed).toBe(true)
+    }
+    expect(await Bun.file(file).json()).toEqual({ another: auth.another })
     const status = await host("/kilo/auth-status?refresh=true", "GET")
     expect(status.status).toBe(200)
     const body = await status.json()
@@ -833,4 +850,4 @@ enroll("a refused enrollment settles and permits reconnect on the same CLI serve
     await child?.exited
     await rm(root, { recursive: true, force: true })
   }
-}, 15_000)
+}

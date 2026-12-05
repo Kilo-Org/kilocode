@@ -24,8 +24,6 @@ export interface ProfileViewProps {
   profileStatus?: "expired" | "unavailable"
   deviceAuth: DeviceAuthState
   /** The CLI verified no prior account; the user must approve the account it shows. */
-  /** Only a managed CLI with no active managed grant may offer Reconnect Kilo. */
-  reconnectAvailable?: boolean
   reconnectConfirm?: {
     attemptID: string
     account?: { email: string; name?: string }
@@ -89,7 +87,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   // Load current profile and usage when navigating to this view.
   onMount(() => {
     vscode.postMessage({ type: "refreshProfile" })
-    vscode.postMessage({ type: "requestReconnectAvailability" })
     props.onRequestProviderUsage?.()
   })
 
@@ -245,37 +242,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     />
   )
 
-  /** The Reconnect entry, shown with a profile (legacy grant) and without one (the CLI answers no profile). */
-  const reconnectCard = () => (
-    <Show when={props.reconnectAvailable === true}>
-      <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
-        <p
-          style={{
-            "font-size": "var(--kilo-font-size-11)",
-            "text-transform": "uppercase",
-            "letter-spacing": "0.5px",
-            color: "var(--vscode-descriptionForeground)",
-            margin: 0,
-          }}
-        >
-          {language.t("profile.reconnect.title")}
-        </p>
-        <p
-          style={{
-            "font-size": "var(--kilo-font-size-12)",
-            color: "var(--vscode-descriptionForeground)",
-            margin: 0,
-          }}
-        >
-          {language.t("profile.reconnect.description")}
-        </p>
-        <Button variant="primary" size="small" onClick={reconnect}>
-          {language.t("profile.reconnect.action")}
-        </Button>
-      </Card>
-    </Show>
-  )
-
   return (
     <div style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0, overflow: "hidden" }}>
       <div
@@ -389,21 +355,18 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       >
                         {notice()}
                       </p>
-                      <Show when={props.reconnectAvailable !== true}>
-                        <Show
-                          when={props.profileStatus === "unavailable"}
-                          fallback={
-                            <Button variant="primary" onClick={handleLogin}>
-                              {language.t("profile.action.login")}
-                            </Button>
-                          }
-                        >
-                          <Button variant="secondary" onClick={handleRefresh}>
-                            {language.t("common.retry")}
+                      <Show
+                        when={props.profileStatus === "unavailable"}
+                        fallback={
+                          <Button variant="primary" onClick={handleLogin}>
+                            {language.t("profile.action.login")}
                           </Button>
-                        </Show>
+                        }
+                      >
+                        <Button variant="secondary" onClick={handleRefresh}>
+                          {language.t("common.retry")}
+                        </Button>
                       </Show>
-                      {reconnectCard()}
                     </>
                   }
                 >
@@ -458,8 +421,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   {data().profile.email}
                 </p>
               </Card>
-
-              {reconnectCard()}
 
               {/* Organization selector */}
               <Show when={orgOptions().length > 0 || (policy() && !!data().currentOrgId)}>

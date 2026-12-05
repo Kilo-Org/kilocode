@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import type { SessionStatus } from "@kilocode/sdk/v2/client"
+import * as vscode from "vscode"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
 import { claimAccount, cliAccountVersionIs } from "../../src/kilo-provider/account-generation"
 import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
@@ -18,7 +19,8 @@ type Internals = {
   trackedSessionIds: Set<string>
   cancelLogin: (attemptID?: string) => void
   handleAccountAction: (type: string, attemptID?: string) => Promise<void>
-  sendReconnectAvailability: () => Promise<void>
+  handleProfileDataMessage: (message: { type: "refreshProfile" }) => Promise<boolean>
+  refreshLegacyLogin: () => Promise<void>
   sessionStatusMap: Map<string, SessionStatus["type"]>
   wakeupSessions: Set<string>
   retryAbortControllers: Map<string, AbortController>
@@ -218,6 +220,44 @@ function createFixture(options?: {
 }
 
 describe("KiloProvider disposal reconciliation", () => {
+  it("prompts for a fresh sign-in once across panels only when a legacy login remains", async () => {
+    const notice = spyOn(vscode.window, "showInformationMessage").mockResolvedValue(undefined)
+    const action = spyOn(vscode.commands, "executeCommand").mockResolvedValue(undefined)
+    const reply = Promise.withResolvers<string | undefined>()
+    let status: unknown = { authenticated: false, legacyAccount: false, uts: { state: "signed_out" } }
+    const owner = createFixture({
+      authStatus: async () => ({ data: status }),
+      profile: async () => ({ data: undefined, response: new Response(null, { status: 401 }) }),
+    })
+    const viewer = createFixture({ service: owner.service })
+    const refresh = { type: "refreshProfile" } as const
+    try {
+      await owner.internal.handleProfileDataMessage(refresh)
+      expect(notice).not.toHaveBeenCalled()
+      status = { authenticated: true, type: "oauth", legacyAccount: true, uts: { state: "signed_in" } }
+      await owner.internal.handleProfileDataMessage(refresh)
+      expect(notice).not.toHaveBeenCalled()
+      status = { authenticated: false, legacyAccount: true, uts: { state: "signed_out" } }
+      notice.mockImplementation(() => reply.promise as ReturnType<typeof vscode.window.showInformationMessage>)
+      await Promise.all([
+        owner.internal.handleProfileDataMessage(refresh),
+        viewer.internal.handleProfileDataMessage(refresh),
+      ])
+      expect(notice).toHaveBeenCalledTimes(1)
+      expect(notice).toHaveBeenCalledWith(
+        "Your previous Kilo sign-in is no longer used. Sign in again to continue.",
+        "Open Kilo Profile",
+      )
+      reply.resolve("Open Kilo Profile")
+      await until(() => action.mock.calls.length > 0)
+      expect(action).toHaveBeenCalledWith("kilo-code.new.profileButtonClicked")
+    } finally {
+      reply.resolve(undefined)
+      notice.mockRestore()
+      action.mockRestore()
+    }
+  })
+
   it("broadcasts the committed profile from a cancelled login disposal", async () => {
     const requested = Promise.withResolvers<void>()
     const profile = Promise.withResolvers<{ data: unknown }>()
@@ -275,7 +315,7 @@ describe("KiloProvider disposal reconciliation", () => {
   })
 
   it.each(["ordinary", "reconnect"])(
-    "fences other surfaces' availability during %s DELETE",
+    "waits for %s DELETE before suggesting sign-in on another surface",
     async (flow) => {
       const eligible = { data: { legacyAccount: true, uts: { state: "signed_out" } } }
       const stale = Promise.withResolvers<{ data: unknown }>()
@@ -304,24 +344,28 @@ describe("KiloProvider disposal reconciliation", () => {
       await viewer.internal.initializeConnection()
       const running = owner.internal.handleAccountAction(flow === "ordinary" ? "login" : "reconnectKilo")
       await callbackEntered.promise
-      const inFlight = viewer.internal.sendReconnectAvailability()
-      owner.internal.cancelLogin(flow === "reconnect" ? "managed-attempt" : undefined)
-      expect(await deleteEntered.promise).toBe("managed-attempt")
+      const notice = spyOn(vscode.window, "showInformationMessage").mockResolvedValue(undefined)
+      try {
+        const inFlight = viewer.internal.refreshLegacyLogin()
+        owner.internal.cancelLogin(flow === "reconnect" ? "managed-attempt" : undefined)
+        expect(await deleteEntered.promise).toBe("managed-attempt")
 
-      const reopening = viewer.internal.sendReconnectAvailability()
-      stale.resolve({ data: { legacyAccount: true, uts: { state: "failed", reason: "cancelled" } } })
-      await inFlight
-      expect(viewer.messages.filter((msg) => msg.type === "reconnectAvailability")).toEqual([
-        { type: "reconnectAvailability", available: false },
-      ])
-      expect(statusCalls).toBe(flow === "ordinary" ? 1 : 2)
+        const reopening = viewer.internal.refreshLegacyLogin()
+        stale.resolve({ data: { legacyAccount: true, uts: { state: "failed", reason: "cancelled", version: null } } })
+        await inFlight
+        expect(notice).not.toHaveBeenCalled()
+        expect(statusCalls).toBe(flow === "ordinary" ? 1 : 2)
 
-      deletion.resolve()
-      await reopening
-      expect(viewer.messages.at(-1)).toEqual({ type: "reconnectAvailability", available: true })
-      await until(() => owner.messages.at(-1)?.available === true)
-      callback.resolve({ data: true })
-      await running
+        deletion.resolve()
+        await reopening
+        expect(notice).toHaveBeenCalledTimes(1)
+      } finally {
+        stale.resolve(eligible)
+        deletion.resolve()
+        callback.resolve({ data: true })
+        await running
+        notice.mockRestore()
+      }
     },
     3_000,
   )
@@ -357,7 +401,7 @@ describe("KiloProvider disposal reconciliation", () => {
       try {
         await previous
         expect(oldAuthorizes).toBe(0)
-        expect(enrollmentTypes(owner.messages)).toEqual(["reconnectAvailability", "deviceAuthStarted"])
+        expect(enrollmentTypes(owner.messages)).toEqual(["deviceAuthStarted"])
         expect(owner.messages).toEqual(published)
       } finally {
         owner.internal.cancelLogin("managed-attempt")
@@ -825,7 +869,6 @@ describe("KiloProvider disposal reconciliation", () => {
       expect(authorizations).toBe(1)
       expect(fixture.messages).toContainEqual(expect.objectContaining({ type: "deviceAuthFailed" }))
       await retry
-      expect(fixture.messages).not.toContainEqual({ type: "reconnectAvailability", available: true })
 
       // A fresh positive status can reopen the gate even without a reply to DELETE.
       status = { state: "signed_out" }
@@ -841,7 +884,7 @@ describe("KiloProvider disposal reconciliation", () => {
     }
   })
 
-  it("refreshes Reconnect on every mounted surface after a late DELETE ACK", async () => {
+  it("suggests signing in after a late DELETE ACK without notifying twice", async () => {
     const deletion = Promise.withResolvers<void>()
     const callback = Promise.withResolvers<{ data: unknown }>()
     const callbackEntered = Promise.withResolvers<void>()
@@ -867,23 +910,22 @@ describe("KiloProvider disposal reconciliation", () => {
     const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay) =>
       schedule(callback, delay === 10_000 ? 0 : delay),
     )
+    const notice = spyOn(vscode.window, "showInformationMessage").mockResolvedValue(undefined)
     try {
       fixture.internal.cancelLogin()
       await until(() => statusReads >= 2)
-      for (const surface of [fixture, viewer]) {
-        expect(surface.messages).toContainEqual({ type: "reconnectAvailability", available: false })
-        expect(surface.messages).not.toContainEqual({ type: "reconnectAvailability", available: true })
-      }
+      expect(notice).not.toHaveBeenCalled()
 
       acknowledged = true
       deletion.resolve()
-      await until(() => fixture.messages.some((message) => message.available === true))
-      await until(() => viewer.messages.some((message) => message.available === true))
+      await until(() => statusReads >= 4 && notice.mock.calls.length > 0)
+      expect(notice).toHaveBeenCalledTimes(1)
     } finally {
       deadline.mockRestore()
       deletion.resolve()
       callback.resolve({ data: true })
       await first
+      notice.mockRestore()
     }
   })
 
@@ -1066,7 +1108,6 @@ describe("KiloProvider disposal reconciliation", () => {
     await until(() => fixture.messages.some((m) => m.type === "deviceAuthCancelled"))
 
     expect(enrollmentTypes(fixture.messages)).toEqual([
-      "reconnectAvailability",
       "deviceAuthStarted",
       "reconnectConfirmRequired",
       "deviceAuthFailed",

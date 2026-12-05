@@ -513,12 +513,6 @@ export type DeviceAuthFailedMessage =
  * The CLI verified no prior account and holds the fresh grant. The user must
  * approve the account it shows before anything is published.
  */
-/** Whether this CLI/account may offer Reconnect Kilo at all. */
-export interface ReconnectAvailabilityMessage {
-  type: "reconnectAvailability"
-  available: boolean
-}
-
 export interface ReconnectConfirmRequiredMessage {
   type: "reconnectConfirmRequired"
   attemptID: string
@@ -1960,7 +1954,6 @@ export type ExtensionMessage =
   | DeviceAuthFailedMessage
   | DeviceAuthCancelledMessage
   | ReconnectConfirmRequiredMessage
-  | ReconnectAvailabilityMessage
   | NavigateMessage
   | AgentManagerSettingsLoadedMessage
   | AgentManagerSettingsBranchesLoadedMessage

@@ -152,6 +152,7 @@ import {
   handleLogout,
   handleSetOrganization,
   handleRefreshProfile,
+  legacyLogin,
   publishConfirmedAccount,
   sendProfile,
   type AuthContext,
@@ -277,13 +278,7 @@ const MCP_MESSAGE_TYPES = new Set([
 ])
 
 /** Account actions handled ahead of the message switch, so its dispatch stays within the lint complexity budget. */
-const ACCOUNT_ACTION_TYPES = new Set([
-  "login",
-  "cancelLogin",
-  "reconnectKilo",
-  "confirmReconnect",
-  "requestReconnectAvailability",
-])
+const ACCOUNT_ACTION_TYPES = new Set(["login", "cancelLogin", "reconnectKilo", "confirmReconnect"])
 
 function feedbackMessage(message: { text: string; review?: unknown; browserFeedback?: unknown }) {
   return parseFeedback({ review: message.review, browserFeedback: message.browserFeedback }, message.text)
@@ -494,6 +489,7 @@ type ManagedCancellation = {
   phase: "waiting" | "unconfirmed" | "settled"
 }
 const managedCancellations = new WeakMap<KiloConnectionService, ManagedCancellation>()
+const legacyNotices = new WeakSet<KiloConnectionService>()
 /**
  * One pending start and one settlement gate per live CLI process, shared by every panel. The SDK client can be
  * replaced while the same CLI keeps running, so a client object cannot own an in-flight enrollment. Both slots are
@@ -1084,6 +1080,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         (msg) => this.postMessage(msg),
         () => retry(() => client.kilo.profile({ scope: "policy" })),
         this.profileCurrent(client),
+        () => this.notifyLegacyLogin(),
       )
 
       if (this.currentSession) {
@@ -2361,7 +2358,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         this.postMessage(msg)
       })
       this.unsubscribeEnrollmentChange = this.connectionService.onEnrollmentChanged(() => {
-        if (this.isWebviewReady) void this.sendReconnectAvailability()
+        if (this.isWebviewReady) void this.refreshLegacyLogin()
       })
 
       // Subscribe to favorites change broadcast from other KiloProvider instances
@@ -5685,9 +5682,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       case "confirmReconnect":
         await this.confirmReconnect(attemptID)
         return
-      case "requestReconnectAvailability":
-        void this.sendReconnectAvailability()
-        return
     }
   }
 
@@ -5823,12 +5817,25 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     })
   }
 
+  private notifyLegacyLogin(): void {
+    if (legacyNotices.has(this.connectionService)) return
+    legacyNotices.add(this.connectionService)
+    const open = vscode.l10n.t("Open Kilo Profile")
+    const message = vscode.l10n.t("Your previous Kilo sign-in is no longer used. Sign in again to continue.")
+    void Promise.resolve(vscode.window.showInformationMessage(message, open))
+      .then((choice) =>
+        choice === open ? vscode.commands.executeCommand("kilo-code.new.profileButtonClicked") : undefined,
+      )
+      .catch((error) => console.error("[Kilo New] Could not show the Kilo sign-in notification:", error))
+  }
+
   private get authCtx(): AuthContext {
     const client = this.client
     return {
       client,
       ownsBackend: () => this.client === client,
       postMessage: (msg) => this.postMessage(msg),
+      notifyLegacyLogin: () => this.notifyLegacyLogin(),
       getWorkspaceDirectory: () => this.getWorkspaceDirectory(),
       disposeGlobal: (canPublishProfile) => this.disposeGlobal(canPublishProfile),
       invalidateProviderUsage: () => this.invalidateProviderUsage(),
@@ -6011,27 +6018,18 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     return { kind: "stale" }
   }
 
-  /** Offer Reconnect only for a legacy account on a CLI ready to enroll it. */
-  private async sendReconnectAvailability(): Promise<void> {
+  /** Recheck legacy-only state after an enrollment finishes or is cancelled. */
+  private async refreshLegacyLogin(): Promise<void> {
     const client = this.client
-    if (!client) {
-      this.postMessage({ type: "reconnectAvailability", available: false })
-      return
-    }
+    if (!client) return
     const generation = accountGeneration()
     const token = this.enrollmentSerial
     const current = () => this.client === client && this.enrollmentSerial === token && accountCurrent(generation)
     const cancellation = managedCancellations.get(this.connectionService)
-    if (cancellation && cancellation.phase !== "settled") {
-      this.postMessage({ type: "reconnectAvailability", available: false })
-    }
     const result = await this.enrollmentStatus(client, current, true, cancellation)
-    if (!current() || result.kind === "stale" || managedCancellations.get(this.connectionService) !== cancellation)
+    if (!current() || managedCancellations.get(this.connectionService) !== cancellation || result.kind !== "ready")
       return
-    this.postMessage({
-      type: "reconnectAvailability",
-      available: result.kind === "ready" && reconnectRefusal(result.status) === undefined,
-    })
+    if (legacyLogin(result.status)) this.notifyLegacyLogin()
   }
 
   private async startEnrollment(reconnect: boolean): Promise<void> {
@@ -6073,7 +6071,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private async beginReconnect(owner: EnrollmentOwner): Promise<void> {
     const flow = this.reconnectFlowFor(owner)
     this.enrollment = { kind: "reconnect", owner, flow }
-    this.postMessage({ type: "reconnectAvailability", available: false })
     const started = Promise.withResolvers<void>()
     if (!claimPending(serverGate(this.serverKey()), started.promise, owner)) {
       this.postEnrollment(owner, { type: "deviceAuthFailed", error: ENROLLMENT_IN_PROGRESS })
@@ -6091,7 +6088,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const host: ReconnectHost = {
       post: (message) => this.postEnrollment(owner, message),
       refreshAvailability: () => {
-        if (this.enrollmentSerial === owner.token) void this.sendReconnectAvailability()
+        if (this.enrollmentSerial === owner.token) void this.refreshLegacyLogin()
       },
       reconcile: (gate) => void this.reconcileReconnect(owner, gate),
       commit: async (_attemptID, accountVersion, accountEmail, basis, ownsFlow) => {
