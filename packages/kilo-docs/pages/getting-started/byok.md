@@ -120,7 +120,7 @@ Your IAM user or role must have the following permissions:
 
 ### Azure Foundry configuration
 
-Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint, such as `my-resource` from `my-resource.openai.azure.com`:
+Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint only, such as `my-resource` from `https://my-resource.openai.azure.com`, not the full URL:
 
 ```json
 {
@@ -129,7 +129,16 @@ Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourc
 }
 ```
 
-If your deployment names differ from the gateway model IDs, add `modelMappings` to map each model to its Azure deployment:
+Before you add the key:
+
+- Keep key-based (local) authentication enabled on the Azure resource. Kilo authenticates with the API key.
+- Deploy the models you want to use on that resource. Not every model is available in every Azure region or deployment type, so check Microsoft's [model region availability](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) before you create the resource. Newer models are the most likely to be missing from a region. For example, as of December 2026 the GPT-6.2 models can't be deployed in East US 2 or North Europe. Treat the Microsoft page as the source of truth.
+
+#### Deployment names
+
+Without a mapping, Kilo calls the Azure deployment named after the Kilo model ID without the `openai/` prefix. For example, `openai/gpt-6.2-sol` calls the deployment `gpt-6.2-sol`. If you name each deployment exactly after the model, you don't need `modelMappings`.
+
+If your deployment names differ from the model names, add `modelMappings` to map each model to its Azure deployment:
 
 ```json
 {
@@ -137,11 +146,42 @@ If your deployment names differ from the gateway model IDs, add `modelMappings` 
   "resourceName": "my-resource",
   "modelMappings": [
     {
-      "gatewayModelSlug": "openai/gpt-5.4-nano",
-      "customModelId": "my-gpt-5-4-nano-deployment"
+      "gatewayModelSlug": "openai/gpt-6.2-sol",
+      "customModelId": "my-sol-deployment"
     }
   ]
 }
+```
+
+| Field | Description |
+|---|---|
+| `gatewayModelSlug` | The Kilo model ID |
+| `customModelId` | Your Azure deployment name |
+
+Models without a mapping still use the default deployment name when other models in the same credential are mapped. To change mappings later, update the key and paste the full JSON again.
+
+To confirm that traffic uses your key, open the resource in Azure Monitor, go to **Metrics**, and split **Azure OpenAI Requests** by deployment.
+
+#### Troubleshooting
+
+If a request fails with this error, Azure found no deployment with the requested name on your resource:
+
+```text
+[BYOK] The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again.
+```
+
+Kilo returns Azure's error and doesn't fall back to Kilo's keys. Check these causes:
+
+- **The model isn't deployed.** For example, `gpt-6.2-sol` is deployed but `gpt-6.2-astra` is selected. Deploy the model or select the deployed one.
+- **The deployment has a custom name.** Add a `modelMappings` entry, or rename the deployment to the model name.
+- **`resourceName` points to a different resource.** Correct it.
+- **The resource is in a region where the model isn't available.** Create the resource in a supported region.
+- **The deployment is new.** Wait about 5 minutes and retry.
+
+To list the deployment names on a resource, run:
+
+```bash
+az cognitiveservices account deployment list -n <resource> -g <resource-group> --query "[].{deployment:name, model:properties.model.name}" -o table
 ```
 
 ## How Bring Your Own Key works
