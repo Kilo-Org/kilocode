@@ -32,7 +32,7 @@ jobs:
     if: github.repository == 'Kilo-Org/kilocode'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
-    # The Kilo Maintainer app key comes from the STS bundle of ci-kilocode-app-key, which needs
+    # STS mints a scoped Kilo Maintainer GitHub App token under ci-kilocode-app-key, which needs
     # environment automation (main only) and id-token: write. The job therefore installs no
     # packages and runs only this repository's code: read .github/actions/kilo-credentials/README.md
     # before adding a step.
@@ -48,13 +48,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-app-key
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       # Bun and Node only: the release script imports no package, so nothing is installed and no
       # install or lifecycle script runs in this job.
       - name: Setup Bun
@@ -66,12 +59,9 @@ jobs:
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
           permission-pull-requests: write
-
       - name: Create release tag and PR
         run: |
           args=(--kind "$KIND" --version "$VERSION")

@@ -88,6 +88,10 @@ Vercel sandboxes are offered for GitHub repositories only. If your account canno
 
 Eligible owners can enroll a private AWS EC2 connection for Cloud Agent sessions. Sessions run on private EC2 instances, and workspace data and environment snapshots are stored on encrypted EBS volumes. In the Cloud Agent **Compute** settings, Kilo provides a CloudFormation launch link that creates the AWS resources, then validates the installed release before enabling allocation. Setup credentials stay on the server, and the settings show only the enrollment and connection status. Accounts without access see that AWS compute is not enabled and are asked to contact Kilo.
 
+An AWS connection runs sessions on one of four approved x86 sizes: 2 vCPU · 4 GiB, 2 vCPU · 8 GiB, 4 vCPU · 8 GiB, or 4 vCPU · 16 GiB. Choose the size from the same **Sandbox** field described under [Choosing where sessions run](#choosing-where-sessions-run). The chosen size is pinned to the connection, so retries and retained workspaces keep it; a connection with no saved size stays at 2 vCPU · 8 GiB. For an AWS session, the sandbox details show the instance type and its capacity instead of a separate sandbox type.
+
+A connection whose CloudFormation stack predates size tiers keeps launching and resuming its 2 vCPU · 8 GiB machines. Selecting any other size fails with a **stack update required** message that names the CloudFormation stack until you update it.
+
 ### Personal preferences
 
 At the bottom of the **General** tab, **Personal preferences** controls settings that apply only to you, so they do not change settings for other members. In an organization they are marked **Only you**; they apply to every session you start, including organization sessions.
