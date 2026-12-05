@@ -82,7 +82,7 @@ runs:
     - name: Configure git user
       # kilocode_change start
       env:
-        APP_SLUG: ${{ steps.apptoken.outputs.app-slug }}
+        APP_SLUG: kilo-maintainer
       run: |
         git config --global user.name "${APP_SLUG}[bot]"
         git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"
