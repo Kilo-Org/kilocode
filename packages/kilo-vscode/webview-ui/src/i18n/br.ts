@@ -673,10 +673,6 @@ export const dict = {
   "profile.unavailable": "Não foi possível carregar seu perfil do Kilo. O Kilo pode estar inacessível no momento.",
   "profile.stale": "Não foi possível atualizar seu perfil. Mostrando os últimos dados carregados.",
   "profile.action.login": "Entrar com Kilo Code",
-  "profile.reconnect.title": "Modo de conta do Kilo",
-  "profile.reconnect.description":
-    "Reconecte o Kilo para mover esta conta para o novo login seguro. Sua conta permanece a mesma.",
-  "profile.reconnect.action": "Reconectar o Kilo",
   "profile.reconnect.confirm.title": "Esta é a sua conta do Kilo?",
   "profile.reconnect.confirm.description":
     "O Kilo não conseguiu verificar a conta salva neste dispositivo, então verificou a conta com a qual você entrou. A aprovação mantém essa mesma conta.",

@@ -664,10 +664,6 @@ export const dict = {
   "profile.unavailable": "Je Kilo-profiel kon niet worden geladen. Kilo is mogelijk tijdelijk onbereikbaar.",
   "profile.stale": "Je profiel kon niet worden vernieuwd. De laatst geladen gegevens worden getoond.",
   "profile.action.login": "Inloggen met Kilo Code",
-  "profile.reconnect.title": "Kilo-accountmodus",
-  "profile.reconnect.description":
-    "Verbind Kilo opnieuw om dit account over te zetten naar de nieuwe veilige aanmelding. Je account blijft hetzelfde.",
-  "profile.reconnect.action": "Kilo opnieuw verbinden",
   "profile.reconnect.confirm.title": "Is dit je Kilo-account?",
   "profile.reconnect.confirm.description":
     "Kilo kon het account dat op dit apparaat is opgeslagen niet verifiëren en heeft daarom het account gecontroleerd waarmee je bent aangemeld. Goedkeuren behoudt hetzelfde account.",

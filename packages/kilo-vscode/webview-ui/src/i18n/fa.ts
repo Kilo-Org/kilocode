@@ -624,10 +624,6 @@ export const dict = {
   "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
   "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
   "profile.action.login": "ورود با Kilo Code",
-  "profile.reconnect.title": "حالت حساب Kilo",
-  "profile.reconnect.description":
-    "برای انتقال این حساب به ورود امن جدید، Kilo را دوباره متصل کنید. حساب شما یکسان می‌ماند.",
-  "profile.reconnect.action": "اتصال دوباره Kilo",
   "profile.reconnect.confirm.title": "آیا این حساب Kilo شماست؟",
   "profile.reconnect.confirm.description":
     "Kilo نتوانست حسابی را که در این دستگاه ذخیره شده است تأیید کند، بنابراین حسابی را که با آن وارد شدید بررسی کرد. تأیید همان حساب را حفظ می‌کند.",

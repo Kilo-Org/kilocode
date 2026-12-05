@@ -663,10 +663,6 @@ export const dict = {
   "profile.unavailable": "Не вдалося завантажити ваш профіль Kilo. Можливо, Kilo зараз недоступний.",
   "profile.stale": "Не вдалося оновити ваш профіль. Показано останні завантажені дані.",
   "profile.action.login": "Увійти через Kilo Code",
-  "profile.reconnect.title": "Режим облікового запису Kilo",
-  "profile.reconnect.description":
-    "Перепідключіть Kilo, щоб перевести цей обліковий запис на новий безпечний вхід. Обліковий запис залишиться тим самим.",
-  "profile.reconnect.action": "Перепідключити Kilo",
   "profile.reconnect.confirm.title": "Це ваш обліковий запис Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo не вдалося перевірити обліковий запис, збережений на цьому пристрої, тому він перевірив обліковий запис, з яким ви ввійшли. Підтвердження збереже той самий обліковий запис.",

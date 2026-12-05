@@ -618,10 +618,6 @@ export const dict = {
   "profile.unavailable": "Couldn't load your Kilo profile. Kilo may be unreachable right now.",
   "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
   "profile.action.login": "Login with Kilo Code",
-  "profile.reconnect.title": "Kilo account mode",
-  "profile.reconnect.description":
-    "Reconnect Kilo to move this account onto the new secure sign-in. Your account stays the same.",
-  "profile.reconnect.action": "Reconnect Kilo",
   "profile.reconnect.confirm.title": "Is this your Kilo account?",
   "profile.reconnect.confirm.description":
     "Kilo could not verify the account saved on this device, so it checked the account you signed in with. Approving keeps that same account.",
