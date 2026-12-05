@@ -1356,7 +1356,7 @@ export const dict = {
   "profile.personalAccount": "Osobni račun",
   "profile.policyOrganization": "Pravila organizacije",
   "profile.policyOrganization.hint":
-    "Ovo mijenja samo pravila koja se primjenjuju lokalno. Račun za inferenciju modela, naplatu i historiju u oblaku ostaje isti.",
+    "Odabrana organizacija određuje koja se pravila primjenjuju lokalno i koji su modeli dostupni u Kilo Gatewayu. Kilo Gateway koristi tu organizaciju za zahtjeve i naplatu. Historija u oblaku ostaje nepromijenjena.",
   "profile.policyOrganization.switchFailed": "Nije moguće potvrditi promjenu pravila organizacije.",
   "profile.policyOrganization.denied": "Promjena pravila organizacije nije odobrena u vašem pregledniku.",
   "profile.policyOrganization.expired":

@@ -1381,7 +1381,7 @@ export const dict = {
   "profile.personalAccount": "Persönliches Konto",
   "profile.policyOrganization": "Organisationsrichtlinie",
   "profile.policyOrganization.hint":
-    "Nur die lokal angewendete Richtlinie ändert sich. Das Konto für Modellinferenz, Abrechnung und Cloud-Verlauf bleibt gleich.",
+    "Die ausgewählte Organisation bestimmt, welche Richtlinie lokal gilt und welche Modelle in Kilo Gateway verfügbar sind. Kilo Gateway verwendet diese Organisation für Anfragen und die Abrechnung. Der Cloud-Verlauf bleibt unverändert.",
   "profile.policyOrganization.switchFailed": "Die Änderung der Organisationsrichtlinie konnte nicht bestätigt werden.",
   "profile.policyOrganization.denied":
     "Die Änderung der Organisationsrichtlinie wurde in deinem Browser nicht genehmigt.",

@@ -956,25 +956,31 @@ export async function handleRefreshProfile(ctx: AuthContext): Promise<void> {
   )
 }
 
-/**
- * Read the profile and post what the read means. The backend answers 401 when
- * nobody is signed in or Kilo rejected the stored login, and 400 when the read
- * could not complete. A stored OAuth login turns a 401 into "expired"; a read
- * that could not complete posts "unavailable" and leaves the shown account alone.
- *
- * `canPublish` is the caller's generation guard, checked again at every post: once it fails, a newer account
- * transition owns the profile and this read — however fresh its request was — publishes nothing.
- */
+async function loadProfile(read: () => ReturnType<KiloClient["kilo"]["profile"]>, canPublish?: () => boolean) {
+  const load = () =>
+    read().catch((error: unknown) => {
+      console.error("[Kilo New] KiloProvider: Profile read failed:", error)
+      return undefined
+    })
+  const result = await load()
+  const status = result?.response?.status
+  if (result?.data || status === undefined || canPublish?.() === false) return result
+  const error = result?.error
+  const reason = error && "error" in error ? error.error : undefined
+  if (status < 500 && !(status === 409 && (reason === "account_busy" || reason === "unavailable"))) return result
+  await new Promise<void>((resolve) => setTimeout(resolve, 500))
+  if (canPublish?.() === false) return result
+  return load()
+}
+
+/** Publish profile status without overwriting details owned by a newer account transition. */
 export async function sendProfile(
   client: KiloClient,
   post: (msg: unknown) => void,
   read = () => client.kilo.profile({ scope: "policy" }),
   canPublish?: () => boolean,
 ): Promise<void> {
-  const result = await read().catch((error: unknown) => {
-    console.error("[Kilo New] KiloProvider: Profile read failed:", error)
-    return undefined
-  })
+  const result = await loadProfile(read, canPublish)
   if (canPublish?.() === false) return
   if (result?.data) {
     post({ type: "profileData", data: result.data })

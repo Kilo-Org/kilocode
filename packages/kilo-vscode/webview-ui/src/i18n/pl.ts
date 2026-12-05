@@ -1360,7 +1360,7 @@ export const dict = {
   "profile.personalAccount": "Konto osobiste",
   "profile.policyOrganization": "Zasady organizacji",
   "profile.policyOrganization.hint":
-    "Zmieniają się tylko zasady stosowane lokalnie. Konto używane do wnioskowania przez modele, rozliczeń i historii w chmurze pozostaje bez zmian.",
+    "Wybrana organizacja określa zasady stosowane lokalnie oraz modele dostępne w Kilo Gateway. Żądania w Kilo Gateway i ich rozliczenia są przypisane do tej organizacji. Historia w chmurze pozostaje bez zmian.",
   "profile.policyOrganization.switchFailed": "Nie udało się potwierdzić zmiany zasad organizacji.",
   "profile.policyOrganization.denied": "Zmiana zasad organizacji nie została zatwierdzona w przeglądarce.",
   "profile.policyOrganization.expired":

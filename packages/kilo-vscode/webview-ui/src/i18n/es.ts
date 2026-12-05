@@ -1374,7 +1374,7 @@ export const dict = {
   "profile.personalAccount": "Cuenta personal",
   "profile.policyOrganization": "Política de la organización",
   "profile.policyOrganization.hint":
-    "Esto solo cambia la política que se aplica localmente. No cambia la cuenta que se usa para la inferencia de modelos, la facturación ni el historial en la nube.",
+    "La organización seleccionada determina la política que se aplica localmente y qué modelos están disponibles en Kilo Gateway. Kilo Gateway usa esa organización para las solicitudes y la facturación. El historial en la nube no cambia.",
   "profile.policyOrganization.switchFailed": "No se pudo confirmar el cambio de política de la organización.",
   "profile.policyOrganization.denied": "El cambio de política de la organización no se aprobó en tu navegador.",
   "profile.policyOrganization.expired":

@@ -108,7 +108,6 @@ export const ProviderProvider: ParentComponent = (props) => {
       batch(() => {
         setReady(false)
         setOrganizationId(undefined)
-        setByokRestricted(false)
         setProviders((prev) => {
           const next = { ...prev }
           delete next.kilo
@@ -136,7 +135,10 @@ export const ProviderProvider: ParentComponent = (props) => {
       setDefaultSelection(message.defaultSelection)
       setAuthMethods(message.authMethods)
       setAuthStates(message.authStates)
-      setByokRestricted(message.byokRestricted === true)
+      if (message.byokRestricted !== undefined) {
+        if (message.byokRestricted && !byokRestricted() && dialogs() > 0 && dialog.active) dialog.close()
+        setByokRestricted(message.byokRestricted)
+      }
       setKiloUnavailable(message.kiloUnavailable ?? false)
       setFailures(message.failures ?? [])
       setLoadFailed(message.loadFailed === true)

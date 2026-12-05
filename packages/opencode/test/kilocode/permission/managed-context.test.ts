@@ -4,7 +4,9 @@ import { fileCredentials } from "@/kilocode/account/file"
 import { accountLocation, accountVersionStamp } from "@/kilocode/account/local"
 import { withAccountStore } from "@/kilocode/account/store"
 import { admit, catalog, context, resolve, sessionOrganization } from "@/kilocode/permission/managed-context"
+import { check } from "@/kilocode/provider/managed-inference"
 import * as Optional from "@/kilocode/telemetry"
+import { Server } from "@/server/server"
 import { SessionID } from "@/session/schema"
 import { Telemetry } from "@kilocode/kilo-telemetry"
 import { Client } from "../../../../kilo-telemetry/src/client"
@@ -18,7 +20,7 @@ import * as os from "node:os"
 import path from "node:path"
 import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { TestConfig } from "../../fixture/config"
-import { TestInstance } from "../../fixture/fixture"
+import { TestInstance, tmpdir } from "../../fixture/fixture"
 import { testEffect } from "../../lib/effect"
 
 const it = testEffect(Layer.mergeAll(Auth.defaultLayer, AppNodeBuilder.build(Config.node)))
@@ -781,6 +783,41 @@ it.live("revalidates the pinned BYOK clear with opaque ETags and fails closed af
           })
           const initial = yield* resolve(auth, cfg)
           if (initial.status !== "active") throw new Error(JSON.stringify(initial))
+          const tmp = yield* Effect.acquireRelease(
+            Effect.promise(() =>
+              tmpdir({
+                config: {
+                  enabled_providers: ["external"],
+                  provider: {
+                    external: {
+                      npm: "@ai-sdk/openai-compatible",
+                      options: { apiKey: "synthetic-key" },
+                      models: { smoke: { name: "Smoke", limit: { context: 1000, output: 100 } } },
+                    },
+                  },
+                },
+              }),
+            ),
+            (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+          )
+          const visible = () =>
+            Effect.promise(async () => {
+              const app = Server.Default().app
+              const headers = { "x-kilo-directory": tmp.path }
+              const [catalog, config] = await Promise.all([
+                app.request("/provider", { headers }),
+                app.request("/config/providers", { headers }),
+              ])
+              expect(catalog.status).toBe(200)
+              expect(config.status).toBe(200)
+              const rows = (await config.json()) as { providers: { id: string }[] }
+              const connected = (await catalog.json()) as { connected: string[] }
+              return [connected.connected, rows.providers.map((row) => row.id)]
+            })
+          expect(yield* visible()).toEqual([[], []])
+          expect(yield* check(auth, cfg)({ credential: { local: true } }).pipe(Effect.flip)).toMatchObject({
+            reason: "byok",
+          })
           expect(initial.policy.policy).toMatchObject({
             client_configuration: { ...before.body.policy.client_configuration, ...flags },
           })
@@ -807,6 +844,8 @@ it.live("revalidates the pinned BYOK clear with opaque ETags and fails closed af
           })
           expect(cleared.scope).toBe(initial.scope)
           expect(cleared.stamp).not.toBe(initial.stamp)
+          expect(yield* visible()).toEqual([["external"], ["external"]])
+          expect(yield* check(auth, cfg)({ credential: { local: true } })).toBe(cleared.scope)
           clock += 300_000
           expect(yield* resolve(auth, cfg)).toEqual({ ...cleared, expiresAt: clock + 30_000 })
           expect(seen).toEqual([

@@ -103,6 +103,7 @@ export async function fetchProviderData(client: KiloClient, dir: string) {
     if (!model) delete defaults[KILO_PROVIDER_ID]
   }
   if (!kiloAuth) delete defaults[KILO_PROVIDER_ID]
+  const restriction = byok(policy)
   return {
     response: {
       ...response,
@@ -116,7 +117,7 @@ export async function fetchProviderData(client: KiloClient, dir: string) {
     organizationId,
     ready: !!kiloAuth,
     unavailable: catalogUnavailable(response.failed, all, organizationId),
-    byokRestricted: byok(policy) === "restricted",
+    byokRestricted: restriction === "unavailable" ? undefined : restriction === "restricted",
   }
 }
 

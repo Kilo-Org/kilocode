@@ -1315,7 +1315,7 @@ export const dict = {
   "profile.personalAccount": "حساب شخصي",
   "profile.policyOrganization": "سياسة المؤسسة",
   "profile.policyOrganization.hint":
-    "يغيّر هذا الخيار السياسة المطبّقة محليًا فقط، ولا يغيّر الحساب المستخدم لاستدلال النماذج أو الفوترة أو السجل المستضاف.",
+    "تحدد المؤسسة المختارة السياسة المطبّقة محليًا والنماذج المتاحة في Kilo Gateway. يستخدم Kilo Gateway هذه المؤسسة للطلبات والفوترة. يبقى السجل المستضاف دون تغيير.",
   "profile.policyOrganization.switchFailed": "تعذّر تأكيد تغيير سياسة المؤسسة.",
   "profile.policyOrganization.denied": "لم تتم الموافقة على تغيير سياسة المؤسسة في متصفحك.",
   "profile.policyOrganization.expired": "انتهت مهلة الموافقة في المتصفح. حاول تغيير سياسة المؤسسة مرة أخرى.",

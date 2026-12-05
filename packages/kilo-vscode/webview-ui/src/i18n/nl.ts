@@ -1334,7 +1334,7 @@ export const dict = {
   "profile.personalAccount": "Persoonlijk Account",
   "profile.policyOrganization": "Organisatiebeleid",
   "profile.policyOrganization.hint":
-    "Hiermee wijzig je alleen het lokaal toegepaste beleid. Het account voor modelinferentie, facturering en geschiedenis in de cloud blijft hetzelfde.",
+    "De geselecteerde organisatie bepaalt het lokale beleid en welke modellen in Kilo Gateway beschikbaar zijn. Kilo Gateway gebruikt die organisatie voor verzoeken en facturering. De geschiedenis in de cloud blijft ongewijzigd.",
   "profile.policyOrganization.switchFailed": "Kon de wijziging van het organisatiebeleid niet bevestigen.",
   "profile.policyOrganization.denied": "De wijziging van het organisatiebeleid is niet goedgekeurd in je browser.",
   "profile.policyOrganization.expired":

@@ -406,7 +406,9 @@ try {
   const list = root.querySelector('[role="listbox"][aria-label="Organization policy"]')
   assert(list, "the managed menu must be described as a policy picker")
   const hint = document.getElementById(list.getAttribute("aria-describedby") ?? "")
-  assert.match(hint?.textContent ?? "", /does not switch the account for model inference, billing, or hosted history/i)
+  assert.match(hint?.textContent ?? "", /which Kilo Gateway models are available/)
+  assert.match(hint?.textContent ?? "", /Kilo Gateway uses that organization for requests and billing/)
+  assert.match(hint?.textContent ?? "", /Hosted history stays unchanged/)
   assert.deepEqual(
     rows().map((node) => node.querySelector(".account-switcher-item-name")?.textContent),
     ["Org One", "Org Two"],

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { createManagedKilo, fetchKiloModels, HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { createManagedKilo, fetchKiloModels } from "@kilocode/kilo-gateway"
 import { APICallError } from "ai"
 import type { Model } from "@/provider/provider"
 import type { Provider } from "@/provider/models"
@@ -19,11 +19,15 @@ export function gatewayBase() {
   return managedGatewayBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
 }
 
+export function invalidateCatalog() {
+  catalog = undefined
+  previous = undefined
+}
+
 export async function readCatalog(): Promise<CatalogResult | undefined> {
   const { state } = await serveAccount.read()
   if (state.state !== "signed_in" || state.version === undefined) {
-    catalog = undefined
-    previous = undefined
+    invalidateCatalog()
     return undefined
   }
   const stamp = state.version
@@ -33,7 +37,7 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
   }).then(
     async ({ models, error }): Promise<CatalogResult | undefined> => {
       const { state: current } = await serveAccount.read()
-      if (current.state !== "signed_in" || current.version !== stamp) return undefined
+      if (current.state !== "signed_in" || current.version !== stamp || catalog?.pending !== pending) return undefined
       if (error) return { status: "unavailable", message: "The managed Kilo model catalog is unavailable." }
       if (previous?.stamp === stamp && isDeepStrictEqual(previous.models, models)) return previous
       return (previous = { status: "managed", stamp, models })
@@ -76,7 +80,6 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
           : undefined,
     fetch: async (input, init) => {
       const req = new Request(input, init)
-      req.headers.delete(HEADER_ORGANIZATIONID)
       // Preserve the non-managed request guards: one configured deadline bounds the connection phase, then the
       // remaining deadline bounds the first response byte. They are combined with the caller's cancellation.
       const timeout = buildTimeoutSignal(options)

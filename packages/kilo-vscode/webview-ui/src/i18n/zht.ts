@@ -1234,7 +1234,7 @@ export const dict = {
   "profile.personalAccount": "個人帳戶",
   "profile.policyOrganization": "組織原則",
   "profile.policyOrganization.hint":
-    "這項選擇只會變更在本機套用的原則，不會切換用於模型推論、計費或雲端歷程記錄的帳戶。",
+    "選取的組織決定本機套用的原則，以及 Kilo Gateway 中可使用的模型。Kilo Gateway 的請求和計費都歸屬於該組織。雲端歷程記錄維持不變。",
   "profile.policyOrganization.switchFailed": "無法確認組織原則已變更。",
   "profile.policyOrganization.denied": "組織原則變更未在瀏覽器中獲得核准。",
   "profile.policyOrganization.expired": "瀏覽器中的核准要求已逾期。請再試一次變更組織原則。",

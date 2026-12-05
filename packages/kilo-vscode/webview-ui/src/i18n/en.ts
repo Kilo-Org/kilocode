@@ -1345,7 +1345,7 @@ export const dict = {
   "profile.personalAccount": "Personal Account",
   "profile.policyOrganization": "Organization policy",
   "profile.policyOrganization.hint":
-    "This only changes the policy applied locally. It does not switch the account for model inference, billing, or hosted history.",
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
   "profile.policyOrganization.switchFailed": "Could not confirm the organization policy change.",
   "profile.policyOrganization.denied": "The organization policy change was not approved in your browser.",
   "profile.policyOrganization.expired": "Browser approval expired. Try changing the organization policy again.",

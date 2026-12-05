@@ -1344,7 +1344,7 @@ export const dict = {
   "profile.personalAccount": "個人アカウント",
   "profile.policyOrganization": "組織ポリシー",
   "profile.policyOrganization.hint":
-    "ローカルで適用されるポリシーのみが変わります。モデルの推論、請求、クラウド上の履歴に使用するアカウントは変わりません。",
+    "選択した組織によって、ローカルで適用されるポリシーと Kilo Gateway で利用できるモデルが決まります。Kilo Gateway へのリクエストとその請求は、その組織に紐づきます。クラウド上の履歴は変わりません。",
   "profile.policyOrganization.switchFailed": "組織ポリシーの変更を確認できませんでした。",
   "profile.policyOrganization.denied": "ブラウザーで組織ポリシーの変更が承認されませんでした。",
   "profile.policyOrganization.expired":

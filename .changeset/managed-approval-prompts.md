@@ -7,4 +7,6 @@ Respect organization policy in VS Code: keep managed approvals one-time and acti
 
 Refresh the active organization policy with `/reload` without restarting the editor.
 
-Select which organization's policy to apply from VS Code without changing the account used for inference, billing, or hosted history.
+Select an organization's policy from VS Code and use that organization's authorized Gateway models and billing. Hosted history is unchanged.
+
+Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.

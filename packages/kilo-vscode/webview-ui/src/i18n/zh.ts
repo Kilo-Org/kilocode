@@ -1269,7 +1269,8 @@ export const dict = {
   "dialog.model.notSet": "未设置",
   "profile.personalAccount": "个人账户",
   "profile.policyOrganization": "组织策略",
-  "profile.policyOrganization.hint": "此选项仅更改在本地应用的策略，不会切换用于模型推理、计费或云端历史记录的账户。",
+  "profile.policyOrganization.hint":
+    "所选组织决定本地应用的策略以及 Kilo Gateway 中可用的模型。Kilo Gateway 的请求和计费均归属该组织。云端历史记录保持不变。",
   "profile.policyOrganization.switchFailed": "无法确认组织策略变更。",
   "profile.policyOrganization.denied": "未在浏览器中批准组织策略变更。",
   "profile.policyOrganization.expired": "浏览器中的批准请求已过期。请再次尝试更改组织策略。",

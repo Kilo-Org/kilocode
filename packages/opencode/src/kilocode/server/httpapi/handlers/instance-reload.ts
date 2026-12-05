@@ -2,6 +2,7 @@ import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import * as InstanceState from "@/effect/instance-state"
 import * as Managed from "@/kilocode/permission/managed-context"
+import { invalidateCatalog } from "@/kilocode/provider/uts-gateway"
 import { reloadProject } from "@/kilocode/project/reload"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionStatus } from "@/session/status"
@@ -35,6 +36,7 @@ export const instanceReloadHandlers = HttpApiBuilder.group(InstanceHttpApi, "ins
         )
       }
       yield* reloadProject(store, String(ctx.project.id), ctx.directory)
+      invalidateCatalog()
       const policy = yield* Managed.resolve(auth, cfg, undefined, "reload")
       if (policy.status === "unavailable") {
         return yield* new ServiceUnavailableError({

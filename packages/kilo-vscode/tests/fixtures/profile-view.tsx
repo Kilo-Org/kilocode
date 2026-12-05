@@ -323,9 +323,10 @@ try {
   await push({ type: "profileData", data: managed })
   assert.equal(trigger().getAttribute("aria-label"), "Organization policy")
   assert.match(trigger().textContent ?? "", /Unavailable account/)
-  assert.match(
-    root.querySelector(".profile-policy-hint")?.textContent ?? "",
-    /model inference, billing, or hosted history/,
+  const hint = document.getElementById(trigger().getAttribute("aria-describedby") ?? "")
+  assert.equal(
+    hint?.textContent,
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
   )
   assert.match(root.textContent ?? "", /Kilo Pass/)
   await open()
@@ -369,7 +370,7 @@ try {
   })
   assert.match(trigger().textContent ?? "", /Org Two/)
   assert.match(alert()?.textContent ?? "", /Could not confirm the organization policy change/)
-  assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an org policy does not change the billing card")
+  assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an organization does not change the Kilo Pass card")
 } finally {
   dispose()
   root.remove()

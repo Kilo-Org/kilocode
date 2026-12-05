@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
+import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import {
   accountVersionStamp,
@@ -621,14 +622,18 @@ export function managedAccount(
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
     const snapshot = cached
     if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
-    const { grant, oauth, version: stamp } = snapshot.lease
+    const { grant, oauth, organization, version: stamp } = snapshot.lease
     const check = () => {
       if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
         throw fail("inactive")
       }
     }
     check()
-    return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
+    // Only the version-checked account selection can route the authenticated Gateway request.
+    const headers = new Headers(init.headers)
+    if (organization) headers.set(HEADER_ORGANIZATIONID, organization)
+    else headers.delete(HEADER_ORGANIZATIONID)
+    return oauth.gateway(grant, url, { ...init, headers }, signal, check, dispatchSignal)
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.

@@ -1210,7 +1210,7 @@ export const dict = {
   "profile.personalAccount": "Account personale",
   "profile.policyOrganization": "Criteri dell’organizzazione",
   "profile.policyOrganization.hint":
-    "Cambiano solo i criteri applicati in locale. L’account usato per l’inferenza dei modelli, la fatturazione e la cronologia nel cloud non cambia.",
+    "L’organizzazione selezionata determina i criteri applicati in locale e i modelli disponibili in Kilo Gateway. Kilo Gateway usa questa organizzazione per le richieste e la fatturazione. La cronologia nel cloud non cambia.",
   "profile.policyOrganization.switchFailed": "Impossibile confermare la modifica dei criteri dell’organizzazione.",
   "profile.policyOrganization.denied": "La modifica dei criteri dell’organizzazione non è stata approvata nel browser.",
   "profile.policyOrganization.expired":

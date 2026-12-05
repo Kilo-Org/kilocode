@@ -6358,8 +6358,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.clearCommandsCache()
     this.invalidateDollars()
     void this.autoApproveBridge?.refresh()
+    const profile = handleRefreshProfile(this.authCtx)
     if (!sameDirectory(dir, this.getWorkspaceDirectory())) {
-      await this.reloadAfterAuthChange()
+      await Promise.all([this.reloadAfterAuthChange(), profile])
       return
     }
     await Promise.all([
@@ -6368,6 +6369,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.fetchAndSendSkills(),
       this.fetchAndSendCommands(),
       this.fetchAndSendProviders(),
+      profile,
     ])
   }
 

@@ -1324,7 +1324,7 @@ export const dict = {
   "profile.personalAccount": "Особистий акаунт",
   "profile.policyOrganization": "Політика організації",
   "profile.policyOrganization.hint":
-    "Змінюється лише політика, що застосовується локально. Акаунт для інференсу моделей, оплати й історії в хмарі залишається тим самим.",
+    "Вибрана організація визначає, які правила діють локально та які моделі доступні в Kilo Gateway. Запити до Kilo Gateway та їх оплату прив’язано до цієї організації. Історія в хмарі не змінюється.",
   "profile.policyOrganization.switchFailed": "Не вдалося підтвердити зміну політики організації.",
   "profile.policyOrganization.denied": "Зміну політики організації не було схвалено в браузері.",
   "profile.policyOrganization.expired":

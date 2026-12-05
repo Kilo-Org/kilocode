@@ -1327,7 +1327,7 @@ export const dict = {
   "profile.personalAccount": "개인 계정",
   "profile.policyOrganization": "조직 정책",
   "profile.policyOrganization.hint":
-    "로컬에서 적용하는 정책만 변경됩니다. 모델 추론, 결제, 클라우드 기록에 사용하는 계정은 변경되지 않습니다.",
+    "선택한 조직에 따라 로컬에서 적용되는 정책과 Kilo Gateway에서 사용할 수 있는 모델이 결정됩니다. Kilo Gateway 요청과 요금은 해당 조직에 귀속됩니다. 클라우드 기록은 변경되지 않습니다.",
   "profile.policyOrganization.switchFailed": "조직 정책 변경을 확인하지 못했습니다.",
   "profile.policyOrganization.denied": "브라우저에서 조직 정책 변경이 승인되지 않았습니다.",
   "profile.policyOrganization.expired":

@@ -1351,7 +1351,7 @@ export const dict = {
   "profile.personalAccount": "Personlig konto",
   "profile.policyOrganization": "Organisasjonens retningslinjer",
   "profile.policyOrganization.hint":
-    "Dette endrer bare retningslinjene som brukes lokalt. Kontoen for modellinferens, fakturering og historikk i skyen endres ikke.",
+    "Den valgte organisasjonen bestemmer hvilke retningslinjer som gjelder lokalt, og hvilke modeller som er tilgjengelige i Kilo Gateway. Kilo Gateway bruker denne organisasjonen for forespørsler og fakturering. Historikken i skyen endres ikke.",
   "profile.policyOrganization.switchFailed": "Kunne ikke bekrefte endringen av organisasjonens retningslinjer.",
   "profile.policyOrganization.denied":
     "Endringen av organisasjonens retningslinjer ble ikke godkjent i nettleseren din.",

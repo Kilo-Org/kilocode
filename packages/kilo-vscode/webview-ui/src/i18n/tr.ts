@@ -1323,7 +1323,7 @@ export const dict = {
   "profile.personalAccount": "Kişisel Hesap",
   "profile.policyOrganization": "Kuruluş ilkesi",
   "profile.policyOrganization.hint":
-    "Bu seçim yalnızca yerel olarak uygulanan ilkeyi değiştirir. Model çıkarımı, faturalandırma ve buluttaki geçmiş için kullanılan hesap değişmez.",
+    "Seçilen kuruluş, yerel olarak uygulanan ilkeyi ve Kilo Gateway'de hangi modellerin kullanılabileceğini belirler. Kilo Gateway, istekler ve faturalandırma için bu kuruluşu kullanır. Buluttaki geçmiş değişmez.",
   "profile.policyOrganization.switchFailed": "Kuruluş ilkesi değişikliği doğrulanamadı.",
   "profile.policyOrganization.denied": "Kuruluş ilkesi değişikliği tarayıcınızda onaylanmadı.",
   "profile.policyOrganization.expired":
