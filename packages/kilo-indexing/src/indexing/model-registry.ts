@@ -12,6 +12,8 @@ interface ModelProfile {
   dimension: number
   scoreThreshold?: number
   queryPrefix?: string
+  /** Largest number of inputs the endpoint accepts in one request. */
+  maxBatchInputs?: number
 }
 
 const profiles: Record<string, Record<string, ModelProfile>> = {
@@ -50,7 +52,9 @@ const profiles: Record<string, Record<string, ModelProfile>> = {
     "openai/text-embedding-3-large": { dimension: 3072, scoreThreshold: 0.4 },
     "google/gemini-embedding-2-preview": { dimension: 3072, scoreThreshold: 0.35 },
   },
-  "openai-compatible": {},
+  "openai-compatible": {
+    "assetfeed/assetfeed-embed-v1": { dimension: 1024, scoreThreshold: 0.35, maxBatchInputs: 64 },
+  },
   "vercel-ai-gateway": {
     "text-embedding-3-small": { dimension: 1536, scoreThreshold: 0.4 },
   },
@@ -83,6 +87,10 @@ export function getModelScoreThreshold(provider: EmbedderProvider, modelId: stri
 
 export function getModelQueryPrefix(provider: EmbedderProvider, modelId: string): string | undefined {
   return profiles[provider]?.[modelId]?.queryPrefix
+}
+
+export function getModelMaxBatchInputs(provider: EmbedderProvider, modelId: string): number | undefined {
+  return profiles[provider]?.[modelId]?.maxBatchInputs
 }
 
 export function normalizeKiloModelId(modelId: string | undefined): string | undefined {
