@@ -764,7 +764,9 @@ test("the managed Gateway fences organization scope for catalog and chat without
     }),
   )
   // This test uses only account storage. A workspace fixture would start the app runtime during cleanup.
-  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-scope-"))
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-scope-"))
+  // Let the account store create the leaf with its private ACL on Windows.
+  const dir = join(root, "account")
   const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
   const account = managedAccount(run, () => accountStoreVersion(dir, env))
 
@@ -847,7 +849,7 @@ test("the managed Gateway fences organization scope for catalog and chat without
     await readCatalog()
     if (prior === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
     else process.env.KILO_CLI_UTS_ENVIRONMENT = prior
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
