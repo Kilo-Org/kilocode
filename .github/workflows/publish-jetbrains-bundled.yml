@@ -46,7 +46,7 @@ jobs:
           fi
 
       - name: Checkout trusted validation scripts
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
@@ -79,7 +79,7 @@ jobs:
           fi
 
       - name: Checkout merged release PR for validation
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
@@ -125,7 +125,7 @@ jobs:
           fi
 
       - name: Checkout merged release PR metadata
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
@@ -140,7 +140,7 @@ jobs:
       # The validated commit, not the tag name: a tag moved after validation
       # is not picked up. The tag name is only used to name the release.
       - name: Checkout release commit
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
@@ -153,7 +153,7 @@ jobs:
           cp "$RUNNER_TEMP/jetbrains-gradle.properties" packages/kilo-jetbrains/gradle.properties
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
 
@@ -166,7 +166,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Setup Java
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -182,7 +182,7 @@ jobs:
       # The credential action runs from the dispatched main commit, not from the release commit,
       # which can predate it. Nothing else is read from this checkout.
       - name: Checkout the credential action from main
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007
         env: { BLACKSMITH_VM_ID: "" }
         with:
           ref: ${{ github.sha }}
@@ -415,7 +415,7 @@ jobs:
 
       - name: Upload stable Pages source
         if: needs.validate.outputs.kind == 'stable'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jetbrains-pages-${{ needs.validate.outputs.version }}
           path: pages
@@ -423,7 +423,7 @@ jobs:
 
       - name: Upload workflow artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kilo-jetbrains-bundled-${{ needs.validate.outputs.version }}
           path: |
@@ -453,13 +453,13 @@ jobs:
           path: pages
 
       - name: Configure Pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: pages
 
       - name: Deploy Pages
         id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

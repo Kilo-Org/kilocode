@@ -57,7 +57,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         # kilocode_change start
         with:
@@ -65,7 +65,7 @@ jobs:
         # kilocode_change end
 
       - name: Setup Nix
-        uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+        uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
 
       - name: Compute node_modules hash
         id: hash
@@ -127,7 +127,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
@@ -262,7 +262,7 @@ jobs:
           fi
 
       - name: Checkout the STS GitHub App token action
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
