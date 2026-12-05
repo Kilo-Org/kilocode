@@ -962,15 +962,16 @@ jobs:
     outputs:
       bundle-sha256: ${{ steps.commit.outputs.bundle-sha256 }}
 
-  # Pushes the release commit to main and its tag, once every gate before publishing passed. It
+  # Creates the release commit on main and its tag, once every gate before publishing passed. It
   # reads the Kilo Maintainer app key from the STS bundle of ci-kilocode-release (environment
   # release-keys, main only) and runs only pinned actions from GitHub's actions organisation and this
   # repository's code: Bun from setup-bun without installing packages, and
-  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), writes the release
-  # commit from the checked tree and pushes it. Read .github/actions/kilo-credentials/README.md
-  # before adding or moving a step.
+  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), has GitHub create
+  # the release commit from the checked tree (GitHub signs what it creates; main refuses unsigned
+  # commits) and creates the tag. Read .github/actions/kilo-credentials/README.md before adding or
+  # moving a step.
   release-push:
-    name: Push release commit
+    name: Create release commit
     needs:
       - release-draft
       - build-cli
@@ -1032,6 +1033,7 @@ jobs:
           secrets: KILOCODE_MAINTAINER_APP_KEY
 
       - name: Setup Git Committer
+        id: committer
         uses: ./.github/actions/setup-git-committer
         with:
           kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
@@ -1039,12 +1041,13 @@ jobs:
           repositories: kilocode
           permission-contents: write
 
-      - name: Push the release commit and tag
+      - name: Create the release commit and tag
         id: push
         env:
           BUNDLE_SHA256: ${{ needs.release-commit.outputs.bundle-sha256 }}
           VERSION: ${{ needs.release-draft.outputs.version }}
           BASE: ${{ github.sha }}
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
         run: bun script/kilocode/release-push.ts "$RUNNER_TEMP/release-commit/release.bundle"
     outputs:
       commit: ${{ steps.push.outputs.commit }}

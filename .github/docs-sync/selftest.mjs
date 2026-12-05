@@ -3626,6 +3626,79 @@ const server = http.createServer((req, res) => {
     if (req.method === "POST" && path.endsWith("/labels")) return send(res, 201, {})
     if (req.method === "POST" && path.endsWith("/assignees")) return send(res, 200, {})
     if (req.method === "POST" && path.endsWith("/requested_reviewers")) return send(res, 200, {})
+    if (path.indexOf("/git/") >= 0) {
+      const fsPath = require("node:path")
+      const originDir = fs.readFileSync(fsPath.join(__dirname, "origin"), "utf8").trim()
+      const identity = {
+        GIT_AUTHOR_NAME: "docs-sync",
+        GIT_AUTHOR_EMAIL: "docs-sync@example.test",
+        GIT_COMMITTER_NAME: "docs-sync",
+        GIT_COMMITTER_EMAIL: "docs-sync@example.test",
+      }
+      const run = (args, extra) =>
+        require("node:child_process")
+          .execFileSync("git", args, Object.assign({ cwd: originDir, env: Object.assign({}, process.env, identity) }, extra || {}))
+          .toString()
+          .trim()
+      if (req.method === "POST" && path.indexOf("/git/blobs") >= 0) {
+        const sha = require("node:child_process")
+          .execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: originDir, input: Buffer.from(body.content, "base64") })
+          .toString()
+          .trim()
+        return send(res, 201, { sha: sha })
+      }
+      if (req.method === "POST" && path.indexOf("/git/trees") >= 0) {
+        const dir = fs.mkdtempSync(fsPath.join(require("node:os").tmpdir(), "docs-stub-"))
+        const env = Object.assign({}, process.env, identity, { GIT_INDEX_FILE: fsPath.join(dir, "index") })
+        run(["read-tree", body.base_tree], { env: env })
+        for (const entry of body.tree || []) {
+          if (entry.sha === null) {
+            run(["update-index", "--index-info"], { env: env, input: "0 0000000000000000000000000000000000000000\\t" + entry.path + "\\n" })
+          } else {
+            run(["update-index", "--add", "--cacheinfo", entry.mode + "," + entry.sha + "," + entry.path], { env: env })
+          }
+        }
+        const sha = run(["write-tree"], { env: env })
+        fs.rmSync(dir, { recursive: true, force: true })
+        return send(res, 201, { sha: sha })
+      }
+      if (req.method === "POST" && path.indexOf("/git/commits") >= 0) {
+        const args = ["commit-tree", body.tree]
+        for (const parent of body.parents || []) args.push("-p", parent)
+        args.push("-m", body.message)
+        return send(res, 201, { sha: run(args) })
+      }
+      if (req.method === "POST" && path.indexOf("/git/refs") >= 0) {
+        let exists = ""
+        try {
+          exists = run(["rev-parse", "--verify", "-q", body.ref])
+        } catch (err) {
+          exists = ""
+        }
+        if (exists) return send(res, 422, { message: "Reference already exists" })
+        run(["update-ref", body.ref, body.sha])
+        return send(res, 201, { ref: body.ref, object: { sha: body.sha } })
+      }
+      if (req.method === "PATCH" && path.indexOf("/git/refs/heads/") >= 0) {
+        const name = "refs/" + path.slice(path.indexOf("/git/refs/") + "/git/refs/".length)
+        let current = ""
+        try {
+          current = run(["rev-parse", "--verify", "-q", name])
+        } catch (err) {
+          return send(res, 422, { message: "Reference does not exist" })
+        }
+        if (body.force !== true) {
+          try {
+            run(["merge-base", "--is-ancestor", current, body.sha])
+          } catch (err) {
+            return send(res, 422, { message: "Update is not a fast forward" })
+          }
+        }
+        run(["update-ref", name, body.sha])
+        return send(res, 200, { ref: name, object: { sha: body.sha } })
+      }
+      return send(res, 404, { message: "unhandled git route " + req.method + " " + req.url })
+    }
     send(res, 404, { message: "unhandled " + req.method + " " + req.url })
   })
 })
@@ -3697,13 +3770,16 @@ function setupSurfaceRepo() {
     fs.mkdirSync(path.dirname(p), { recursive: true })
     fs.writeFileSync(p, "# new\n")
   }
+  // The stub API writes the surface commits into this origin, as GitHub would.
   return { root, repoDir }
 }
 
 // The agent job commits the docs diff (handoff.mjs pack) and the publish job
 // passes the commit and the integration tip it built on (the push lease) to
 // upsert; do the same here before each run.
-function runUpsert(repoDir, root, port, extraEnv = {}) {
+function runUpsert(repoDir, root, stub, extraEnv = {}) {
+  // The stub API writes the surface commits into this origin, as GitHub would.
+  fs.writeFileSync(path.join(stub.dir, "origin"), gitIn(repoDir, ["remote", "get-url", "origin"]))
   const dirty = gitIn(repoDir, ["status", "--porcelain", "--", "packages/kilo-docs"]) !== ""
   if (dirty) {
     gitIn(repoDir, ["add", "packages/kilo-docs"])
@@ -3726,7 +3802,7 @@ function runUpsert(repoDir, root, port, extraEnv = {}) {
     env: {
       GITHUB_REPOSITORY: "acme/repo",
       GH_TOKEN: "stub-token",
-      DOCS_SYNC_API_BASE: `http://127.0.0.1:${port}`,
+      DOCS_SYNC_API_BASE: `http://127.0.0.1:${stub.port}`,
       PROCESSED_THROUGH: SURFACE_NOW,
       SINCE: "2026-08-01T00:00:00.000Z",
       VERIFIED: "true",
@@ -3755,7 +3831,7 @@ function case12_surfaceSegmentation() {
   })
   try {
     const { root, repoDir } = setupSurfaceRepo()
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -3829,7 +3905,7 @@ function case13_surfaceFailureIsolated() {
   })
   try {
     const { root, repoDir } = setupSurfaceRepo()
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `run must exit 0 when one surface fails: ${result.output}`)
     assert.match(result.output, /surface cli failed/, "the failure must be warned, not thrown")
 
@@ -3943,7 +4019,7 @@ function case15_surfaceUpdate() {
     gitIn(repoDir, ["checkout", "-q", "docs/auto-sync"])
     gitIn(repoDir, ["branch", "-D", "human-tmp"])
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -3984,7 +4060,7 @@ function case16_surfaceDeletion() {
     gitIn(repoDir, ["rm", "-q", "packages/kilo-docs/pages/gateway/base.md"])
     gitIn(repoDir, ["commit", "-m", "remove gateway base page"])
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0 with a deletion: ${result.output}`)
     assert.ok(!/surface gateway failed/.test(result.output), `a deletion must not fail its surface: ${result.output}`)
 
@@ -4265,7 +4341,7 @@ function case20_upsertRefreshesSkippedMarker() {
     }
 
     const learned = "<!-- docs-sync: learned-through commit=newtip comment=2026-09-01T00:00:00Z -->"
-    const result = runUpsert(repoDir, root, stub.port, { LEARNED_THROUGH: learned })
+    const result = runUpsert(repoDir, root, stub, { LEARNED_THROUGH: learned })
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const patched = readStubLog(stub.logFile).find((e) => e.method === "PATCH" && e.url.includes("/pulls/42"))
@@ -4306,7 +4382,7 @@ function case21_twoSurfacesOneUnmapped() {
     // unmapped community page: drop the third product surface's file.
     fs.rmSync(path.join(repoDir, SURFACE_PAGE_FILES.gateway))
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -4410,7 +4486,7 @@ function case22_cloudSurfacePrFromCloudHistory() {
     const { root, repoDir } = setupSurfaceRepo()
     addCloudPage(repoDir, MOBILE_PAGE)
 
-    const result = runUpsert(repoDir, root, stub.port, { CLOUD_REPO_TOKEN: "cloud-token" })
+    const result = runUpsert(repoDir, root, stub, { CLOUD_REPO_TOKEN: "cloud-token" })
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -4444,7 +4520,7 @@ function case23_cloudHistoryUnreachableFallsBack() {
     const { root, repoDir } = setupSurfaceRepo()
     addCloudPage(repoDir, MOBILE_PAGE)
 
-    const result = runUpsert(repoDir, root, stub.port, { CLOUD_REPO_TOKEN: "cloud-token" })
+    const result = runUpsert(repoDir, root, stub, { CLOUD_REPO_TOKEN: "cloud-token" })
     assert.equal(result.status, 0, `run must exit 0: ${result.output}`)
 
     const { create, reviewers } = createdPair(readStubLog(stub.logFile), `${SURFACE_PREFIX}cloud-mobile`)
@@ -4559,7 +4635,7 @@ function case24_legacyDatedPrIgnored() {
   write("packages/kilo-docs/pages/getting-started/new.md", "# new\n")
   const upsertStub = startSurfaceStub({ openPrs: [{ number: 14043, head: "docs/auto-sync-2026-09-11", body: "" }] })
   try {
-    const result = runUpsert(repoDir, root, upsertStub.port)
+    const result = runUpsert(repoDir, root, upsertStub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const log = readStubLog(upsertStub.logFile)
@@ -4800,7 +4876,7 @@ function case28_movedDurableBranchRefused() {
     gitIn(repoDir, ["push", "-q", "origin", "main:refs/heads/docs/auto-sync-integration"])
     gitIn(repoDir, ["update-ref", "-d", "refs/remotes/origin/docs/auto-sync-integration"])
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.notEqual(result.status, 0, `the lease must refuse the push: ${result.output}`)
     assert.match(result.output, /stale info|rejected/, "git must report the refused lease")
     const remote = gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync-integration"])
@@ -4845,7 +4921,7 @@ function case29_surfaceBaseIsHandedOverMain() {
     const newerMain = gitIn(repoDir, ["rev-parse", "refs/remotes/origin/main"])
     assert.notEqual(newerMain, baseMain)
 
-    const result = runUpsert(repoDir, root, stub.port, { BASE_MAIN: baseMain })
+    const result = runUpsert(repoDir, root, stub, { BASE_MAIN: baseMain })
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
     const cli = gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync/cli"]).split("\t")[0]
     assert.ok(cli, "the cli surface branch must be pushed")
@@ -4930,7 +5006,7 @@ function case31_refusedCloudMintStillPublishes() {
     const { root, repoDir } = setupSurfaceRepo()
     addCloudPage(repoDir, MOBILE_PAGE)
 
-    const result = runUpsert(repoDir, root, stub.port, { CLOUD_REPO_TOKEN: "" })
+    const result = runUpsert(repoDir, root, stub, { CLOUD_REPO_TOKEN: "" })
     assert.equal(result.status, 0, `a refused cloud mint must not fail the publish: ${result.output}`)
     const integrationSha = gitIn(repoDir, ["rev-parse", "HEAD"])
     assert.ok(
