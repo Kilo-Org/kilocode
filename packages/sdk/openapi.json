@@ -3168,6 +3168,9 @@
                       },
                       "trusted": {
                         "type": "boolean"
+                      },
+                      "disableModelInvocation": {
+                        "type": "boolean"
                       }
                     },
                     "required": ["name", "location", "content"],

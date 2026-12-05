@@ -13228,6 +13228,7 @@ export type AppSkillsResponses = {
     location: string
     content: string
     trusted?: boolean
+    disableModelInvocation?: boolean
   }>
 }
 

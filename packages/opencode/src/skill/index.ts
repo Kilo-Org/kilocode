@@ -39,6 +39,7 @@ export const Info = Schema.Struct({
   location: Schema.String,
   content: Schema.String,
   trusted: Schema.optional(Schema.Boolean), // kilocode_change - gate skill shell injection to trusted sources
+  disableModelInvocation: Schema.optional(Schema.Boolean), // kilocode_change - hide from model, keep slash command
 })
 export type Info = Schema.Schema.Type<typeof Info>
 
@@ -50,7 +51,11 @@ const Issue = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 )
 
-function isSkillFrontmatter(data: unknown): data is { name: string; description?: string } {
+// kilocode_change start - recognize disable-model-invocation
+function isSkillFrontmatter(
+  data: unknown,
+): data is { name: string; description?: string; "disable-model-invocation"?: unknown } {
+// kilocode_change end
   return (
     isRecord(data) &&
     typeof data.name === "string" &&
@@ -156,6 +161,7 @@ const add = Effect.fnUntraced(function* (state: State, match: Match, events: Eve
     location: match.path, // kilocode_change
     content: md.content,
     trusted: match.trusted, // kilocode_change
+    disableModelInvocation: md.data["disable-model-invocation"] === true, // kilocode_change
   }
 })
 
@@ -384,7 +390,11 @@ const layer = Layer.effect(
 
     const available = Effect.fn("Skill.available")(function* (agent?: Agent.Info) {
       const s = yield* InstanceState.get(state)
-      const list = Object.values(s.skills).toSorted((a, b) => a.name.localeCompare(b.name))
+      // kilocode_change start - excluded from the prompt, still invokable via slash command
+      const list = Object.values(s.skills)
+        .filter((skill) => !skill.disableModelInvocation)
+        .toSorted((a, b) => a.name.localeCompare(b.name))
+      // kilocode_change end
       if (!agent) return list
       return list.filter((skill) => Permission.evaluate("skill", skill.name, agent.permission).action !== "deny")
     })
