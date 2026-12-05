@@ -115,9 +115,9 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15 # kilocode_change
 
-    # kilocode_change start - the Kilo Maintainer app key comes from the STS bundle of
+    # kilocode_change start - STS mints a scoped Kilo Maintainer GitHub App token under
     # ci-kilocode-app-key, which needs environment automation (main only) and id-token: write. The
-    # job reads the bundle only when hashes.json changed. Every step runs trusted code only: read
+    # job mints a token only when hashes.json changed. Every step runs trusted code only: read
     # .github/actions/kilo-credentials/README.md before adding or moving a step.
     environment: automation
     permissions:
@@ -135,7 +135,7 @@ jobs:
           ref: ${{ github.ref_name }}
 
       # kilocode_change start - compute the new hashes.json without credentials (the repository is
-      # public), then read the STS bundle and set up the committer only when it changed
+      # public), then mint the STS app token and set up the committer only when it changed
       - name: Pull latest changes
         run: |
           git pull --rebase --autostash origin "$GITHUB_REF_NAME"
@@ -182,24 +182,13 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Read the STS bundle
-        if: steps.update.outputs.changed == 'true'
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-app-key
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Setup Git Committer
         if: steps.update.outputs.changed == 'true'
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
-
       - name: Commit changes
         if: steps.update.outputs.changed == 'true'
         env:
@@ -249,13 +238,13 @@ jobs:
       # kilocode_change end
 
   # kilocode_change start
-  # Manual check of the Kilo STS bundle, run only by `gh workflow run nix-hashes.yml -f sts_check=true`
-  # on main. It reads KILOCODE_MAINTAINER_APP_KEY from the ci-kilocode-app-key bundle (STS policy in
-  # Kilo-Org/cloud services/sts/policy/ci-kilocode-app-key.yaml, which names this workflow on main,
-  # environment automation and the push and workflow_dispatch events) and mints a Kilo Maintainer
-  # app token with metadata read only, which proves the stored key works. It pushes nothing, changes
-  # no repository content and never prints the token. Read .github/actions/kilo-credentials/README.md
-  # before changing it.
+  # Manual check of the Kilo STS GitHub App token mint, run only by
+  # `gh workflow run nix-hashes.yml -f sts_check=true` on main. It calls
+  # POST /v1/ci/github-app-token under ci-kilocode-app-key (STS policy in Kilo-Org/cloud
+  # services/sts/policy/ci-kilocode-app-key.yaml, which names this workflow on main, environment
+  # automation and the push and workflow_dispatch events) for a Kilo Maintainer app token with
+  # metadata read only. It pushes nothing, changes no repository content and never prints the
+  # token. Read .github/actions/kilo-credentials/README.md before changing it.
   sts-check:
     if: github.repository == 'Kilo-Org/kilocode' && inputs.sts_check
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -272,29 +261,20 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout the kilo-credentials action
+      - name: Checkout the STS GitHub App token action
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/kilo-credentials
-
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-app-key
-          secrets: KILOCODE_MAINTAINER_APP_KEY
+          sparse-checkout: .github/actions/sts-github-app-token
 
       - name: Mint a Kilo Maintainer app token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: ./.github/actions/sts-github-app-token
         with:
-          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: kilocode
-          permission-metadata: read
+          repositories: Kilo-Org/kilocode
+          permissions: |
+            metadata: read
 
       - name: Report
-        run: echo "Minted a Kilo Maintainer app token for kilocode from the STS bundle of ci-kilocode-app-key"
+        run: echo "Minted a Kilo Maintainer app token for kilocode from STS (ci-kilocode-app-key)"
   # kilocode_change end

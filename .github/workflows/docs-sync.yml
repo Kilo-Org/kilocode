@@ -14,8 +14,8 @@ name: docs-sync
 # its own mint step immediately before it. `publish` (environment
 # `automation`) downloads its output, checks it with handoff.mjs before any
 # step holds a credential, and only then, when the handoff writes (a docs
-# commit or a learned-through marker), reads the Kilo Maintainer app key from
-# Kilo STS and mints short-lived installation tokens: `contents: write` and
+# commit or a learned-through marker), asks Kilo STS to mint short-lived
+# Kilo Maintainer installation tokens: `contents: write` and
 # `pull_requests: write` on this repository for the docs branches and surface
 # PRs, and, for a docs commit, an optional `metadata: read` on Kilo-Org/cloud to
 # rank their reviewers from its history. A report-only handoff reads no
@@ -359,7 +359,7 @@ jobs:
     environment: automation
     permissions:
       contents: read # checkout github.sha
-      id-token: write # the OIDC token the STS bundle read exchanges for the app key
+      id-token: write # the OIDC token STS exchanges for scoped installation tokens
     steps:
       - name: Require main
         run: |
@@ -393,15 +393,6 @@ jobs:
           HANDOFF_DIR: ${{ runner.temp }}/docs-sync-handoff
         run: node .github/docs-sync/handoff.mjs check
 
-      - name: Read the STS bundle
-        id: creds
-        # A report-only handoff writes only the job summary and warnings.
-        if: steps.check.outputs.writes == 'true'
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-app-key
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Mint the Kilo-Org/cloud token
         id: cloud
         # A markers-only run ranks no reviewers, so it mints nothing for cloud.
@@ -410,27 +401,22 @@ jobs:
         # surfaces fall back to the fixed `other` reviewers while the docs
         # branches and surface PRs still publish with the committer token.
         continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: ./.github/actions/sts-github-app-token
         with:
-          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: cloud
+          repositories: Kilo-Org/cloud
           # The permission check needs exactly this; the commits read works
           # because Kilo-Org/cloud is public. Contents read is not needed.
-          permission-metadata: read
+          permissions: |
+            metadata: read
 
       - name: Setup Git Committer
         id: committer
         if: steps.check.outputs.writes == 'true'
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write # the docs and surface branch pushes
           permission-pull-requests: write # labels, assignees, reviewers, the PRs
-
       - name: Upsert rolling PR
         env:
           # An installation token, not the job token, so its pushes and PRs

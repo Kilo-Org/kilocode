@@ -23,10 +23,10 @@ permissions:
   security-events: read
 
 jobs:
-  # The Kilo Maintainer app key comes from the STS bundle of ci-kilocode-scan-notify, which needs
+  # STS mints a scoped Kilo Maintainer GitHub App token under ci-kilocode-scan-notify, which needs
   # environment automation (the STS policy accepts only this file at refs/heads/main) and
   # id-token: write. The job therefore runs only pinned actions, this repository's
-  # kilo-credentials action, gh and jq: read .github/actions/kilo-credentials/README.md before
+  # sts-github-app-token action, gh and jq: read .github/actions/kilo-credentials/README.md before
   # adding a step.
   list-findings:
     if: github.repository == 'Kilo-Org/kilocode'
@@ -41,32 +41,22 @@ jobs:
     outputs:
       matrix: ${{ steps.build.outputs.matrix }}
     steps:
-      - name: Checkout the kilo-credentials action
+      - name: Checkout the STS GitHub App token action
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
         env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/kilo-credentials
+          sparse-checkout: .github/actions/sts-github-app-token
 
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-scan-notify
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
-      # GITHUB_TOKEN cannot read secret scanning alerts. This token can read only those, on this
-      # repository, and is revoked when the job ends.
+      # GITHUB_TOKEN cannot read secret scanning alerts. STS mints a token that can read only
+      # those, on this repository.
       - name: Mint a secret scanning token
         id: scan-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: ./.github/actions/sts-github-app-token
         with:
-          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: kilocode
-          permission-secret-scanning-alerts: read
-
+          repositories: Kilo-Org/kilocode
+          permissions: |
+            secret_scanning_alerts: read
       - id: build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
