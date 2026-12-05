@@ -28,7 +28,6 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { resolve } from "@/kilocode/permission/managed-context"
 import { Effect } from "effect"
 import { TestConfig } from "../fixture/config"
-import { tmpdir as workspaceFixture } from "../fixture/fixture"
 import { createSessionIngestWriter } from "@/kilo-sessions/session-ingest-writer"
 
 const issuer = "http://localhost:8800"
@@ -698,8 +697,6 @@ test("the Gateway receives only its own scoped token and a denial is not retried
 })
 
 test("the managed Gateway fences organization scope for catalog and chat without a Personal fallback", async () => {
-  await using tmp = await workspaceFixture()
-  const dir = join(tmp.path, "account")
   const env = "development"
   const org = randomUUID()
   const id = randomUUID()
@@ -766,12 +763,10 @@ test("the managed Gateway fences organization scope for catalog and chat without
       })
     }),
   )
+  // This test uses only account storage. A workspace fixture would start the app runtime during cleanup.
+  const dir = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-scope-"))
   const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
   const account = managedAccount(run, () => accountStoreVersion(dir, env))
-  await run(async (store) => {
-    store.verify(grant.sub)
-    await store.write({ phase: "active", grant, policy })
-  })
 
   using read = spyOn(serveAccount, "read").mockImplementation(account.read)
   using gateway = spyOn(serveAccount, "gateway").mockImplementation(account.gateway)
@@ -785,6 +780,10 @@ test("the managed Gateway fences organization scope for catalog and chat without
     return generateText({ model: languageModel(selected, false), prompt: "fixture prompt", headers })
   }
   try {
+    await run(async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant, policy })
+    })
     const catalog = await readCatalog()
     if (catalog?.status !== "managed") throw new Error("Missing managed catalog")
     expect((await chat(catalog)).text).toBe("fixture reply")
@@ -848,6 +847,7 @@ test("the managed Gateway fences organization scope for catalog and chat without
     await readCatalog()
     if (prior === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
     else process.env.KILO_CLI_UTS_ENVIRONMENT = prior
+    await rm(dir, { recursive: true, force: true })
   }
 })
 
