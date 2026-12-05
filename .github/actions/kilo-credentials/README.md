@@ -2,8 +2,13 @@
 
 Reads the job's secret bundle from Kilo STS and sets each requested secret as a step output.
 
-**Callers.** Seventeen jobs read an STS bundle. Each action call requests only the keys in its
-`secrets:` input. That input limits what the action requests, not what STS serves: STS returns the
+**Callers.** Jobs that read bundle secrets use `kilo-credentials`. Jobs that need a Kilo Maintainer
+GitHub App installation token mint one directly from Kilo STS (`POST /v1/ci/github-app-token`)
+through `.github/actions/sts-github-app-token` (also used by `.github/actions/setup-git-committer`),
+except `kilo-v2.yml` on branch `v2`, which still reads `KILOCODE_MAINTAINER_APP_KEY` from the
+`ci-kilocode-app-key-v2` bundle using a pinned SHA of this action. Each `kilo-credentials` call
+requests only the keys in its `secrets:` input. That input limits what the action requests, not what
+STS serves: STS returns the
 whole bundle of the policy that matches the job. `publish-jetbrains.yml` and
 `publish-jetbrains-bundled.yml` share the policy `ci-kilocode-release-jetbrains`, so the `bundle`
 job, which requests only the signing key, chain and password, can also obtain the Marketplace
@@ -11,28 +16,22 @@ token until that policy is split per workflow.
 
 | Workflow | Job | Workload and environment | Use |
 |---|---|---|---|
-| `.github/workflows/nix-hashes.yml` | `update-hashes` | `ci-kilocode-app-key`, `automation` | Pushes the updated `nix/hashes.json` to `main`; reads the bundle only when that file changed |
-| `.github/workflows/nix-hashes.yml` | `sts-check` | `ci-kilocode-app-key`, `automation` | Manual check (`gh workflow run nix-hashes.yml -f sts_check=true` on `main`) that mints an app token with metadata read only |
-| `.github/workflows/prepare-jetbrains-release.yml` | `prepare` | `ci-kilocode-app-key`, `automation` | Creates the JetBrains release tag, branch and pull request; installs no packages, so the release script imports none |
-| `.github/workflows/docs-sync.yml` | `publish` | `ci-kilocode-app-key`, `automation` | After `handoff.mjs check` accepts the agent job's handoff, pushes the docs branches and opens or updates the docs surface pull requests and their markers with a kilocode app token (contents and pull requests write), and ranks cloud reviewers with an optional `Kilo-Org/cloud` token (metadata read); reads the bundle only when the handoff has a docs commit or a marker; installs no packages, runs only `.github/docs-sync/handoff.mjs` and `upsert-pr.mjs` on Node |
-| `.github/workflows/kilo-v2.yml` (branch `v2`) | `progress-commit` | `ci-kilocode-app-key-v2`, `automation` | Commits the v2 progress update on `v2` (app key) |
-| `.github/workflows/publish.yml` | `release-push` | `ci-kilocode-release`, `release-keys` | Checks the release commit that the `release-commit` job bundled (see [Release commit check](#release-commit-check)), has GitHub create the release commit from the checked tree on `main` and creates its tag (app key); installs no packages, runs only `script/kilocode/release-push.ts` on Bun |
-| `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key) and the Homebrew formula in `Kilo-Org/homebrew-tap` (app key) after a stable release; installs no packages, runs only `script/kilocode/package-managers.ts` on Node |
-| `.github/workflows/publish.yml` | `jetbrains-pin` | `ci-kilocode-release`, `release-keys` | Opens or updates the JetBrains CLI pin bump pull request after a release (app key); installs no packages, runs only `.kilo/skills/release-jetbrains/script/set-pin.ts` on Bun |
+| `.github/workflows/kilo-v2.yml` (branch `v2`) | `progress-commit` | `ci-kilocode-app-key-v2`, `automation` | Commits the v2 progress update on `v2` (app key bundle) |
+| `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key from bundle; Homebrew formula uses `sts-github-app-token`) |
 | `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
 | `.github/workflows/publish-jetbrains-bundled.yml` | `bundle` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds and signs the bundled JetBrains plugin for the GitHub Release (signing key, chain and password); runs only on `workflow_dispatch` from `main` |
-| `.github/workflows/security-findings-notify.yml` | `list-findings` | `ci-kilocode-scan-notify`, `automation` | Mints an app token with `secret_scanning_alerts: read` on `kilocode` for the secret scanning alerts call (app key); runs only `gh` and `jq` |
 | `.github/workflows/security-findings-notify.yml` | `notify` (one leg per finding) | `ci-kilocode-scan-notify`, `automation` | Posts the finding to Slack (security alerts webhook); a leg reads the bundle only when it posts |
 | `.github/workflows/outdated-kilo-deps.yml` | `report` | `ci-kilocode-notify`, `automation` | Posts the outdated Kilo dependencies to Slack (security alerts webhook); reads the bundle only when there is something to post |
 | `.github/workflows/stale-alerts-report.yml` | `report` | `ci-kilocode-notify`, `automation` | Posts the Dependabot alerts that look stale to Slack (security alerts webhook); reads the bundle only when there is something to post |
 | `.github/workflows/stale-bot-pr-notify.yml` | `notify` | `ci-kilocode-notify`, `automation` | Posts the bot pull requests that need attention to Slack (security alerts webhook); reads the bundle only when there is something to post |
 | `.github/workflows/v2-upstream-release-notify.yml` | `notify` | `ci-kilocode-notify`, `automation` | Posts an upstream v2 release that `v2` lacks to Slack (v2 sync webhook); runs only when the post was not made yet. The `check` job runs the tooling of `v2`, looks up the cache marker and holds no credential |
-| `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Mints an app token with `members: read` for the private member check (app key) and posts the queue to Slack (community triage bot token and webhook) |
+| `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Posts the queue to Slack (community triage bot token and webhook; the org-members token uses `sts-github-app-token`) |
 
-The Kilo Maintainer app id comes from the repository variable `KILO_MAINTAINER_APP_ID` (the app id
-is public). No workflow reads the app key from the GitHub secret `KILO_MAINTAINER_APP_SECRET` any
-more; the secret itself still exists.
-
+The `main` automation and release jobs (`nix-hashes.yml`, `prepare-jetbrains-release.yml`,
+`docs-sync.yml`, `publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) mint
+short-lived Kilo Maintainer installation tokens directly via `.github/actions/sts-github-app-token`
+instead of reading `KILOCODE_MAINTAINER_APP_KEY`. No workflow reads the app key from the GitHub
+secret `KILO_MAINTAINER_APP_SECRET` any more.
 **Release commit check.** The `release-commit` job of `publish.yml` writes the version commit with
 third-party code (`bun install`, `changeset version`) and holds no secret and no OIDC permission.
 `release-push` pushes a commit with an app token that may bypass the `main` ruleset, so
@@ -128,13 +127,13 @@ so a retry after a transport error can record two delivery audit rows for one ru
 | Input | Required | Description |
 |---|---|---|
 | `workload` | yes | The STS policy name of the job, for example `ci-kilocode-release` |
-| `secrets` | yes | One bundle key per line, spelled as the bundle returns it, for example `KILOCODE_MAINTAINER_APP_KEY` or `KILOCODE_AUR_KEY`. A key missing from the bundle fails the job |
+| `secrets` | yes | One bundle key per line, spelled as the bundle returns it, for example `KILOCODE_AUR_KEY` or `KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK`. A key missing from the bundle fails the job |
 | `sts-url` | no | `https://sts.kiloapps.io` (default) or `https://sts-staging.kiloapps.io`. Any other value fails the job, because that origin would receive the OIDC token |
 
 ## Outputs
 
 A composite action passes on only the outputs that its `action.yml` declares. `action.yml` therefore
-declares one output per bundle key that a kilocode STS policy grants
+declares one output per bundle key that a `main` kilocode STS policy grants
 (`services/sts/policy/ci-kilocode-*.yaml` in `Kilo-Org/cloud`), and the action refuses a requested
 key that has no declared output. Adding a secret means adding one output to `action.yml`, in the
 same pull request as the first workflow that requests it.
@@ -152,7 +151,6 @@ path. The value is still masked.
 | `KILOCODE_AUR_KEY` | `KILOCODE_AUR_KEY_FILE` | `ssh` and `git` read the key from a file (`ssh -i`, `GIT_SSH_COMMAND`). `ssh` needs the key's final newline, so the stored value must end with one; the file keeps the exact bytes |
 | `KILOCODE_JETBRAINS_PRIVATE_KEY` | `KILOCODE_JETBRAINS_PRIVATE_KEY_FILE` | The Gradle signing task reads `JETBRAINS_PRIVATE_KEY_FILE` (`packages/kilo-jetbrains/build.gradle.kts`) |
 | `KILOCODE_JETBRAINS_CERTIFICATE_CHAIN` | `KILOCODE_JETBRAINS_CERTIFICATE_CHAIN_FILE` | The Gradle signing task reads `JETBRAINS_CERTIFICATE_CHAIN_FILE` |
-| `KILOCODE_MAINTAINER_APP_KEY` | `KILOCODE_MAINTAINER_APP_KEY` | `actions/create-github-app-token`, also through `setup-git-committer`, takes the PEM contents in `private-key`, so this key is a value output |
 
 Every other key is a value output of the same name.
 

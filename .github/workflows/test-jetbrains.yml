@@ -112,13 +112,17 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
     steps:
       - name: Verify JetBrains jobs passed
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_JETBRAINS: ${{ needs.changes.outputs.jetbrains }}
+          UNIT_RESULT: ${{ needs.unit.result }}
         run: |
-          echo "changes=${{ needs.changes.result }}"
-          echo "jetbrains=${{ needs.unit.result }}"
-          test "${{ needs.changes.result }}" = "success"
-          if [ "${{ needs.changes.outputs.jetbrains }}" = "true" ]; then
-            test "${{ needs.unit.result }}" = "success"
+          echo "changes=$CHANGES_RESULT"
+          echo "jetbrains=$UNIT_RESULT"
+          test "$CHANGES_RESULT" = "success"
+          if [ "$CHANGES_JETBRAINS" = "true" ]; then
+            test "$UNIT_RESULT" = "success"
           else
-            test "${{ needs.changes.outputs.jetbrains }}" = "false"
-            test "${{ needs.unit.result }}" = "skipped"
+            test "$CHANGES_JETBRAINS" = "false"
+            test "$UNIT_RESULT" = "skipped"
           fi

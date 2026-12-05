@@ -263,14 +263,12 @@ New issues get the `community` label, `needs-triage`, `first-time-contributor` f
 | Name | Kind | Needed | Purpose |
 |---|---|---|---|
 | `KILO_AUTO_CLOSE_ENABLED` | Variable | No | `true` lets `kilo-auto-close.yml` close PRs and issues. Set to `false` while community reviews are paused |
-| `KILO_MAINTAINER_APP_ID` | Variable | Yes | The Kilo Maintainer app. The sweep mints a token with `members: read` from the app key to find private org members |
 | `COMMUNITY_TRIAGE_SLACK_CHANNEL` | Variable | No | Channel ID (`C...`) for the bot token. If the variable is unset, the sweep uses the same-named repository secret as a rollback. |
 
-The sweep reads the app key and the Slack credentials from the Kilo STS bundle of `ci-kilocode-community`, in the `automation` environment (see `.github/actions/kilo-credentials/README.md`), not from repository secrets:
+The sweep mints a `members: read` installation token directly from Kilo STS via `.github/actions/sts-github-app-token` and reads the Slack credentials from the Kilo STS bundle of `ci-kilocode-community`, in the `automation` environment (see `.github/actions/kilo-credentials/README.md`), not from repository secrets:
 
 | Bundle key | Purpose |
 |---|---|
-| `KILOCODE_MAINTAINER_APP_KEY` | Private key of the Kilo Maintainer app, for the member token |
 | `KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN` | Slack bot token (`xoxb-`, scope `chat:write`). Posts a summary and threads the lists when the channel is set. The bot must be in the channel |
 | `KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK` | Posts the whole queue as one message. Used when the channel is not set, or when the bot post fails |
 
