@@ -2,7 +2,7 @@ export * as FileSystem from "./filesystem"
 
 import { makeLocationNode } from "./effect/app-node"
 import path from "path"
-import { Context, Effect, Layer, Option, Schema } from "effect" // kilocode_change
+import { Context, Effect, Layer, Schema } from "effect" // kilocode_change
 import { FSUtil } from "./fs-util"
 import { Location } from "./location"
 import { PositiveInt, RelativePath } from "./schema"
@@ -85,28 +85,12 @@ const baseLayer = Layer.effect(
         const target = yield* resolve(input.path)
         if (target.target.type !== "file") return yield* Effect.die(new Error("Path is not a file")) // kilocode_change
         // kilocode_change start - read from the validated descriptor, not a second pathname lookup.
-        return yield* Effect.scoped(
-          Effect.gen(function* () {
-            const file = yield* fs.open(target.real, { flag: "r" }).pipe(Effect.orDie)
-            const info = yield* file.stat.pipe(Effect.orDie)
-            if (
-              info.type !== "File" ||
-              info.dev !== target.target.dev ||
-              Option.getOrUndefined(info.ino) !== target.target.ino
-            )
-              return yield* Effect.die(new Error("Path changed during read"))
-            const chunks: Uint8Array[] = []
-            while (true) {
-              const chunk = yield* file.readAlloc(64 * 1024).pipe(Effect.orDie)
-              if (Option.isNone(chunk)) break
-              chunks.push(chunk.value)
-            }
-            return {
-              content: new Uint8Array(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)))),
-              mime: FSUtil.mimeType(target.real),
-            }
-          }),
-        )
+        // Use fs.readFile for sequential reads (works on GVFS-FUSE) instead of readAlloc (positional reads)
+        const content = yield* fs.readFile(target.real).pipe(Effect.orDie)
+        return {
+          content,
+          mime: FSUtil.mimeType(target.real),
+        }
         // kilocode_change end
       }),
       list: Effect.fn("FileSystem.list")(function* (input = {}) {
