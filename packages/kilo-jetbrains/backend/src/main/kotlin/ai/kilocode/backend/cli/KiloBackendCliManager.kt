@@ -612,6 +612,10 @@ internal fun buildKiloCliEnv(
     put("KILO_PARENT_PID", ProcessHandle.current().pid().toString())
     // Host capability: this build understands the managed account wire. Older CLIs ignore it.
     put(ManagedAccountWire.CAPABILITY_ENV, "1")
+    // The CLI decides UTS or legacy from its own account store, so the host never forwards a selector — not even
+    // one inherited from the IDE environment. There is no host-side fallback after a managed failure: the CLI
+    // projects its typed state instead.
+    remove("KILO_CLI_TOKEN_ISSUER")
     put("KILO_CLIENT", "jetbrains")
     put("KILO_ENABLE_QUESTION_TOOL", "true")
     put("KILO_PLATFORM", "jetbrains")

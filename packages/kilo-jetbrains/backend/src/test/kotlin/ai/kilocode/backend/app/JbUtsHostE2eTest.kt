@@ -31,11 +31,11 @@ private data class AccountStatus(val state: String, val displayName: String?, va
 }
 
 /**
- * Host-side proof for the dormant UTS opt-in in the JetBrains plugin.
+ * Host-side proof for managed sign-in in the JetBrains plugin.
  *
- * The plugin is unmodified in its launcher and wire: the launcher spawns its own staged compiled CLI,
- * the spawned process inherits `KILO_CLI_TOKEN_ISSUER=uts` through the normal environment pass-through,
- * and sign-in, projection, cancel and sign-out go through the public host wire
+ * The launcher advertises the managed-wire capability and clears any inherited sign-in issuer, so the CLI
+ * decides its own mode (see `buildKiloCliEnv`); the CLI under test must therefore choose managed sign-in
+ * itself. Sign-in, projection, cancel and sign-out go through the public host wire
  * (`/provider/kilo/oauth/authorize|callback`, `DELETE /provider/kilo/oauth`, `/kilo/auth-status`,
  * `/kilo/profile`, `/auth/kilo`).
  *
@@ -178,10 +178,6 @@ class JbUtsHostE2eTest {
         assumeTrue(
             System.getenv("KILO_E2E_UTS") != null,
             "set KILO_E2E_UTS=1 (with the shared UTS stack) to run the JetBrains UTS host proof",
-        )
-        assertTrue(
-            System.getenv("KILO_CLI_TOKEN_ISSUER") == "uts",
-            "the proof must run the spawned CLI with KILO_CLI_TOKEN_ISSUER=uts so the opt-in travels through the launcher",
         )
         val log = TestLog()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
