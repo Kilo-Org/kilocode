@@ -704,6 +704,10 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
           index > compactionIndex &&
           msg.info.role === "assistant" &&
           msg.info.summary &&
+          // kilocode_change start - finished, error-free summary only
+          msg.info.finish &&
+          !msg.info.error &&
+          // kilocode_change end
           msg.info.parentID === compaction.info.id,
       )
     : -1
