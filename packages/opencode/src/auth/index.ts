@@ -140,11 +140,11 @@ const layer = Layer.effect(
       delete data[norm]
       yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))
 
-      // kilocode_change start - Track logout and reset telemetry identity for Kilo
+      // kilocode_change start - do not reattribute a removed Kilo account as personal
       if (key === "kilo") {
         yield* Effect.promise(() => Telemetry.updateIdentity(null))
       }
-      Telemetry.trackAuthLogout(key)
+      if (key !== "kilo") Telemetry.trackAuthLogout(key, Telemetry.neutral)
       // kilocode_change end
     })
 

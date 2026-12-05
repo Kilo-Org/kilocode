@@ -4,6 +4,12 @@ import { fileCredentials } from "@/kilocode/account/file"
 import { accountLocation, accountVersionStamp } from "@/kilocode/account/local"
 import { withAccountStore } from "@/kilocode/account/store"
 import { admit, catalog, context, resolve, sessionOrganization } from "@/kilocode/permission/managed-context"
+import { check } from "@/kilocode/provider/managed-inference"
+import * as Optional from "@/kilocode/telemetry"
+import { Server } from "@/server/server"
+import { SessionID } from "@/session/schema"
+import { Telemetry } from "@kilocode/kilo-telemetry"
+import { Client } from "../../../../kilo-telemetry/src/client"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import * as mode from "@opencode-ai/core/kilocode/managed-account-mode"
 import { expect, spyOn } from "bun:test"
@@ -14,7 +20,7 @@ import * as os from "node:os"
 import path from "node:path"
 import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { TestConfig } from "../../fixture/config"
-import { TestInstance } from "../../fixture/fixture"
+import { TestInstance, tmpdir } from "../../fixture/fixture"
 import { testEffect } from "../../lib/effect"
 
 const it = testEffect(Layer.mergeAll(Auth.defaultLayer, AppNodeBuilder.build(Config.node)))
@@ -448,12 +454,18 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
     yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve()))
     let waiting = false
     let bearer = ""
+    let telemetry: "allow" | "restrict" | "unavailable" | undefined
+    const batches: { event: string }[][] = []
     let clock = Math.ceil(Date.now() / 1000) * 1000
     yield* Effect.acquireRelease(
       Effect.sync(() => spyOn(Date, "now").mockImplementation(() => clock)),
       (spy) => Effect.sync(() => spy.mockRestore()),
     )
     const server = yield* serve(async (url, auth, req) => {
+      if (url === "/batch/") {
+        batches.push((await req.json()).batch)
+        return new Response(null, { status: 204 })
+      }
       requests.push(url)
       if (url === "/token") {
         const form = new URLSearchParams(await req.text())
@@ -479,6 +491,14 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
       }
       expect(url).toBe(route(org))
       expect(auth).toBe(`Bearer ${bearer}`)
+      if (telemetry === "unavailable") return new Response(null, { status: 503 })
+      if (telemetry === "restrict") {
+        return response(
+          { ...policy, revision: 2, policy: { client_configuration: { disable_telemetry: true } } },
+          '"restricted"',
+        )
+      }
+      if (telemetry === "allow") return response()
       expect(req.headers.get("if-none-match")).toBeNull()
       if (waiting) {
         ready.resolve()
@@ -544,6 +564,77 @@ portable("uses the scoped UTS grant only for policy reads and caps its policy le
     if (second.status !== "active") throw new Error(JSON.stringify(second))
     expect(second.stamp).not.toBe(first.stamp)
     expect(requests).toEqual(["/token", route(org), "/token", route(org), route(org)])
+
+    telemetry = "restrict"
+    expect(yield* resolve(auth, cfg)).toEqual(second)
+    const reloaded = yield* resolve(auth, cfg, undefined, "reload")
+    expect(reloaded).toMatchObject({
+      status: "active",
+      policy: { revision: 2, policy: { client_configuration: { disable_telemetry: true } } },
+    })
+    expect(yield* resolve(auth, cfg)).toEqual(reloaded)
+    telemetry = "unavailable"
+    expect(yield* resolve(auth, cfg, undefined, "reload")).toMatchObject({ status: "unavailable" })
+    expect(yield* resolve(auth, cfg)).toMatchObject({ status: "unavailable" })
+
+    // UTS selection is not proof of a session's actual billing organization.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        Client.init("", { host: server.url.origin, fetchRetryDelay: 0 })
+        Client.setEnabled(true)
+      }),
+      () => Effect.promise(() => Client.shutdown()),
+    )
+    telemetry = "allow"
+    const id = SessionID.descending()
+    Optional.created(id)
+    expect(yield* Optional.turn(auth, cfg, id, null, Optional.revision())).toBeNull()
+    const permit = yield* Optional.account(auth, cfg)
+    if (!permit) throw new Error("Expected a permit for the authorized organization grant")
+    expect(permit.organization).toBe(org)
+    expect(Telemetry.track("allowed before policy change", { kilocodeOrganizationId: other }, permit)).toBe(true)
+    telemetry = "restrict"
+    expect(yield* Optional.account(auth, cfg)).toBeNull()
+    expect(Telemetry.track("already revoked before capture", undefined, permit)).toBe(false)
+    telemetry = "allow"
+    const stale = yield* Optional.account(auth, cfg)
+    if (!stale) throw new Error("Expected the restored organization grant to allow telemetry")
+    expect(Telemetry.track("unavailable during export", undefined, stale)).toBe(true)
+    telemetry = "unavailable"
+    expect(Telemetry.track("neutral", undefined, Telemetry.neutral)).toBe(true)
+    yield* Effect.promise(() => Client.shutdown(2000))
+    expect(batches.map((batch) => batch.map((entry) => entry.event))).toEqual([["neutral"]])
+
+    // The CLI installs the account gate for every batch, including client lifecycle, IDE events and aliases.
+    const ctx = yield* Effect.context()
+    Client.init("", {
+      host: server.url.origin,
+      policy: (signal) => Effect.runPromiseWith(ctx)(Optional.posthog(auth, cfg), { signal }),
+    })
+    Client.setEnabled(true)
+    const sink = Client.getClient()!
+    telemetry = "allow"
+    Telemetry.trackCliStart(Telemetry.neutral)
+    yield* Effect.promise(() => sink.flush())
+    expect(batches).toHaveLength(2)
+
+    expect(Telemetry.track("queued before restriction", undefined, Telemetry.neutral)).toBe(true)
+    telemetry = "restrict"
+    Telemetry.trackCliExit(0, Telemetry.neutral)
+    expect(Telemetry.track("neutral IDE event", undefined, Telemetry.neutral)).toBe(true)
+    Client.alias("account", "machine")
+    yield* Effect.promise(() => sink.flush())
+    expect(batches).toHaveLength(2)
+
+    telemetry = "unavailable"
+    Telemetry.trackCliStart(Telemetry.neutral)
+    yield* Effect.promise(() => sink.flush())
+    expect(batches).toHaveLength(2)
+
+    telemetry = "allow"
+    expect(Telemetry.track("after restriction lifted", undefined, Telemetry.neutral)).toBe(true)
+    yield* Effect.promise(() => Client.shutdown(2000))
+    expect(batches.at(-1)?.map((entry) => entry.event)).toEqual(["after restriction lifted"])
   }),
 )
 
@@ -692,6 +783,41 @@ it.live("revalidates the pinned BYOK clear with opaque ETags and fails closed af
           })
           const initial = yield* resolve(auth, cfg)
           if (initial.status !== "active") throw new Error(JSON.stringify(initial))
+          const tmp = yield* Effect.acquireRelease(
+            Effect.promise(() =>
+              tmpdir({
+                config: {
+                  enabled_providers: ["external"],
+                  provider: {
+                    external: {
+                      npm: "@ai-sdk/openai-compatible",
+                      options: { apiKey: "synthetic-key" },
+                      models: { smoke: { name: "Smoke", limit: { context: 1000, output: 100 } } },
+                    },
+                  },
+                },
+              }),
+            ),
+            (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+          )
+          const visible = () =>
+            Effect.promise(async () => {
+              const app = Server.Default().app
+              const headers = { "x-kilo-directory": tmp.path }
+              const [catalog, config] = await Promise.all([
+                app.request("/provider", { headers }),
+                app.request("/config/providers", { headers }),
+              ])
+              expect(catalog.status).toBe(200)
+              expect(config.status).toBe(200)
+              const rows = (await config.json()) as { providers: { id: string }[] }
+              const connected = (await catalog.json()) as { connected: string[] }
+              return [connected.connected, rows.providers.map((row) => row.id)]
+            })
+          expect(yield* visible()).toEqual([[], []])
+          expect(yield* check(auth, cfg)({ credential: { local: true } }).pipe(Effect.flip)).toMatchObject({
+            reason: "byok",
+          })
           expect(initial.policy.policy).toMatchObject({
             client_configuration: { ...before.body.policy.client_configuration, ...flags },
           })
@@ -718,6 +844,8 @@ it.live("revalidates the pinned BYOK clear with opaque ETags and fails closed af
           })
           expect(cleared.scope).toBe(initial.scope)
           expect(cleared.stamp).not.toBe(initial.stamp)
+          expect(yield* visible()).toEqual([["external"], ["external"]])
+          expect(yield* check(auth, cfg)({ credential: { local: true } })).toBe(cleared.scope)
           clock += 300_000
           expect(yield* resolve(auth, cfg)).toEqual({ ...cleared, expiresAt: clock + 30_000 })
           expect(seen).toEqual([

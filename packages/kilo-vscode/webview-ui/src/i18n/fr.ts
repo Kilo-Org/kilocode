@@ -231,6 +231,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "L'approbation automatique est désactivée. Cliquez pour approuver automatiquement les demandes d'autorisation.",
   "prompt.action.autoApprove.sandboxExcluded": "Les demandes d’escalade du bac à sable sont toujours exclues.",
+  "prompt.action.autoApprove.managed":
+    "Votre organisation exige une approbation manuelle. Votre paramètre enregistré reste inchangé.",
+  "prompt.action.autoApprove.unavailable":
+    "L'approbation automatique est indisponible tant que la politique d'autorisation ne peut pas être vérifiée.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Votre organisation n'autorise pas le mode sans restriction.",
   "prompt.action.enhanceDescription":
     "Le bouton 'Améliorer la requête' aide à améliorer votre demande en fournissant un contexte supplémentaire, des clarifications ou des reformulations. Essayez de taper une demande ici et cliquez à nouveau sur le bouton pour voir comment cela fonctionne.",
   "prompt.action.indexing": "Paramètres d'indexation",
@@ -308,6 +313,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Cette action exécute toute la commande sans les restrictions de système de fichiers et de réseau, pour cette commande uniquement. Git doit écrire dans .git, qui est en lecture seule dans le bac à sable et se trouve hors de l’arborescence de travail pour un worktree lié. Les règles d’autorisation Bash et l’approbation automatique n’approuvent jamais cette demande automatiquement.",
   "ui.permission.manageAutoApprove": "Gérer les règles d'approbation automatique",
+  "ui.permission.managedApproval": "Votre organisation exige une approbation ponctuelle pour cette action.",
   "ui.permission.reject": "Rejeter",
   "ui.permission.feedbackPlaceholder": "Dites à Kilo quoi faire différemment",
   "ui.permission.feedbackHint": "Entrée pour rejeter, Échap pour annuler",
@@ -496,6 +502,8 @@ export const dict = {
   "settings.providers.section.popular": "Fournisseurs populaires",
   "settings.providers.select.placeholder": "Sélectionner un fournisseur...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Votre organisation limite l'utilisation des identifiants locaux pour l'inférence. Sélectionnez un modèle de votre organisation pour ce contexte.",
   "settings.providers.tag.environment": "Environnement",
   "settings.providers.tag.config": "Configuration",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -716,10 +724,6 @@ export const dict = {
   "profile.unavailable": "Impossible de charger votre profil Kilo. Kilo est peut-être injoignable pour le moment.",
   "profile.stale": "Impossible d'actualiser votre profil. Affichage des dernières informations chargées.",
   "profile.action.login": "Se connecter avec Kilo Code",
-  "profile.reconnect.title": "Mode de compte Kilo",
-  "profile.reconnect.description":
-    "Reconnectez Kilo pour faire passer ce compte vers la nouvelle connexion sécurisée. Votre compte reste le même.",
-  "profile.reconnect.action": "Reconnecter Kilo",
   "profile.reconnect.confirm.title": "Est-ce bien votre compte Kilo ?",
   "profile.reconnect.confirm.description":
     "Kilo n'a pas pu vérifier le compte enregistré sur cet appareil et a donc vérifié le compte avec lequel vous vous êtes connecté. L'approbation conserve ce même compte.",
@@ -835,6 +839,7 @@ export const dict = {
   "session.costAlert.continue": "Continuer",
   "session.costAlert.question":
     "Cette session vient de dépasser votre seuil d’alerte par session de {{limit}} et coûte {{cost}}. Continuer ?",
+  "session.costAlert.question.hidden": "Le coût de cette session a atteint le seuil d’alerte. Continuer ?",
   "session.costAlert.stop": "Arrêter",
 
   "ui.sessionTurn.cancel": "Annuler",
@@ -1376,6 +1381,17 @@ export const dict = {
   "settings.providers.notSet": "Non défini (utiliser la valeur par défaut du serveur)",
   "dialog.model.notSet": "Non défini",
   "profile.personalAccount": "Compte personnel",
+  "profile.policyOrganization": "Politique de l’organisation",
+  "profile.policyOrganization.hint":
+    "L’organisation sélectionnée détermine la politique appliquée localement et les modèles disponibles dans Kilo Gateway. Kilo Gateway utilise cette organisation pour les requêtes et la facturation. L’historique hébergé reste inchangé.",
+  "profile.policyOrganization.switchFailed":
+    "Impossible de confirmer la modification de la politique de l’organisation.",
+  "profile.policyOrganization.denied":
+    "La modification de la politique de l’organisation n’a pas été approuvée dans votre navigateur.",
+  "profile.policyOrganization.expired":
+    "Le délai d’approbation dans le navigateur a expiré. Réessayez de modifier la politique de l’organisation.",
+  "profile.policyOrganization.accountMismatch":
+    "Approuvez la modification dans votre navigateur avec le même compte Kilo que dans VS Code.",
   "profile.switchingAccount": "Changement de compte…",
   "profile.unavailableAccount": "Compte indisponible",
   "profile.switchFailed": "Impossible de confirmer le changement de compte.",

@@ -1871,7 +1871,13 @@ const layer = Layer.effect(
       }
       return cached
     })
-    const list = Effect.fn("Provider.list")(() => current().pipe(Effect.map((s) => s.providers)))
+    const list = Effect.fn("Provider.list")(function* () {
+      const s = yield* current()
+      if (!(yield* ManagedInference.clientByokDisabled(auth, config))) return s.providers
+      return ManagedInference.withoutClientCredentials(s.providers, yield* env.all(), (npm) =>
+        Object.hasOwn(BUNDLED_PROVIDERS, npm),
+      )
+    })
     // kilocode_change end
 
     async function resolveSDK(model: Model, s: State, envs: Record<string, string | undefined>) {

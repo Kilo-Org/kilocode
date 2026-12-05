@@ -192,10 +192,6 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         if (payload.reconnect === true && !legacyKiloPresent()) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
-        // A legacy-only account must move through Reconnect; ordinary enrollment would skip its identity check.
-        if (payload.reconnect !== true && legacyKiloPresent()) {
-          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "reconnect_required" } })
-        }
         const start =
           payload.reconnect === true
             ? managedAccountOperation((account) => account.reconnect(payload.flow ?? "device"))

@@ -133,10 +133,11 @@ async function withPolicyStore<T>(run: LocalAccount, use: (store: AccountStore) 
 
 export async function selectPolicyOrganization(
   run: LocalAccount,
-  org: string,
+  org: string | null,
   display: Display,
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
+  verify?: (oauth: AccountClient, account: Grant, policy?: PolicyGrant) => Promise<void>,
 ) {
   const { record, oauth, version, rememberPolicy } = await run(async (store, oauth) => ({
     record: await store.read(signal),
@@ -145,26 +146,35 @@ export async function selectPolicyOrganization(
     rememberPolicy: store.rememberPolicy,
   }))
   if (!version || record?.phase !== "active" || !(await oauth.status(record.grant, signal))) {
-    throw new AccountError("Sign in to your Kilo account before selecting an organization")
+    throw new AccountError("Sign in to your Kilo account before selecting an organization", "inactive")
   }
+  await verify?.(oauth, record.grant)
+  const publish = (policy: PolicyGrant | undefined) =>
+    withPolicyStore(run, async (store) => {
+      signal.throwIfAborted()
+      if (store.version() !== version) {
+        throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
+      }
+      if (record.policy) await store.rememberPolicy(record.policy)
+      store.verify(record.grant.sub)
+      await store.write({ ...record, policy }, signal)
+    })
   let issued: PolicyGrant | undefined
   let journaled = false
   try {
-    await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant, authorized) => {
-      issued = grant
-      await rememberPolicy(grant, version)
-      journaled = true
-      if (!authorized) return
-      await withPolicyStore(run, async (store) => {
-        signal.throwIfAborted()
-        if (store.version() !== version) {
-          throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
-        }
-        if (record.policy) await store.rememberPolicy(record.policy)
-        store.verify(record.grant.sub)
-        await store.write({ ...record, policy: grant }, signal)
+    if (org === null) {
+      if (!record.policy) return
+      await publish(undefined)
+    } else {
+      await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant, authorized) => {
+        issued = grant
+        await rememberPolicy(grant, version)
+        journaled = true
+        if (!authorized) return
+        await verify?.(oauth, record.grant, grant)
+        await publish(grant)
       })
-    })
+    }
   } catch (error) {
     if (issued) {
       const { sid, refresh } = issued
@@ -176,7 +186,10 @@ export async function selectPolicyOrganization(
           if (remaining === 0) {
             throw journaled
               ? new AccountError("Kilo organization revocation is pending; run account logout", "revocation_pending")
-              : new AccountError("Kilo could not save the organization grant or confirm its revocation", "store_unavailable")
+              : new AccountError(
+                  "Kilo could not save the organization grant or confirm its revocation",
+                  "store_unavailable",
+                )
           }
           await sleep(250)
         }

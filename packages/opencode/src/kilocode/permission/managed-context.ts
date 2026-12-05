@@ -1,7 +1,7 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { InstanceRef } from "@/effect/instance-ref"
-import { accountVersionStamp, localAccount, localAccountVersion } from "@/kilocode/account/local"
+import { accountLocation, accountVersionStamp, localAccount, localAccountVersion } from "@/kilocode/account/local"
 import type { AccountRecord } from "@/kilocode/account/store"
 import { AccountError, managedFetch, type AccountClient } from "@/kilocode/account/uts"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
@@ -28,6 +28,16 @@ import { AccountContextError, type AccountReason, type WorkDenied } from "./acco
 
 type Reason = "unavailable" | "unauthorized" | "invalid" | "update-required"
 type Unavailable = { status: "unavailable"; organization: string; reason: Reason; denial?: WorkDenied }
+type Attribution = { origin: string; account: string; current: () => boolean; expiresAt?: number }
+const attributions = new WeakMap<PolicyState, Attribution>()
+
+export const attribution = (state: PolicyState) => attributions.get(state)
+
+function attributed<T extends PolicyState>(state: T, data: Attribution) {
+  attributions.set(state, data)
+  return state
+}
+
 type Personal = {
   status: "personal"
   binding?: WorkBinding
@@ -67,7 +77,7 @@ type LegacySelection = {
   key: string
 }
 type Selection =
-  | { status: "personal" }
+  | Personal
   | Unavailable
   | LegacySelection
   | {
@@ -167,6 +177,7 @@ const client = createPolicyClient({
   now: () => Date.now(),
   storage: { read: (key) => read(key, 300 * 1024), write },
 })
+const exportPolicy = createPolicyClient({ fetch: managedFetch, now: () => Date.now(), maxAge: 0 })
 
 function scoped(url?: URL | null) {
   const match = url?.pathname.match(/\/api\/(?:(?:gateway\/)?v1\/)?organizations(?:\/([^/]+))?(?:\/|$)/)
@@ -204,6 +215,16 @@ async function managedSelection(override?: string): Promise<Selection> {
     if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
     const { record, oauth } = snapshot
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
+    if (!override && record?.phase === "active" && !record.policy) {
+      return attributed(
+        { status: "personal" },
+        {
+          origin: accountLocation().env,
+          account: record.grant.sub,
+          current: () => localAccountVersion() === version,
+        },
+      )
+    }
     if (record?.phase !== "active" || !record.policy) return noSelection
     const { policy } = record
     org = override ?? policy.org
@@ -472,6 +493,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   auth: Auth.Interface,
   config: Config.Interface,
   organization?: string,
+  mode: "cached" | "reload" | "export" = "cached",
 ): Effect.fn.Return<PolicyState> {
   const override = normalize(organization)
   if (organization !== undefined && !override) return unavailable("unknown", "invalid")
@@ -549,7 +571,15 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   })
   if (!org) {
     if (!(yield* valid)) return invalidate(deny("context_changed"))
-    return { status: "personal", binding, scope, matchesBearer: state.matchesBearer }
+    return attributed(
+      { status: "personal", binding, scope, matchesBearer: state.matchesBearer },
+      {
+        origin,
+        account,
+        expiresAt: use?.expiresAt,
+        current: () => states.get(lane) === state,
+      },
+    )
   }
 
   const enrolled = context?.organizations.some((entry) => entry.id === org && entry.managed)
@@ -557,8 +587,10 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   const result =
     managed || enrolled
       ? yield* Effect.promise(() =>
-          client.get({ origin, organization: org, account, token: bearer, os, grantVersion: managed?.version }, () =>
-            Effect.runPromiseWith(ctx)(valid),
+          (mode === "export" ? exportPolicy : client).get(
+            { origin, organization: org, account, token: bearer, os, grantVersion: managed?.version },
+            () => Effect.runPromiseWith(ctx)(valid),
+            mode === "reload",
           ),
         )
       : undefined
@@ -592,19 +624,27 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     state.representation = representation
     state.stamp = hash(representation, randomUUID())
   }
+  const stamp = state.stamp
   const snapshot = {
     organization: org,
     scope,
-    stamp: state.stamp,
+    stamp,
     unrestricted: !entry || unrestricted(entry.policy),
     expiresAt,
     ...(managed ? { managedVersion: accountVersionStamp(managed.version) } : { binding }),
     matchesBearer: state.matchesBearer,
     locked,
   }
+  const data = {
+    origin,
+    account,
+    expiresAt,
+    current: () =>
+      states.get(lane) === state && state.stamp === stamp && (!managed || localAccountVersion() === managed.version),
+  }
   const policy = entry?.policy
-  if (policy?.managed) return { ...snapshot, status: "active", policy }
-  return { ...snapshot, status: "disabled", ...(policy && { policy }) }
+  if (policy?.managed) return attributed({ ...snapshot, status: "active", policy }, data)
+  return attributed({ ...snapshot, status: "disabled", ...(policy && { policy }) }, data)
 })
 
 export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
