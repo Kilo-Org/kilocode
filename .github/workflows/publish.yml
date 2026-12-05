@@ -394,14 +394,20 @@ jobs:
           tar --zstd -xf /tmp/kilo-cli-signed.tar.zst -C dist
 
       - name: Run CLI smoke test
+        env:
+          MATRIX_UNAME: ${{ matrix.uname }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_MODE: ${{ matrix.mode }}
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_PLATFORM: ${{ matrix.platform }}
         run: |
-          test "$(uname -m)" = "${{ matrix.uname }}"
+          test "$(uname -m)" = "$MATRIX_UNAME"
 
           smoke_host() {
             binary="$1"
             "$binary" --version
             helper="$(dirname "$binary")/bwrap"
-            if [[ "${{ matrix.target }}" == linux-* ]]; then
+            if [[ "$MATRIX_TARGET" == linux-* ]]; then
               test -x "$helper"
               grep -q '^SPDX-License-Identifier: LGPL-2.0-or-later$' "$(dirname "$binary")/licenses/bubblewrap/NOTICE"
               "$helper" --version
@@ -430,15 +436,15 @@ jobs:
             )
           }
 
-          if [ "${{ matrix.mode }}" = "host" ]; then
-            smoke_host "./dist/${{ matrix.package }}/bin/kilo"
+          if [ "$MATRIX_MODE" = "host" ]; then
+            smoke_host "./dist/${MATRIX_PACKAGE}/bin/kilo"
             exit 0
           fi
 
           docker run --rm \
-            --platform "${{ matrix.platform }}" \
+            --platform "$MATRIX_PLATFORM" \
             -v "$PWD/dist:/dist:ro" \
-            -e PACKAGE="${{ matrix.package }}" \
+            -e PACKAGE="$MATRIX_PACKAGE" \
             alpine:3.22 \
             sh -c '
               set -eu
@@ -513,8 +519,13 @@ jobs:
 
       - name: Run CLI smoke test
         shell: pwsh
+        # kilocode_change start
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_ARCH: ${{ matrix.arch }}
+        # kilocode_change end
         run: |
-          $package = "${{ matrix.package }}".Replace("/", "\")
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\") # kilocode_change
           $binary = ".\dist\$package\bin\kilo.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -533,7 +544,7 @@ jobs:
             $env:KILO_DISABLE_PROJECT_CONFIG = "1"
             $env:KILO_CONFIG_CONTENT = '{"enabled_providers":["anthropic"]}'
             $env:ANTHROPIC_API_KEY = "dummy"
-            if ("${{ matrix.arch }}" -eq "x64") {
+            if ($env:MATRIX_ARCH -eq "x64") { # kilocode_change
               $env:KILO_PTY_SMOKE = "1"
               & $binary --pure __pty-smoke
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
