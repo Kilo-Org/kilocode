@@ -332,6 +332,64 @@ download_with_progress() {
     return $ret
 }
 
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$1" | awk '{print $NF}'
+    else
+        print_message error "Error: no SHA-256 utility found (need sha256sum, shasum, or openssl)"
+        return 1
+    fi
+}
+
+verify_checksum() {
+    local archive="$1"
+    local name="$2"
+    local version="$3"
+    local sums="${TMPDIR:-/tmp}/kilo_install_sums_$$"
+
+    local status
+    status=$(curl -sL -o "$sums" -w "%{http_code}" "https://github.com/Kilo-Org/kilocode/releases/download/v${version}/kilo-cli-SHA256SUMS" || echo "000")
+    if [ "$status" = "404" ]; then
+        # Releases published before the checksum manifest existed remain installable.
+        rm -f "$sums"
+        print_message warning "${MUTED}Warning: no checksum manifest published for v${version}; skipping verification${NC}"
+        return 0
+    fi
+    if [ "$status" != "200" ]; then
+        rm -f "$sums"
+        print_message error "Error: failed to download the v${version} checksum manifest (HTTP ${status})"
+        return 1
+    fi
+
+    local expected
+    expected=$(awk -v name="$name" '$2 == name { print $1; exit }' "$sums")
+    rm -f "$sums"
+
+    if [ -z "$expected" ]; then
+        print_message error "Error: the v${version} checksum manifest has no digest for ${name}"
+        return 1
+    fi
+
+    local actual
+    if ! actual=$(sha256_file "$archive"); then
+        return 1
+    fi
+
+    if [ "$actual" != "$expected" ]; then
+        print_message error "Error: SHA-256 mismatch for ${name}"
+        print_message error "  expected: ${expected}"
+        print_message error "  actual:   ${actual}"
+        rm -f "$archive"
+        return 1
+    fi
+
+    print_message info "${MUTED}Verified ${NC}${name}${MUTED} checksum${NC}"
+}
+
 download_and_install() {
     # kilocode_change start
     print_message info "\n${MUTED}Installing ${NC}Kilo Code ${MUTED}version: ${NC}$specific_version"
@@ -342,6 +400,11 @@ download_and_install() {
     if [[ "$os" == "windows" ]] || ! [ -t 2 ] || ! download_with_progress "$url" "$tmp_dir/$filename"; then
         # Fallback to standard curl on Windows, non-TTY environments, or if custom progress fails
         curl -f# -L -o "$tmp_dir/$filename" "$url" # kilocode_change
+    fi
+
+    if ! verify_checksum "$tmp_dir/$filename" "$filename" "$specific_version"; then
+        rm -rf "$tmp_dir"
+        exit 1
     fi
 
     if [ "$os" = "linux" ]; then
