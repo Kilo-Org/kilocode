@@ -67,7 +67,6 @@ const ERROR_LINE = /^::error title=kilo-credentials::[A-Za-z0-9 ._:;/()=,?-]{1,3
 const NOTICE_LINE = /^kilo-credentials: .*; retrying in \d+ s \(attempt [23] of 3\)$/
 
 // The union of the secrets of main services/sts/policy/ci-kilocode-*.yaml on Kilo-Org/cloud main.
-// ci-kilocode-app-key-v2 (branch v2) pins an older commit SHA of kilo-credentials.
 const LIVE_KEYS = [
   "KILOCODE_AUR_KEY",
   "KILOCODE_JETBRAINS_MARKETPLACE_TOKEN",
