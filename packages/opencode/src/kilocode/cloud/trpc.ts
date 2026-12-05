@@ -14,6 +14,7 @@ import {
   type GetMessageResultInput,
   type MessageResult,
 } from "./contracts"
+import { readErrorDetail, withDetail } from "./error-detail"
 import { ambiguousAdmissionError, CloudError, ServiceRedirectError, ServiceTransportError } from "./errors"
 import { createBearerHttpClient, type BearerHttpClient, type BearerHttpClientOptions, type BearerRequest } from "./http"
 import { createMessageId } from "./message-id"
@@ -28,6 +29,12 @@ export interface TrpcClient {
   mutation<T>(procedure: Admission, input: unknown, decoder: Decoder<T>): Promise<T>
 }
 
+export interface TrpcClientOptions {
+  readonly http: BearerHttpClient
+  /** Redacted verbatim if the server echoes it in a rejection body. */
+  readonly secret?: string
+}
+
 export interface AgentClient {
   start(input: AgentStartRequest): Promise<AgentStartResponse>
   send(input: AgentSendRequest): Promise<AgentSendResponse>
@@ -40,7 +47,8 @@ export interface AgentClientOptions {
 
 export interface CloudAgentClientOptions extends BearerHttpClientOptions, AgentClientOptions {}
 
-export function createTrpcClient(options: { readonly http: BearerHttpClient }): TrpcClient {
+export function createTrpcClient(options: TrpcClientOptions): TrpcClient {
+  const secrets = options.secret === undefined ? [] : [options.secret]
   return {
     query(procedure, input, decoder) {
       return request(
@@ -50,6 +58,8 @@ export function createTrpcClient(options: { readonly http: BearerHttpClient }): 
           path: `/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}`,
         },
         decoder,
+        undefined,
+        secrets,
       )
     },
     mutation(procedure, input, decoder) {
@@ -63,6 +73,7 @@ export function createTrpcClient(options: { readonly http: BearerHttpClient }): 
         },
         decoder,
         procedure,
+        secrets,
       )
     },
   }
@@ -102,7 +113,7 @@ export function createAgentClient(trpc: TrpcClient, options: AgentClientOptions 
 
 export function createCloudAgentClient(options: CloudAgentClientOptions) {
   const http = createBearerHttpClient(options)
-  return createAgentClient(createTrpcClient({ http }), options)
+  return createAgentClient(createTrpcClient({ http, secret: options.apiKey }), options)
 }
 
 function decode<T>(schema: z.ZodType<T>, input: unknown, message: string) {
@@ -116,6 +127,7 @@ async function request<T>(
   req: BearerRequest,
   decoder: Decoder<T>,
   admission?: Admission,
+  secrets: readonly string[] = [],
 ): Promise<T> {
   const response = await http.request(req).catch((error: unknown) => {
     if (admission !== undefined && (error instanceof ServiceTransportError || error instanceof ServiceRedirectError)) {
@@ -125,9 +137,12 @@ async function request<T>(
   })
 
   if (!response.ok) {
-    await discard(response)
-    if (admission !== undefined && response.status >= 500) throw ambiguousAdmissionError(admission)
-    throw new CloudError(errorMessageForStatus(response.status))
+    if (admission !== undefined && response.status >= 500) {
+      await discard(response)
+      throw ambiguousAdmissionError(admission)
+    }
+    const detail = await readErrorDetail(response, secrets)
+    throw new CloudError(errorMessageForStatus(response.status, detail))
   }
 
   const payload = await readBoundedJson(response).catch(() => {
@@ -148,11 +163,15 @@ async function discard(response: Response) {
   await response.body?.cancel().catch(() => undefined)
 }
 
-function errorMessageForStatus(status: number) {
+function errorMessageForStatus(status: number, detail?: string) {
+  return withDetail(statusMessage(status), status, detail)
+}
+
+function statusMessage(status: number) {
   if (status === 401) return "Cloud Agent rejected authentication"
   if (status === 402) return "Cloud Agent requires additional balance"
   if (status === 403) return "Cloud Agent denied the request"
   if (status === 404) return "Cloud Agent session or message was not found"
   if (status >= 500) return "Cloud Agent is temporarily unavailable"
-  return `Cloud Agent rejected the request with status ${status}`
+  return "Cloud Agent rejected the request"
 }
