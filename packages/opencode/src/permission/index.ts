@@ -743,6 +743,7 @@ const ALIASES = new Map<string, string>([
   ["list_mcp_resources", "read"],
   ["list_mcp_resource_templates", "read"],
   ["read_mcp_resource", "read"],
+  ["kilo_local_recall", "recall"],
 ])
 
 export function permissionFor(tool: string): string {
