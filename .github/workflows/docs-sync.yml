@@ -173,7 +173,8 @@ jobs:
         id: collect
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/docs-sync/collect.mjs --since "${{ steps.wm.outputs.since }}"
+          SINCE: ${{ steps.wm.outputs.since }}
+        run: node .github/docs-sync/collect.mjs --since "$SINCE"
 
       - name: Triage merged PRs (LLM, chunked)
         id: triage
@@ -218,7 +219,7 @@ jobs:
       # packages/kilo-docs, won't include them in the docs PR.
       - name: Restore docs-sync scripts from the dispatched ref
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: git restore --source=${{ github.sha }} -- .github/docs-sync
+        run: git restore --source="$GITHUB_SHA" -- .github/docs-sync
 
       - name: Update docs (Kilo CLI, batched)
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true

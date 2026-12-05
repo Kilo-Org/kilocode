@@ -50,10 +50,13 @@ runs:
         owner: ${{ github.repository_owner }}
 
     - name: Configure git user
+      # kilocode_change start
+      env:
+        APP_SLUG: ${{ steps.apptoken.outputs.app-slug }}
       run: |
-        slug="${{ steps.apptoken.outputs.app-slug }}"
-        git config --global user.name "${slug}[bot]"
-        git config --global user.email "${slug}[bot]@users.noreply.github.com"
+        git config --global user.name "${APP_SLUG}[bot]"
+        git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+      # kilocode_change end
       shell: bash
 
     - name: Clear checkout auth
