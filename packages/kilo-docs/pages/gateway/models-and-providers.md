@@ -64,6 +64,10 @@ Free models are available to both authenticated and anonymous users. Anonymous u
 For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit personal or confidential data. Your use is logged for security purposes and to improve NVIDIA products and services. The logged session data for improvement purposes is not linked to your identity or any persistent identifier. For more information about our data processing practices, see our [Privacy Policy](https://www.nvidia.com/en-us/about-nvidia/privacy-policy/). By interacting with this endpoint, you consent to our collection, recording, and use of such information and the [NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf).
 {% /callout %}
 
+### Expensive models
+
+An administrator can flag specific models as expensive in the gateway configuration. A flagged model shows a ` ($$$$)` suffix after its name in the model list, so you can spot higher-cost options before choosing one. The suffix is a label only — pricing and billing are unchanged, and a free model never shows it.
+
 ## Auto models
 
 Auto virtual models select an underlying model using tier-specific routing. Frontier uses the `x-kilocode-mode` request header. Efficient classifies task difficulty in session context and falls back to a fixed baseline model, Free uses deterministic affinity across available candidates, and Small uses account balance.
