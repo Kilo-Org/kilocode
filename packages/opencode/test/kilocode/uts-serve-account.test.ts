@@ -1388,7 +1388,7 @@ test("the organization picker verifies account context and policy before replaci
     expect(version()).toBe(initial)
     expect(await run((store) => store.read())).toEqual(active)
   }
-  const select = (allow?: boolean, signal = AbortSignal.timeout(5_000)) =>
+  const select = (allow?: boolean | "blocked", signal = AbortSignal.timeout(5_000)) =>
     account.organization(
       choice.id,
       async (url) => {
@@ -1396,13 +1396,20 @@ test("the organization picker verifies account context and policy before replaci
         if (allow === undefined) throw new Error("Organization discovery unexpectedly opened the browser")
         const auth = new URL(url)
         expect(auth.origin + auth.pathname).toBe(server.url.origin + "/authorize")
+        expect(auth.searchParams.get("client_id")).toBe("kilo-cli")
         expect(auth.searchParams.get("scope")).toBe(policyScope)
         expect(auth.searchParams.get("org")).toBe(choice.id)
         const callback = new URL(auth.searchParams.get("redirect_uri") ?? "")
         callback.searchParams.set("state", auth.searchParams.get("state") ?? "")
         callback.searchParams.set("iss", server.url.origin)
-        callback.searchParams.set(allow ? "code" : "error", allow ? "picker_code" : "access_denied")
-        expect((await fetch(callback, { signal })).status).toBe(200)
+        callback.searchParams.set(allow === true ? "code" : "error", allow === true ? "picker_code" : "access_denied")
+        if (allow === "blocked") callback.searchParams.set("error_description", "the account cannot authorize")
+        const response = await fetch(callback, { signal })
+        expect(response.status).toBe(200)
+        const body = await response.text()
+        if (allow === "blocked") expect(body).toContain("could not authorize the organization change")
+        else if (allow) expect(body).toContain("finish changing organizations")
+        else expect(body).toContain("authorization did not complete")
       },
       signal,
     )
@@ -1426,6 +1433,9 @@ test("the organization picker verifies account context and policy before replaci
   })
   await rejects(select(false), { reason: "denied" })
   await unchanged()
+  await rejects(select("blocked"), { reason: "organization_access_blocked" })
+  await unchanged()
+  expect(mints).toEqual([profileScope])
   expect(revoked).toEqual([])
 
   fault = "policy"

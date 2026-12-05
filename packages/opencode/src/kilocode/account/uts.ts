@@ -3,6 +3,7 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID,
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
+import { AccountContextError } from "../permission/account-context-wire"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -993,7 +994,7 @@ export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
 ) => void
 
-type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }
+type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
 
 async function loopback(
@@ -1032,12 +1033,26 @@ async function loopback(
       "Cache-Control": "no-store",
       Connection: "close",
     })
-    response.end(valid ? "Return to Kilo to finish signing in." : "Invalid Kilo sign-in callback.")
-    if (valid) {
-      consumed = true
-      if (code) callback.resolve({ kind: "code", code, receivedAt: Date.now() })
-      else if (error) callback.resolve({ kind: "error", error })
+    if (!valid) {
+      response.end("Invalid Kilo sign-in callback.")
+      return
     }
+    consumed = true
+    if (error) {
+      const blocked =
+        org !== undefined && error === "access_denied" && one("error_description") === "the account cannot authorize"
+      response.end(
+        blocked
+          ? "This account could not authorize the organization change. Return to Kilo for details."
+          : "Kilo authorization did not complete. Return to Kilo for details.",
+      )
+      callback.resolve({ kind: "error", error, blocked })
+      return
+    }
+    response.end(
+      org === undefined ? "Return to Kilo to finish signing in." : "Return to Kilo to finish changing organizations.",
+    )
+    if (code) callback.resolve({ kind: "code", code, receivedAt: Date.now() })
   })
   const listening = Promise.withResolvers<boolean>()
   server.once("error", () => listening.resolve(false))
@@ -1075,6 +1090,13 @@ async function loopback(
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
     if (result.kind === "error") {
+      if (result.blocked) {
+        throw new AccountContextError({
+          reason: "organization_access_blocked",
+          message:
+            "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+        })
+      }
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
       if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied", "denied")

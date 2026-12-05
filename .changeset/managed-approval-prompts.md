@@ -12,3 +12,5 @@ Select an organization's policy from VS Code and use that organization's authori
 Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.
 
 Prompt VS Code users with a legacy Kilo login to sign in again using the new account flow instead of blocking sign-in.
+
+Explain when Kilo refuses to authorize an organization switch instead of reporting it as browser consent denial.

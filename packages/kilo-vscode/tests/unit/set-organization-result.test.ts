@@ -330,6 +330,19 @@ describe("handleSetOrganization", () => {
     expect(refresh).toEqual([])
   })
 
+  it("shows an account authorization refusal and preserves the prior organization", async () => {
+    const error = "Kilo could not authorize this account for the selected organization."
+    const { fake, messages, refresh } = ctx({
+      set: { status: 409, body: { reason: "organization_access_blocked", message: error } },
+      profile: { status: 200, body: profile },
+    })
+    await handleSetOrganization(fake, "org-2", "issuer-refused")
+
+    expect(only(messages)).toMatchObject({ ok: false, error, data: { currentOrgId: "org-1" } })
+    expect(only(messages).reason).toBeUndefined()
+    expect(refresh).toEqual([])
+  })
+
   it("reads back the unchanged selection when Core cancels consent", async () => {
     const { fake, messages, requests } = ctx({
       set: { status: 409, body: { error: "cancelled" } },
