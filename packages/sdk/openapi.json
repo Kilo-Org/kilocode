@@ -13974,6 +13974,15 @@
               ]
             },
             "required": false
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["policy"]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -14085,6 +14094,10 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "policyOrganization": {
+                      "type": "boolean",
+                      "enum": [true]
                     },
                     "accountVersion": {
                       "anyOf": [
@@ -14950,6 +14963,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["policy"]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -14982,27 +15004,41 @@
             }
           },
           "403": {
-            "description": "KiloAccountUnavailable",
+            "description": "Forbidden | KiloAccountUnavailable",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/KiloAccountUnavailable"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_Forbidden"
+                    },
+                    {
+                      "$ref": "#/components/schemas/KiloAccountUnavailable"
+                    }
+                  ]
                 }
               }
             }
           },
           "409": {
-            "description": "KiloAccountContextError",
+            "description": "KiloAccountContextError | KiloManagedAccountError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/KiloAccountContextError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/KiloAccountContextError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/KiloManagedAccountError"
+                    }
+                  ]
                 }
               }
             }
           }
         },
-        "description": "Switch to a different Kilo Gateway organization",
+        "description": "Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.",
         "summary": "Update Kilo Gateway organization",
         "requestBody": {
           "content": {

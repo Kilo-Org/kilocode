@@ -1232,6 +1232,13 @@ export const dict = {
   "settings.providers.notSet": "未設定（使用伺服器預設值）",
   "dialog.model.notSet": "未設定",
   "profile.personalAccount": "個人帳戶",
+  "profile.policyOrganization": "組織原則",
+  "profile.policyOrganization.hint":
+    "這項選擇只會變更在本機套用的原則，不會切換用於模型推論、計費或雲端歷程記錄的帳戶。",
+  "profile.policyOrganization.switchFailed": "無法確認組織原則已變更。",
+  "profile.policyOrganization.denied": "組織原則變更未在瀏覽器中獲得核准。",
+  "profile.policyOrganization.expired": "瀏覽器中的核准要求已逾期。請再試一次變更組織原則。",
+  "profile.policyOrganization.accountMismatch": "請在瀏覽器中使用與 VS Code 相同的 Kilo 帳戶核准這項變更。",
   "profile.switchingAccount": "正在切換帳戶…",
   "profile.unavailableAccount": "無法使用的帳戶",
   "profile.switchFailed": "無法確認帳戶切換。",

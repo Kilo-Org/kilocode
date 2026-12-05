@@ -17583,6 +17583,7 @@ export type KiloProfileData = {
     directory?: string
     workspace?: string
     refresh?: boolean | "true" | "false"
+    scope?: "policy"
   }
   url: "/kilo/profile"
 }
@@ -17630,6 +17631,7 @@ export type KiloProfileResponses = {
       nextBillingAt?: string | null
     } | null
     currentOrgId: string | null
+    policyOrganization?: true
     accountVersion?: string | null
     clientContext?: KiloClientContext
     workDenied?: KiloWorkDenied
@@ -17938,6 +17940,7 @@ export type KiloOrganizationSetData = {
   query?: {
     directory?: string
     workspace?: string
+    scope?: "policy"
   }
   url: "/kilo/organization"
 }
@@ -17948,13 +17951,13 @@ export type KiloOrganizationSetErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
   /**
-   * KiloAccountContextError
+   * KiloAccountContextError | KiloManagedAccountError
    */
-  409: KiloAccountContextError
+  409: KiloAccountContextError | KiloManagedAccountError
 }
 
 export type KiloOrganizationSetError = KiloOrganizationSetErrors[keyof KiloOrganizationSetErrors]

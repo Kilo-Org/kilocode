@@ -1354,6 +1354,15 @@ export const dict = {
   "settings.providers.notSet": "Nije postavljeno (koristi zadano servera)",
   "dialog.model.notSet": "Nije postavljeno",
   "profile.personalAccount": "Osobni račun",
+  "profile.policyOrganization": "Pravila organizacije",
+  "profile.policyOrganization.hint":
+    "Ovo mijenja samo pravila koja se primjenjuju lokalno. Račun za inferenciju modela, naplatu i historiju u oblaku ostaje isti.",
+  "profile.policyOrganization.switchFailed": "Nije moguće potvrditi promjenu pravila organizacije.",
+  "profile.policyOrganization.denied": "Promjena pravila organizacije nije odobrena u vašem pregledniku.",
+  "profile.policyOrganization.expired":
+    "Istekao je rok za odobrenje u pregledniku. Pokušajte ponovo promijeniti pravila organizacije.",
+  "profile.policyOrganization.accountMismatch":
+    "Odobrite promjenu u pregledniku koristeći isti Kilo račun kao u VS Codeu.",
   "profile.switchingAccount": "Prebacivanje računa…",
   "profile.unavailableAccount": "Nedostupan račun",
   "profile.switchFailed": "Nije moguće potvrditi promjenu računa.",

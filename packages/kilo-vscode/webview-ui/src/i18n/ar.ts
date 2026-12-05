@@ -1313,6 +1313,14 @@ export const dict = {
   "settings.providers.notSet": "غير محدد (استخدام الافتراضي)",
   "dialog.model.notSet": "غير محدد",
   "profile.personalAccount": "حساب شخصي",
+  "profile.policyOrganization": "سياسة المؤسسة",
+  "profile.policyOrganization.hint":
+    "يغيّر هذا الخيار السياسة المطبّقة محليًا فقط، ولا يغيّر الحساب المستخدم لاستدلال النماذج أو الفوترة أو السجل المستضاف.",
+  "profile.policyOrganization.switchFailed": "تعذّر تأكيد تغيير سياسة المؤسسة.",
+  "profile.policyOrganization.denied": "لم تتم الموافقة على تغيير سياسة المؤسسة في متصفحك.",
+  "profile.policyOrganization.expired": "انتهت مهلة الموافقة في المتصفح. حاول تغيير سياسة المؤسسة مرة أخرى.",
+  "profile.policyOrganization.accountMismatch":
+    "وافِق على التغيير في متصفحك باستخدام حساب Kilo نفسه الذي تستخدمه في VS Code.",
   "profile.switchingAccount": "جارٍ تبديل الحساب…",
   "profile.unavailableAccount": "حساب غير متاح",
   "profile.switchFailed": "تعذّر تأكيد تبديل الحساب.",

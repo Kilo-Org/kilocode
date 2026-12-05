@@ -390,6 +390,56 @@ try {
   assert.equal(trigger().disabled, false, "the next session starts interactive")
   assert.equal(alert(), null, "the next session must not carry the abandoned attempt")
   assert.equal(trigger().textContent?.includes("Org One"), true, "the next session shows its own account")
+
+  const base = profile("org-1", false)
+  const managed: ProfileData = {
+    ...base,
+    policyOrganization: true,
+    balance: { balance: 24.5 },
+    profile: { email: base.profile.email, organizations: base.profile.organizations },
+  }
+  await push({ type: "profileData", data: managed })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
+  assert.equal(root.querySelector(".account-switcher-balance")?.textContent, "$24.50")
+  assert.equal(trigger().querySelector(".account-switcher-balance"), null, "balance is separate from the policy scope")
+  await open()
+  const list = root.querySelector('[role="listbox"][aria-label="Organization policy"]')
+  assert(list, "the managed menu must be described as a policy picker")
+  const hint = document.getElementById(list.getAttribute("aria-describedby") ?? "")
+  assert.match(hint?.textContent ?? "", /does not switch the account for model inference, billing, or hosted history/i)
+  assert.deepEqual(
+    rows().map((node) => node.querySelector(".account-switcher-item-name")?.textContent),
+    ["Org One", "Org Two"],
+  )
+
+  row("Org Two").click()
+  await settle()
+  const denied = switchPost(switchPosts().length - 1)
+  await push({
+    type: "organizationSwitchResult",
+    requestID: denied.requestID,
+    organizationId: denied.organizationId,
+    ok: false,
+    data: managed,
+    reason: "denied",
+  })
+  assert.match(alert()?.textContent ?? "", /not approved in your browser/)
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
+
+  retryButton().click()
+  await settle()
+  const cancelled = switchPost(switchPosts().length - 1)
+  await push({
+    type: "organizationSwitchResult",
+    requestID: cancelled.requestID,
+    organizationId: cancelled.organizationId,
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(trigger().disabled, false, "a cancellation must re-enable the managed selector")
+  assert.equal(alert(), null, "cancelling the approval is not a denial")
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
 } finally {
   dispose()
   root.remove()

@@ -1322,6 +1322,15 @@ export const dict = {
   "dialog.model.notSet": "Не встановлено",
 
   "profile.personalAccount": "Особистий акаунт",
+  "profile.policyOrganization": "Політика організації",
+  "profile.policyOrganization.hint":
+    "Змінюється лише політика, що застосовується локально. Акаунт для інференсу моделей, оплати й історії в хмарі залишається тим самим.",
+  "profile.policyOrganization.switchFailed": "Не вдалося підтвердити зміну політики організації.",
+  "profile.policyOrganization.denied": "Зміну політики організації не було схвалено в браузері.",
+  "profile.policyOrganization.expired":
+    "Час на схвалення в браузері вичерпано. Спробуйте змінити політику організації ще раз.",
+  "profile.policyOrganization.accountMismatch":
+    "Схваліть зміну в браузері, використовуючи той самий акаунт Kilo, що й у VS Code.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/uk.ts
 

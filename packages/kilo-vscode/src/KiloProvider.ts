@@ -1079,12 +1079,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     if (this.connectionState === "connected" && this.client) {
       console.log("[Kilo New] KiloProvider: 👤 syncWebviewState fetching profile...")
       const client = this.client
-      const generation = accountGeneration()
       await sendProfile(
         client,
         (msg) => this.postMessage(msg),
-        () => retry(() => client.kilo.profile()),
-        () => accountCurrent(generation),
+        () => retry(() => client.kilo.profile({ scope: "policy" })),
+        this.profileCurrent(client),
       )
 
       if (this.currentSession) {
@@ -1668,7 +1667,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
               ? message.requestID
               : crypto.randomUUID()
           if (typeof message.organizationId === "string" || message.organizationId === null) {
-            await withAccountTransition(() => handleSetOrganization(this.authCtx, message.organizationId, requestID))
+            await this.switchOrganization(message.organizationId, requestID)
             break
           }
           // A malformed id cannot be dispatched, but the caller still waits for its
@@ -2332,13 +2331,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
             // Profile fetch is best-effort — returns 401 when user isn't logged into gateway.
             const sdkClient = this.client
             if (sdkClient) {
-              const generation = accountGeneration()
-              await sendProfile(
-                sdkClient,
-                (msg) => this.postMessage(msg),
-                undefined,
-                () => accountCurrent(generation),
-              )
+              await sendProfile(sdkClient, (msg) => this.postMessage(msg), undefined, this.profileCurrent(sdkClient))
             }
             await this.syncWebviewState("sse-connected")
             await this.flushPendingSessionRefresh("sse-connected")
@@ -5785,9 +5778,56 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     await handleLogout(this.authCtx)
   }
 
+  private profileCurrent(client: KiloClient): () => boolean {
+    const generation = accountGeneration()
+    const scope = accountScope()
+    const version = cliAccountVersion()
+    return () =>
+      this.client === client &&
+      accountCurrent(generation) &&
+      accountScope() === scope &&
+      cliAccountVersion() === version
+  }
+
+  private async switchOrganization(id: string | null, requestID: string): Promise<void> {
+    // Every surface uses this shared account. Don't start a second consent while a change is in flight.
+    if (accountScope() === undefined) {
+      this.postMessage({ type: "organizationSwitchResult", requestID, organizationId: id, ok: false, data: null })
+      return
+    }
+    const basis = this.authCtx
+    const generation = accountGeneration()
+    const ctx: AuthContext = {
+      ...basis,
+      accountGeneration: () => generation,
+      disposeGlobal: (canPublish) => this.disposeGlobal(canPublish, basis.client),
+    }
+    await withAccountTransition(async () => {
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: vscode.l10n.t("Updating Kilo organization. Check your browser if approval is required."),
+          cancellable: true,
+        },
+        async (_progress, token) => {
+          const ctrl = new AbortController()
+          const cancel = token.onCancellationRequested(() => ctrl.abort())
+          if (token.isCancellationRequested) ctrl.abort()
+          try {
+            await handleSetOrganization(ctx, id, requestID, ctrl.signal)
+          } finally {
+            cancel.dispose()
+          }
+        },
+      )
+    })
+  }
+
   private get authCtx(): AuthContext {
+    const client = this.client
     return {
-      client: this.client,
+      client,
+      ownsBackend: () => this.client === client,
       postMessage: (msg) => this.postMessage(msg),
       getWorkspaceDirectory: () => this.getWorkspaceDirectory(),
       disposeGlobal: (canPublishProfile) => this.disposeGlobal(canPublishProfile),
@@ -5934,7 +5974,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     await gate
     const phase = accountPhase()
     if (!current() || phase.kind === "signing-out" || phase.kind === "reconnecting") return
-    const result = await client.kilo.profile().catch(() => undefined)
+    const result = await client.kilo.profile({ scope: "policy" }).catch(() => undefined)
     const data = result?.data
     const version = data?.accountVersion
     if (!data || !current() || typeof version !== "string") return

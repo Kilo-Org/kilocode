@@ -1342,6 +1342,14 @@ export const dict = {
   "dialog.model.notSet": "تنظیم نشده",
 
   "profile.personalAccount": "حساب شخصی",
+  "profile.policyOrganization": "سیاست سازمان",
+  "profile.policyOrganization.hint":
+    "این گزینه فقط سیاستی را که به‌صورت محلی اعمال می‌شود تغییر می‌دهد. حسابی که برای استنتاج مدل، صورت‌حساب و تاریخچهٔ میزبانی‌شده استفاده می‌شود تغییر نمی‌کند.",
+  "profile.policyOrganization.switchFailed": "تغییر سیاست سازمان تأیید نشد.",
+  "profile.policyOrganization.denied": "تغییر سیاست سازمان در مرورگر شما تأیید نشد.",
+  "profile.policyOrganization.expired": "مهلت تأیید در مرورگر به پایان رسید. دوباره برای تغییر سیاست سازمان تلاش کنید.",
+  "profile.policyOrganization.accountMismatch":
+    "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",
   "profile.unavailableAccount": "حساب در دسترس نیست",
   "profile.switchFailed": "تغییر حساب تأیید نشد.",

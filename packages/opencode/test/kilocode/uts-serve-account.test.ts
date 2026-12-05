@@ -103,6 +103,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     },
     async status() { expect(storeState.held).toBe(false); counts.status++; return true },
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
+    async organizations() { throw new Error("unexpected organization discovery") },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async hostedCredential() { throw new Error("unexpected hosted credential mint") },
@@ -1251,6 +1252,218 @@ test("a failed organization publish leaves the selected grant usable", async () 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("the organization picker verifies account context and policy before replacing a stored selection", async () => {
+  await using tmp = await workspaceFixture()
+  const dir = join(tmp.path, "account")
+  const custody = fileCredentials(dir)
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey
+    .export({ type: "pkcs8", format: "der" })
+    .toString("base64url")
+  const personal = { ...grant, key }
+  const policy = (org: string) => {
+    const sid = randomUUID()
+    const refresh =
+      "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    return { ...personal, org, sid, refresh }
+  }
+  const choice = { id: randomUUID(), name: "Verified Organization", role: "member" }
+  const previous = policy(randomUUID())
+  const active = { phase: "active", grant: personal, policy: previous } as const
+  let candidate = policy(choice.id)
+  let fault = ""
+  let opens = 0
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const mints: string[] = []
+  const revoked: string[] = []
+  const policyScope = "kilo-api:permission-policy.read"
+  const env = "development"
+  const exp = Math.floor(Date.now() / 1000) + 60
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url)
+      const aud = "kilo-api"
+      const identity = { sub, sid, iss: url.origin, env, client_id: "kilo-cli", exp }
+      const token = (claims: object) => "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+      const profileToken = token({ ...identity, aud, scope: profileScope })
+      const policyToken = token({ ...identity, aud, scope: policyScope, org: candidate.org, sid: candidate.sid })
+      const allowed = (value: string) => req.headers.get("authorization") === `Bearer ${value}`
+      if (url.pathname === "/api/profile" && url.search === "?client_context=v1") {
+        if (
+          req.method !== "GET" ||
+          !allowed(profileToken) ||
+          req.headers.has("dpop") ||
+          req.headers.has("x-kilocode-organizationid")
+        )
+          return new Response(null, { status: 403 })
+        return Response.json({
+          user: { ...profile, id: fault === "identity" ? "other-subject" : sub },
+          organizations: fault === "membership" ? [] : [choice],
+          hasPersonalAccount: true,
+          clientContext: {
+            status: "available",
+            organizations: [{ id: choice.id, managed: true }, { id: previous.org, managed: true }],
+            lockedOrganizationId: fault === "lock" ? previous.org : null,
+            ...(fault === "lock" && { lockedOrganization: { name: "Required Organization", status: "available" } }),
+          },
+        })
+      }
+      if (url.pathname === `/api/organizations/${choice.id}/policy/permission`) {
+        if (req.method !== "GET" || !allowed(policyToken) || fault === "policy")
+          return new Response(null, { status: 403 })
+        if (fault === "pause") {
+          checking.resolve()
+          await release.promise
+        }
+        return Response.json(
+          { schema_version: 1, organization_id: choice.id, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+          { headers: { etag: '"picker"' } },
+        )
+      }
+      if (req.method !== "POST") return new Response(null, { status: 404 })
+      const form = await req.formData()
+      if (url.pathname === "/introspect" && form.get("token") === personal.refresh)
+        return Response.json({ ...identity, active: true, token_type: "refresh_token", scope: profileScope })
+      if (url.pathname === "/revoke") {
+        const item = [candidate, previous].find((item) => item.refresh === form.get("token"))
+        if (!item) return new Response(null, { status: 400 })
+        revoked.push(item.sid)
+        return new Response(null, { status: 200 })
+      }
+      if (url.pathname !== "/token") return new Response(null, { status: 404 })
+      const scope = form.get("scope")
+      mints.push(String(scope))
+      if (
+        form.getAll("scope").length !== 1 ||
+        form.getAll("resource").join(" ") !== `urn:kilo:service:${aud}` ||
+        !req.headers.has("dpop")
+      )
+        return new Response(null, { status: 400 })
+      const code = form.get("grant_type") === "authorization_code" && form.get("code") === "picker_code"
+      const refresh = form.get("grant_type") === "refresh_token" && form.get("refresh_token")
+      const access =
+        scope === profileScope && refresh === personal.refresh
+          ? profileToken
+          : scope === policyScope && (code || refresh === candidate.refresh)
+            ? policyToken
+            : undefined
+      if (!access || typeof scope !== "string") return new Response(null, { status: 400 })
+      const standard = { access_token: access, expires_in: 60, token_type: "Bearer", scope }
+      return Response.json({
+        ...standard,
+        issued_tokens: [{ ...standard, audience: aud }],
+        ...(code && { refresh_token: candidate.refresh, refresh_token_expires_in: 3_600 }),
+      })
+    },
+  })
+  const endpoints = {
+    KILO_CLI_UTS_DEV_ISSUER: server.url.origin,
+    KILO_CLI_UTS_DEV_PROFILE: server.url.origin + "/api/profile",
+  }
+  const oauth = (() => {
+    const saved = Object.keys(endpoints).map((name) => [name, process.env[name]] as const)
+    try {
+      Object.assign(process.env, endpoints)
+      return client(env)
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  })()
+  const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), custody)
+  const version = () => accountStoreVersion(dir, env)
+  const account = managedAccount(run, version)
+  await run(async (store) => {
+    store.verify(personal.sub)
+    await store.write(active)
+  })
+  const initial = version()
+  const unchanged = async () => {
+    expect(version()).toBe(initial)
+    expect(await run((store) => store.read())).toEqual(active)
+  }
+  const select = (allow?: boolean, signal = AbortSignal.timeout(5_000)) =>
+    account.organization(
+      choice.id,
+      async (url) => {
+        opens++
+        if (allow === undefined) throw new Error("Organization discovery unexpectedly opened the browser")
+        const auth = new URL(url)
+        expect(auth.origin + auth.pathname).toBe(server.url.origin + "/authorize")
+        expect(auth.searchParams.get("scope")).toBe(policyScope)
+        expect(auth.searchParams.get("org")).toBe(choice.id)
+        const callback = new URL(auth.searchParams.get("redirect_uri") ?? "")
+        callback.searchParams.set("state", auth.searchParams.get("state") ?? "")
+        callback.searchParams.set("iss", server.url.origin)
+        callback.searchParams.set(allow ? "code" : "error", allow ? "picker_code" : "access_denied")
+        expect((await fetch(callback, { signal })).status).toBe(200)
+      },
+      signal,
+    )
+
+  for (const [mode, reason] of [
+    ["identity", "account_mismatch"],
+    ["lock", "organization_locked"],
+    ["membership", "organization_unknown"],
+  ] as const) {
+    fault = mode
+    await rejects(select(), { reason })
+    await unchanged()
+  }
+  expect(opens).toBe(0)
+  expect(mints).toEqual([profileScope])
+
+  fault = ""
+  expect(await oauth.organizations(personal, AbortSignal.timeout(5_000), true)).toMatchObject({
+    account: sub,
+    profile: { organizations: [choice] },
+  })
+  await rejects(select(false), { reason: "denied" })
+  await unchanged()
+  expect(revoked).toEqual([])
+
+  fault = "policy"
+  const refused = candidate.sid
+  await rejects(select(true), { reason: "policy_unavailable" })
+  await unchanged()
+  expect(revoked).toEqual([refused])
+
+  fault = "pause"
+  candidate = policy(choice.id)
+  const cancelled = candidate.sid
+  const abort = new AbortController()
+  const pending = select(true, AbortSignal.any([abort.signal, AbortSignal.timeout(5_000)])).catch((error: unknown) => error)
+  try {
+    await Promise.race([
+      checking.promise,
+      pending.then((cause) => {
+        throw new Error("Selection settled without requesting the organization policy", { cause })
+      }),
+    ])
+    await unchanged()
+    abort.abort()
+    expect(await pending).toBe(abort.signal.reason)
+    await unchanged()
+  } finally {
+    abort.abort()
+    release.resolve()
+    await pending
+  }
+  expect(revoked).toEqual([refused, cancelled])
+
+  fault = ""
+  candidate = policy(choice.id)
+  expect(await select(true)).toBe(true)
+  expect(await run((store) => store.read())).toEqual({ ...active, policy: candidate })
+  expect(version()).not.toBe(initial)
+  expect(mints).toEqual([profileScope, policyScope, policyScope, policyScope, policyScope, policyScope, policyScope])
+  expect(revoked).toEqual([refused, cancelled, previous.sid])
 })
 
 test("logout revokes recoverable grants even when a journal credential is absent", async () => {

@@ -7261,12 +7261,13 @@ export class Organization extends HeyApiClient {
   /**
    * Update Kilo Gateway organization
    *
-   * Switch to a different Kilo Gateway organization
+   * Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.
    */
   public set<ThrowOnError extends boolean = false>(
     parameters: {
       directory?: string
       workspace?: string
+      scope?: "policy"
       organizationId: string | null
     },
     options?: Options<never, ThrowOnError>,
@@ -7278,6 +7279,7 @@ export class Organization extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
             { in: "body", key: "organizationId" },
           ],
         },
@@ -7391,6 +7393,7 @@ export class Kilo extends HeyApiClient {
       directory?: string
       workspace?: string
       refresh?: boolean | "true" | "false"
+      scope?: "policy"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -7402,6 +7405,7 @@ export class Kilo extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "query", key: "refresh" },
+            { in: "query", key: "scope" },
           ],
         },
       ],

@@ -42,7 +42,7 @@ The prepared Cloud worktree is under the local temporary `kilo/policy-lab.HeRrRh
 - Use Enterprise org `a4f1c2d3-0000-4000-8000-9a1b2c3d4e01`. The local admin is `kilo-policy-admin@example.com`; the VS Code member is `kilo-policy-member@example.com`.
 - In local Cloud, open the org's Groups / Policies page. Edit the **VS Code policy smoke test** policy and leave it attached under Defaults.
 - Run `/reload` in the isolated VS Code window, then check that `/permission/policy` reports `active` and the expected revision and flags. This verifies delivery, not PostHog network suppression.
-- If the profile needs enrollment again, use local UTS email sign-in with the synthetic member and its protected development mail outbox. Select the organization via `kilo account select-organization <org-id>` under the same isolated home and development endpoint environment. Never print the outbox key or credentials.
+- If the profile needs enrollment again, use local UTS email sign-in with the synthetic member and its protected development mail outbox. In VS Code Profile, choose the test organization under **Organization policy** and approve in the local UTS browser. This selects policy scope only; it does not change Gateway inference, billing, or hosted history. Never print the outbox key or credentials.
 - To recreate lost fixtures, follow Cloud's `DEVELOPMENT.md` in a dedicated checkout. Migrate both databases and use `dev:seed app:mobile-org-admin` with synthetic users. The test member needs the same account ID and direct org membership in both databases, plus a local UTS email sign-in method. Allowlist the Enterprise org for Organization permission policy and attach a default client policy.
 
 ## Stop without deleting state

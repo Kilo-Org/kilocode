@@ -1349,6 +1349,15 @@ export const dict = {
   "settings.providers.notSet": "Не задано (использовать значение сервера по умолчанию)",
   "dialog.model.notSet": "Не задано",
   "profile.personalAccount": "Личный аккаунт",
+  "profile.policyOrganization": "Политика организации",
+  "profile.policyOrganization.hint":
+    "Меняется только политика, применяемая локально. Аккаунт для инференса моделей, оплаты и облачной истории остаётся прежним.",
+  "profile.policyOrganization.switchFailed": "Не удалось подтвердить изменение политики организации.",
+  "profile.policyOrganization.denied": "Изменение политики организации не было одобрено в браузере.",
+  "profile.policyOrganization.expired":
+    "Время на одобрение в браузере истекло. Попробуйте изменить политику организации ещё раз.",
+  "profile.policyOrganization.accountMismatch":
+    "Одобрите изменение в браузере с тем же аккаунтом Kilo, что и в VS Code.",
   "profile.switchingAccount": "Переключение аккаунта…",
   "profile.unavailableAccount": "Недоступный аккаунт",
   "profile.switchFailed": "Не удалось подтвердить переключение аккаунта.",

@@ -1358,6 +1358,15 @@ export const dict = {
   "settings.providers.notSet": "Nie ustawiono (użyj domyślnego serwera)",
   "dialog.model.notSet": "Nie ustawiono",
   "profile.personalAccount": "Konto osobiste",
+  "profile.policyOrganization": "Zasady organizacji",
+  "profile.policyOrganization.hint":
+    "Zmieniają się tylko zasady stosowane lokalnie. Konto używane do wnioskowania przez modele, rozliczeń i historii w chmurze pozostaje bez zmian.",
+  "profile.policyOrganization.switchFailed": "Nie udało się potwierdzić zmiany zasad organizacji.",
+  "profile.policyOrganization.denied": "Zmiana zasad organizacji nie została zatwierdzona w przeglądarce.",
+  "profile.policyOrganization.expired":
+    "Minął czas na zatwierdzenie zmiany w przeglądarce. Spróbuj ponownie zmienić zasady organizacji.",
+  "profile.policyOrganization.accountMismatch":
+    "Zatwierdź zmianę w przeglądarce, używając tego samego konta Kilo co w VS Code.",
   "profile.switchingAccount": "Przełączanie konta…",
   "profile.unavailableAccount": "Konto niedostępne",
   "profile.switchFailed": "Nie udało się potwierdzić przełączenia konta.",

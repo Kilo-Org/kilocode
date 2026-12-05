@@ -1379,6 +1379,16 @@ export const dict = {
   "settings.providers.notSet": "Nicht festgelegt (Server-Standard verwenden)",
   "dialog.model.notSet": "Nicht festgelegt",
   "profile.personalAccount": "Persönliches Konto",
+  "profile.policyOrganization": "Organisationsrichtlinie",
+  "profile.policyOrganization.hint":
+    "Nur die lokal angewendete Richtlinie ändert sich. Das Konto für Modellinferenz, Abrechnung und Cloud-Verlauf bleibt gleich.",
+  "profile.policyOrganization.switchFailed": "Die Änderung der Organisationsrichtlinie konnte nicht bestätigt werden.",
+  "profile.policyOrganization.denied":
+    "Die Änderung der Organisationsrichtlinie wurde in deinem Browser nicht genehmigt.",
+  "profile.policyOrganization.expired":
+    "Die Frist zur Genehmigung im Browser ist abgelaufen. Versuche erneut, die Organisationsrichtlinie zu ändern.",
+  "profile.policyOrganization.accountMismatch":
+    "Genehmige die Änderung im Browser mit demselben Kilo-Konto wie in VS Code.",
   "profile.switchingAccount": "Konto wird gewechselt…",
   "profile.unavailableAccount": "Nicht verfügbares Konto",
   "profile.switchFailed": "Kontowechsel konnte nicht bestätigt werden.",

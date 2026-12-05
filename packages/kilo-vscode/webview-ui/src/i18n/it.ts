@@ -1208,6 +1208,15 @@ export const dict = {
   "settings.providers.select.placeholder": "Seleziona provider...",
   "dialog.model.notSet": "Non impostato",
   "profile.personalAccount": "Account personale",
+  "profile.policyOrganization": "Criteri dell’organizzazione",
+  "profile.policyOrganization.hint":
+    "Cambiano solo i criteri applicati in locale. L’account usato per l’inferenza dei modelli, la fatturazione e la cronologia nel cloud non cambia.",
+  "profile.policyOrganization.switchFailed": "Impossibile confermare la modifica dei criteri dell’organizzazione.",
+  "profile.policyOrganization.denied": "La modifica dei criteri dell’organizzazione non è stata approvata nel browser.",
+  "profile.policyOrganization.expired":
+    "Il tempo per l’approvazione nel browser è scaduto. Prova di nuovo a modificare i criteri dell’organizzazione.",
+  "profile.policyOrganization.accountMismatch":
+    "Approva la modifica nel browser con lo stesso account Kilo che usi in VS Code.",
   "profile.switchingAccount": "Cambio account...",
   "profile.unavailableAccount": "Account non disponibile",
   "profile.switchFailed": "Impossibile confermare il cambio di account.",

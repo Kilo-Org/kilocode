@@ -1321,6 +1321,15 @@ export const dict = {
   "dialog.model.notSet": "Ayarlanmadı",
 
   "profile.personalAccount": "Kişisel Hesap",
+  "profile.policyOrganization": "Kuruluş ilkesi",
+  "profile.policyOrganization.hint":
+    "Bu seçim yalnızca yerel olarak uygulanan ilkeyi değiştirir. Model çıkarımı, faturalandırma ve buluttaki geçmiş için kullanılan hesap değişmez.",
+  "profile.policyOrganization.switchFailed": "Kuruluş ilkesi değişikliği doğrulanamadı.",
+  "profile.policyOrganization.denied": "Kuruluş ilkesi değişikliği tarayıcınızda onaylanmadı.",
+  "profile.policyOrganization.expired":
+    "Tarayıcıda onay verme süresi doldu. Kuruluş ilkesini değiştirmeyi tekrar deneyin.",
+  "profile.policyOrganization.accountMismatch":
+    "Değişikliği tarayıcınızda VS Code'da kullandığınız Kilo hesabıyla onaylayın.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 

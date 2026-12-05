@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileCredentials } from "../../src/kilocode/account/file"
 import { withAccountStore } from "../../src/kilocode/account/store"
@@ -13,14 +13,15 @@ const persisted = { kilo: { type: "api", key: "test-persisted-canary" } }
 const password = "test-host-basic"
 const basic = (value: string) => `Basic ${Buffer.from(`kilo:${value}`).toString("base64")}`
 const linux = test.skipIf(process.platform !== "linux")
+const organization = "/kilo/organization?scope=policy"
 
 async function listening(stdout: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder()
   let output = ""
   for await (const chunk of stdout) {
     output += decoder.decode(chunk, { stream: true })
-    const url = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
-    if (url) return url
+    const port = output.match(/listening on http:\/\/(?:127\.0\.0\.1|0\.0\.0\.0):(\d+)/)?.[1]
+    if (port) return `http://127.0.0.1:${port}`
   }
   throw new Error("CLI exited before listening")
 }
@@ -60,13 +61,22 @@ function serve(root: string, env: Record<string, string>, binary?: string) {
   return cli(root, ["serve", "--hostname", "127.0.0.1", "--port", "0"], env, binary)
 }
 
-function request(base: string, root: string, path: string, method = "GET", payload?: object, auth?: string) {
+function request(
+  base: string,
+  root: string,
+  path: string,
+  method = "GET",
+  payload?: object,
+  auth?: string,
+  headers?: Record<string, string>,
+) {
   return fetch(base + path, {
     method,
     headers: {
       "content-type": "application/json",
       "x-kilo-directory": root,
       ...(auth !== undefined && { authorization: auth }),
+      ...headers,
     },
     ...(payload !== undefined && { body: JSON.stringify(payload) }),
     signal: AbortSignal.timeout(path === "/doc" ? 15_000 : 4_000),
@@ -148,6 +158,7 @@ async function passwordless() {
       for (const [path, method, payload] of [
         ["/kilo/auth-status", "GET"],
         ["/kilo/profile", "GET"],
+        [organization, "POST", { organizationId: randomUUID() }],
         ["/provider/kilo/oauth/authorize", "POST", { method: 1 }],
         ["/provider/kilo/oauth/callback", "POST", { method: 0 }],
         ["/provider/kilo/oauth", "DELETE"],
@@ -156,7 +167,8 @@ async function passwordless() {
         const denied = await request(base, root, path, method, payload, auth)
         expect(denied.status, path).toBe(401)
         expect(denied.headers.get("www-authenticate"), path).toBe('Basic realm="Secure Area"')
-        if (path === "/kilo/profile") expect(await denied.json(), path).toEqual({ _tag: "Unauthorized" })
+        if (path === "/kilo/profile" || path === organization)
+          expect(await denied.json(), path).toEqual({ _tag: "Unauthorized" })
         else expect(await denied.text(), path).toBe("")
       }
       expect((await request(base, root, "/config/overlay?scope=global")).status).toBe(200)
@@ -382,7 +394,6 @@ async function fenced() {
     expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
     for (const [path, method, payload] of [
       ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
-      ["/kilo/organization", "POST", { organizationId: "test-org" }],
       ["/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }],
       ["/kilocode/provider-usage", "GET"],
       ["/kilo/modes", "GET"],
@@ -420,6 +431,55 @@ async function fenced() {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+  "organization selection validates UUIDs and requires a local HTTP peer",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-organization-"))
+    // `kilo serve --port 0` tries 4096 first, not an ephemeral port.
+    const socket = Bun.listen({ hostname: "0.0.0.0", port: 0, socket: { data() {} } })
+    const port = String(socket.port)
+    socket.stop(true)
+    const child = cli(root, ["serve", "--hostname", "0.0.0.0", "--port", port], { KILO_SERVER_PASSWORD: password })
+    try {
+      const base = await listening(child.stdout)
+      const own = new URL(base)
+      expect(own.port).toBe(port)
+      const auth = basic(password)
+      const selection = { organizationId: randomUUID() }
+      const malformed = await request(base, root, organization, "POST", { organizationId: "test-org" }, auth)
+      expect(malformed.status, await malformed.text()).toBe(400)
+      const signedOut = await request(base, root, organization, "POST", selection, auth)
+      expect(signedOut.status).toBe(401)
+      expect(signedOut.headers.get("www-authenticate")).toBeNull()
+      const forwarded = {
+        forwarded: `for=127.0.0.1;host="${own.host}";proto=http`,
+        "x-forwarded-for": "127.0.0.1",
+        "x-forwarded-host": own.host,
+        "x-forwarded-proto": "http",
+      }
+      const forged = await request(base, root, organization, "POST", selection, auth, {
+        ...forwarded,
+        origin: "http://other.invalid",
+      })
+      expect(forged.status).toBe(403)
+      const address = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === "IPv4" && !entry.internal)
+      if (address) {
+        const foreign = await request(`http://${address.address}:${port}`, root, organization, "POST", selection, auth, {
+          ...forwarded,
+          host: own.host,
+          origin: base,
+        })
+        expect(foreign.status).toBe(403)
+      }
+    } finally {
+      child.kill()
+      await child.exited
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)
 
 linux(
   "managed logout reports local reset to the host when no credential is available",
@@ -616,11 +676,21 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
   }
 }, 35_000)
 
-linux("a refused enrollment settles and permits reconnect on the same CLI server", async () => {
+// The source CLI uses file custody on macOS; do not enroll test credentials with a compiled CLI there.
+const enroll = process.platform === "darwin" && !compiled ? test : linux
+
+enroll("a refused enrollment settles and permits reconnect on the same CLI server", async () => {
   const root = await mkdtemp(join(tmpdir(), "kilo-uts-reconnect-refusal-"))
   const sub = "reconnect-fixture"
   const sid = randomUUID()
   const scope = "kilo-api:profile.read"
+  const verified = { id: randomUUID(), name: "Verified Organization", role: "member" }
+  const stale = { id: randomUUID(), name: "Unverified Organization", role: "owner" }
+  const context = {
+    status: "available",
+    lockedOrganizationId: null,
+    organizations: [{ id: verified.id, managed: true }],
+  }
   const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
   const issued = new Set<string>()
   const reads = new Set<string>()
@@ -665,14 +735,16 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
             !bearer ||
             !issued.has(bearer) ||
             req.method !== "GET" ||
-            search ||
+            (search && (pathname !== "/api/profile" || search !== "?client_context=v1")) ||
             req.headers.has("x-kilocode-organizationid")
           )
             return new Response(null, { status: 401 })
-          reads.add(pathname)
-          return pathname === "/api/profile"
-            ? Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
-            : Response.json({ balance: 1, isDepleted: false })
+          reads.add(pathname + search)
+          if (pathname === "/api/profile/balance") return Response.json({ balance: 1, isDepleted: false })
+          return Response.json({
+            user: { id: sub, email: `${sub}@example.invalid`, name: null },
+            ...(search && { organizations: [verified, stale], hasPersonalAccount: true, clientContext: context }),
+          })
         }
         default:
           return new Response(null, { status: 404 })
@@ -721,23 +793,35 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
       legacyAccount: false,
       uts: { state: "signed_in", displayName: `${sub}@example.invalid`, version: expect.any(String) },
     })
-    const profile = await host("/kilo/profile?refresh=true", "GET")
+    const plain = await host("/kilo/profile", "GET")
+    expect(plain.status).toBe(200)
+    const personal = await plain.json()
+    expect(personal.currentOrgId).toBeNull()
+    expect(personal).not.toHaveProperty("policyOrganization")
+    expect(personal.profile).not.toHaveProperty("organizations")
+    const legacy = await host("/kilo/organization", "POST", { organizationId: verified.id })
+    expect(legacy.status).toBe(403)
+    expect(await legacy.json()).toMatchObject({ error: "not_available_in_this_mode" })
+    const profile = await host("/kilo/profile?refresh=true&scope=policy", "GET")
     expect(profile.status).toBe(200)
     const projection = await profile.json()
     expect(projection).toMatchObject({
-      profile: { email: `${sub}@example.invalid` },
+      profile: { email: `${sub}@example.invalid`, hasPersonalAccount: true },
       balance: { balance: 1 },
       currentOrgId: null,
+      policyOrganization: true,
       accountVersion: body.uts.version,
+      clientContext: { ...context, hasPersonalAccount: true },
     })
-    for (const value of [body, projection]) {
-      expect(value).not.toHaveProperty("clientContext")
-      expect(value).not.toHaveProperty("workDenied")
-    }
-    const denied = await host("/kilo/organization", "POST", { organizationId: randomUUID() })
-    expect(denied.status).toBe(403)
-    expect(await denied.json()).toEqual({ error: "not_available_in_this_mode" })
-    expect(reads).toEqual(new Set(["/api/profile", "/api/profile/balance"]))
+    expect(projection.profile.organizations).toEqual([verified])
+    expect(body).not.toHaveProperty("clientContext")
+    expect(body).not.toHaveProperty("policyOrganization")
+    expect(body).not.toHaveProperty("workDenied")
+    expect(projection).not.toHaveProperty("workDenied")
+    const denied = await host(organization, "POST", { organizationId: stale.id })
+    expect(denied.status).toBe(409)
+    expect(await denied.json()).toMatchObject({ reason: "organization_unknown" })
+    expect(reads).toEqual(new Set(["/api/profile", "/api/profile/balance", "/api/profile?client_context=v1"]))
     const response = JSON.stringify([body, projection])
     expect(response).not.toContain(refresh)
     expect(response).not.toContain(persisted.kilo.key)

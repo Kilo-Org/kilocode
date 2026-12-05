@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
+import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import {
   accountVersionStamp,
   enroll,
   localAccount,
   localAccountVersion,
   revokeAccount,
+  selectPolicyOrganization,
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
@@ -14,6 +16,7 @@ import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import {
   AccountError,
   environment,
+  managedFetch,
   type AccountClient,
   type Environment,
   type Grant,
@@ -22,6 +25,7 @@ import {
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 
 export interface HostedAccount {
   userID: string
@@ -95,6 +99,15 @@ export type PresenceSession = {
 const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
 const STORE_BUSY_RETRY_MS = 100
+const policies = createPolicyClient({ fetch: managedFetch, maxAge: 0 })
+const os =
+  process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : process.platform === "linux"
+        ? "linux"
+        : "other"
 
 export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
@@ -439,6 +452,83 @@ export function managedAccount(
       }
     }
     return { state: failure("account_busy") }
+  }
+
+  async function profile(refresh: boolean, signal: AbortSignal) {
+    const result = await read(true)
+    if (!("profile" in result)) return result
+    const owner = state
+    const lease = cached?.lease
+    if (!lease || accountVersionStamp(lease.version ?? "") !== result.state.version) throw fail("account_busy")
+    const context = await lease.oauth.organizations(lease.grant, signal, refresh)
+    signal.throwIfAborted()
+    if (state !== owner || lease.version !== version()) throw fail("account_busy")
+    return { ...result, organization: lease.organization, context }
+  }
+
+  async function organization(org: string | null, open: (url: string) => Promise<unknown>, signal: AbortSignal) {
+    const owner = state
+    if (owner.phase !== "idle") throw fail("account_busy")
+    const check = () => {
+      signal.throwIfAborted()
+      if (state !== owner) throw fail("account_busy")
+    }
+    await selectPolicyOrganization(
+      run,
+      org,
+      () => undefined,
+      open,
+      signal,
+      async (oauth, grant, policy) => {
+        check()
+        const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
+        if (state.status !== "available")
+          throw new AccountContextError({ reason: state.reason, message: state.message })
+        if (Date.now() >= expiresAt) throw fail("unavailable")
+        if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
+          throw new AccountContextError({
+            reason: "locked_organization_access_blocked",
+            message: "Access to the required Kilo organization is blocked.",
+          })
+        if (state.lockedOrganizationId && state.lockedOrganizationId !== org)
+          throw new AccountContextError({
+            reason: "organization_locked",
+            message: "This account is restricted to its required organization.",
+          })
+        if (org === null && !state.hasPersonalAccount)
+          throw new AccountContextError({
+            reason: "personal_account_disabled",
+            message: "Personal account access is disabled.",
+          })
+        const enrollment = state.organizations.find((item) => item.id === org)
+        if (
+          org !== null &&
+          (!enrollment || (!state.lockedOrganizationId && !profile?.organizations?.some((item) => item.id === org)))
+        )
+          throw new AccountContextError({
+            reason: "organization_unknown",
+            message: "The selected organization is no longer available.",
+          })
+        if (policy) {
+          const { access: token, expiresAt, origin } = await oauth.policy(policy, signal)
+          const result = await waitForAccount(
+            policies.get({ origin, token, account: grant.sub, organization: policy.org, os }),
+            signal,
+          )
+          if (
+            Date.now() >= expiresAt ||
+            result.status !== "ok" ||
+            (enrollment?.managed && !result.entry.policy.managed)
+          )
+            throw new AccountContextError({
+              reason: "policy_unavailable",
+              message: "Could not verify the selected organization's policy. Try again.",
+            })
+        }
+        check()
+      },
+    )
+    return true
   }
 
   async function complete(attemptID: string): Promise<ReconnectCompletion | void> {
@@ -825,6 +915,8 @@ export function managedAccount(
       return start(flow, reconnect)
     },
     read,
+    profile,
+    organization,
     gateway,
     hostedAccount,
     liveConnectCredential,

@@ -1342,6 +1342,15 @@ export const dict = {
   "settings.providers.notSet": "未設定（サーバーのデフォルトを使用）",
   "dialog.model.notSet": "未設定",
   "profile.personalAccount": "個人アカウント",
+  "profile.policyOrganization": "組織ポリシー",
+  "profile.policyOrganization.hint":
+    "ローカルで適用されるポリシーのみが変わります。モデルの推論、請求、クラウド上の履歴に使用するアカウントは変わりません。",
+  "profile.policyOrganization.switchFailed": "組織ポリシーの変更を確認できませんでした。",
+  "profile.policyOrganization.denied": "ブラウザーで組織ポリシーの変更が承認されませんでした。",
+  "profile.policyOrganization.expired":
+    "ブラウザーでの承認期限が切れました。組織ポリシーの変更をもう一度お試しください。",
+  "profile.policyOrganization.accountMismatch":
+    "VS Code と同じ Kilo アカウントを使い、ブラウザーで変更を承認してください。",
   "profile.switchingAccount": "アカウントを切り替え中…",
   "profile.unavailableAccount": "利用できないアカウント",
   "profile.switchFailed": "アカウントの切り替えを確認できませんでした。",

@@ -1,3 +1,4 @@
+import { resolveClientContext, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign } from "node:crypto"
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -360,6 +361,7 @@ export type AccountClient = {
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
+  organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (
     grant: Grant,
@@ -540,7 +542,10 @@ export function client(
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
     await receive(policy.data, authorized)
     if (!authorized) {
-      throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+      throw new AccountError(
+        "Kilo did not authorize the selected organization for the signed-in account",
+        sub !== grant.sub ? "account_mismatch" : "denied",
+      )
     }
     return policy.data
   }
@@ -801,6 +806,22 @@ export function client(
     return { profile: { email, name }, expiresAt }
   }
 
+  async function organizations(grant: Grant, signal: AbortSignal, refresh?: boolean) {
+    const { access, expiresAt } = await scopedToken(grant, "profile", signal)
+    const result = await waitForAccount(
+      resolveClientContext({
+        origin: new URL(where.profile).origin,
+        token: access,
+        refresh,
+        fetch: (url, init) => request(url.href, { ...init, ...utsFetchOptions } satisfies BunFetchRequestInit),
+      }),
+      signal,
+    )
+    if (result.state.status === "available" && result.account !== grant.sub)
+      throw new AccountError("Unexpected Kilo profile identity", "account_mismatch")
+    return { ...result, expiresAt: Math.min(result.expiresAt, expiresAt) }
+  }
+
   async function balance(grant: Grant, signal: AbortSignal, check?: () => void) {
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
@@ -951,6 +972,7 @@ export function client(
     status,
     revoke,
     profile,
+    organizations,
     balance,
     gateway,
     eventTicket,

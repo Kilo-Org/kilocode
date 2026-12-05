@@ -7,9 +7,17 @@
 
 import type { KiloClient } from "@kilocode/sdk/v2/client"
 import { getErrorMessage } from "../../kilo-provider-utils"
-import type { DeviceAuthFailedMessage } from "../../../webview-ui/src/types/messages"
-import type { ProfileData } from "../../../webview-ui/src/types/messages/profile"
-import { withAccountTransition, type AccountPhase, type AccountPhaseSnapshot } from "../account-generation"
+import type {
+  DeviceAuthFailedMessage,
+  OrganizationSwitchResultMessage,
+  ProfileData,
+} from "../../../webview-ui/src/types/messages"
+import {
+  accountScope,
+  withAccountTransition,
+  type AccountPhase,
+  type AccountPhaseSnapshot,
+} from "../account-generation"
 
 export interface AuthContext {
   readonly client: KiloClient | null
@@ -222,7 +230,7 @@ async function claimAfterCompletedSignOut(
   cliVersionAtStart: string | null | undefined,
 ): Promise<number | "settled" | undefined> {
   const captured = ctx.accountGeneration?.() ?? start
-  const committed = await client.kilo.profile(undefined).catch(() => undefined)
+  const committed = await client.kilo.profile({ scope: "policy" }).catch(() => undefined)
   const version = committed?.data ? profileAccountVersion(committed.data) : undefined
   if (committed?.data && canClaimVerifiedProfile(ctx, captured, version, cliVersionAtStart, signOutRequest)) {
     if (ctx.ownsBackend?.() === false) return undefined
@@ -300,7 +308,7 @@ async function commitLogin(
   await ctx.disposeGlobal(current)
 
   // Step 3: Fetch profile and push to webview
-  const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
+  const { data: profile } = await client.kilo.profile({ scope: "policy" }, { throwOnError: true })
   await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
 }
 
@@ -360,7 +368,7 @@ export async function publishConfirmedAccount(
     if (!ownsFlow()) return "cancelled"
     // Even when a sign-out began during disposal, read the CLI's record: the exact version check decides
     // whether that grant is still the one proved, and finishCommit repairs a failed sign-out's supersession.
-    const { data: profile } = await client.kilo.profile(undefined, { throwOnError: true })
+    const { data: profile } = await client.kilo.profile({ scope: "policy" }, { throwOnError: true })
     if (!provenRecord(profile, expectedVersion, expectedEmail)) return "cancelled"
     const posted = await finishCommit(
       publishingContext,
@@ -531,7 +539,7 @@ async function publishCommitted(
     const captured = ctx.accountGeneration?.() ?? generation
     const signOutEpoch = ctx.signOutEpoch?.() ?? 0
     const completedSignOut = ctx.completedSignOutSerial?.() ?? 0
-    const committed = await client.kilo.profile(undefined).catch(() => undefined)
+    const committed = await client.kilo.profile({ scope: "policy" }).catch(() => undefined)
     if (!committed?.data) return "none"
     await ctx.awaitSignOuts?.()
     const capturedCurrent = ctx.accountCurrent?.(captured) !== false
@@ -775,96 +783,156 @@ function backendText(error: unknown): string | undefined {
   return bodyText(cause.body)
 }
 
+type SwitchFailure = Pick<OrganizationSwitchResultMessage, "cancelled" | "error" | "reason">
+
+function ownsOrganizationSwitch(ctx: AuthContext, generation: number | undefined): boolean {
+  const phase = ctx.accountPhase?.()
+  return (
+    ctx.ownsBackend?.() !== false &&
+    (generation === undefined || ctx.accountCurrent?.(generation) !== false) &&
+    (phase === undefined || phase.kind === "signed-in")
+  )
+}
+
+function switchFailure(error: unknown): SwitchFailure {
+  const code = errorBody(error)?.error
+  if (error instanceof Error && record(error.cause) && error.cause.status === 409 && typeof code === "string") {
+    if (code === "cancelled") return { cancelled: true }
+    if (code === "denied" || code === "expired" || code === "account_mismatch") return { reason: code }
+    // Managed account errors carry a code, not user-facing text. Account context errors carry a message.
+    return {}
+  }
+  const message = backendText(error)
+  return message === undefined ? {} : { error: message }
+}
+
+async function confirmOrganization(
+  ctx: AuthContext,
+  client: KiloClient,
+  id: string | null,
+  current: () => boolean,
+  signal?: AbortSignal,
+) {
+  const read: { data: ProfileData | null; error?: string } = await client.kilo
+    .profile({ scope: "policy" }, { throwOnError: true, signal })
+    .then(
+      ({ data }) => ({ data: data ?? null }),
+      (error: unknown) => {
+        if (!signal?.aborted)
+          console.error("[Kilo New] KiloProvider: Failed to refresh profile after org switch:", error)
+        return { data: null, error: backendText(error) }
+      },
+    )
+  const profile = read.data
+  if (!profile || !current()) return { ...read, ok: false }
+  const version = profileAccountVersion(profile)
+  if (version !== undefined) ctx.recordCliAccountVersion?.(version)
+  const publish = ctx.broadcastProfile ?? ctx.postMessage
+  publish({ type: "profileData", data: profile })
+  return {
+    ...read,
+    ok:
+      profile.currentOrgId === id &&
+      (id !== null || !profile.policyOrganization || profile.profile.hasPersonalAccount === true),
+  }
+}
+
+async function requestOrganization(client: KiloClient, id: string | null, signal?: AbortSignal) {
+  return client.kilo.organization.set({ organizationId: id, scope: "policy" }, { throwOnError: true, signal }).then(
+    ({ data }): SwitchFailure & { ok: boolean } => ({ ok: data === true }),
+    (error: unknown): SwitchFailure & { ok: boolean } => {
+      if (signal?.aborted) return { ok: false, cancelled: true }
+      const failure = switchFailure(error)
+      if (!failure.cancelled && !failure.reason)
+        console.error("[Kilo New] KiloProvider: Failed to switch organization:", error)
+      return { ok: false, ...failure }
+    },
+  )
+}
+
+async function reconcileCancelledOrganization(
+  ctx: AuthContext,
+  client: KiloClient,
+  id: string | null,
+  version: string | null | undefined,
+  current: () => boolean,
+) {
+  if (!current()) return null
+  // The CLI may have committed a selection before the caller lost its reply.
+  const read = await confirmOrganization(ctx, client, id, current, AbortSignal.timeout(5_000))
+  if (!current()) return null
+  const confirmed = profileAccountVersion(read.data)
+  if (confirmed !== undefined && confirmed !== version) {
+    ctx.invalidateProviderUsage()
+    ctx.invalidateProviders()
+  }
+  return read.data
+}
+
 /**
- * Handle organization switch.
- * Persists the selection, refreshes profile + providers since both change with
- * org context, and reports one correlated outcome for the request.
+ * The CLI owns policy and browser consent. Publish its confirmed profile, never an optimistic selection.
  */
 export async function handleSetOrganization(
   ctx: AuthContext,
   organizationId: string | null,
   requestID: string,
+  signal?: AbortSignal,
 ): Promise<void> {
-  if (!ctx.client) {
-    // The client is gone, so there is no backend text to report. Leaving `error`
-    // out lets the webview show its own localized failure copy.
-    ctx.postMessage({
+  const settle = (details: Partial<Omit<OrganizationSwitchResultMessage, "type" | "requestID" | "organizationId">>) => {
+    const message: OrganizationSwitchResultMessage = {
       type: "organizationSwitchResult",
       requestID,
       organizationId,
       ok: false,
       data: null,
-    })
-    return
+      ...details,
+    }
+    ctx.postMessage(message)
   }
+  const client = ctx.client
+  if (!client) return settle({})
+  const generation = ctx.accountGeneration?.()
+  const current = () => ownsOrganizationSwitch(ctx, generation)
+  if (!current() || signal?.aborted) return settle({ cancelled: true })
+  const version = ctx.cliAccountVersion?.()
 
   console.log("[Kilo New] KiloProvider: Switching organization:", organizationId ?? "personal")
-
-  let failed = false
-  let failure: string | undefined
-  try {
-    await ctx.client.kilo.organization.set({ organizationId }, { throwOnError: true })
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: Failed to switch organization:", error)
-    failed = true
-    failure = backendText(error)
+  const write = await requestOrganization(client, organizationId, signal)
+  if (write.cancelled) {
+    const data = await reconcileCancelledOrganization(ctx, client, organizationId, version, current)
+    return settle({ cancelled: true, data })
   }
-
-  if (!failed) {
+  const active = () => current() && (write.ok || !signal?.aborted)
+  if (!active()) return settle({ cancelled: true })
+  if (write.ok) {
     ctx.invalidateProviderUsage()
     ctx.invalidateProviders()
-    await ctx.disposeGlobal().catch((error) => {
-      console.error("[Kilo New] KiloProvider: Failed to dispose global state after org switch:", error)
-    })
+    // Disposal refreshes config on every surface; the single read below owns the profile broadcast.
+    await ctx
+      .disposeGlobal(() => false)
+      .catch((error) => {
+        console.error("[Kilo New] KiloProvider: Failed to dispose global state after org switch:", error)
+      })
   }
-
-  // The profile read is the client's confirmation of the applied context, so a
-  // failed read leaves the switch unconfirmed even when the write succeeded.
-  let profile: ProfileData | null = null
-  let readFailed = false
-  let profileError: string | undefined
-  try {
-    const generation = ctx.accountGeneration?.()
-    const result = await ctx.client.kilo.profile(undefined, { throwOnError: true })
-    profile = result.data ?? null
-    // A sign-out or a new commit during the read owns the account now: its own publication stands.
-    if (generation === undefined || ctx.accountCurrent?.(generation) !== false)
-      ctx.postMessage({ type: "profileData", data: profile })
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: Failed to refresh profile after org switch:", error)
-    readFailed = true
-    profileError = backendText(error)
-  }
-
-  // Text travels in `error` only when the backend put it in the response body.
-  // A transport description is not backend text, so a failure without one stays
-  // message-free and the webview shows its localized copy.
-  const message = failure ?? profileError
-  ctx.postMessage({
-    type: "organizationSwitchResult",
-    requestID,
-    organizationId,
-    ok: !failed && !readFailed,
-    data: profile,
-    ...(message === undefined || message === "" ? {} : { error: message }),
+  const read = await confirmOrganization(ctx, client, organizationId, active, write.ok ? undefined : signal)
+  if (!active()) return settle({ cancelled: true })
+  const error = write.error ?? read.error
+  settle({
+    ...write,
+    ok: write.ok && read.ok,
+    data: read.data,
+    ...(error === undefined ? {} : { error }),
   })
 
-  if (failed) return
-
-  try {
-    await ctx.fetchAndSendProviders()
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: Failed to refresh providers after org switch:", error)
-  }
-  try {
-    await ctx.fetchAndSendAgents()
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: Failed to refresh agents after org switch:", error)
-  }
-  try {
-    await ctx.fetchAndSendSpeechToTextModels()
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: Failed to refresh speech-to-text models after org switch:", error)
+  if (!write.ok || !current()) return
+  const refreshed = await Promise.allSettled([
+    ctx.fetchAndSendProviders(),
+    ctx.fetchAndSendAgents(),
+    ctx.fetchAndSendSpeechToTextModels(),
+  ])
+  for (const result of refreshed) {
+    if (result.status === "rejected")
+      console.error("[Kilo New] KiloProvider: Org switch refresh failed:", result.reason)
   }
 }
 
@@ -874,11 +942,17 @@ export async function handleRefreshProfile(ctx: AuthContext): Promise<void> {
 
   console.log("[Kilo New] KiloProvider: 🔄 Refreshing profile...")
   const generation = ctx.accountGeneration?.()
+  const scope = accountScope()
+  const version = ctx.cliAccountVersion?.()
   await sendProfile(
     ctx.client,
     (msg) => ctx.postMessage(msg),
     undefined,
-    generation === undefined ? undefined : () => ctx.accountCurrent?.(generation) !== false,
+    () =>
+      ctx.ownsBackend?.() !== false &&
+      (generation === undefined || ctx.accountCurrent?.(generation) !== false) &&
+      accountScope() === scope &&
+      ctx.cliAccountVersion?.() === version,
   )
 }
 
@@ -894,7 +968,7 @@ export async function handleRefreshProfile(ctx: AuthContext): Promise<void> {
 export async function sendProfile(
   client: KiloClient,
   post: (msg: unknown) => void,
-  read = () => client.kilo.profile(),
+  read = () => client.kilo.profile({ scope: "policy" }),
   canPublish?: () => boolean,
 ): Promise<void> {
   const result = await read().catch((error: unknown) => {

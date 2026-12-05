@@ -313,6 +313,63 @@ try {
   await push({ type: "profileData", data: profile("org-1") })
   assert.equal(trigger().disabled, false, "the next session starts interactive")
   assert.equal(alert(), null, "the next session must not carry the previous failure")
+
+  const base = profile(null)
+  const managed: ProfileData = {
+    ...base,
+    policyOrganization: true,
+    profile: { email: base.profile.email, organizations: base.profile.organizations },
+  }
+  await push({ type: "profileData", data: managed })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy")
+  assert.match(trigger().textContent ?? "", /Unavailable account/)
+  assert.match(
+    root.querySelector(".profile-policy-hint")?.textContent ?? "",
+    /model inference, billing, or hosted history/,
+  )
+  assert.match(root.textContent ?? "", /Kilo Pass/)
+  await open()
+  const options = Array.from(document.querySelectorAll('[role="option"]'))
+  assert.deepEqual(
+    options.map((element) => element.textContent),
+    ["Org One", "Org Two"],
+  )
+  assert.equal(
+    options.some((element) => element.getAttribute("aria-selected") === "true"),
+    false,
+  )
+  await press(option("Org One"))
+  const cancelled = switchPost()
+  assert.equal(cancelled.organizationId, "org-1")
+  assert.equal(trigger().disabled, true)
+  assert.match(trigger().textContent ?? "", /Unavailable account/, "a pending pick must not set the displayed policy")
+  await push({
+    type: "organizationSwitchResult",
+    requestID: cancelled.requestID,
+    organizationId: cancelled.organizationId,
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(trigger().disabled, false, "cancelling browser approval unlocks the picker")
+  assert.equal(alert(), null, "cancelling browser approval does not show a switch failure")
+
+  await open()
+  await press(option("Org One"))
+  const mismatch = switchPost()
+  assert.notEqual(mismatch.requestID, cancelled.requestID, "the same option is selectable after cancellation")
+  const actual = { ...managed, currentOrgId: "org-2" }
+  await push({ type: "profileData", data: actual })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: mismatch.requestID,
+    organizationId: mismatch.organizationId,
+    ok: false,
+    data: actual,
+  })
+  assert.match(trigger().textContent ?? "", /Org Two/)
+  assert.match(alert()?.textContent ?? "", /Could not confirm the organization policy change/)
+  assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an org policy does not change the billing card")
 } finally {
   dispose()
   root.remove()

@@ -27,6 +27,9 @@ test("serve exposes the managed account document with no legacy transform", asyn
   )
   expect(uts.paths[authStatus]).toHaveProperty([...schema, "uts", "anyOf", 2, "properties", "version", "type"], "null")
   expect(uts.paths[profile]).toHaveProperty([...schema, "accountVersion", "anyOf"])
+  const projection = uts.paths[profile]?.get?.responses[200]?.content?.[media]?.schema
+  expect(projection).toHaveProperty(["properties", "policyOrganization"], { type: "boolean", enum: [true] })
+  expect(projection).toHaveProperty("required", expect.not.arrayContaining(["policyOrganization"]))
   expect(uts.paths[authorize]).toHaveProperty([...payload, "flow", "enum"], ["device", "loopback"])
   expect(uts.paths[authorize]).toHaveProperty([...payload, "reconnect", "type"], "boolean")
   expect(uts.paths[authorize]?.post?.responses[429]?.content?.[media]?.schema.$ref).toBe(
@@ -72,10 +75,22 @@ test("the SDK spec documents contextual account reads and organization refusals"
   )
   const operation = spec.paths["/kilo/organization"]?.post
   expect(operation).toHaveProperty("operationId", "kilo.organization.set")
+  for (const route of [spec.paths[profile]?.get, operation]) {
+    expect(route?.parameters).toEqual(
+      expect.arrayContaining([expect.objectContaining({ in: "query", name: "scope", required: false })]),
+    )
+  }
   expect(operation).toHaveProperty(["responses", "200", "content", media, "schema", "type"], "boolean")
   expect(operation).toHaveProperty(
-    ["responses", "409", "content", media, "schema", "$ref"],
-    "#/components/schemas/KiloAccountContextError",
+    ["responses", "403", "content", media, "schema", "anyOf"],
+    expect.arrayContaining([{ $ref: "#/components/schemas/effect_HttpApiError_Forbidden" }]),
+  )
+  expect(operation).toHaveProperty(
+    ["responses", "409", "content", media, "schema", "anyOf"],
+    expect.arrayContaining([
+      { $ref: "#/components/schemas/KiloAccountContextError" },
+      { $ref: "#/components/schemas/KiloManagedAccountError" },
+    ]),
   )
   expect(operation).toHaveProperty(
     ["requestBody", "content", media, "schema", "properties", "organizationId", "anyOf"],

@@ -1322,6 +1322,14 @@ export const dict = {
   "settings.providers.notSet": "ไม่ได้ตั้งค่า (ใช้ค่าเริ่มต้นของเซิร์ฟเวอร์)",
   "dialog.model.notSet": "ไม่ได้ตั้งค่า",
   "profile.personalAccount": "บัญชีส่วนตัว",
+  "profile.policyOrganization": "นโยบายองค์กร",
+  "profile.policyOrganization.hint":
+    "การเลือกนี้เปลี่ยนเฉพาะนโยบายที่ใช้ในเครื่องเท่านั้น บัญชีที่ใช้สำหรับการอนุมานของโมเดล การเรียกเก็บเงิน และประวัติบนคลาวด์จะไม่เปลี่ยนแปลง",
+  "profile.policyOrganization.switchFailed": "ยืนยันการเปลี่ยนนโยบายองค์กรไม่สำเร็จ",
+  "profile.policyOrganization.denied": "การเปลี่ยนนโยบายองค์กรไม่ได้รับอนุมัติในเบราว์เซอร์ของคุณ",
+  "profile.policyOrganization.expired": "หมดเวลาอนุมัติในเบราว์เซอร์แล้ว ลองเปลี่ยนนโยบายองค์กรอีกครั้ง",
+  "profile.policyOrganization.accountMismatch":
+    "อนุมัติการเปลี่ยนแปลงในเบราว์เซอร์ด้วยบัญชี Kilo เดียวกับที่ใช้ใน VS Code",
   "profile.switchingAccount": "กำลังสลับบัญชี…",
   "profile.unavailableAccount": "บัญชีที่ใช้ไม่ได้",
   "profile.switchFailed": "ยืนยันการสลับบัญชีไม่สำเร็จ",

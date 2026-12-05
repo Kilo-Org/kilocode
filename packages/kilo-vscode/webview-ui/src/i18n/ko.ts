@@ -1325,6 +1325,14 @@ export const dict = {
   "settings.providers.notSet": "설정되지 않음 (서버 기본값 사용)",
   "dialog.model.notSet": "설정되지 않음",
   "profile.personalAccount": "개인 계정",
+  "profile.policyOrganization": "조직 정책",
+  "profile.policyOrganization.hint":
+    "로컬에서 적용하는 정책만 변경됩니다. 모델 추론, 결제, 클라우드 기록에 사용하는 계정은 변경되지 않습니다.",
+  "profile.policyOrganization.switchFailed": "조직 정책 변경을 확인하지 못했습니다.",
+  "profile.policyOrganization.denied": "브라우저에서 조직 정책 변경이 승인되지 않았습니다.",
+  "profile.policyOrganization.expired":
+    "브라우저에서 승인할 수 있는 시간이 지났습니다. 조직 정책을 다시 변경해 보세요.",
+  "profile.policyOrganization.accountMismatch": "브라우저에서 VS Code와 동일한 Kilo 계정으로 변경을 승인하세요.",
   "profile.switchingAccount": "계정 전환 중…",
   "profile.unavailableAccount": "사용할 수 없는 계정",
   "profile.switchFailed": "계정 전환을 확인하지 못했습니다.",

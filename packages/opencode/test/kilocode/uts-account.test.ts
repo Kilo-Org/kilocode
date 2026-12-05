@@ -229,7 +229,7 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
       expect((await fetch(callback)).status).toBe(200)
     }, signal, async (policy) => { recorded = policy })
     if (binding !== "match") {
-      await expect(selected).rejects.toThrow()
+      await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
       expect(recorded?.sid).toBe(policySid)
       return
     }

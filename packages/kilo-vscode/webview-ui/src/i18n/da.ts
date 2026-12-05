@@ -1347,6 +1347,15 @@ export const dict = {
   "settings.providers.notSet": "Ikke angivet (brug serverstandard)",
   "dialog.model.notSet": "Ikke angivet",
   "profile.personalAccount": "Personlig konto",
+  "profile.policyOrganization": "Organisationspolitik",
+  "profile.policyOrganization.hint":
+    "Dette ændrer kun den politik, der anvendes lokalt. Kontoen til modelinferens, fakturering og historik i skyen ændres ikke.",
+  "profile.policyOrganization.switchFailed": "Kunne ikke bekræfte ændringen af organisationspolitikken.",
+  "profile.policyOrganization.denied": "Ændringen af organisationspolitikken blev ikke godkendt i din browser.",
+  "profile.policyOrganization.expired":
+    "Fristen for godkendelse i browseren er udløbet. Prøv at ændre organisationspolitikken igen.",
+  "profile.policyOrganization.accountMismatch":
+    "Godkend ændringen i din browser med den samme Kilo-konto som i VS Code.",
   "profile.switchingAccount": "Skifter konto…",
   "profile.unavailableAccount": "Utilgængelig konto",
   "profile.switchFailed": "Kunne ikke bekræfte kontoskiftet.",

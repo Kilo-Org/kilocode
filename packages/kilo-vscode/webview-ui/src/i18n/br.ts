@@ -1365,6 +1365,15 @@ export const dict = {
   "settings.providers.notSet": "Não definido (usar padrão do servidor)",
   "dialog.model.notSet": "Não definido",
   "profile.personalAccount": "Conta pessoal",
+  "profile.policyOrganization": "Política da organização",
+  "profile.policyOrganization.hint":
+    "Isso só altera a política aplicada localmente. A conta usada para inferência de modelos, cobrança e histórico hospedado não muda.",
+  "profile.policyOrganization.switchFailed": "Não foi possível confirmar a alteração da política da organização.",
+  "profile.policyOrganization.denied": "A alteração da política da organização não foi aprovada no seu navegador.",
+  "profile.policyOrganization.expired":
+    "O prazo para aprovar no navegador expirou. Tente alterar a política da organização novamente.",
+  "profile.policyOrganization.accountMismatch":
+    "Aprove a alteração no navegador usando a mesma conta Kilo que você usa no VS Code.",
   "profile.switchingAccount": "Trocando de conta…",
   "profile.unavailableAccount": "Conta indisponível",
   "profile.switchFailed": "Não foi possível confirmar a troca de conta.",

@@ -1332,6 +1332,15 @@ export const dict = {
   "dialog.model.notSet": "Niet ingesteld",
 
   "profile.personalAccount": "Persoonlijk Account",
+  "profile.policyOrganization": "Organisatiebeleid",
+  "profile.policyOrganization.hint":
+    "Hiermee wijzig je alleen het lokaal toegepaste beleid. Het account voor modelinferentie, facturering en geschiedenis in de cloud blijft hetzelfde.",
+  "profile.policyOrganization.switchFailed": "Kon de wijziging van het organisatiebeleid niet bevestigen.",
+  "profile.policyOrganization.denied": "De wijziging van het organisatiebeleid is niet goedgekeurd in je browser.",
+  "profile.policyOrganization.expired":
+    "De termijn voor goedkeuring in de browser is verstreken. Probeer het organisatiebeleid opnieuw te wijzigen.",
+  "profile.policyOrganization.accountMismatch":
+    "Keur de wijziging in je browser goed met hetzelfde Kilo-account als in VS Code.",
   "profile.switchingAccount": "Account wisselen…",
   "profile.unavailableAccount": "Niet-beschikbaar account",
   "profile.switchFailed": "Kon de accountwissel niet bevestigen.",

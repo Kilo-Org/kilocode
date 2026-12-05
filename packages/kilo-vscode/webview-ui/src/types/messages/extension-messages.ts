@@ -486,6 +486,8 @@ export interface OrganizationSwitchResultMessage {
   organizationId: string | null
   ok: boolean
   data: ProfileData | null
+  cancelled?: true
+  reason?: "denied" | "expired" | "account_mismatch"
   error?: string
 }
 
