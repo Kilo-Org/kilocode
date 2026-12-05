@@ -456,7 +456,7 @@ check("the upsert step publishes with the committer installation token", () => {
 
 check("setup-git-committer mints the write token for this repository only", () => {
   const block = step("Setup Git Committer", publishJob())
-  assert.ok(!block.includes("kilo-maintainer-app-secret"), "setup-git-committer mints via STS without a raw App key")
+  assert.match(block, /kilo-maintainer-app-secret: \$\{\{ steps\.creds\.outputs\.KILOCODE_MAINTAINER_APP_KEY \}\}/)
   assert.match(block, /^ {10}repositories: kilocode$/m)
   assert.match(block, /permission-contents: write/)
   assert.match(block, /permission-pull-requests: write/)
@@ -552,7 +552,7 @@ check("the publish job checks the handoff before any step holds a credential", (
   const checkIdx = blocks.findIndex((b) => b.startsWith("Check the handoff"))
   assert.ok(checkIdx >= 0, "the publish job must check the handoff")
   const credIdx = blocks.findIndex((b) =>
-    /uses: \.\/\.github\/actions\/(?:sts-github-app-token|setup-git-committer)|KILOCODE_MAINTAINER_APP_KEY|steps\.committer\.outputs|steps\.cloud\.outputs|secrets\.|github\.token/.test(b),
+    /KILOCODE_MAINTAINER_APP_KEY|steps\.committer\.outputs|steps\.cloud\.outputs|secrets\.|github\.token/.test(b),
   )
   assert.ok(credIdx > checkIdx, "no step before the check may hold a credential")
   assert.match(blocks[checkIdx], /node \.github\/docs-sync\/handoff\.mjs check/)
@@ -586,18 +586,20 @@ check("the posture comment records the agent job's cache scope", () => {
   assert.match(workflow, /^# trust cache entries as security state/m)
 })
 
-check("the publish job mints its tokens from STS, not a repository secret or raw App key", () => {
+check("the publish job takes its credentials from STS, not a repository secret", () => {
   assert.ok(!workflow.includes("CROSS_REPO_ACCESS_TOKEN"), "the classic PAT secret must be gone")
   assert.ok(!publishJob().includes("secrets."), "publish must not read a repository secret")
-  assert.ok(!publishJob().includes("KILOCODE_MAINTAINER_APP_KEY"), "publish must not read the raw App key")
-  assert.ok(!publishJob().includes("kilo-credentials"), "publish mints GitHub App tokens directly from STS")
+  const creds = step("Read the STS bundle", publishJob())
+  assert.match(creds, /uses: \.\/\.github\/actions\/kilo-credentials/)
+  assert.match(creds, /^ {10}workload: ci-kilocode-app-key$/m)
+  assert.match(creds, /^ {10}secrets: KILOCODE_MAINTAINER_APP_KEY$/m)
 })
 
 check("the cloud token is metadata read on Kilo-Org/cloud, minted only when docs changed, and optional", () => {
   const block = step("Mint the Kilo-Org/cloud token", publishJob())
-  assert.match(block, /uses: \.\/\.github\/actions\/sts-github-app-token/)
-  assert.match(block, /^ {10}repositories: Kilo-Org\/cloud$/m)
-  assert.match(block, /^ {12}metadata: read$/m)
+  assert.match(block, /private-key: \$\{\{ steps\.creds\.outputs\.KILOCODE_MAINTAINER_APP_KEY \}\}/)
+  assert.match(block, /^ {10}repositories: cloud$/m)
+  assert.match(block, /^ {10}permission-metadata: read$/m)
   assert.match(block, /^ {8}if: steps\.check\.outputs\.has_edits == 'true'$/m)
   // Ranking only: a refused mint must not stop the durability push or the
   // surface PRs, which fall back to the fixed reviewers on an empty token.
@@ -611,10 +613,10 @@ check("the cloud token is metadata read on Kilo-Org/cloud, minted only when docs
   assert.ok(!/^ {8}if:/m.test(step("Upsert rolling PR", publishJob())), "the upsert runs whatever the cloud mint did")
 })
 
-check("the writer credentials are minted only when the checked handoff writes", () => {
+check("the writer credentials are read only when the checked handoff writes", () => {
   const blocks = steps(publishJob())
   const checkIdx = blocks.findIndex((b) => b.startsWith("Check the handoff"))
-  for (const name of ["Setup Git Committer"]) {
+  for (const name of ["Read the STS bundle", "Setup Git Committer"]) {
     const idx = blocks.findIndex((b) => b.startsWith(name))
     assert.ok(idx > checkIdx, `"${name}" must run after the handoff check`)
     assert.match(

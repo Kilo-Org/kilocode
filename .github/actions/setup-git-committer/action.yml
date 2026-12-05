@@ -2,11 +2,18 @@ name: "Setup Git Committer"
 description: "Create app token and configure git user"
 inputs:
   # kilocode_change start
-  repositories:
-    description: "Comma or newline-separated repository names (bare name or owner/name) the token may access"
+  kilo-maintainer-app-id:
+    description: "Kilo Maintainer GitHub App ID"
     required: true
+  kilo-maintainer-app-secret:
+    description: "Kilo Maintainer GitHub App private key"
+    required: true
+  repositories:
+    description: "Comma or newline-separated repository names the token may access; empty covers every repository of the installation"
+    required: false
+    default: ""
   permission-contents:
-    description: "Contents permission for the token (read or write)"
+    description: "Contents permission for the token (read or write); empty, with no other permission input set, inherits every app permission"
     required: false
     default: ""
   permission-pull-requests:
@@ -14,7 +21,7 @@ inputs:
     required: false
     default: ""
   permission-workflows:
-    description: "Workflows permission for the token (read or write)"
+    description: "Workflows permission for the token (write)"
     required: false
     default: ""
   # kilocode_change end
@@ -24,64 +31,27 @@ outputs:
     value: ${{ steps.apptoken.outputs.token }}
   app-slug:
     description: "GitHub App slug"
-    value: "kilo-maintainer" # kilocode_change
+    value: ${{ steps.apptoken.outputs.app-slug }}
 runs:
   using: "composite"
   steps:
-    # kilocode_change start - mint a scoped installation token from Kilo STS (POST /v1/ci/github-app-token)
-    - name: Resolve token scope
-      id: scope
-      shell: bash
-      env:
-        OWNER: ${{ github.repository_owner }}
-        REPOSITORIES: ${{ inputs.repositories }}
-        PERM_CONTENTS: ${{ inputs['permission-contents'] }}
-        PERM_PULL_REQUESTS: ${{ inputs['permission-pull-requests'] }}
-        PERM_WORKFLOWS: ${{ inputs['permission-workflows'] }}
-      run: |
-        set -euo pipefail
-        repos=()
-        while IFS= read -r item || [ -n "$item" ]; do
-          item=$(printf '%s' "$item" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-          [ -z "$item" ] && continue
-          if [[ "$item" == */* ]]; then
-            repos+=("$item")
-          else
-            repos+=("${OWNER}/${item}")
-          fi
-        done < <(printf '%s\n' "$REPOSITORIES" | tr ',' '\n')
-        if [ "${#repos[@]}" -eq 0 ]; then
-          echo "::error::setup-git-committer requires repositories"
-          exit 1
-        fi
-        perms=()
-        [ -n "$PERM_CONTENTS" ] && perms+=("contents: $PERM_CONTENTS")
-        [ -n "$PERM_PULL_REQUESTS" ] && perms+=("pull_requests: $PERM_PULL_REQUESTS")
-        [ -n "$PERM_WORKFLOWS" ] && perms+=("workflows: $PERM_WORKFLOWS")
-        if [ "${#perms[@]}" -eq 0 ]; then
-          echo "::error::setup-git-committer requires at least one permission-* input"
-          exit 1
-        fi
-        {
-          echo "repositories<<EOF_REPOS"
-          printf '%s\n' "${repos[@]}"
-          echo "EOF_REPOS"
-          echo "permissions<<EOF_PERMS"
-          printf '%s\n' "${perms[@]}"
-          echo "EOF_PERMS"
-        } >> "$GITHUB_OUTPUT"
-
     - name: Create app token
       id: apptoken
-      uses: ./.github/actions/sts-github-app-token
+      uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
       with:
-        repositories: ${{ steps.scope.outputs.repositories }}
-        permissions: ${{ steps.scope.outputs.permissions }}
-    # kilocode_change end
+        # kilocode_change start
+        app-id: ${{ inputs['kilo-maintainer-app-id'] }}
+        private-key: ${{ inputs['kilo-maintainer-app-secret'] }}
+        repositories: ${{ inputs.repositories }}
+        permission-contents: ${{ inputs['permission-contents'] }}
+        permission-pull-requests: ${{ inputs['permission-pull-requests'] }}
+        permission-workflows: ${{ inputs['permission-workflows'] }}
+        # kilocode_change end
+        owner: ${{ github.repository_owner }}
 
     - name: Configure git user
       run: |
-        slug="kilo-maintainer" # kilocode_change
+        slug="${{ steps.apptoken.outputs.app-slug }}"
         git config --global user.name "${slug}[bot]"
         git config --global user.email "${slug}[bot]@users.noreply.github.com"
       shell: bash
@@ -126,12 +96,11 @@ runs:
         # .git forms of a repository URL need separate entries.
         urls=()
         for name in $(printf '%s' "$REPOSITORIES" | tr ',' ' '); do
-          if [[ "$name" == */* ]]; then
-            urls+=("https://github.com/${name}" "https://github.com/${name}.git")
-          else
-            urls+=("https://github.com/${OWNER}/${name}" "https://github.com/${OWNER}/${name}.git")
-          fi
+          urls+=("https://github.com/${OWNER}/${name}" "https://github.com/${OWNER}/${name}.git")
         done
+        if [ "${#urls[@]}" -eq 0 ]; then
+          urls=("https://github.com/${OWNER}/")
+        fi
         for url in "${urls[@]}"; do
           # Git LFS omits the path from credential requests unless this is enabled.
           git config --global "credential.${url}.useHttpPath" true
