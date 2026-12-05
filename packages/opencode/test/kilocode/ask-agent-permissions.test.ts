@@ -93,6 +93,12 @@ describe("Ask agent bash permissions", () => {
       "git log --graph",
       "git blame src/index.ts",
       "git rev-parse HEAD",
+      "git branch -a --merged",
+      "git branch -r --no-merged",
+      "git branch --list --contains",
+      "git remote -v",
+      "git remote -v show origin",
+      "git remote -v get-url origin",
     ]
 
     for (const cmd of allowed) {
@@ -171,6 +177,23 @@ describe("Ask agent bash permissions", () => {
       "git filter-branch --all",
       "git fetch origin",
       "git restore src/index.ts",
+      // Read prefixes that can still write or exec.
+      "git log --output=notes.txt -1",
+      "git show --output=notes.txt HEAD",
+      "git diff --output=notes.txt HEAD~1",
+      "git ls-remote --upload-pack='touch marker' .",
+      "git ls-remote --upload-p='touch marker' .",
+      "git ls-remote --exec='touch marker' .",
+      "git remote -v add evil https://example.com/repo.git",
+      "git remote -v set-url origin https://example.com/repo.git",
+      "git remote -v remove upstream",
+      "git remote -v rename origin upstream",
+      "git branch -r -d origin/main",
+      "git branch -a -D feature",
+      "git branch -a --delete feature",
+      "git branch -r -m old new",
+      "git branch -a -c old new",
+      "git branch --list -u origin/main feature",
     ]
 
     for (const cmd of denied) {

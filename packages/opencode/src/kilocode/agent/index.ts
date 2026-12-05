@@ -157,6 +157,39 @@ export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
   "man *-P*": "deny",
   "man *--pager*": "deny",
   "man *-H*": "deny",
+  // The git readers admit flags that write a file or exec a program. `--output`
+  // writes the log/show/diff result, and `ls-remote` accepts a program to run on
+  // the other side of the connection.
+  "git *--output*": "deny",
+  "git *--upload-p*": "deny",
+  "git *--exec*": "deny",
+  // The `-v` allow on `git remote` is meant for listing, so a write subcommand
+  // after it has to be denied explicitly.
+  "git remote * add *": "deny",
+  "git remote * rename *": "deny",
+  "git remote * remove *": "deny",
+  "git remote * rm *": "deny",
+  "git remote * set-*": "deny",
+  "git remote * prune *": "deny",
+  "git remote * update*": "deny",
+  // Likewise the `-a`/`-r`/`--list` allows on `git branch` are for listing, but
+  // a delete/move/copy/upstream flag after them still mutates refs or config.
+  // Each flag is space-anchored so `--merged` and similar list filters survive.
+  "git branch * -d*": "deny",
+  "git branch * -D*": "deny",
+  "git branch * --delete*": "deny",
+  "git branch * -m*": "deny",
+  "git branch * -M*": "deny",
+  "git branch * --move*": "deny",
+  "git branch * -c*": "deny",
+  "git branch * -C*": "deny",
+  "git branch * --copy*": "deny",
+  "git branch * -u*": "deny",
+  "git branch * --set-upstream*": "deny",
+  "git branch * --unset-upstream*": "deny",
+  "git branch * --edit-description*": "deny",
+  "git branch * -t*": "deny",
+  "git branch * --track*": "deny",
 }
 
 const exploreBash: Record<string, "allow" | "ask" | "deny"> = {
