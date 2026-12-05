@@ -185,11 +185,13 @@ export const dict = {
   "browser.notice.unavailableTitle": "浏览器不可用",
   "browser.notice.outdatedTitle": "浏览器扩展已过时",
   "browser.notice.stopped": "你已停止此会话的浏览器。运行 /browser adopt 将标签页还给此会话。",
-  "browser.notice.extension": "Kilo 浏览器扩展已在 {{browser}} 中连接。要让浏览器工具使用你自己的浏览器而不是内置浏览器吗？",
+  "browser.notice.extension":
+    "Kilo 浏览器扩展已在 {{browser}} 中连接。要让浏览器工具使用你自己的浏览器而不是内置浏览器吗？",
   "browser.notice.switch": "使用我的浏览器",
   "settings.browser.status.extension.waiting": "正在等待浏览器扩展",
   "settings.browser.origins.saved.title": "在聊天中允许",
-  "settings.browser.origins.saved.description": "你在此工作区的聊天中通过“始终允许”允许的站点。它们在上方规则之外生效。",
+  "settings.browser.origins.saved.description":
+    "你在此工作区的聊天中通过“始终允许”允许的站点。它们在上方规则之外生效。",
   "settings.browser.origins.saved.empty": "尚未在聊天中允许任何站点。",
   "settings.browser.origins.saved.failed": "无法获取已保存的权限",
   "settings.browser.origins.saved.revoke": "撤销",
@@ -211,4 +213,12 @@ export const dict = {
   "session.recap.label": "回顾",
   "session.recap.generating": "正在总结上次进度…",
   "session.recap.dismiss": "忽略",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "聊天位于右侧",
+  "sessions.sidebar.chatLeft": "聊天位于左侧",
+  "sessions.sidebar.empty": "你开始的会话会显示在这里。",
+  "sessions.sidebar.openChat": "聚焦聊天",
+  "sessions.sidebar.moveHere": "移至此处",
+  "sessions.sidebar.openInTab": "在标签页中打开",
 }

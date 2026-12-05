@@ -219,7 +219,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Basculer l'approbation automatique",
-  "tui.autoApprove.description": "Approuver automatiquement les demandes d'autorisation pour chaque client et mémoriser ce réglage",
+  "tui.autoApprove.description":
+    "Approuver automatiquement les demandes d'autorisation pour chaque client et mémoriser ce réglage",
   "tui.autoApprove.enabled":
     "Approbation automatique activée. Les demandes d'autorisation sont approuvées automatiquement.",
   "tui.autoApprove.disabled": "Approbation automatique désactivée.",
@@ -234,4 +235,12 @@ export const dict = {
   "session.recap.label": "Récapitulatif",
   "session.recap.generating": "Résumé de là où vous en étiez…",
   "session.recap.dismiss": "Ignorer",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Le chat est à droite",
+  "sessions.sidebar.chatLeft": "Le chat est à gauche",
+  "sessions.sidebar.empty": "Les sessions que vous démarrez apparaissent ici.",
+  "sessions.sidebar.openChat": "Afficher le chat",
+  "sessions.sidebar.moveHere": "Déplacer ici",
+  "sessions.sidebar.openInTab": "Ouvrir dans un onglet",
 }

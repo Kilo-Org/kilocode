@@ -218,7 +218,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Automatisch goedkeuren wisselen",
-  "tui.autoApprove.description": "Keur verzoeken om toestemming automatisch goed voor elke client en onthoud deze instelling",
+  "tui.autoApprove.description":
+    "Keur verzoeken om toestemming automatisch goed voor elke client en onthoud deze instelling",
   "tui.autoApprove.enabled":
     "Automatisch goedkeuren ingeschakeld. Verzoeken om toestemming worden automatisch goedgekeurd.",
   "tui.autoApprove.disabled": "Automatisch goedkeuren uitgeschakeld.",
@@ -233,4 +234,12 @@ export const dict = {
   "session.recap.label": "Samenvatting",
   "session.recap.generating": "Samenvatten waar je gebleven was…",
   "session.recap.dismiss": "Negeren",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Chat staat rechts",
+  "sessions.sidebar.chatLeft": "Chat staat links",
+  "sessions.sidebar.empty": "Sessies die je start verschijnen hier.",
+  "sessions.sidebar.openChat": "Chat focussen",
+  "sessions.sidebar.moveHere": "Hierheen verplaatsen",
+  "sessions.sidebar.openInTab": "Openen in tabblad",
 }

@@ -216,7 +216,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Перемкнути автосхвалення",
-  "tui.autoApprove.description": "Автоматично схвалювати запити дозволів для кожного клієнта і запам'ятовувати це налаштування",
+  "tui.autoApprove.description":
+    "Автоматично схвалювати запити дозволів для кожного клієнта і запам'ятовувати це налаштування",
   "tui.autoApprove.enabled": "Автосхвалення увімкнено. Запити дозволів схвалюються автоматично.",
   "tui.autoApprove.disabled": "Автосхвалення вимкнено.",
   "tui.autoApprove.projectDisabled": "Автосхвалення вимкнено в конфігурації цього проєкту.",
@@ -230,4 +231,12 @@ export const dict = {
   "session.recap.label": "Підсумок",
   "session.recap.generating": "Підсумовуємо, на чому ви зупинилися…",
   "session.recap.dismiss": "Закрити",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Чат розташовано праворуч",
+  "sessions.sidebar.chatLeft": "Чат розташовано ліворуч",
+  "sessions.sidebar.empty": "Розпочаті вами сесії з'являться тут.",
+  "sessions.sidebar.openChat": "Перейти до чату",
+  "sessions.sidebar.moveHere": "Перемістити сюди",
+  "sessions.sidebar.openInTab": "Відкрити у вкладці",
 }

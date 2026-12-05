@@ -129,9 +129,18 @@ export type SidebarWorktree =
 /** Toggles Keep Awake from the composer slash menu. The Agent Manager provider owns the state. */
 export type AgentManagerCaffeination = { type: "agentManager.toggleCaffeination" }
 
+export type SessionsSidebarHost =
+  | { type: "sessions.ready" }
+  | { type: "sessions.open"; sessionID: string }
+  | { type: "sessions.openInTab"; sessionID?: string }
+  | { type: "sessions.new" }
+  | { type: "sessions.focusChat" }
+  | { type: "sessions.moveChatHere" }
+
 export type ToHost =
   | Request
   | BrowserTab
+  | SessionsSidebarHost
   | { type: "sidebar.session"; sessionId?: string }
   | { type: "requestServerStatus" }
   | { type: "abort"; id: number }
@@ -558,6 +567,8 @@ export type ToWebview =
   | { type: "startPrompt"; text: string; items?: PromptAttachment[]; injectedTitle?: string }
   /** Shows a session in the sidebar, for example the parent of a closed subagent tab. */
   | { type: "openSession"; sessionID: string }
+  /** State of the Activity Bar sessions sidebar: active chat session and which side the chat sits on. */
+  | { type: "sessions.state"; activeSessionId?: string; chatSide: "left" | "right" }
   | ({ type: "navigate" } & SettingsNavigation)
   /** Tells the Profile panel to start the Kilo Gateway device login immediately. */
   | { type: "profileLogin" }

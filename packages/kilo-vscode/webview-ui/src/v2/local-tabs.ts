@@ -56,14 +56,18 @@ export function createLocalTabs(): LocalTabsValue {
   const v2 = useV2()
   const vscode = useVSCode()
   const saved = vscode.getState<StoredTabs>()
+  const initial =
+    typeof window === "undefined" ? undefined : (window as { KILO_INITIAL_SESSION_ID?: string }).KILO_INITIAL_SESSION_ID
   const pending = () => `${PENDING_TAB_PREFIX}${crypto.randomUUID()}`
-  const init = restoreTabs(saved?.sidebarSessionTabIDs, saved?.sidebarActiveSessionTabID, pending)
+  const init = restoreTabs(
+    saved?.sidebarSessionTabIDs ?? (initial ? [initial] : undefined),
+    saved?.sidebarActiveSessionTabID ?? initial,
+    pending,
+  )
   // restoreTabs normalizes to at least one tab, so these fallbacks keep the accessor type non-optional.
   const [ids, setIds] = createSignal(init.ids)
   const [active, setActive] = createSignal(init.active ?? init.ids[0])
-  const [pinned, setPinned] = createSignal(
-    (saved?.sidebarPinnedSessionTabIDs ?? []).filter((id) => !isPendingTab(id)),
-  )
+  const [pinned, setPinned] = createSignal((saved?.sidebarPinnedSessionTabIDs ?? []).filter((id) => !isPendingTab(id)))
 
   const current = (): LocalTabState => ({ ids: ids(), active: active() })
   const apply = (next: LocalTabState) => {
@@ -211,9 +215,7 @@ export function createLocalTabs(): LocalTabsValue {
   )
 
   const activity = (id: string) =>
-    isPendingTab(id)
-      ? "idle"
-      : sessionActivity(v2.data, id, v2.connection.status() === "connected", v2.scheduled(id))
+    isPendingTab(id) ? "idle" : sessionActivity(v2.data, id, v2.connection.status() === "connected", v2.scheduled(id))
 
   let timer: ReturnType<typeof setTimeout> | undefined
   const persist = () => {

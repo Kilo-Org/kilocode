@@ -69,6 +69,12 @@ const mockVscode = {
     onDidCloseTextDocument: () => ({ dispose: noop }),
     onDidChangeConfiguration: () => ({ dispose: noop }),
     onDidChangeWorkspaceFolders: () => ({ dispose: noop }),
+    createFileSystemWatcher: () => ({
+      onDidCreate: () => ({ dispose: noop }),
+      onDidChange: () => ({ dispose: noop }),
+      onDidDelete: () => ({ dispose: noop }),
+      dispose: noop,
+    }),
     openTextDocument: async (input: { content?: string; language?: string }) => ({
       getText: () => input.content ?? "",
       languageId: input.language ?? "plaintext",
@@ -206,9 +212,13 @@ const mockVscode = {
     }
   },
   EventEmitter: class {
-    event = noop
-    fire = noop
-    dispose = noop
+    private listeners = new Set<(value: unknown) => void>()
+    event = (listener: (value: unknown) => void) => {
+      this.listeners.add(listener)
+      return { dispose: () => void this.listeners.delete(listener) }
+    }
+    fire = (value: unknown) => this.listeners.forEach((listener) => listener(value))
+    dispose = () => this.listeners.clear()
   },
   TreeItem: class {
     constructor(public label: string) {}

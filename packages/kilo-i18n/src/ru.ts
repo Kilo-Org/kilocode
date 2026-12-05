@@ -218,7 +218,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Переключить автоодобрение",
-  "tui.autoApprove.description": "Автоматически одобрять запросы разрешений для каждого клиента и запоминать эту настройку",
+  "tui.autoApprove.description":
+    "Автоматически одобрять запросы разрешений для каждого клиента и запоминать эту настройку",
   "tui.autoApprove.enabled": "Автоодобрение включено. Запросы разрешений одобряются автоматически.",
   "tui.autoApprove.disabled": "Автоодобрение отключено.",
   "tui.autoApprove.projectDisabled": "Автоодобрение отключено в конфигурации этого проекта.",
@@ -232,4 +233,12 @@ export const dict = {
   "session.recap.label": "Сводка",
   "session.recap.generating": "Подводим итог, на чём вы остановились…",
   "session.recap.dismiss": "Закрыть",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Чат находится справа",
+  "sessions.sidebar.chatLeft": "Чат находится слева",
+  "sessions.sidebar.empty": "Начатые вами сессии появятся здесь.",
+  "sessions.sidebar.openChat": "Перейти к чату",
+  "sessions.sidebar.moveHere": "Переместить сюда",
+  "sessions.sidebar.openInTab": "Открыть во вкладке",
 }

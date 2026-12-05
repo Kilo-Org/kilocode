@@ -221,4 +221,12 @@ export const dict = {
   "session.recap.label": "ملخص",
   "session.recap.generating": "جارٍ تلخيص آخر ما توقفت عنده…",
   "session.recap.dismiss": "رفض",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "المحادثة على اليمين",
+  "sessions.sidebar.chatLeft": "المحادثة على اليسار",
+  "sessions.sidebar.empty": "ستظهر الجلسات التي تبدأها هنا.",
+  "sessions.sidebar.openChat": "الانتقال إلى المحادثة",
+  "sessions.sidebar.moveHere": "نقل إلى هنا",
+  "sessions.sidebar.openInTab": "فتح في علامة تبويب",
 }

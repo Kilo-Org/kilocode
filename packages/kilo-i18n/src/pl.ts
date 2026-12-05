@@ -218,7 +218,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Przełącz automatyczne zatwierdzanie",
-  "tui.autoApprove.description": "Automatycznie zatwierdzaj prośby o uprawnienia dla każdego klienta i zapamiętaj to ustawienie",
+  "tui.autoApprove.description":
+    "Automatycznie zatwierdzaj prośby o uprawnienia dla każdego klienta i zapamiętaj to ustawienie",
   "tui.autoApprove.enabled": "Automatyczne zatwierdzanie włączone. Prośby o uprawnienia są zatwierdzane automatycznie.",
   "tui.autoApprove.disabled": "Automatyczne zatwierdzanie wyłączone.",
   "tui.autoApprove.projectDisabled": "Automatyczne zatwierdzanie jest wyłączone w konfiguracji tego projektu.",
@@ -232,4 +233,12 @@ export const dict = {
   "session.recap.label": "Podsumowanie",
   "session.recap.generating": "Podsumowywanie, na czym skończyłeś…",
   "session.recap.dismiss": "Odrzuć",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Czat jest po prawej stronie",
+  "sessions.sidebar.chatLeft": "Czat jest po lewej stronie",
+  "sessions.sidebar.empty": "Rozpoczęte sesje pojawią się tutaj.",
+  "sessions.sidebar.openChat": "Przejdź do czatu",
+  "sessions.sidebar.moveHere": "Przenieś tutaj",
+  "sessions.sidebar.openInTab": "Otwórz w karcie",
 }
