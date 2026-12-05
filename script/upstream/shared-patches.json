@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 201,
-    "markedLines": 4690,
-    "unmarkedLines": 845,
+    "files": 203,
+    "markedLines": 5044,
+    "unmarkedLines": 846,
     "deletedFiles": 0
   },
   "files": {
@@ -94,7 +94,15 @@
     },
     ".github/actions/setup-git-committer/action.yml": {
       "rung": 4,
-      "seam": "Upstream deleted this composite action in v2.2.7 (it only used it in `bot-docs-locale.yml`, a workflow Kilo removes), but Kilo's own `kilo-v2.yml` maintainer job still uses it, so Kilo retains the whole file. It also pins `actions/create-github-app-token` to the current release (v3.3.0). No seam: a workflow cannot carry a reusable composite action's steps, and Kilo needs the action. The file is now wholly Kilo-owned content against the pin; the first-line `# kilocode_change - new file` marker covers it. The deletion turned the former single marked pin line into 41 marked lines (the whole file), which is what raises the markedLines budget in the v2.2.7 sync; the file budget (the file already had an entry) and the deletion budget are unchanged. Optional `repositories` and `permission-contents`/`permission-pull-requests`/`permission-workflows` inputs pass through to `create-github-app-token`, so a caller can narrow the token to the repositories and permissions it uses; empty inputs keep the app's full installation scope. The token reaches git through a credential helper under `$RUNNER_TEMP` instead of the origin URL, and the checkout's `includeIf` credentials file is unlinked, as on `main` (+46 marked lines, which raise only the markedLines budget)."
+      "seam": "Upstream deleted this composite action in v2.2.7 (it only used it in `bot-docs-locale.yml`, a workflow Kilo removes), but Kilo's own `kilo-v2.yml` maintainer job still uses it, so Kilo retains the whole file. Kilo's version mints the Kilo Maintainer installation token from Kilo STS through `.github/actions/sts-github-app-token`, so the job holds no App private key, and its `repositories` and `permission-contents`/`permission-pull-requests`/`permission-workflows` inputs pass through to that action, so a caller can narrow the token to the repositories and permissions it uses. The token reaches git through a credential helper under `$RUNNER_TEMP` instead of the origin URL, and the checkout's `includeIf` credentials file is unlinked, as on `main`. No seam: a workflow cannot carry a reusable composite action's steps, and Kilo needs the action. The file is wholly Kilo-owned content against the pin; the first-line `# kilocode_change - new file` marker covers it, and the marked-line budgets carry the whole file."
+    },
+    ".github/actions/sts-github-app-token/action.yml": {
+      "rung": 4,
+      "seam": "Kilo's v2 jobs mint GitHub App installation tokens from Kilo STS (`POST /v1/ci/github-app-token`) with the job's GitHub OIDC token instead of holding an App private key; `main` uses the same action. No seam: GitHub Actions has no built-in STS token exchange, and the action is where the token is masked and written as step outputs. Kilo-owned file; the `# kilocode_change - new file` marker covers every line."
+    },
+    ".github/actions/sts-github-app-token/sts-github-app-token.sh": {
+      "rung": 4,
+      "seam": "The script behind `.github/actions/sts-github-app-token`: it validates the inputs, exchanges the job's OIDC token for a Kilo STS GitHub App installation token, masks it, retries a transient STS refusal, and writes `token` and `expires-at` to `GITHUB_OUTPUT` without touching argv, the environment or the workspace. No seam: a composite action's step runs one script, and the token handling cannot move into the workflow. Kilo-owned file; the `# kilocode_change - new file` marker covers every line."
     },
     ".github/workflows/check.yml": {
       "rung": 3,
