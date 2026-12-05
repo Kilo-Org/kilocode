@@ -48,7 +48,7 @@
     "hono": "catalog:",
     "hono-openapi": "catalog:",
     "ignore": "7.0.5",
-    "minimatch": "11.0.1",
+    "minimatch": "11.0.10",
     "openai": "6.27.0",
     "p-limit": "7.3.0",
     "tree-sitter-wasms": "0.1.13",
