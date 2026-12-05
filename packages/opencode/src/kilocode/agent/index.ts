@@ -100,7 +100,6 @@ const gitReads: Record<string, "allow"> = {
   "git rev-list *": "allow",
   "git ls-files *": "allow",
   "git ls-tree *": "allow",
-  "git ls-remote *": "allow",
   "git shortlog *": "allow",
   "git describe *": "allow",
   "git cat-file *": "allow",
@@ -108,9 +107,11 @@ const gitReads: Record<string, "allow"> = {
   "git stash list *": "allow",
   "git tag -l *": "allow",
   "git branch --list *": "allow",
-  "git branch -a *": "allow",
-  "git branch -r *": "allow",
-  "git remote -v *": "allow",
+  // Exact: anything after `-a`/`-r`/`-v` can be a write (`git branch -r -d`,
+  // `git remote -v add`). `--list` makes git refuse those flags.
+  "git branch -a": "allow",
+  "git branch -r": "allow",
+  "git remote -v": "allow",
 }
 
 // The commands `envGuards` derives from: the plain readers plus the git readers.
@@ -157,6 +158,12 @@ export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
   "man *-P*": "deny",
   "man *--pager*": "deny",
   "man *-H*": "deny",
+  // `git log`/`show`/`diff --output` writes a file; the option cannot be
+  // abbreviated. No separator in the rule, so a tab after it is caught too
+  // (this also catches the rarely needed `--output-indicator-*`).
+  // (`git ls-remote` is not allowed at all: `--upload-pack`/`--exec` run a
+  // program and accept abbreviations and quoting.)
+  "git *--output*": "deny",
 }
 
 const exploreBash: Record<string, "allow" | "ask" | "deny"> = {
