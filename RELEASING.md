@@ -165,13 +165,13 @@ The `publish` job inherits the workflow's `id-token: write` permission. The Open
 
 ### Required Secrets
 
-The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key and the kilo-maintainer app key come from Kilo STS, not from GitHub secrets; no job reads `KILO_MAINTAINER_APP_SECRET`.
+The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key comes from Kilo STS (`kilo-credentials`) and Kilo Maintainer GitHub App installation tokens are minted directly by Kilo STS (`sts-github-app-token`); no job reads `KILO_MAINTAINER_APP_SECRET`.
 
 | Secret | Purpose |
 |---|---|
 | `NPM_TOKEN` | npm authentication token for publishing packages |
 
-The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id, which is public.
+The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id (public), used only by `kilo-v2.yml` on branch `v2`.
 
 ### Environments
 
