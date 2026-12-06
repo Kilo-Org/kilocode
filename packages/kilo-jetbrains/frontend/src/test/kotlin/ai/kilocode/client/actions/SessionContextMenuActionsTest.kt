@@ -7,28 +7,46 @@ import ai.kilocode.client.session.SessionActionsKeys
 import ai.kilocode.client.session.SessionManager
 import ai.kilocode.client.session.SessionRef
 import ai.kilocode.client.session.SessionUiTestBase
+import ai.kilocode.client.session.model.SessionState
 import ai.kilocode.client.session.ui.prompt.PromptDataKeys
+import ai.kilocode.client.session.ui.selection.SessionContextMenu
+import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.session.views.TextView
 import ai.kilocode.client.testing.FakeWorktreeRpcApi
 import ai.kilocode.client.testing.PluginDescriptor
+import ai.kilocode.client.ui.md.MdViewFactory
 import ai.kilocode.rpc.dto.BranchStatusDto
 import ai.kilocode.rpc.dto.GhAvailability
 import ai.kilocode.rpc.dto.WorktreePrDto
 import ai.kilocode.rpc.dto.GhState
 import com.intellij.ide.DataManager
 import com.intellij.ide.impl.HeadlessDataManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.ListPopupStep
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.replaceService
-import ai.kilocode.client.session.model.SessionState
+import com.intellij.ui.components.JBHtmlPane
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.awt.Component
+import java.awt.Point
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import javax.swing.SwingUtilities
+import javax.swing.text.html.HTML
+import javax.swing.text.html.HTMLDocument
 
 /**
  * Covers the two session action menus — the right-click context menu and the prompt bar's "more"
@@ -58,6 +76,7 @@ class SessionContextMenuActionsTest : SessionUiTestBase() {
                 "Kilo.ReloadCoreSettings",
                 "---",
                 "\$Copy",
+                "Kilo.Session.CopyLinkAddress",
                 "---",
                 "Kilo.Session.CopyId",
                 "Kilo.Session.CopyShareLink",
@@ -406,7 +425,79 @@ class SessionContextMenuActionsTest : SessionUiTestBase() {
         assertTrue(on.presentation.isEnabledAndVisible)
     }
 
+    fun `test popup copies the clicked Markdown destination even after the document changes`() {
+        realDataManager()
+        val selection = SessionSelection().also { Disposer.register(testRootDisposable, it) }
+        val md = MdViewFactory.create(selection = selection).also { Disposer.register(testRootDisposable, it) }
+        val root = md.component
+        val action = copyLinkAction()
+        val clipboard = CopyPasteManager.getInstance()
+        for (href in listOf("https://example.com/docs?q=a%20b&lang=en#usage", "src/config.ts:42")) {
+            md.set("See [Open this]($href) for details")
+            root.setSize(480, root.preferredSize.height)
+            root.doLayout()
+            val pane = find<JBHtmlPane>(root)
+            val point = anchorCenter(pane, href)
+            val source = SwingUtilities.convertPoint(pane, point, root)
+            val target = SessionContextMenu.target(root, root, source)
+            assertSame(pane, target)
+            val ctx = SessionContextMenu.context(pane, point)
+            assertNotNull("Standard Copy must remain available", ctx.getData(PlatformDataKeys.COPY_PROVIDER))
+            assertTrue(action.templatePresentation.text in popupRows(action, ctx))
+            val event = AnActionEvent.createEvent(action, ctx, null, ActionPlaces.POPUP, ActionUiKind.POPUP, null)
+            ActionUtil.updateAction(action, event)
+            assertTrue(event.presentation.isEnabledAndVisible)
+
+            md.set("See [Different](https://example.com/changed)")
+            assertSame(pane, find<JBHtmlPane>(root))
+            action.actionPerformed(event)
+            assertEquals(href, clipboard.getContents(DataFlavor.stringFlavor))
+        }
+    }
+
+    fun `test popup hides copy link address on plain text and leaves clipboard unchanged`() {
+        val md = MdViewFactory.create().also { Disposer.register(testRootDisposable, it) }
+        md.set("Plain text beside [Open this](src/config.ts:42)")
+        val pane = find<JBHtmlPane>(md.component).also { it.setSize(480, it.preferredSize.height) }
+        val rect = pane.modelToView2D(2)!!.bounds
+        val ctx = SessionContextMenu.context(pane, Point(rect.x + 1, rect.y + rect.height / 2))
+        val action = copyLinkAction()
+        val event = AnActionEvent.createEvent(action, ctx, null, ActionPlaces.POPUP, ActionUiKind.POPUP, null)
+        val clipboard = CopyPasteManager.getInstance()
+        clipboard.setContents(StringSelection("unchanged"))
+
+        ActionUtil.updateAction(action, event)
+        assertFalse(event.presentation.isVisible)
+        assertFalse(action.templatePresentation.text in popupRows(action, ctx))
+        action.actionPerformed(event)
+        assertEquals("unchanged", clipboard.getContents(DataFlavor.stringFlavor))
+    }
+
     // ---- helpers ----
+
+    // The test fixtures do not load the frontend module's action declarations into ActionManager.
+    private fun copyLinkAction() = CopyLinkAddressAction().apply {
+        templatePresentation.text = KiloBundle.message("action.Kilo.Session.CopyLinkAddress.text")
+    }
+
+    private fun popupRows(action: AnAction, ctx: DataContext): List<String> {
+        val popup = JBPopupFactory.getInstance().createActionGroupPopup(
+            null, DefaultActionGroup(action), ctx, JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true,
+        )
+        Disposer.register(testRootDisposable, popup)
+        fun <T> rows(step: ListPopupStep<T>) = step.values.map(step::getTextFor)
+        return rows(popup.listStep)
+    }
+
+    private fun anchorCenter(pane: JBHtmlPane, href: String): Point {
+        val iter = (pane.document as HTMLDocument).getIterator(HTML.Tag.A)
+        while (iter.isValid && iter.attributes.getAttribute(HTML.Attribute.HREF) != href) iter.next()
+        assertTrue("anchor $href missing", iter.isValid)
+        val start = pane.modelToView2D(iter.startOffset)!!.bounds
+        val end = pane.modelToView2D((iter.endOffset - 1).coerceAtLeast(iter.startOffset))!!.bounds
+        val box = start.union(end)
+        return Point(box.x + box.width / 2, box.y + box.height / 2)
+    }
 
     /**
      * `HeadlessDataManager` never traverses the Swing hierarchy by default, so every `UiDataProvider`

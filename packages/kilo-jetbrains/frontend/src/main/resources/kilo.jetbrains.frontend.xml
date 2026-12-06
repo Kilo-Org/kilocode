@@ -541,12 +541,13 @@
         <action id="Kilo.Session.CopyShareLink"
                 class="ai.kilocode.client.actions.CopyShareLinkAction"/>
 
+        <action id="Kilo.Session.CopyLinkAddress"
+                class="ai.kilocode.client.actions.CopyLinkAddressAction"/>
+
         <!--
-          Right-click menu inside a chat session. Every item resolves its context from
-          SessionActionsKeys.ACTIONS (or PromptDataKeys.SEND) which SessionUi publishes, so the menu
-          works from any point in the session. Items hide rather than disable when they do not apply,
-          which keeps the menu short in the common case. New Worktree / Move to Worktree live only on
-          the branch dock toolbar, not here.
+          Right-click menu inside a chat session. SessionUi supplies session actions, while the
+          clicked target supplies context for Copy and Copy Link Address. Items hide rather than
+          disable when they do not apply. New Worktree / Move to Worktree live only on the branch dock.
         -->
         <group id="Kilo.Session.ContextMenu">
             <reference ref="Kilo.Session.AutoApprove"/>
@@ -562,6 +563,7 @@
             <reference ref="Kilo.ReloadCoreSettings"/>
             <separator/>
             <reference ref="$Copy"/>
+            <reference ref="Kilo.Session.CopyLinkAddress"/>
             <separator/>
             <reference ref="Kilo.Session.CopyId"/>
             <reference ref="Kilo.Session.CopyShareLink"/>
