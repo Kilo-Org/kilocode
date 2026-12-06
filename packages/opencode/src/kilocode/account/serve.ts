@@ -10,7 +10,6 @@ import {
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
-import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import {
   AccountError,
   environment,
@@ -366,9 +365,6 @@ export function managedAccount(
     check()
     if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
     check()
-    // Only a grant the issuer still proves active, and that still owns this read, may retire a leftover legacy
-    // credential from a publish whose cleanup failed.
-    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
@@ -517,14 +513,14 @@ export function managedAccount(
     return finished
   }
 
-  async function gateway(
+  async function dispatch(
     accountVersion: string,
-    url: string,
     init: RequestInit,
-    dispatchSignal?: () => AbortSignal,
+    timeoutMs: number,
+    call: (grant: Grant, oauth: AccountClient, signal: AbortSignal, check: () => void) => Promise<Response>,
   ): Promise<Response> {
     const owner = state
-    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    const signal = init.signal ?? AbortSignal.timeout(timeoutMs)
     signal.throwIfAborted()
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
@@ -538,7 +534,24 @@ export function managedAccount(
       }
     }
     check()
-    return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
+    return call(grant, oauth, signal, check)
+  }
+
+  function gateway(accountVersion: string, url: string, init: RequestInit, dispatchSignal?: () => AbortSignal) {
+    return dispatch(accountVersion, init, 300_000, (grant, oauth, signal, check) =>
+      oauth.gateway(grant, url, init, signal, check, dispatchSignal),
+    )
+  }
+
+  async function autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    if (await selectedOrganization())
+      throw new AccountError(
+        "Organization-scoped custom auto routing is not available in this account mode. Clear the selected organization to use personal routers.",
+        "not_available_in_this_mode",
+      )
+    return dispatch(accountVersion, init, 30_000, (grant, oauth, signal, check) =>
+      oauth.autoRouting(grant, url, init, signal, check),
+    )
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.
@@ -826,6 +839,8 @@ export function managedAccount(
     },
     read,
     gateway,
+    autoRouting,
+    organization: selectedOrganization,
     hostedAccount,
     liveConnectCredential,
     checkLiveConnectBinding,

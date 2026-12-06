@@ -26,9 +26,6 @@ import {
   vertexEndpointDerived,
 } from "@opencode-ai/core/kilocode/provider-endpoint"
 import type { Provider } from "@/provider/provider"
-import type { Auth } from "@/auth"
-import type { Config } from "@/config/config"
-import { organization, token } from "./catalog"
 
 /** Default timeout (ms) for provider HTTP requests (connection phase). */
 export const REQUEST_TIMEOUT_MS = 300_000 // 5 minutes
@@ -172,24 +169,6 @@ function shouldUseCopilotResponsesApi(modelID: string): boolean {
 
 function useLanguageModel(sdk: any) {
   return sdk.responses === undefined && sdk.chat === undefined
-}
-
-export function patchKiloProviderPrivacy(provider: { options?: Record<string, any> } | undefined, config: any) {
-  if (!provider || config.hide_prompt_training_models !== true) return
-  provider.options = { ...provider.options, dataCollection: "deny" }
-}
-
-export function patchKiloProviderAuth(
-  provider: Provider.Info | undefined,
-  config: Config.Info,
-  info: Auth.Info | undefined,
-) {
-  if (!provider) return
-  const options = config.provider?.kilo?.options
-  const key = token(options, info)
-  const org = organization(options, info)
-  if (key !== undefined) provider.options.kilocodeToken = key
-  if (org !== undefined) provider.options.kilocodeOrganizationId = org
 }
 
 export function publicKiloProvider(provider: Provider.Info): Provider.Info {
