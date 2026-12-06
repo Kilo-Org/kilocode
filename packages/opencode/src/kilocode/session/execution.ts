@@ -124,13 +124,8 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     }
     if (row?.source && !saved) return yield* unknown()
     const prior = saved?.history ?? (yield* history(root))
-    if (!("fresh" in prior)) {
-      if (prior.organization !== undefined && prior.organization !== (binding?.organization ?? null)) {
-        return yield* changed()
-      }
-      // Neither unknown/mixed history nor historical Personal identifies the account owner.
-      if (prior.organization == null && binding) return yield* unknown()
-    }
+    // The managed wire carries no work binding: a historical Personal scope matches, any organization does not.
+    if (!("fresh" in prior) && prior.organization != null) return yield* changed()
 
     const pin = { binding }
     yield* db
