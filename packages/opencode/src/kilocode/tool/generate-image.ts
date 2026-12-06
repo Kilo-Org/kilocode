@@ -68,6 +68,19 @@ export function resolveProvider(openRouterKey: string | undefined): ResolvedProv
   return null
 }
 
+/** Runs the write approval, then checks for a Stop that arrived while the user was deciding. */
+export const writeAfterApproval = <AskError, AskContext, WriteError, WriteContext>(input: {
+  ask: Effect.Effect<void, AskError, AskContext>
+  abort: AbortSignal
+  write: Effect.Effect<void, WriteError, WriteContext>
+}) =>
+  Effect.gen(function* () {
+    yield* input.ask
+    if (input.abort.aborted) return false
+    yield* input.write
+    return true
+  })
+
 export function ensureExtension(relPath: string, format: ImageFormat): string {
   const ext = format === "jpeg" ? "jpg" : format
   const match = relPath.match(/\.([a-z]+)$/i)
@@ -255,23 +268,25 @@ export const GenerateImageTool = Tool.define(
           }
 
           const finalPath = ensureExtension(params.path, parsed.format)
-          if (ctx.abort.aborted)
+          const absPath = path.isAbsolute(finalPath) ? finalPath : path.join(instance.directory, finalPath)
+          yield* assertExternalDirectoryEffect(ctx, absPath)
+          const buf = Buffer.from(parsed.base64, "base64")
+          const written = yield* writeAfterApproval({
+            ask: ctx.ask({
+              permission: "write",
+              patterns: [path.relative(instance.worktree, absPath)],
+              always: ["*"],
+              metadata: { filepath: absPath },
+            }),
+            abort: ctx.abort,
+            write: fs.writeWithDirs(absPath, buf),
+          })
+          if (!written)
             return {
               title: "Image generation cancelled",
               output: "The image generation was cancelled before the file was written.",
               metadata: { provider: resolved.provider, error: "aborted" } as Meta,
             }
-          const absPath = path.isAbsolute(finalPath) ? finalPath : path.join(instance.directory, finalPath)
-          yield* assertExternalDirectoryEffect(ctx, absPath)
-          yield* ctx.ask({
-            permission: "write",
-            patterns: [path.relative(instance.worktree, absPath)],
-            always: ["*"],
-            metadata: { filepath: absPath },
-          })
-
-          const buf = Buffer.from(parsed.base64, "base64")
-          yield* fs.writeWithDirs(absPath, buf)
 
           return {
             title: path.relative(instance.worktree, absPath),

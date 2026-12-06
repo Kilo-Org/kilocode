@@ -1,8 +1,10 @@
 // kilocode_change - new file
 import { describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import {
   parseImageResponse,
   resolveProvider,
+  writeAfterApproval,
   ensureExtension,
   IMAGE_MODELS,
   DEFAULT_MODEL,
@@ -117,6 +119,40 @@ describe("generate-image path extension", () => {
 
   test("appends when path has a dot that is not an image extension", () => {
     expect(ensureExtension("assets/logo.final", "png")).toBe("assets/logo.final.png")
+  })
+})
+
+describe("generate-image write approval", () => {
+  test("does not write when Stop arrives while the write is being approved", async () => {
+    const abort = new AbortController()
+    const writes: string[] = []
+    const written = await Effect.runPromise(
+      writeAfterApproval({
+        ask: Effect.sync(() => abort.abort()),
+        abort: abort.signal,
+        write: Effect.sync(() => {
+          writes.push("written")
+        }),
+      }),
+    )
+    expect(written).toBe(false)
+    expect(writes).toEqual([])
+  })
+
+  test("writes when approval completes without a Stop", async () => {
+    const abort = new AbortController()
+    const writes: string[] = []
+    const written = await Effect.runPromise(
+      writeAfterApproval({
+        ask: Effect.void,
+        abort: abort.signal,
+        write: Effect.sync(() => {
+          writes.push("written")
+        }),
+      }),
+    )
+    expect(written).toBe(true)
+    expect(writes).toEqual(["written"])
   })
 })
 
