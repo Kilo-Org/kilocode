@@ -5,7 +5,6 @@ import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import type { ModelsDev } from "@/provider/models"
 import type { Provider } from "@/provider/provider"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import {
   DEFAULT_KILO_AI_GATEWAY_URL,
   DEFAULT_KILO_API_URL,
@@ -193,7 +192,7 @@ export function withoutClientCredentials(
   return Object.fromEntries(
     Object.entries(providers).flatMap(([id, provider]) => {
       // Managed Kilo dispatch uses the account lease, not editable provider options.
-      if (id === "kilo" && usesManagedKiloAccount()) return [[id, provider]]
+      if (id === "kilo") return [[id, provider]]
       const models = Object.fromEntries(
         Object.entries(provider.models).filter(([, model]) => {
           const options = {

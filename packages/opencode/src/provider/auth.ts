@@ -13,7 +13,6 @@ import { errorMessage } from "@/util/error" // kilocode_change
 import { Telemetry } from "@kilocode/kilo-telemetry"
 import { Config } from "@/config/config"
 import * as OptionalTelemetry from "@/kilocode/telemetry"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { ModelCache } from "./model-cache"
 // kilocode_change end
 
@@ -97,12 +96,8 @@ export type Error = Auth.AuthError | OauthMissing | OauthCodeMissing | OauthCall
 type Hook = NonNullable<Hooks["auth"]>
 
 // kilocode_change start
-/**
- * The managed Kilo wire has no legacy auth plugin, but every host still needs one Kilo method to start its managed
- * enrollment. An existing hook wins, so a build that ships one keeps its own methods.
- */
-export function managedKiloMethods(methods: Methods, managed = usesManagedKiloAccount()): Methods {
-  if (managed !== true || methods["kilo"] !== undefined) return methods
+/** Every host needs one Kilo method to start its managed enrollment; no plugin may replace it. */
+export function managedKiloMethods(methods: Methods): Methods {
   return { ...methods, kilo: [new Method({ type: "oauth", label: "Kilo account" })] }
 }
 // kilocode_change end

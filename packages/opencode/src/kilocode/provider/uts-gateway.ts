@@ -67,6 +67,11 @@ export function recordModel(model: Model, version: string) {
   versions.set(model, version)
 }
 
+/** The verified account projection a catalog model was recorded under, if any. */
+export function modelVersion(model: Model) {
+  return versions.get(model)
+}
+
 export function languageModel(model: Model, denyTraining: boolean, options: Record<string, unknown> = model.options) {
   const stamp = versions.get(model)
   if (stamp === undefined) throw new Error("Select a Kilo model from the signed-in account’s catalog.")

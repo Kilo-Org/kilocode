@@ -41,8 +41,6 @@ import {
   customProviderVariants,
   patchCustomLoaderResult,
   resolveEndpointOptions,
-  patchKiloProviderPrivacy,
-  patchKiloProviderAuth,
   publicKiloProvider,
   kiloSmallModelPriority,
   hasKiloCredentials,
@@ -53,7 +51,6 @@ import {
 } from "@/kilocode/provider/provider"
 import * as ModelsRefresh from "@/kilocode/provider/models-refresh"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import * as UtsGateway from "@/kilocode/provider/uts-gateway" // kilocode_change
 import { bedrockAuth, providerKey, vertexAuth, vertexCredentials, vertexOptions } from "@/kilocode/provider/cloud-auth"
 import {
@@ -1522,7 +1519,7 @@ const layer = Layer.effect(
           if (!p || !models) continue
 
           const providerID = ProviderV2.ID.make(p.id)
-          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
+          if (providerID === "kilo") continue // kilocode_change
           if (disabled.has(providerID)) continue
 
           const provider = database[providerID]
@@ -1546,7 +1543,7 @@ const layer = Layer.effect(
 
         // extend database from config
         for (const [providerID, provider] of configProviders) {
-          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
+          if (providerID === "kilo") continue // kilocode_change
           if (!provider) continue // kilocode_change - null entries are transient delete sentinels
           const existing = database[providerID]
           const parsed: Info = {
@@ -1692,7 +1689,7 @@ const layer = Layer.effect(
         for (const plugin of plugins) {
           if (!plugin.auth) continue
           const providerID = ProviderV2.ID.make(plugin.auth.provider)
-          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
+          if (providerID === "kilo") continue // kilocode_change
           if (!isProviderAllowed(providerID)) continue // kilocode_change - honor enabled_providers
 
           // kilocode_change start - the catalog entry is absent when the provider is filtered out
@@ -1721,7 +1718,7 @@ const layer = Layer.effect(
         for (const [id, fn] of Object.entries({ ...custom(dep), ...kiloCustomLoaders(dep) })) {
           // kilocode_change
           const providerID = ProviderV2.ID.make(id)
-          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
+          if (providerID === "kilo") continue // kilocode_change
           if (disabled.has(providerID)) continue
           const data = database[providerID]
           if (!data) {
@@ -1743,7 +1740,7 @@ const layer = Layer.effect(
         for (const [id, provider] of configProviders) {
           if (!provider) continue // kilocode_change - null entries are transient delete sentinels
           const providerID = ProviderV2.ID.make(id)
-          if (providerID === "kilo" && usesManagedKiloAccount()) continue // kilocode_change
+          if (providerID === "kilo") continue // kilocode_change
           // kilocode_change start - keep OAuth plugin source when config and Codex auth coexist
           const oauth =
             auths[providerID]?.type === "oauth" && plugins.some((x) => x.auth?.provider === providerID && x.auth.loader)
@@ -1755,12 +1752,7 @@ const layer = Layer.effect(
           mergeProvider(providerID, partial)
         }
         // kilocode_change start
-        if (usesManagedKiloAccount()) {
-          if (member.status === "managed") mergeProvider(ProviderV2.ID.make("kilo"), { source: "custom" })
-        } else {
-          patchKiloProviderPrivacy(providers[ProviderV2.ID.make("kilo")], cfg)
-          patchKiloProviderAuth(providers[ProviderV2.ID.make("kilo")], cfg, auths["kilo"])
-        }
+        if (member.status === "managed") mergeProvider(ProviderV2.ID.make("kilo"), { source: "custom" })
         // kilocode_change end
 
         const gitlab = ProviderV2.ID.make("gitlab")
@@ -2097,7 +2089,7 @@ const layer = Layer.effect(
 
     const getLanguage = Effect.fn("Provider.getLanguage")(function* (model: Model) {
       // kilocode_change start
-      if (model.providerID === "kilo" && usesManagedKiloAccount()) {
+      if (model.providerID === "kilo") {
         const cfg = yield* config.get()
         // kilocode_change start - managed inference keeps the configured request deadline
         return UtsGateway.languageModel(model, cfg.hide_prompt_training_models === true, {

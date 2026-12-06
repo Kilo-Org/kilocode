@@ -1,10 +1,9 @@
 import { Effect } from "effect"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { AccountUnavailable, ManagedAccountApiError } from "./wire"
 import type { serveAccount as ServeAccount } from "./serve"
 
-export const denyUnsupportedKiloOperation = Effect.suspend(() =>
-  usesManagedKiloAccount() ? new AccountUnavailable({ error: "not_available_in_this_mode" }) : Effect.void,
+export const denyUnsupportedKiloOperation = Effect.suspend(
+  () => new AccountUnavailable({ error: "not_available_in_this_mode" }),
 )
 
 export function managedAccountOperation<T>(run: (account: typeof ServeAccount, signal: AbortSignal) => Promise<T>) {

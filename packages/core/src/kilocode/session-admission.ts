@@ -5,7 +5,7 @@ import { Context, Effect, Layer } from "effect"
 import { Credential } from "../credential"
 import { makeGlobalNode } from "../effect/app-node"
 import type { SessionSchema } from "../session/schema"
-import { isKiloAuthKey, usesManagedKiloAccount } from "./managed-account-mode"
+import { isKiloAuthKey } from "./account-key"
 
 type Check = (session: SessionSchema.Info, reserve?: boolean) => Effect.Effect<void, AccountContextError>
 
@@ -52,19 +52,12 @@ export const node = makeGlobalNode({
   service: Service,
   layer: Layer.effect(
     Service,
-    Credential.Service.use((credentials) =>
-      Effect.succeed(
-        Service.of({
-          created: () => Effect.void,
-          check: (session) =>
-            Effect.suspend(() =>
-              usesManagedKiloAccount() || process.env.KILO_API_KEY?.trim()
-                ? Effect.fail(unavailable())
-                : check(credentials, session),
-            ),
-        }),
-      ),
+    Effect.succeed(
+      Service.of({
+        created: () => Effect.void,
+        check: () => Effect.fail(unavailable()),
+      }),
     ),
   ),
-  deps: [Credential.node],
+  deps: [],
 })

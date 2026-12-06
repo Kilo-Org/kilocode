@@ -7,7 +7,6 @@ import * as Managed from "@/kilocode/permission/managed-context"
 import type { MessageID, SessionID } from "@/session/schema"
 import { Telemetry, type TelemetryScope } from "@kilocode/kilo-telemetry"
 import * as Optional from "@opencode-ai/core/kilocode/optional-telemetry"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
 
@@ -99,8 +98,7 @@ const issue = Effect.fnUntraced(function* (
     if (binding === null && state.status !== "personal") return undefined
     if (bearer !== undefined && !state.matchesBearer?.(bearer)) return undefined
     const data = Managed.attribution(state)
-    if (!data && (state.status !== "personal" || (usesManagedKiloAccount() && localAccountVersion() !== null)))
-      return undefined
+    if (!data && (state.status !== "personal" || localAccountVersion() !== null)) return undefined
     const org = state.status === "personal" ? null : state.organization
     const key = JSON.stringify([data?.origin, data?.account, org])
     if (expected !== undefined && expected !== key) return undefined

@@ -106,6 +106,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async organizations() { throw new Error("unexpected organization discovery") },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
     async gateway() { throw new Error("unexpected Gateway call") },
+    async autoRouting() { throw new Error("unexpected auto-routing call") },
     async hostedCredential() { throw new Error("unexpected hosted credential mint") },
     async liveConnectCredential() { throw new Error("unexpected relay mint") },
     async registerRelaySession() { throw new Error("unexpected relay registration") },

@@ -13,7 +13,7 @@ import {
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
-import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
+import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy-presence"
 import {
   AccountError,
   environment,
@@ -308,6 +308,8 @@ export function managedAccount(
             await revokeAccount(store, oauth, AbortSignal.timeout(40_000))
             throw fail("cancelled")
           }
+          // A verified managed publish retires a leftover legacy credential; the old value is never used.
+          if (legacyKiloPresent()) removeLegacyKiloAuth()
           const version = store.version()
           const projection = project(profile, version)
           cached = { lease: { version, grant, oauth }, projection, expiresAt }
@@ -380,8 +382,7 @@ export function managedAccount(
     check()
     if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
     check()
-    // Only a grant the issuer still proves active, and that still owns this read, may retire a leftover legacy
-    // credential from a publish whose cleanup failed.
+    // Only a grant the issuer still proves active may retire a leftover legacy credential.
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
@@ -608,14 +609,20 @@ export function managedAccount(
     return finished
   }
 
-  async function gateway(
+  async function dispatch(
     accountVersion: string,
-    url: string,
     init: RequestInit,
-    dispatchSignal?: () => AbortSignal,
+    timeoutMs: number,
+    call: (
+      grant: Grant,
+      oauth: AccountClient,
+      organization: string | undefined,
+      signal: AbortSignal,
+      check: () => void,
+    ) => Promise<Response>,
   ): Promise<Response> {
     const owner = state
-    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    const signal = init.signal ?? AbortSignal.timeout(timeoutMs)
     signal.throwIfAborted()
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
@@ -629,11 +636,28 @@ export function managedAccount(
       }
     }
     check()
-    // Only the version-checked account selection can route the authenticated Gateway request.
-    const headers = new Headers(init.headers)
-    if (organization) headers.set(HEADER_ORGANIZATIONID, organization)
-    else headers.delete(HEADER_ORGANIZATIONID)
-    return oauth.gateway(grant, url, { ...init, headers }, signal, check, dispatchSignal)
+    return call(grant, oauth, organization, signal, check)
+  }
+
+  function gateway(accountVersion: string, url: string, init: RequestInit, dispatchSignal?: () => AbortSignal) {
+    return dispatch(accountVersion, init, 300_000, (grant, oauth, organization, signal, check) => {
+      // Only the version-checked account selection can route the authenticated Gateway request.
+      const headers = new Headers(init.headers)
+      if (organization) headers.set(HEADER_ORGANIZATIONID, organization)
+      else headers.delete(HEADER_ORGANIZATIONID)
+      return oauth.gateway(grant, url, { ...init, headers }, signal, check, dispatchSignal)
+    })
+  }
+
+  async function autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    if (await selectedOrganization())
+      throw new AccountError(
+        "Organization-scoped custom auto routing is not available in this account mode. Clear the selected organization to use personal routers.",
+        "not_available_in_this_mode",
+      )
+    return dispatch(accountVersion, init, 30_000, (grant, oauth, _organization, signal, check) =>
+      oauth.autoRouting(grant, url, init, signal, check),
+    )
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.
@@ -922,7 +946,9 @@ export function managedAccount(
     read,
     profile,
     organization,
+    selectedOrganization,
     gateway,
+    autoRouting,
     hostedAccount,
     liveConnectCredential,
     checkLiveConnectBinding,

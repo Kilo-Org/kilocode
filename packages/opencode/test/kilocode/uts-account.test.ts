@@ -177,6 +177,12 @@ test("validates callback origin and state, then retries an explicit issuer outag
     liveScope,
     ingestScope,
     ...Object.values(HostedScopes),
+    "kilo-api:auto-routing.read",
+    "kilo-api:auto-routing.write",
+    "auto-routing:custom-router.decide",
+    "auto-routing:custom-router.eval-plan",
+    "auto-routing:custom-router.eval-case",
+    "auto-routing:custom-router.eval-result",
   ])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
@@ -281,6 +287,12 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           liveScope,
           ingestScope,
           ...Object.values(HostedScopes),
+          "kilo-api:auto-routing.read",
+          "kilo-api:auto-routing.write",
+          "auto-routing:custom-router.decide",
+          "auto-routing:custom-router.eval-plan",
+          "auto-routing:custom-router.eval-case",
+          "auto-routing:custom-router.eval-result",
         ])
         return device()
       }

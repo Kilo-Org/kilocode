@@ -20,9 +20,9 @@ function authFile() {
 
 /**
  * Presence only: a canonical or suffixed Kilo auth row, or a token in the pre-managed CLI config. No value is
- * decoded, exposed or sent; legacy-only users are routed through managed enrollment (Reconnect).
+ * decoded, exposed, or sent. The host uses this to tell legacy-only users why they must sign in with the new flow.
  */
-export function legacyKiloPresent() {
+export function legacyKiloPresent(): boolean {
   const auth = read(authFile())
   if (auth && (Object.hasOwn(auth, "kilo") || Object.hasOwn(auth, "kilo/"))) return true
   const old = read(join(homedir(), ".kilocode", "cli", "config.json"))
