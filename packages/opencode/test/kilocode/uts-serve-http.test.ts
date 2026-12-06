@@ -382,7 +382,6 @@ async function fenced() {
       ["/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }],
       ["/kilocode/provider-usage", "GET"],
       ["/kilo/modes", "GET"],
-      ["/kilo/models/images", "GET"],
       ["/indexing/models", "GET"],
       ["/kilo/cloud-sessions", "GET"],
       ["/kilo/notifications", "GET"],
@@ -391,6 +390,9 @@ async function fenced() {
       expect(response.status, path).toBe(403)
       expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
     }
+    // The managed catalogs are real UTS receivers now: signed out they are unauthorized, not refused.
+    expect((await authenticated("/kilo/models/images")).status).toBe(401)
+    expect((await authenticated("/kilo/models/transcriptions")).status).toBe(401)
     const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
     expect(cancel.status).toBe(409)
     expect(await cancel.json()).toEqual({ error: "invalid_request" })
