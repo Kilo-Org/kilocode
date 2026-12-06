@@ -99,6 +99,7 @@ import { KiloSessionContinuation } from "@/kilocode/session/continuation" // kil
 import { KiloSessionControl } from "@/kilocode/session/control" // kilocode_change
 import type { AccountContextError } from "@/kilocode/permission/account-context-wire" // kilocode_change
 import { Current } from "@/kilocode/permission/managed-context" // kilocode_change
+import * as OptionalTelemetry from "@/kilocode/telemetry" // kilocode_change
 import { KiloSessionSteering } from "@/kilocode/session/steering" // kilocode_change
 import { Goal } from "@/kilocode/session/goal/runner" // kilocode_change
 import { GoalPolicy } from "@/kilocode/session/goal/policy" // kilocode_change
@@ -242,13 +243,16 @@ export const layer = Layer.effect(
       control,
       cancel: (id, preserve) => cancel(id, "tree", preserve),
       create: (input) =>
-        sessions
-          .admit(input.sessionID)
-          .pipe(
-            Effect.flatMap((binding) =>
-              prepare(input, true).pipe(Effect.scoped, Effect.provideService(Current, binding)),
-            ),
-          ),
+        Effect.gen(function* () {
+          const rev = OptionalTelemetry.revision()
+          const binding = yield* sessions.admit(input.sessionID)
+          const permit = yield* sessions.telemetry(input.sessionID, binding, rev)
+          return yield* prepare(input, true).pipe(
+            Effect.scoped,
+            Effect.provideService(Current, binding),
+            Effect.provideService(OptionalTelemetry.Scope, permit),
+          )
+        }),
       prompt: (input, ticket) => prompt(input, ticket),
     })
     // kilocode_change end
@@ -1482,12 +1486,15 @@ export const layer = Layer.effect(
     // kilocode_change start - intake may wait for an earlier prompt before touching attachments or history
     const createUserMessage = Effect.fnUntraced(function* (input: PromptInput, ticket: KiloSessionControl.Ticket) {
       if (!ticket.current()) return yield* Effect.interrupt
+      const rev = OptionalTelemetry.revision()
       const binding = yield* sessions.admit(input.sessionID)
+      const permit = yield* sessions.telemetry(input.sessionID, binding, rev)
       if (!ticket.current()) return yield* Effect.interrupt
       return yield* prepare(input, false, ticket).pipe(
         Effect.flatten,
         Effect.scoped,
         Effect.provideService(Current, binding),
+        Effect.provideService(OptionalTelemetry.Scope, permit),
       )
     })
     // kilocode_change end
@@ -1665,8 +1672,9 @@ export const layer = Layer.effect(
           userBeforeAssistant &&
           KiloSessionPrompt.shouldAskPlanFollowup({ messages: msgs, abort: AbortSignal.any([]) })
         ) {
+          const permit = OptionalTelemetry.current()
           const action = yield* Effect.promise((signal) =>
-            KiloSessionPrompt.askPlanFollowup({ sessionID, messages: msgs, abort: signal, question }),
+            KiloSessionPrompt.askPlanFollowup({ sessionID, messages: msgs, abort: signal, question, permit }),
           )
           if (action === "continue") continue
           yield* Effect.logInfo("exiting loop", { "session.id": sessionID })
@@ -2077,6 +2085,7 @@ export const layer = Layer.effect(
       function* (input: LoopInput, prior?: KiloSessionControl.Ticket, resume = true) {
         // Capture cancellation before admission without unpausing a denied session.
         const before = prior ?? (yield* checkpoint(input.sessionID))
+        const rev = OptionalTelemetry.revision()
         const binding = yield* sessions.admit(input.sessionID)
         if (!before.current()) return yield* lastAssistant(input.sessionID)
         const ticket = resume ? yield* control.begin(input.sessionID, true, before) : before
@@ -2087,6 +2096,8 @@ export const layer = Layer.effect(
           yield* KiloSessionPrompt.recoverProviderFinishError({ sessionID: input.sessionID, status, sessions })
           yield* KiloSessionPrompt.recoverFailedAssistant({ sessionID: input.sessionID, status, sessions })
         }
+        if (!ticket.running()) return yield* lastAssistant(input.sessionID)
+        const permit = yield* sessions.telemetry(input.sessionID, binding, rev)
         if (!ticket.running()) return yield* lastAssistant(input.sessionID)
         yield* KiloSession.publishTurnOpen({ sessionID: input.sessionID })
         return yield* Effect.onExit(
@@ -2100,7 +2111,11 @@ export const layer = Layer.effect(
               ),
               Effect.orDie,
             ),
-            runLoop(input).pipe(Effect.catchTag("NotFoundError", Effect.die), Effect.provideService(Current, binding)),
+            runLoop(input).pipe(
+              Effect.catchTag("NotFoundError", Effect.die),
+              Effect.provideService(Current, binding),
+              Effect.provideService(OptionalTelemetry.Scope, permit),
+            ),
             ticket.running,
           ),
           Effect.fnUntraced(function* (exit) {
@@ -2122,14 +2137,16 @@ export const layer = Layer.effect(
     const shell = Effect.fn("SessionPrompt.shell")(function* (input: ShellInput) {
       // kilocode_change start
       const ticket = yield* checkpoint(input.sessionID)
-      yield* sessions.admit(input.sessionID)
+      const rev = OptionalTelemetry.revision()
+      const binding = yield* sessions.admit(input.sessionID)
+      const permit = yield* sessions.telemetry(input.sessionID, binding, rev)
       if (!ticket.current()) return yield* Effect.interrupt
       // kilocode_change end
       const ready = yield* Latch.make()
       return yield* state.startShell(
         input.sessionID,
         lastAssistant(input.sessionID, Effect.interrupt).pipe(Effect.orDie), // kilocode_change - cancellation before the first shell message has no fallback
-        shellImpl(input, ready, ticket), // kilocode_change
+        shellImpl(input, ready, ticket).pipe(Effect.provideService(OptionalTelemetry.Scope, permit)), // kilocode_change
         ready,
       )
     })

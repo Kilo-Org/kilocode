@@ -640,6 +640,7 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       authenticated: { type: "boolean" },
       type: { type: "string", enum: ["api", "oauth"] },
       organizationId: { type: "string" },
+      legacyAccount: { type: "boolean" },
       ...context,
     })
     expect(auth?.required).toEqual(["authenticated"])

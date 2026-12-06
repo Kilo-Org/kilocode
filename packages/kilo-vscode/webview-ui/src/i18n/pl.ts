@@ -230,6 +230,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatyczne zatwierdzanie jest wyłączone. Kliknij, aby automatycznie zatwierdzać prośby o uprawnienia.",
   "prompt.action.autoApprove.sandboxExcluded": "Żądania wyjścia z sandboxa są zawsze wykluczone.",
+  "prompt.action.autoApprove.managed":
+    "Twoja organizacja wymaga ręcznego zatwierdzania. Zapisane ustawienie pozostaje bez zmian.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatyczne zatwierdzanie jest niedostępne do czasu zweryfikowania zasad dotyczących uprawnień.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Twoja organizacja nie zezwala na tryb nieograniczony.",
   "prompt.action.enhanceDescription":
     "Przycisk 'Ulepsz podpowiedź' pomaga ulepszyć Twoją prośbę, dostarczając dodatkowy kontekst, wyjaśnienia lub przeformułowania. Spróbuj wpisać prośbę tutaj i kliknij przycisk ponownie, aby zobaczyć, jak to działa.",
   "prompt.action.indexing": "Ustawienia indeksowania",
@@ -306,6 +311,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Spowoduje to uruchomienie całego polecenia bez ograniczeń systemu plików i sieci, tylko dla tego polecenia. Git musi zapisywać w .git, który jest tylko do odczytu w sandboxie i znajduje się poza drzewem roboczym w połączonym worktree. Reguły zezwoleń Bash i automatyczne zatwierdzanie nigdy nie zatwierdzają tego żądania automatycznie.",
   "ui.permission.manageAutoApprove": "Zarządzaj regułami automatycznego zatwierdzania",
+  "ui.permission.managedApproval": "Twoja organizacja wymaga jednorazowego zatwierdzenia tej operacji.",
   "ui.permission.reject": "Odrzuć",
   "ui.permission.feedbackPlaceholder": "Powiedz Kilo, co zrobić inaczej",
   "ui.permission.feedbackHint": "Enter, aby odrzucić, Esc, aby anulować",
@@ -450,6 +456,8 @@ export const dict = {
   "settings.providers.section.popular": "Popularni dostawcy",
   "settings.providers.select.placeholder": "Wybierz dostawcę...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Twoja organizacja ogranicza użycie lokalnych danych uwierzytelniających na potrzeby wnioskowania. Wybierz dla tego kontekstu model swojej organizacji.",
   "settings.providers.tag.environment": "Środowisko",
   "settings.providers.tag.config": "Konfiguracja",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -661,10 +669,6 @@ export const dict = {
   "profile.unavailable": "Nie udało się wczytać Twojego profilu Kilo. Kilo może być teraz niedostępne.",
   "profile.stale": "Nie udało się odświeżyć Twojego profilu. Wyświetlane są ostatnio wczytane dane.",
   "profile.action.login": "Zaloguj się przez Kilo Code",
-  "profile.reconnect.title": "Tryb konta Kilo",
-  "profile.reconnect.description":
-    "Połącz ponownie Kilo, aby przenieść to konto na nowe bezpieczne logowanie. Konto pozostaje to samo.",
-  "profile.reconnect.action": "Połącz ponownie Kilo",
   "profile.reconnect.confirm.title": "Czy to Twoje konto Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo nie mogło zweryfikować konta zapisanego na tym urządzeniu, więc sprawdziło konto, na którym się zalogowano. Zatwierdzenie zachowuje to samo konto.",
@@ -779,6 +783,7 @@ export const dict = {
   "session.costAlert.continue": "Kontynuuj",
   "session.costAlert.question":
     "Ta sesja właśnie przekroczyła próg alertu na sesję wynoszący {{limit}} i kosztuje {{cost}}. Kontynuować?",
+  "session.costAlert.question.hidden": "Koszt tej sesji osiągnął próg alertu. Kontynuować?",
   "session.costAlert.stop": "Zatrzymaj",
 
   "ui.sessionTurn.cancel": "Anuluj",
@@ -1349,6 +1354,15 @@ export const dict = {
   "settings.providers.notSet": "Nie ustawiono (użyj domyślnego serwera)",
   "dialog.model.notSet": "Nie ustawiono",
   "profile.personalAccount": "Konto osobiste",
+  "profile.policyOrganization": "Zasady organizacji",
+  "profile.policyOrganization.hint":
+    "Wybrana organizacja określa zasady stosowane lokalnie oraz modele dostępne w Kilo Gateway. Żądania w Kilo Gateway i ich rozliczenia są przypisane do tej organizacji. Historia w chmurze pozostaje bez zmian.",
+  "profile.policyOrganization.switchFailed": "Nie udało się potwierdzić zmiany zasad organizacji.",
+  "profile.policyOrganization.denied": "Zmiana zasad organizacji nie została zatwierdzona w przeglądarce.",
+  "profile.policyOrganization.expired":
+    "Minął czas na zatwierdzenie zmiany w przeglądarce. Spróbuj ponownie zmienić zasady organizacji.",
+  "profile.policyOrganization.accountMismatch":
+    "Zatwierdź zmianę w przeglądarce, używając tego samego konta Kilo co w VS Code.",
   "profile.switchingAccount": "Przełączanie konta…",
   "profile.unavailableAccount": "Konto niedostępne",
   "profile.switchFailed": "Nie udało się potwierdzić przełączenia konta.",

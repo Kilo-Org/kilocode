@@ -78,7 +78,11 @@ export interface ToolDeps {
   notifyReady: (sid: string, result: CreateWorktreeResult, wid?: string) => void
   push: () => void
   post: (msg: unknown) => void
-  capture: (event: string, props?: Record<string, unknown>) => void
+  capture: (
+    event: string,
+    props?: Record<string, unknown>,
+    target?: Pick<Session, "id" | "directory" | "workspaceID">,
+  ) => void
   log: (...args: unknown[]) => void
   error: (msg: string) => void
 }
@@ -192,13 +196,17 @@ async function local(
   deps.getPanel()?.sessions.registerSession(session)
   if (wt) deps.post({ type: "agentManager.sessionAdded", sessionId: session.id, worktreeId: wt.id })
   await prompt(client, session.id, target, task, source)
-  deps.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    tool: true,
-    mode: "local",
-    worktreeId: wt?.id,
-  })
+  deps.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      tool: true,
+      mode: "local",
+      worktreeId: wt?.id,
+    },
+    session,
+  )
   return true
 }
 
@@ -278,15 +286,19 @@ async function worktree(
     await prepared.done
   }
   const span = timing.end()
-  deps.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    worktreeId: created.worktree.id,
-    branch: created.result.branch,
-    tool: true,
-    durationMs: span.total,
-    ...span.phases,
-  })
+  deps.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      worktreeId: created.worktree.id,
+      branch: created.result.branch,
+      tool: true,
+      durationMs: span.total,
+      ...span.phases,
+    },
+    session,
+  )
   return true
 }
 
