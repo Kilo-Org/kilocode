@@ -119,7 +119,7 @@ export namespace KiloCustomRouter {
   export async function resolve(input: ResolveInput): Promise<Resolution | undefined> {
     const reference = parseCustomRouterModelId(input.modelID)
     if (!reference) return undefined
-    if (!input.token) throw new Error(errorMessage("unauthorized"))
+    if (!input.token && !input.fetch) throw new Error(errorMessage("unauthorized"))
 
     const list = await routers(input).catch((error) => {
       throw failure(error, input.modelID)

@@ -10,13 +10,13 @@ import { InstanceState } from "@/effect/instance-state"
 import * as Log from "@opencode-ai/core/util/log"
 import { assertExternalDirectoryEffect } from "../../tool/external-directory"
 import { Config } from "@/config/config"
-import { KILO_OPENROUTER_BASE } from "@kilocode/kilo-gateway"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import { serveAccount } from "@/kilocode/account/serve"
 import DESCRIPTION from "./generate-image.txt"
 
 const log = Log.create({ service: "tool.generate_image" })
 
-const KILO_OPENROUTER_URL = `${KILO_OPENROUTER_BASE}/chat/completions`
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 /** Fallback catalog used when the gateway is unreachable or the user is offline. */
@@ -55,33 +55,12 @@ export function parseImageResponse(body: string): { format: ImageFormat; base64:
   return { format, base64: m[2] }
 }
 
-export type AuthInput = {
-  type: "oauth" | "api"
-  access?: string
-  key?: string
-  accountId?: string
-}
+export type ResolvedProvider =
+  | { url: string; provider: "kilo"; version: string }
+  | { url: string; provider: "openrouter"; token: string }
 
-export type ResolvedProvider = {
-  url: string
-  token: string
-  provider: "kilo" | "openrouter"
-  organizationId?: string
-}
-
-export function resolveProvider(
-  auth: AuthInput | undefined,
-  openRouterKey: string | undefined,
-): ResolvedProvider | null {
-  const token = auth?.type === "oauth" ? auth.access : auth?.type === "api" ? auth.key : undefined
-  if (token) {
-    return {
-      url: KILO_OPENROUTER_URL,
-      token,
-      provider: "kilo",
-      ...(auth?.type === "oauth" && auth.accountId ? { organizationId: auth.accountId } : {}),
-    }
-  }
+/** The BYOK OpenRouter fallback; a managed Kilo account is resolved separately through the UTS gateway. */
+export function resolveProvider(openRouterKey: string | undefined): ResolvedProvider | null {
   if (openRouterKey) {
     return { url: OPENROUTER_URL, token: openRouterKey, provider: "openrouter" }
   }
@@ -104,10 +83,9 @@ type ResolvedRequest = { url: string; headers: Record<string, string>; body: str
 
 function buildRequest(resolved: ResolvedProvider, prompt: string, model: string, inputImage?: string): ResolvedRequest {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${resolved.token}`,
     "Content-Type": "application/json",
   }
-  if (resolved.organizationId) headers["X-KILOCODE-ORGANIZATIONID"] = resolved.organizationId
+  if (resolved.provider === "openrouter") headers.Authorization = `Bearer ${resolved.token}`
 
   const content = inputImage
     ? [
@@ -163,16 +141,11 @@ export const GenerateImageTool = Tool.define(
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
-          const auth = yield* authSvc.get("kilo")
-          const authInput: AuthInput | undefined = auth
-            ? {
-                type: auth.type === "api" ? "api" : "oauth",
-                ...(auth.type === "api" ? { key: auth.key } : {}),
-                ...(auth.type === "oauth" ? { access: auth.access } : {}),
-                ...(auth.type === "oauth" && auth.accountId ? { accountId: auth.accountId } : {}),
-              }
-            : undefined
-          const resolved = resolveProvider(authInput, process.env["OPENROUTER_API_KEY"])
+          const account = yield* Effect.promise(() => serveAccount.read())
+          const resolved: ResolvedProvider | null =
+            account.state.state === "signed_in" && account.state.version !== undefined
+              ? { url: `${gatewayBase()}/chat/completions`, provider: "kilo", version: account.state.version }
+              : resolveProvider(process.env["OPENROUTER_API_KEY"])
           if (!resolved) {
             return {
               title: "Image generation unavailable",
@@ -204,15 +177,35 @@ export const GenerateImageTool = Tool.define(
           yield* checkInference({
             credential:
               resolved.provider === "kilo"
-                ? ManagedInference.kilo(resolved.token, resolved.organizationId, URL.parse(req.url))
+                ? ManagedInference.kilo(undefined, undefined, URL.parse(req.url))
                 : { local: true },
           })
-          const response = yield* http.execute(
-            HttpClientRequest.post(req.url).pipe(
-              HttpClientRequest.setHeaders(req.headers),
-              HttpClientRequest.bodyText(req.body, "application/json"),
-            ),
-          )
+          const response =
+            resolved.provider === "kilo"
+              ? yield* Effect.tryPromise({
+                  try: () =>
+                    serveAccount.gateway(resolved.version, req.url, {
+                      method: "POST",
+                      headers: req.headers,
+                      body: req.body,
+                    }),
+                  catch: (error) => error,
+                }).pipe(
+                  Effect.catch((error) =>
+                    Effect.succeed(
+                      new Response(null, {
+                        status: error instanceof Error && /inactive|sign/i.test(error.message) ? 401 : 502,
+                        statusText: error instanceof Error ? error.message : "Image generation request failed",
+                      }),
+                    ),
+                  ),
+                )
+              : yield* http.execute(
+                  HttpClientRequest.post(req.url).pipe(
+                    HttpClientRequest.setHeaders(req.headers),
+                    HttpClientRequest.bodyText(req.body, "application/json"),
+                  ),
+                )
 
           const status = response.status
           if (status < 200 || status >= 300) {

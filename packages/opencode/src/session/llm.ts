@@ -39,10 +39,10 @@ import { getActiveOrg } from "@/kilocode/session-export/eligibility"
 import { normalizeUsageForExport, observeFullStreamForExport } from "@/kilocode/session-export/llm"
 import { KiloCustomRouter } from "@/kilocode/auto-routing/router"
 import { openaiMessages, openaiTools } from "@/kilocode/auto-routing/messages"
-import { organization, token } from "@/kilocode/provider/catalog"
+import { token } from "@/kilocode/provider/catalog"
 import { KiloRoutedModel } from "@/kilocode/session/routed-model"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
+import { fetchAsAccount, organizationId } from "@/kilocode/auto-routing/client"
 import { ModelsDev } from "@/provider/models"
 import { Identity } from "@kilocode/kilo-telemetry"
 // kilocode_change end
@@ -114,14 +114,13 @@ const live: Layer.Layer<
     const models = yield* ModelsDev.Service
     const checkInference = ManagedInference.check(auth, config)
     const route = Effect.fn("LLM.route")(function* (input: StreamInput) {
-      if (input.model.providerID === "kilo" && usesManagedKiloAccount()) return undefined
       if (!KiloCustomRouter.isCustomRouter({ providerID: input.model.providerID, modelID: input.model.id })) {
         return undefined
       }
       const item = yield* provider.getProvider(input.model.providerID)
       const info = yield* auth.get(input.model.providerID)
       const key = token(item?.options, info)
-      const org = organization(item?.options, info)
+      const org = yield* Effect.promise(() => organizationId())
       const choice = input.model.api.id
       const credential = ManagedInference.router(key, org)
       const verify = ManagedInference.verify(models, choice)
@@ -132,7 +131,7 @@ const live: Layer.Layer<
       })
       const providers = yield* provider.list()
       const machineId = yield* Effect.promise(() => Identity.getMachineId().catch(() => undefined))
-      const bridge = yield* EffectBridge.make()
+      const bridge = EffectBridge.make()
       const pick = yield* Effect.tryPromise(async () =>
         KiloCustomRouter.resolve({
           modelID: input.model.id,
@@ -145,6 +144,7 @@ const live: Layer.Layer<
           token: key,
           organizationId: org,
           providers,
+          fetch: fetchAsAccount,
           beforeDecide: () => bridge.promise(checkInference({ credential, scope, verify })),
         }),
       ).pipe(Effect.mapError((error) => error.cause))
@@ -379,7 +379,7 @@ const live: Layer.Layer<
 
       // Runtime seam: native is an opt-in adapter over @opencode-ai/llm. It
       // either returns a ready LLMEvent stream or a concrete fallback reason.
-      if (flags.experimentalNativeLlm && !(input.model.providerID === "kilo" && usesManagedKiloAccount())) { // kilocode_change
+      if (flags.experimentalNativeLlm && input.model.providerID !== "kilo") { // kilocode_change
         const native = LLMNativeRuntime.stream({
           model: input.model,
           provider: item,

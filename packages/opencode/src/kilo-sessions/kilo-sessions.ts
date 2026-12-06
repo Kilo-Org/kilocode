@@ -1,4 +1,3 @@
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { GlobalBus } from "@/bus/global"
@@ -11,16 +10,12 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { MessageV2 } from "@/session/message-v2"
 import { Storage } from "@/storage/storage"
 import * as Log from "@opencode-ai/core/util/log"
-import { Auth } from "@/auth"
-import { makeRuntime } from "@/effect/run-service"
 import { IngestQueue } from "@/kilo-sessions/ingest-queue"
 import { StatusSync } from "@/kilo-sessions/status-sync"
 import { IngestDrain } from "@/kilo-sessions/ingest-drain"
 import { clearInFlightCache, withInFlightCache } from "@/kilo-sessions/inflight-cache"
 import type * as SDK from "@kilocode/sdk/v2"
-import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
-import { KILO_API_BASE } from "@kilocode/kilo-gateway"
 import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
 import type { TenantRoster } from "@/kilocode/account/tenant-roster"
 import { Config } from "@/config/config"
@@ -101,16 +96,7 @@ export namespace KiloSessions {
 
   const log = Log.create({ service: "kilo-sessions" })
   const attachedLog = { warn: (msg: string, meta?: unknown) => log.warn(msg, meta as never) }
-  const runtime = makeRuntime(Auth.Service, Auth.defaultLayer)
 
-  const Uuid = z.uuid()
-  type Uuid = z.infer<typeof Uuid>
-
-  const tokenValidKeyTemplate = "kilo-sessions:token-valid:"
-  let tokenValidKey = tokenValidKeyTemplate + "unknown"
-
-  const tokenKey = "kilo-sessions:token"
-  const orgKey = "kilo-sessions:org"
   const gitUrlKeyPrefix = "kilo-sessions:git-url:"
   const gitBranchKeyPrefix = "kilo-sessions:git-branch:"
 
@@ -178,54 +164,12 @@ export namespace KiloSessions {
   class RelayRefusal extends Error {}
 
   function clearCache() {
-    clearInFlightCache(tokenKey)
-    clearInFlightCache(tokenValidKey)
-    clearInFlightCache(orgKey)
     // The git-url and per-directory branch caches are keyed per directory
     // (`<prefix><directory>`); only the launch-directory entry is cleared here.
     // Entries for other session directories expire via ttlMs (10 s) — there is
     // intentionally no prefix-clear API.
     clearInFlightCache(gitUrlKeyPrefix + Instance.worktree)
     clearInFlightCache(gitBranchKeyPrefix + Instance.worktree)
-  }
-
-  async function authValid(token: string) {
-    const newTokenValidKey = tokenValidKeyTemplate + token
-
-    if (newTokenValidKey !== tokenValidKey) {
-      clearInFlightCache(tokenValidKey)
-
-      tokenValidKey = newTokenValidKey
-    }
-
-    return withInFlightCache(tokenValidKey, 15 * 60_000, async () => {
-      const response = await fetch(`${KILO_API_BASE}/api/user`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }).catch(() => undefined)
-
-      // Don't cache transient network failures; allow future calls to retry.
-      if (!response) return undefined
-
-      const valid = response.ok
-      return valid
-    })
-  }
-
-  function credentialToken(auth: Auth.Info | undefined) {
-    if (auth?.type === "api" && auth.key.length > 0) return auth.key
-    if (auth?.type === "oauth" && auth.access.length > 0) return auth.access
-    if (auth?.type === "wellknown" && auth.token.length > 0) return auth.token
-    return process.env["KILO_API_KEY"]?.trim() || undefined
-  }
-
-  async function kilocodeToken() {
-    if (usesManagedKiloAccount()) return undefined
-    return withInFlightCache(tokenKey, ttlMs, async () => {
-      const auth = await runtime.runPromise((svc) => svc.get("kilo"))
-      return credentialToken(auth)
-    })
   }
 
   async function model(providerID: ProviderV2.ID, modelID: ModelV2.ID) {
@@ -424,8 +368,8 @@ export namespace KiloSessions {
   }
 
   /** The organization a session's ingest rows belong to, or undefined for a personal account. */
-  export async function organizationForSession(sessionId: string): Promise<string | undefined> {
-    return getOrgId(sessionId)
+  export async function organizationForSession(_sessionId: string): Promise<string | undefined> {
+    return undefined
   }
 
   /** @internal - lifecycle regression coverage */
@@ -1919,41 +1863,4 @@ export namespace KiloSessions {
   }
 
   export const _metaForTests = meta
-
-  async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
-    if (usesManagedKiloAccount()) return undefined
-    // Per-session org from metadata (remote create_session) wins over process-global env/auth.
-    const fromMeta = await resolveSessionOrg(sessionId, info)
-    if (fromMeta) return fromMeta
-
-    const env = process.env["KILO_ORG_ID"]
-    if (isUuid(env)) return env
-
-    return withInFlightCache(orgKey, ttlMs, async () => {
-      const auth = await runtime.runPromise((svc) => svc.get("kilo"))
-      if (auth?.type === "oauth" && isUuid(auth.accountId)) return auth.accountId
-      return undefined
-    })
-  }
-
-  async function resolveSessionOrg(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
-    if (!sessionId) return undefined
-    const resolved =
-      info !== undefined
-        ? info
-        : await (async () => {
-            const { AppRuntime } = await import("@/effect/app-runtime")
-            return AppRuntime.runPromise(Session.Service.use((svc) => svc.get(SessionID.make(sessionId)))).catch(
-              () => null,
-            )
-          })()
-    if (!resolved) return undefined
-    const raw = resolved.metadata?.orgId
-    return typeof raw === "string" && isUuid(raw) ? raw : undefined
-  }
-
-  function isUuid(value: string | undefined): value is Uuid {
-    if (!value) return false
-    return Uuid.safeParse(value).success
-  }
 }

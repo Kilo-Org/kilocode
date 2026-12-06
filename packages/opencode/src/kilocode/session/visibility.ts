@@ -6,7 +6,6 @@ import { readBoundedJson } from "@/kilocode/cloud/response-json"
 import * as ManagedPermission from "@/kilocode/permission/managed-context"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import type { SessionVisibility } from "@opencode-ai/schema/kilocode/session-visibility"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
@@ -122,12 +121,7 @@ export const forCloud = Effect.fn("SessionVisibility.forCloud")(function* (
   cfg: Config.Interface,
 ) {
   const credential = Effect.gen(function* () {
-    if (usesManagedKiloAccount()) return undefined
-    const info = yield* auth.get("kilo").pipe(Effect.result)
-    if (info._tag === "Failure") return undefined
-    // Hosted history uses the saved Cloud credential, not a configured inference key.
-    const saved = info.success
-    return saved?.type === "oauth" ? saved.access : saved?.type === "api" ? saved.key : undefined
+    return undefined
   })
   const bearer = yield* credential
   if (typeof bearer !== "string" || !bearer.trim() || /\s|\p{Cc}/u.test(bearer)) return unavailable

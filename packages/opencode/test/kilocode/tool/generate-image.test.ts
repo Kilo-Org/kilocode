@@ -58,36 +58,17 @@ describe("generate-image response parser", () => {
 })
 
 describe("generate-image provider resolver", () => {
-  test("uses Kilo cloud when Kilo auth is present", () => {
-    const result = resolveProvider({ type: "oauth", access: "kilo-token", accountId: "org-123" }, undefined)
-    expect(result).not.toBeNull()
-    expect(result!.token).toBe("kilo-token")
-    expect(result!.organizationId).toBe("org-123")
-    expect(result!.provider).toBe("kilo")
-    expect(result!.url).toBe("https://ai-gateway.kilo.ai/api/v1/chat/completions")
+  test("uses the BYO OpenRouter key when present", () => {
+    const result = resolveProvider("or-key-123")
+    expect(result).toMatchObject({
+      provider: "openrouter",
+      token: "or-key-123",
+      url: "https://openrouter.ai/api/v1/chat/completions",
+    })
   })
 
-  test("uses Kilo cloud with API key auth", () => {
-    const result = resolveProvider({ type: "api", key: "kilo-api-key" }, undefined)
-    expect(result!.token).toBe("kilo-api-key")
-    expect(result!.provider).toBe("kilo")
-  })
-
-  test("falls back to OpenRouter with BYO key when no Kilo auth", () => {
-    const result = resolveProvider(undefined, "or-key-123")
-    expect(result!.provider).toBe("openrouter")
-    expect(result!.token).toBe("or-key-123")
-    expect(result!.url).toContain("openrouter.ai")
-  })
-
-  test("returns null when no auth source is available", () => {
-    expect(resolveProvider(undefined, undefined)).toBeNull()
-  })
-
-  test("prefers Kilo auth over OpenRouter key", () => {
-    const result = resolveProvider({ type: "oauth", access: "kilo-token" }, "or-key")
-    expect(result!.provider).toBe("kilo")
-    expect(result!.token).toBe("kilo-token")
+  test("returns null when no BYO key is available", () => {
+    expect(resolveProvider(undefined)).toBeNull()
   })
 })
 

@@ -10,7 +10,6 @@ import {
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
-import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy"
 import {
   AccountError,
   environment,
@@ -366,9 +365,6 @@ export function managedAccount(
     check()
     if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
     check()
-    // Only a grant the issuer still proves active, and that still owns this read, may retire a leftover legacy
-    // credential from a publish whose cleanup failed.
-    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
@@ -539,6 +535,25 @@ export function managedAccount(
     }
     check()
     return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
+  }
+
+  async function autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    const owner = state
+    const signal = init.signal ?? AbortSignal.timeout(30_000)
+    signal.throwIfAborted()
+    const { state: status } = await waitForAccount(read(), signal)
+    if (owner !== state) throw fail("inactive")
+    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+    const snapshot = cached
+    if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
+    const { grant, oauth, version: stamp } = snapshot.lease
+    const check = () => {
+      if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
+        throw fail("inactive")
+      }
+    }
+    check()
+    return oauth.autoRouting(grant, url, init, signal, check)
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.
@@ -826,6 +841,8 @@ export function managedAccount(
     },
     read,
     gateway,
+    autoRouting,
+    organization: selectedOrganization,
     hostedAccount,
     liveConnectCredential,
     checkLiveConnectBinding,

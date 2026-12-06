@@ -1,23 +1,8 @@
 import type { Argv } from "yargs"
-import type { Info as AuthInfo } from "../../../auth"
 import type { KilocodeBalance, KilocodeProfile } from "@kilocode/kilo-gateway"
+import { serveAccount } from "../../account/serve"
 import { cmd } from "../../../cli/cmd/cmd"
 import { UI } from "../../../cli/ui"
-
-// Keep the top-level import graph light: this module is registered eagerly at CLI
-// startup, so the auth runtime and gateway fetches happen inside the handler (same
-// deferral pattern as upstream opencode#30453). The runtime is created lazily on
-// first use rather than at module load.
-let runtime: Awaited<ReturnType<typeof load>> | undefined
-async function load() {
-  const { Auth } = await import("../../../auth")
-  const { makeRuntime } = await import("../../../effect/run-service")
-  return makeRuntime(Auth.Service, Auth.defaultLayer)
-}
-async function stored(providerID: string) {
-  runtime ??= await load()
-  return runtime.runPromise((svc) => svc.get(providerID))
-}
 
 interface Info {
   name: string | null
@@ -52,11 +37,16 @@ export function format(info: Info): string {
   return lines.join("\n")
 }
 
+/** The managed account projection the command prints. Structurally the `serveAccount.read(true)` result. */
+export interface AccountRead {
+  state: { state: string }
+  profile?: { email: string; name: string | null }
+  balance?: number
+}
+
 interface Args {
   json: boolean
-  getAuth?: (providerID: string) => Promise<AuthInfo | undefined>
-  getProfile?: (token: string) => Promise<KilocodeProfile>
-  getBalance?: (token: string, organizationId?: string) => Promise<KilocodeBalance | null>
+  read?: () => Promise<AccountRead>
   error?: (msg: string) => void
   exit?: (code: number) => void
 }
@@ -76,39 +66,39 @@ export const ProfileCommand = cmd({
 })
 
 export async function handle(args: Args) {
-  const get = args.getAuth ?? stored
-  const auth = await get("kilo")
   const error = args.error ?? UI.error
   const exit = args.exit ?? ((code: number) => (process.exitCode = code))
+  const read = args.read ?? (() => serveAccount.read(true))
 
-  if (!auth || auth.type !== "oauth") {
-    error("Not authenticated with Kilo Gateway")
+  const result = await read().catch((err: unknown) => {
+    error(
+      err instanceof Error && err.message
+        ? `Could not load your Kilo profile, try again later (${err.message})`
+        : "Could not load your Kilo profile, try again later",
+    )
+    exit(1)
+    return undefined
+  })
+  if (!result) return
+
+  if (result.state.state !== "signed_in" || !result.profile) {
+    error(
+      result.state.state === "signed_out"
+        ? "Not signed in to Kilo. Run `kilo account login` to sign in."
+        : "Your Kilo session is not active. Run `kilo account status` for details.",
+    )
     exit(1)
     return
   }
 
-  const { fetchBalance, fetchProfile, InvalidTokenError } = await import("@kilocode/kilo-gateway")
-  const org = auth.accountId ?? null
-  const result = await (async () => {
-    try {
-      return await Promise.all([
-        (args.getProfile ?? fetchProfile)(auth.access),
-        (args.getBalance ?? fetchBalance)(auth.access, org ?? undefined),
-      ] as const)
-    } catch (err) {
-      error(
-        err instanceof InvalidTokenError
-          ? "Your Kilo login has expired or was revoked. Run `kilo auth login` to sign in again."
-          : `Could not load your Kilo profile, try again later (${err instanceof Error ? err.message : String(err)})`,
-      )
-      exit(1)
-      return undefined
-    }
-  })()
-  if (!result) return
-
-  const [profile, balance] = result
-  const info = payload({ profile, balance, organizationId: org })
+  const info = payload({
+    profile: {
+      email: result.profile.email,
+      ...(result.profile.name == null ? {} : { name: result.profile.name }),
+    },
+    balance: result.balance === undefined ? null : { balance: result.balance },
+    organizationId: null,
+  })
 
   if (args.json) {
     console.log(JSON.stringify(info, null, 2))
