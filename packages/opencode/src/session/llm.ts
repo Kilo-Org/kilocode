@@ -42,7 +42,8 @@ import { openaiMessages, openaiTools } from "@/kilocode/auto-routing/messages"
 import { token } from "@/kilocode/provider/catalog"
 import { KiloRoutedModel } from "@/kilocode/session/routed-model"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
-import { fetchAsAccount, organizationId } from "@/kilocode/auto-routing/client"
+import * as UtsGateway from "@/kilocode/provider/uts-gateway"
+import { operation as accountOperation } from "@/kilocode/auto-routing/client"
 import { ModelsDev } from "@/provider/models"
 import { Identity } from "@kilocode/kilo-telemetry"
 // kilocode_change end
@@ -120,7 +121,11 @@ const live: Layer.Layer<
       const item = yield* provider.getProvider(input.model.providerID)
       const info = yield* auth.get(input.model.providerID)
       const key = token(item?.options, info)
-      const org = yield* Effect.promise(() => organizationId())
+      const account = yield* Effect.tryPromise({
+        try: () => accountOperation(),
+        catch: (error) => error,
+      })
+      const org = account.organizationId
       const choice = input.model.api.id
       const credential = ManagedInference.router(key, org)
       const verify = ManagedInference.verify(models, choice)
@@ -142,9 +147,10 @@ const live: Layer.Layer<
           mode: input.agent.name,
           machineId,
           token: key,
+          account: account.version,
           organizationId: org,
           providers,
-          fetch: fetchAsAccount,
+          fetch: account.fetch,
           beforeDecide: () => bridge.promise(checkInference({ credential, scope, verify })),
         }),
       ).pipe(Effect.mapError((error) => error.cause))
@@ -152,6 +158,7 @@ const live: Layer.Layer<
       const target = KiloCustomRouter.routedModel({ pick, base: input.model, providers })
       if (!target) throw new Error(KiloCustomRouter.errorMessage("custom_router_unavailable", input.model.id))
       const model = { ...target }
+      UtsGateway.recordModel(model, account.version)
       ManagedInference.routed.set(model, { scope, choice })
       return { model, variant: pick.variant }
     })

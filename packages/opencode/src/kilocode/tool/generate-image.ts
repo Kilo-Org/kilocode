@@ -13,6 +13,7 @@ import { Config } from "@/config/config"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 import { serveAccount } from "@/kilocode/account/serve"
+import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
 import DESCRIPTION from "./generate-image.txt"
 
 const log = Log.create({ service: "tool.generate_image" })
@@ -180,38 +181,51 @@ export const GenerateImageTool = Tool.define(
                 ? ManagedInference.kilo(undefined, undefined, URL.parse(req.url))
                 : { local: true },
           })
-          const response =
-            resolved.provider === "kilo"
-              ? yield* Effect.tryPromise({
-                  try: () =>
-                    serveAccount.gateway(resolved.version, req.url, {
-                      method: "POST",
-                      headers: req.headers,
-                      body: req.body,
-                    }),
-                  catch: (error) => error,
-                }).pipe(
-                  Effect.catch((error) =>
-                    Effect.succeed(
-                      new Response(null, {
-                        status: error instanceof Error && /inactive|sign/i.test(error.message) ? 401 : 502,
-                        statusText: error instanceof Error ? error.message : "Image generation request failed",
-                      }),
-                    ),
-                  ),
-                )
-              : yield* http.execute(
-                  HttpClientRequest.post(req.url).pipe(
-                    HttpClientRequest.setHeaders(req.headers),
-                    HttpClientRequest.bodyText(req.body, "application/json"),
-                  ),
-                )
+          let status: number
+          let text: string
+          if (resolved.provider === "kilo") {
+            const outcome = yield* Effect.result(
+              Effect.tryPromise({
+                try: () =>
+                  serveAccount.gateway(resolved.version, req.url, {
+                    method: "POST",
+                    headers: req.headers,
+                    body: req.body,
+                  }),
+                catch: (error) => error,
+              }),
+            )
+            if (outcome._tag === "Failure") {
+              const failure = outcome.failure
+              const message =
+                failure instanceof GatewayReauthorizationRequired
+                  ? failure.message
+                  : failure instanceof AccountError && failure.reason === "inactive"
+                    ? "Your Kilo sign-in is inactive. Run `kilo account logout`, then `kilo account login`."
+                    : failure instanceof Error
+                      ? failure.message
+                      : "Image generation request failed."
+              return {
+                title: "Kilo sign-in required",
+                output: message,
+                metadata: { provider: "kilo", error: "reauth" } as Meta,
+              }
+            }
+            status = outcome.success.status
+            text = yield* Effect.promise(() => outcome.success.text())
+          } else {
+            const result = yield* http.execute(
+              HttpClientRequest.post(req.url).pipe(
+                HttpClientRequest.setHeaders(req.headers),
+                HttpClientRequest.bodyText(req.body, "application/json"),
+              ),
+            )
+            status = result.status
+            text = yield* result.text
+          }
 
-          const status = response.status
           if (status < 200 || status >= 300) {
-            const errText =
-              response instanceof Response ? yield* Effect.promise(() => response.text()) : yield* response.text
-            log.warn("image generation failed", { status, errText: errText.slice(0, 200) })
+            log.warn("image generation failed", { status, errText: text.slice(0, 200) })
             return {
               title: "Image generation failed",
               output: `Image generation request failed (HTTP ${status}).`,
@@ -219,8 +233,6 @@ export const GenerateImageTool = Tool.define(
             }
           }
 
-          const text =
-            response instanceof Response ? yield* Effect.promise(() => response.text()) : yield* response.text
           const parsed = parseImageResponse(text)
           if (!parsed) {
             return {

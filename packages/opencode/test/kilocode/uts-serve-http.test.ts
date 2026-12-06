@@ -116,7 +116,6 @@ linux(
           expect(await reply.json()).toMatchObject({
             authenticated: false,
             uts: { state: "signed_out" },
-            legacyAccount: false,
           })
           expect(await Bun.file(relativeProbeRan).exists()).toBe(false)
           expect(await readFile(trustedProbe, "utf8")).toMatch(/^\/:unset:.*Secret.Service.ReadAlias default$/)
@@ -206,7 +205,6 @@ async function hostCompatibility() {
       expect(await status.json()).toEqual({
         authenticated: false,
         uts: { state: "signed_out", version: null },
-        legacyAccount: true,
       })
       expect((await request(base, root, "/kilo/profile?refresh=true", "GET", undefined, basic(password))).status).toBe(401)
       const callback = await request(
@@ -276,7 +274,6 @@ linux(
         expect(await status.json(), prefix.join(" ")).toEqual({
           authenticated: false,
           uts: { state: "signed_out", version: null },
-          legacyAccount: false,
         })
       } finally {
         child?.kill()
@@ -368,7 +365,6 @@ async function fenced() {
     expect(await status.json()).toEqual({
       authenticated: false,
       uts: { state: "signed_out", version: null },
-      legacyAccount: true,
     })
     expect((await authenticated("/kilo/profile")).status).toBe(401)
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
@@ -410,7 +406,6 @@ async function fenced() {
     expect(await statusWithNull.json()).toEqual({
       authenticated: false,
       uts: { state: "signed_out", version: null },
-      legacyAccount: false,
     })
     expect(legacyRequests).toBe(0)
     expect(catalogRequests).toBe(0)
@@ -700,7 +695,6 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     expect(enrollments).toBe(1)
     const settled = await host("/kilo/auth-status", "GET")
     expect(await settled.json()).toMatchObject({
-      legacyAccount: true,
       uts: { state: "failed", reason: "unavailable", version: null },
     })
 
@@ -718,7 +712,6 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     expect(body).toMatchObject({
       authenticated: true,
       type: "oauth",
-      legacyAccount: false,
       uts: { state: "signed_in", displayName: `${sub}@example.invalid`, version: expect.any(String) },
     })
     const profile = await host("/kilo/profile?refresh=true", "GET")

@@ -857,10 +857,8 @@ class KiloBackendAppService private constructor(
     private fun updateManagedAccount(status: ManagedAuthStatus?) {
         val fresh = status?.account
         accounts.observeVersion(status?.version)
-        // The CLI exposes legacy auth presence only; the host never inspects a credential.
-        managedReconnectEligible = fresh != null &&
-            (fresh.state == "signed_out" || fresh.state == "failed") &&
-            status?.legacyAccount == true
+        // The managed account is the only account protocol; there is no legacy credential to move.
+        managedReconnectEligible = false
         managedAccount = fresh
     }
 
@@ -1692,11 +1690,9 @@ internal class LoadFailure(val error: LoadError) : Exception("Failed to load ${e
 /** A newer CLI account transition owns the state stream now. */
 internal class AccountSuperseded : Exception()
 
-/** One `GET /kilo/auth-status` answer: the managed projection and legacy-presence flag. */
+/** One `GET /kilo/auth-status` answer: the managed projection. */
 internal data class ManagedAuthStatus(
     val account: ManagedAccountStateDto?,
-    /** The CLI's presence-only marker for an existing legacy Kilo auth entry. */
-    val legacyAccount: Boolean,
     val version: CliAccountVersion? = null,
     val legacySignedIn: Boolean = false,
     val managed: Boolean = account != null,
@@ -1711,26 +1707,19 @@ internal data class ManagedAuthStatus(
 /**
  * Parses `GET /kilo/auth-status`.
  *
- * The optional `uts` member marks managed mode; `legacyAccount` is a presence boolean for an
- * existing legacy Kilo auth entry (the host never reads or decodes it). A missing `uts` or a
- * missing/malformed `legacyAccount` never grants eligibility.
+ * The optional `uts` member marks managed mode; an absent `uts` is an older CLI and never grants eligibility.
  */
 internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
     val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
     val uts = obj["uts"] as? JsonObject
-    val legacy = (obj["legacyAccount"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
-        ?: (uts?.get("legacyAccount") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
-        ?: false
     if (uts == null) return ManagedAuthStatus(
         account = null,
-        legacyAccount = legacy,
-        // Older CLIs can report an active account without a version. A missing or false
-        // legacy answer cannot override a refused removal.
+        // Older CLIs can report an active account without a version.
         legacySignedIn = !obj.containsKey("uts") && obj["authenticated"] == JsonPrimitive(true),
         managed = obj.containsKey("uts"),
     )
     val state = (uts["state"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        ?: return ManagedAuthStatus(account = null, legacyAccount = legacy, managed = true)
+        ?: return ManagedAuthStatus(account = null, managed = true)
     val rawVersion = uts["version"]
     val version = when {
         state == "signed_in" -> activeAccountVersion(rawVersion)
@@ -1745,7 +1734,6 @@ internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
             reason = (uts["reason"] as? JsonPrimitive)?.contentOrNull,
             retryAfterSeconds = (uts["retryAfterSeconds"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
         ),
-        legacyAccount = legacy,
         version = version,
     )
 }

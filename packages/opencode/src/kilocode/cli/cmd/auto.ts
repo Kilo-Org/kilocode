@@ -24,8 +24,7 @@ import {
 import { clientEntry, linkChoice } from "@/kilocode/auto-routing/entries"
 import { KiloCustomRouter } from "@/kilocode/auto-routing/router"
 import { KiloAutoEval } from "@/kilocode/auto-routing/eval"
-import { fetchAsAccount, organizationId } from "@/kilocode/auto-routing/client"
-import { serveAccount } from "@/kilocode/account/serve"
+import { operation as accountOperation } from "@/kilocode/auto-routing/client"
 
 export const AutoCommand = cmd({
   command: "auto",
@@ -307,13 +306,12 @@ function credentialsFailure(error: Auth.AuthError): CliError {
 }
 
 const credentials = Effect.fn("Cli.auto.credentials")(function* () {
-  const { state } = yield* Effect.promise(() => serveAccount.read())
-  if (state.state !== "signed_in") {
-    yield* fail("Sign in to Kilo to use custom auto routers. Run `kilo account login`.")
+  const result = yield* Effect.tryPromise({ try: () => accountOperation(), catch: (error) => error }).pipe(Effect.result)
+  if (result._tag === "Failure") {
+    yield* fail(result.failure instanceof Error ? result.failure.message : "Could not read the Kilo account")
     return undefined
   }
-  const organization = yield* Effect.promise(() => organizationId())
-  return { fetch: fetchAsAccount, organizationId: organization }
+  return result.success
 })
 
 const providers = Effect.fn("Cli.auto.providers")(function* () {

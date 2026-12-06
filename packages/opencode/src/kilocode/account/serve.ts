@@ -538,6 +538,11 @@ export function managedAccount(
   }
 
   async function autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    if (await selectedOrganization())
+      throw new AccountError(
+        "Organization-scoped custom auto routing is not available in this account mode. Clear the selected organization to use personal routers.",
+        "not_available_in_this_mode",
+      )
     const owner = state
     const signal = init.signal ?? AbortSignal.timeout(30_000)
     signal.throwIfAborted()

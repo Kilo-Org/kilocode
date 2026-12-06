@@ -1170,41 +1170,28 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
-    fun `legacy presence marker gates eligibility with signed-out state`() = runBlocking<Unit> {
-        mock.authStatus = """{"authenticated":false,"legacyAccount":true,"uts":{"state":"signed_out"}}"""
-        val svc = create()
-        svc.connect()
-        ready(svc)
-
-        svc.refreshManagedAccount()
-
-        assertEquals("signed_out", svc.managedAccount?.state)
-        assertTrue(svc.managedReconnectEligible, "legacy presence plus signed_out is eligible")
-    }
-
-    @Test
     fun `active or markerless managed states are never eligible`() = runBlocking<Unit> {
         val svc = create()
         svc.connect()
         ready(svc)
 
-        mock.authStatus = """{"authenticated":true,"legacyAccount":true,"uts":{"state":"signed_in","displayName":"Alice"}}"""
+        mock.authStatus = """{"authenticated":true,"uts":{"state":"signed_in","displayName":"Alice"}}"""
         svc.refreshManagedAccount()
         assertFalse(svc.managedReconnectEligible, "an active managed account is never replaced")
 
         mock.authStatus = """{"authenticated":false,"uts":{"state":"failed","reason":"account_mismatch"}}"""
         svc.refreshManagedAccount()
-        assertFalse(svc.managedReconnectEligible, "a missing legacy marker never offers Reconnect")
+        assertFalse(svc.managedReconnectEligible, "a failed managed account never offers Reconnect")
 
-        mock.authStatus = """{"authenticated":false,"legacyAccount":true,"uts":{"state":"pending"}}"""
+        mock.authStatus = """{"authenticated":false,"uts":{"state":"pending"}}"""
         svc.refreshManagedAccount()
         assertFalse(svc.managedReconnectEligible, "a pending attempt is not a new reconnect")
     }
 
     @Test
     fun `parseManagedAuthStatus treats unknown shapes as ineligible`() {
-        assertEquals(false, parseManagedAuthStatus("""{"authenticated":false}""")?.legacyAccount)
-        assertEquals(true, parseManagedAuthStatus("""{"legacyAccount":true,"uts":{"state":"failed","reason":"cancelled"}}""")?.legacyAccount)
+        assertNull(parseManagedAuthStatus("""{"authenticated":false}""")?.account)
+        assertNull(parseManagedAuthStatus("""{"legacyAccount":true,"uts":{"state":"failed","reason":"cancelled"}}""")?.account)
         assertNull(parseManagedAuthStatus("""{"legacyAccount":true}""")?.account)
     }
 

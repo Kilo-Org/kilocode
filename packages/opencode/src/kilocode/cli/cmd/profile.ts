@@ -38,11 +38,11 @@ export function format(info: Info): string {
 }
 
 /** The managed account projection the command prints. Structurally the `serveAccount.read(true)` result. */
-export interface AccountRead {
-  state: { state: string }
-  profile?: { email: string; name: string | null }
-  balance?: number
-}
+export type AccountRead =
+  | { state: { state: "pending" } }
+  | { state: { state: "signed_out" } }
+  | { state: { state: "failed"; reason: string; retryAfterSeconds?: number } }
+  | { state: { state: "signed_in"; version?: string | null }; profile: { email: string; name: string | null }; balance?: number }
 
 interface Args {
   json: boolean
@@ -68,7 +68,7 @@ export const ProfileCommand = cmd({
 export async function handle(args: Args) {
   const error = args.error ?? UI.error
   const exit = args.exit ?? ((code: number) => (process.exitCode = code))
-  const read = args.read ?? (() => serveAccount.read(true))
+  const read: () => Promise<AccountRead> = args.read ?? (() => serveAccount.read(true))
 
   const result = await read().catch((err: unknown) => {
     error(
@@ -82,11 +82,21 @@ export async function handle(args: Args) {
   if (!result) return
 
   if (result.state.state !== "signed_in" || !("profile" in result) || !result.profile) {
-    error(
-      result.state.state === "signed_out"
-        ? "Not signed in to Kilo. Run `kilo account login` to sign in."
-        : "Your Kilo session is not active. Run `kilo account status` for details.",
-    )
+    if (result.state.state === "signed_out") {
+      error("Not signed in to Kilo. Run `kilo account login` to sign in.")
+    } else if (result.state.state === "pending") {
+      error("Kilo sign-in is still pending. Finish signing in and try again.")
+    } else if (result.state.state === "failed" && result.state.reason === "rate_limited") {
+      error(
+        result.state.retryAfterSeconds === undefined
+          ? "Kilo is rate-limiting profile reads. Retry shortly."
+          : `Kilo is rate-limiting profile reads. Retry in ${result.state.retryAfterSeconds} seconds.`,
+      )
+    } else if (result.state.state === "failed" && result.state.reason === "unavailable") {
+      error("Kilo profile is temporarily unavailable. Check your connection and try again.")
+    } else {
+      error("Your Kilo session is not active. Run `kilo account status` for details.")
+    }
     exit(1)
     return
   }

@@ -43,6 +43,14 @@ const AUTO_ROUTING_WORKER_SCOPES = {
   evalCase: "auto-routing:custom-router.eval-case",
   evalResult: "auto-routing:custom-router.eval-result",
 } as const
+const AUTO_ROUTING_GRANT_SCOPE = [
+  AUTO_ROUTING_READ_SCOPE,
+  AUTO_ROUTING_WRITE_SCOPE,
+  AUTO_ROUTING_WORKER_SCOPES.decide,
+  AUTO_ROUTING_WORKER_SCOPES.evalPlan,
+  AUTO_ROUTING_WORKER_SCOPES.evalCase,
+  AUTO_ROUTING_WORKER_SCOPES.evalResult,
+].join(" ")
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const policyTarget = { scope: POLICY_SCOPE, audience: PROFILE_AUDIENCE }
@@ -84,12 +92,14 @@ const locations = {
   production: {
     issuer: "https://uts.kiloapps.io",
     profile: "https://app.kilo.ai/api/profile",
+    api: "https://api.kilo.ai",
     gateway: "https://ai-gateway.kilo.ai/api/v1",
     ingest: "https://ingest.kilosessions.ai",
   },
   staging: {
     issuer: "https://uts-staging.kiloapps.io",
     profile: "https://staging-app.kilo.ai/api/profile",
+    api: "https://staging-app.kilo.ai",
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
     ingest: undefined,
   },
@@ -111,6 +121,7 @@ function development(source: Record<string, string | undefined> = process.env) {
   return {
     issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
     profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
+    api: loopback(source.KILO_API_URL, "http://localhost:3000"),
     gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
     ingest: "http://localhost:8821",
   }
@@ -130,6 +141,11 @@ export function environment(input: string | undefined): Environment {
 
 export function managedGatewayBase(env: Environment): string {
   return location(env).gateway
+}
+
+/** The Kilo API REST origin the managed bearer may target for account operations. */
+export function managedApiBase(env: Environment): string {
+  return new URL(location(env).api).origin
 }
 
 export function managedSessionIngestBase(env: Environment): string | undefined {
@@ -153,8 +169,9 @@ export function managedEventServiceBase(env: Environment): string | undefined {
 /** The public auto-routing Worker origin a managed bearer may target. Staging has no receiver. */
 export function managedAutoRoutingBase(env: Environment): string | undefined {
   if (env === "staging") return undefined
+  // Production stays pinned: an inherited override must never redirect a production bearer.
+  if (env === "production") return "https://auto-routing.kiloapps.io"
   const configured = process.env.KILO_AUTO_ROUTING_URL?.trim()
-  if (env === "production") return configured ? new URL(configured).origin : "https://auto-routing.kiloapps.io"
   const url = new URL(configured || "http://localhost:8810")
   if (
     url.protocol !== "http:" ||
@@ -189,6 +206,15 @@ export class SessionIngestReauthorizationRequired extends AccountError {
 export class EventsReauthorizationRequired extends AccountError {
   constructor() {
     super("To share which sessions you are viewing, run `kilo account logout` and `kilo account login`.")
+  }
+}
+
+export class AutoRoutingReauthorizationRequired extends AccountError {
+  constructor() {
+    super(
+      "To use custom auto routers, run `kilo account logout` and `kilo account login` so this device can authorize auto routing.",
+      "reconnect_required",
+    )
   }
 }
 
@@ -473,7 +499,13 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = location(env)
-  const grantScope = where.ingest ? `${GRANT_SCOPE} ${RELAY_SCOPE} ${hostedScopes.join(" ")}` : GRANT_SCOPE
+  const grantScope = [
+    GRANT_SCOPE,
+    where.ingest ? `${RELAY_SCOPE} ${hostedScopes.join(" ")}` : "",
+    AUTO_ROUTING_GRANT_SCOPE,
+  ]
+    .filter(Boolean)
+    .join(" ")
   type Destination =
     | "profile"
     | "balance"
@@ -771,6 +803,15 @@ export function client(
         if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new EventsReauthorizationRequired()
         }
+        if (
+          typeof destination === "string" &&
+          destination.startsWith("auto-routing") &&
+          error instanceof OAuthError
+        ) {
+          if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
+          if (error.status === 403 || error.code === "invalid_target")
+            throw new AccountError("Kilo refused auto-routing access for this account", "denied")
+        }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
         if (
@@ -971,15 +1012,37 @@ export function client(
     return response
   }
 
+  function onlyQuery(url: URL, keys: readonly string[]) {
+    return (
+      [...url.searchParams.keys()].every((key) => keys.includes(key)) &&
+      keys.every((key) => url.searchParams.getAll(key).length <= 1)
+    )
+  }
+
   function autoRoutingDestination(url: URL, method: string): Destination | undefined {
-    if (url.username || url.password || url.search || url.hash) return undefined
-    if (url.origin === new URL(where.profile).origin && url.pathname === "/api/auto-routing/custom-routers")
-      return method === "GET"
-        ? "auto-routing-read"
-        : method === "POST" || method === "DELETE"
-          ? "auto-routing-write"
-          : undefined
-    if (!managedAutoRoutingBase(env) || url.origin !== managedAutoRoutingBase(env) || method !== "POST") return undefined
+    if (url.username || url.password || url.hash) return undefined
+    if (url.origin === managedApiBase(env)) {
+      if (url.pathname === "/api/auto-routing/custom-routers" && !url.search)
+        return method === "GET"
+          ? "auto-routing-read"
+          : method === "POST" || method === "DELETE"
+            ? "auto-routing-write"
+            : undefined
+      if (
+        url.pathname === "/api/auto-routing/platform-measurements" &&
+        method === "GET" &&
+        onlyQuery(url, ["router"])
+      )
+        return "auto-routing-read"
+      if (
+        /^\/api\/auto-routing\/custom-routers\/[^/]+\/[^/]+\/client-entries$/.test(url.pathname) &&
+        (method === "POST" || (method === "DELETE" && onlyQuery(url, ["provider", "model"])))
+      )
+        return method === "POST" && url.search ? undefined : "auto-routing-write"
+      return undefined
+    }
+    if (!managedAutoRoutingBase(env) || url.origin !== managedAutoRoutingBase(env) || method !== "POST" || url.search)
+      return undefined
     switch (url.pathname) {
       case "/v1/decide":
         return "auto-routing-decide"

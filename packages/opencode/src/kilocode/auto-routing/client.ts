@@ -1,18 +1,40 @@
 import { serveAccount } from "@/kilocode/account/serve"
+import { environment, managedApiBase } from "@/kilocode/account/uts"
+import type { AccountFailureReason } from "@/kilocode/account/wire"
+import type { FetchLike } from "@kilocode/kilo-gateway"
 
-/**
- * Dispatch one auto-routing request as the signed-in managed account. The UTS client derives the
- * receiver scope from the destination: the web REST routes take the Kilo API scopes, the Worker
- * routes take the per-operation auto-routing scopes.
- */
-export async function fetchAsAccount(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const { state } = await serveAccount.read()
-  if (state.state !== "signed_in" || state.version === undefined)
-    throw new Error("Sign in to Kilo to use custom auto routers. Run `kilo account login`.")
-  return serveAccount.autoRouting(state.version, String(input), init ?? {})
+export type AutoRoutingOperation = {
+  /** The verified account projection this operation is bound to. */
+  version: string
+  fetch: FetchLike
+  organizationId?: string
 }
 
-/** The organization a custom router request may scope to, when the account selected one. */
-export function organizationId() {
-  return serveAccount.organization()
+/**
+ * Capture one managed account generation for an auto-routing operation. Every receiver call is
+ * dispatched with that generation, so a mid-flow account change is refused by the UTS client
+ * instead of mixing two accounts' routers.
+ */
+export async function operation(): Promise<AutoRoutingOperation> {
+  const { state } = await serveAccount.read()
+  if (state.state !== "signed_in" || state.version === undefined) {
+    const reason: AccountFailureReason | undefined = state.state === "failed" ? state.reason : undefined
+    throw new Error(
+      reason === "rate_limited"
+        ? "Kilo rate-limited the account read. Retry shortly."
+        : state.state === "pending"
+          ? "Kilo sign-in is still pending. Finish signing in and try again."
+          : "Sign in to Kilo to use custom auto routers. Run `kilo account login`.",
+    )
+  }
+  const version = state.version
+  const origin = managedApiBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+  const fetch: FetchLike = (input, init) => {
+    const url = new URL(String(input))
+    const target = url.pathname.startsWith("/api/auto-routing/")
+      ? new URL(url.pathname + url.search, origin)
+      : url
+    return serveAccount.autoRouting(version, target.href, init ?? {})
+  }
+  return { version, fetch, organizationId: (await serveAccount.organization()) ?? undefined }
 }

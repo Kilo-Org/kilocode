@@ -565,25 +565,19 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
     ).toContain("already on the new Kilo sign-in")
   })
 
-  test("a managed account without a legacy marker is refused", () => {
-    expect(reconnectRefusal({ authenticated: false, uts: { state: "signed_out" } })).toContain("no legacy Kilo account")
-  })
-
-  test("a legacy marker with a settled managed state is allowed, and an in-flight one is not", () => {
+  test("a managed account without a legacy credential is refused", () => {
+    expect(reconnectRefusal({ authenticated: false, uts: { state: "signed_out" } })).toContain(
+      "no legacy account to reconnect",
+    )
     expect(
       reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "signed_out" } }),
-    ).toBeUndefined()
+    ).toContain("no legacy account to reconnect")
     expect(
       reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason: "cancelled" } }),
-    ).toBeUndefined()
-    for (const reason of ["account_busy", "sign_in_in_progress", "unavailable"]) {
-      expect(
-        reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason } }),
-      ).toContain("operation is in progress")
-    }
-    expect(reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "pending" } })).toContain(
-      "operation is in progress",
-    )
+    ).toContain("no legacy account to reconnect")
+    expect(
+      reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "pending" } }),
+    ).toContain("no legacy account to reconnect")
   })
 })
 

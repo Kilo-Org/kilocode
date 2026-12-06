@@ -242,15 +242,10 @@ export function reconnectRefusal(status: unknown): string | undefined {
   if (uts === undefined) {
     return "This Kilo version cannot move an account to the new sign-in. Update Kilo and try again."
   }
-  // Only presence is read: never decode, inspect, or re-derive the legacy credential itself.
-  const legacy = "legacyAccount" in status && status.legacyAccount === true
   const state = typeof uts === "object" && uts !== null && "state" in uts ? uts.state : undefined
   if (state === "signed_in") return "This account is already on the new Kilo sign-in. Nothing to reconnect."
-  if (!legacy) return "This device has no legacy Kilo account to move to the new sign-in."
-  if (!managedEnrollmentSettled(status)) {
-    return "A Kilo account operation is in progress. Try the reconnect again when it settles."
-  }
-  return undefined
+  // The managed account is the only account protocol; a legacy credential no longer exists to move.
+  return "This Kilo version uses the new Kilo sign-in. There is no legacy account to reconnect."
 }
 
 const MISMATCH =
