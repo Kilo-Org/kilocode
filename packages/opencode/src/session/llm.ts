@@ -130,6 +130,10 @@ const live: Layer.Layer<
       if (verified === undefined || verified !== account.version)
         throw new Error("The Kilo account changed while this router was selected. Select the model again.")
       const org = account.organizationId
+      if (org)
+        throw new Error(
+          "Custom auto routers are available in Personal mode. Clear the selected organization and select the model again.",
+        )
       const choice = input.model.api.id
       const credential = ManagedInference.router(key, org)
       const verify = ManagedInference.verify(models, choice)

@@ -191,6 +191,7 @@ export const GenerateImageTool = Tool.define(
                     method: "POST",
                     headers: req.headers,
                     body: req.body,
+                    signal: AbortSignal.any([ctx.abort, AbortSignal.timeout(300_000)]),
                   }),
                 catch: (error) => error,
               }),
@@ -204,7 +205,11 @@ export const GenerateImageTool = Tool.define(
                     failure.reason === "reconnect_required" ||
                     failure.reason === "not_available_in_this_mode"))
               const message =
-                failure instanceof Error ? failure.message : "Image generation request failed."
+                failure instanceof AccountError && failure.reason === "inactive"
+                  ? "Your Kilo sign-in is inactive. Run `kilo account logout`, then `kilo account login`."
+                  : failure instanceof Error
+                    ? failure.message
+                    : "Image generation request failed."
               if (credential) {
                 return {
                   title: "Kilo sign-in required",
@@ -250,6 +255,12 @@ export const GenerateImageTool = Tool.define(
           }
 
           const finalPath = ensureExtension(params.path, parsed.format)
+          if (ctx.abort.aborted)
+            return {
+              title: "Image generation cancelled",
+              output: "The image generation was cancelled before the file was written.",
+              metadata: { provider: resolved.provider, error: "aborted" } as Meta,
+            }
           const absPath = path.isAbsolute(finalPath) ? finalPath : path.join(instance.directory, finalPath)
           yield* assertExternalDirectoryEffect(ctx, absPath)
           yield* ctx.ask({
