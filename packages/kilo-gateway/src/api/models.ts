@@ -143,8 +143,9 @@ export async function fetchKiloImageModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
+  managed?: ManagedCatalog
 }): Promise<KiloImageModelsResult> {
-  const raw = await fetchRawKiloModels(options)
+  const raw = options?.managed ? await fetchManagedModels(options.managed) : await fetchRawKiloModels(options)
   if (raw.error) return { models: [], error: raw.error }
 
   const models: KiloImageModel[] = []
@@ -162,18 +163,25 @@ export async function fetchKiloTranscriptionModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
+  managed?: ManagedCatalog
 }): Promise<KiloTranscriptionModelsResult> {
   const token = options?.kilocodeToken
   const organizationId = options?.kilocodeOrganizationId
   const url = new URL("transcription-models", resolveKiloGatewayBaseUrl({ baseURL: options?.baseURL, token }))
-  const response = await fetch(url, {
-    headers: {
-      ...getDefaultHeaders(),
-      ...buildKiloHeaders(undefined, { kilocodeOrganizationId: organizationId }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
-  }).catch((err: unknown) => err as Error)
+  const response = await (options?.managed
+    ? options.managed.fetch(`${options.managed.baseURL}/transcription-models`, {
+        headers: getDefaultHeaders(),
+        signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
+      })
+    : fetch(url, {
+        headers: {
+          ...getDefaultHeaders(),
+          ...buildKiloHeaders(undefined, { kilocodeOrganizationId: organizationId }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
+      })
+  ).catch((err: unknown) => err as Error)
 
   if (response instanceof Error) return { models: [], error: { kind: "network" } }
   if (!response.ok) {
