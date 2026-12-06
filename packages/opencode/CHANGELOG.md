@@ -1,5 +1,25 @@
 # @kilocode/cli
 
+## 7.8.44
+
+### Patch Changes
+
+- [#16823](https://github.com/Kilo-Org/kilocode/pull/16823) [`be255a0`](https://github.com/Kilo-Org/kilocode/commit/be255a0ba1f69a157171d5e3ffde4d928b999b81) - Show the HTTP status and a bounded, redacted server reason when a Cloud Agent transport request is rejected, instead of only a generic message. Long bodies are bounded, cookie header values and token-like values are redacted, and a stalled body falls back to the status.
+
+  This changes the transport error text only. In this build `kilo cloud` still stops at the managed-account gate before any request, so the command itself remains unavailable.
+
+- [#16877](https://github.com/Kilo-Org/kilocode/pull/16877) [`8bcf55b`](https://github.com/Kilo-Org/kilocode/commit/8bcf55bda2c9483954f7a7c3aa5ebcf7f3d312d9) - Respect organization policy in VS Code: keep managed approvals one-time and actionable after reconnect, respect restrictions on local provider credentials, and hide session dollar amounts when visibility is restricted or cannot be verified. Block all client PostHog uploads when the active organization disables telemetry, without changing usage accounting.
+
+  Refresh the active organization policy with `/reload` without restarting the editor.
+
+  Select an organization's policy from VS Code and use that organization's authorized Gateway models and billing. Hosted history is unchanged.
+
+  Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.
+
+  Prompt VS Code users with a legacy Kilo login to sign in again using the new account flow instead of blocking sign-in.
+
+  Explain when Kilo refuses to authorize an organization switch instead of reporting it as browser consent denial.
+
 ## 7.8.43
 
 ### Minor Changes
