@@ -39,10 +39,8 @@ export function format(info: Info): string {
 
 /** The managed account projection the command prints. Structurally the `serveAccount.read(true)` result. */
 export type AccountRead =
-  | { state: { state: "pending" } }
-  | { state: { state: "signed_out" } }
-  | { state: { state: "failed"; reason: string; retryAfterSeconds?: number } }
   | { state: { state: "signed_in"; version?: string | null }; profile: { email: string; name: string | null }; balance?: number }
+  | { state: { state: string; reason?: string; retryAfterSeconds?: number }; profile?: undefined }
 
 interface Args {
   json: boolean
