@@ -429,7 +429,7 @@ export const layer = Layer.effect(
       }),
       update: Effect.fn("Credential.update")(function* (id, updates) {
         const changed = Boolean(updates.label || updates.value) // kilocode_change
-        if (!changed && !managed) return // kilocode_change
+        if (!changed) return // kilocode_change
         // kilocode_change start - isolated updates never reach the host database
         if (isolated) {
           const credential = find(id)

@@ -50,7 +50,7 @@ export namespace CloudAuth {
    * Cloud request.
    */
   export const hosted = Effect.fn("CloudAuth.hosted")(function* (
-    input: { readonly orgID?: string; readonly personal?: boolean } = {},
+    input: { readonly orgID?: string; readonly env?: Environment; readonly personal?: boolean } = {},
     load: LoadHostedAccount = serveAccount.hostedAccount,
   ) {
     const org = input.personal ? undefined : (input.orgID ?? input.env?.KILO_ORG_ID?.trim()) || undefined

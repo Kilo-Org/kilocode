@@ -209,7 +209,8 @@ export const GenerateImageTool = Tool.define(
 
           const status = response.status
           if (status < 200 || status >= 300) {
-            const errText = yield* response.text
+            const errText =
+              response instanceof Response ? yield* Effect.promise(() => response.text()) : yield* response.text
             log.warn("image generation failed", { status, errText: errText.slice(0, 200) })
             return {
               title: "Image generation failed",
@@ -218,7 +219,8 @@ export const GenerateImageTool = Tool.define(
             }
           }
 
-          const text = yield* response.text
+          const text =
+            response instanceof Response ? yield* Effect.promise(() => response.text()) : yield* response.text
           const parsed = parseImageResponse(text)
           if (!parsed) {
             return {

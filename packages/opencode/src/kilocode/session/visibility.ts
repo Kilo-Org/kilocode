@@ -116,17 +116,9 @@ export const forSessions = Effect.fn("SessionVisibility.forSessions")(function* 
 })
 
 export const forCloud = Effect.fn("SessionVisibility.forCloud")(function* (
-  id: string,
-  auth: Auth.Interface,
-  cfg: Config.Interface,
+  _id: string,
+  _auth: Auth.Interface,
+  _cfg: Config.Interface,
 ) {
-  const credential = Effect.gen(function* () {
-    return undefined
-  })
-  const bearer = yield* credential
-  if (typeof bearer !== "string" || !bearer.trim() || /\s|\p{Cc}/u.test(bearer)) return unavailable
-  const org = yield* cloudScope(id, bearer)
-  if ((yield* credential) !== bearer) return unavailable
-  const result = yield* decide(org, auth, cfg, bearer)
-  return (yield* credential) === bearer ? result : unavailable
+  return unavailable
 })

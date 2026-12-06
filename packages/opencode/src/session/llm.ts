@@ -131,7 +131,7 @@ const live: Layer.Layer<
       })
       const providers = yield* provider.list()
       const machineId = yield* Effect.promise(() => Identity.getMachineId().catch(() => undefined))
-      const bridge = EffectBridge.make()
+      const bridge = yield* EffectBridge.make()
       const pick = yield* Effect.tryPromise(async () =>
         KiloCustomRouter.resolve({
           modelID: input.model.id,

@@ -113,7 +113,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
   }, Effect.orDie)
 
   const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID) {
-    const active = yield* admit(auth, cfg)
+    const active = yield* admit()
     const binding: WorkPin | null = active
       ? { origin: active.origin, account: active.account, organization: active.organization }
       : null

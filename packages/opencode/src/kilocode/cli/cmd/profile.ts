@@ -81,7 +81,7 @@ export async function handle(args: Args) {
   })
   if (!result) return
 
-  if (result.state.state !== "signed_in" || !result.profile) {
+  if (result.state.state !== "signed_in" || !("profile" in result) || !result.profile) {
     error(
       result.state.state === "signed_out"
         ? "Not signed in to Kilo. Run `kilo account login` to sign in."
@@ -91,12 +91,14 @@ export async function handle(args: Args) {
     return
   }
 
+  const profile = result.profile
+  const balance = "balance" in result ? result.balance : undefined
   const info = payload({
     profile: {
-      email: result.profile.email,
-      ...(result.profile.name == null ? {} : { name: result.profile.name }),
+      email: profile.email,
+      ...(profile.name == null ? {} : { name: profile.name }),
     },
-    balance: result.balance === undefined ? null : { balance: result.balance },
+    balance: balance === undefined ? null : { balance },
     organizationId: null,
   })
 
