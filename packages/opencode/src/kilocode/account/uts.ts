@@ -33,6 +33,24 @@ const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
 const RELAY_SCOPE = `${LIVE_SCOPE} ${INGEST_SCOPE}`
 const ROSTER_SCOPE = "session-ingest:live.register"
 const ROSTER_GRANT_SCOPE = `${ROSTER_SCOPE} ${INGEST_SCOPE}`
+const AUTO_ROUTING_READ_SCOPE = "kilo-api:auto-routing.read"
+const AUTO_ROUTING_WRITE_SCOPE = "kilo-api:auto-routing.write"
+const AUTO_ROUTING_AUDIENCE = "kilo-api"
+const AUTO_ROUTING_WORKER_AUDIENCE = "auto-routing"
+const AUTO_ROUTING_WORKER_SCOPES = {
+  decide: "auto-routing:custom-router.decide",
+  evalPlan: "auto-routing:custom-router.eval-plan",
+  evalCase: "auto-routing:custom-router.eval-case",
+  evalResult: "auto-routing:custom-router.eval-result",
+} as const
+const AUTO_ROUTING_GRANT_SCOPE = [
+  AUTO_ROUTING_READ_SCOPE,
+  AUTO_ROUTING_WRITE_SCOPE,
+  AUTO_ROUTING_WORKER_SCOPES.decide,
+  AUTO_ROUTING_WORKER_SCOPES.evalPlan,
+  AUTO_ROUTING_WORKER_SCOPES.evalCase,
+  AUTO_ROUTING_WORKER_SCOPES.evalResult,
+].join(" ")
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const policyTarget = { scope: POLICY_SCOPE, audience: PROFILE_AUDIENCE }
@@ -40,6 +58,21 @@ const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
 const liveTarget = { scope: LIVE_SCOPE, audience: INGEST_AUDIENCE }
 const rosterTarget = { scope: ROSTER_SCOPE, audience: INGEST_AUDIENCE }
 const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
+const autoRoutingReadTarget = { scope: AUTO_ROUTING_READ_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
+const autoRoutingWriteTarget = { scope: AUTO_ROUTING_WRITE_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
+const autoRoutingDecideTarget = { scope: AUTO_ROUTING_WORKER_SCOPES.decide, audience: AUTO_ROUTING_WORKER_AUDIENCE }
+const autoRoutingEvalPlanTarget = {
+  scope: AUTO_ROUTING_WORKER_SCOPES.evalPlan,
+  audience: AUTO_ROUTING_WORKER_AUDIENCE,
+}
+const autoRoutingEvalCaseTarget = {
+  scope: AUTO_ROUTING_WORKER_SCOPES.evalCase,
+  audience: AUTO_ROUTING_WORKER_AUDIENCE,
+}
+const autoRoutingEvalResultTarget = {
+  scope: AUTO_ROUTING_WORKER_SCOPES.evalResult,
+  audience: AUTO_ROUTING_WORKER_AUDIENCE,
+}
 type Target =
   | typeof profileTarget
   | typeof gatewayTarget
@@ -48,17 +81,25 @@ type Target =
   | typeof liveTarget
   | typeof rosterTarget
   | typeof eventTarget
+  | typeof autoRoutingReadTarget
+  | typeof autoRoutingWriteTarget
+  | typeof autoRoutingDecideTarget
+  | typeof autoRoutingEvalPlanTarget
+  | typeof autoRoutingEvalCaseTarget
+  | typeof autoRoutingEvalResultTarget
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
 const locations = {
   production: {
     issuer: "https://uts.kiloapps.io",
     profile: "https://app.kilo.ai/api/profile",
+    api: "https://api.kilo.ai",
     gateway: "https://ai-gateway.kilo.ai/api/v1",
     ingest: "https://ingest.kilosessions.ai",
   },
   staging: {
     issuer: "https://uts-staging.kiloapps.io",
     profile: "https://staging-app.kilo.ai/api/profile",
+    api: "https://staging-app.kilo.ai",
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
     ingest: undefined,
   },
@@ -80,6 +121,7 @@ function development(source: Record<string, string | undefined> = process.env) {
   return {
     issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
     profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
+    api: loopback(source.KILO_API_URL, "http://localhost:3000"),
     gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
     ingest: "http://localhost:8821",
   }
@@ -101,6 +143,11 @@ export function managedGatewayBase(env: Environment): string {
   return location(env).gateway
 }
 
+/** The Kilo API REST origin the managed bearer may target for account operations. */
+export function managedApiBase(env: Environment): string {
+  return new URL(location(env).api).origin
+}
+
 export function managedSessionIngestBase(env: Environment): string | undefined {
   return location(env).ingest
 }
@@ -116,6 +163,21 @@ export function managedEventServiceBase(env: Environment): string | undefined {
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
     url.username || url.password || url.pathname !== "/" || url.search || url.hash
   ) throw new AccountError("Invalid development Event Service endpoint")
+  return url.origin
+}
+
+/** The public auto-routing Worker origin a managed bearer may target. Staging has no receiver. */
+export function managedAutoRoutingBase(env: Environment): string | undefined {
+  if (env === "staging") return undefined
+  // Production stays pinned: an inherited override must never redirect a production bearer.
+  if (env === "production") return "https://auto-routing.kiloapps.io"
+  const configured = process.env.KILO_AUTO_ROUTING_URL?.trim()
+  const url = new URL(configured || "http://localhost:8810")
+  if (
+    url.protocol !== "http:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new AccountError("Invalid development auto-routing endpoint")
   return url.origin
 }
 
@@ -144,6 +206,15 @@ export class SessionIngestReauthorizationRequired extends AccountError {
 export class EventsReauthorizationRequired extends AccountError {
   constructor() {
     super("To share which sessions you are viewing, run `kilo account logout` and `kilo account login`.")
+  }
+}
+
+export class AutoRoutingReauthorizationRequired extends AccountError {
+  constructor() {
+    super(
+      "To use custom auto routers, run `kilo account logout` and `kilo account login` so this device can authorize auto routing.",
+      "reconnect_required",
+    )
   }
 }
 
@@ -181,13 +252,27 @@ const Access = z.object({
     EVENT_SCOPE,
     LIVE_SCOPE,
     ROSTER_SCOPE,
+    AUTO_ROUTING_READ_SCOPE,
+    AUTO_ROUTING_WRITE_SCOPE,
+    AUTO_ROUTING_WORKER_SCOPES.decide,
+    AUTO_ROUTING_WORKER_SCOPES.evalPlan,
+    AUTO_ROUTING_WORKER_SCOPES.evalCase,
+    AUTO_ROUTING_WORKER_SCOPES.evalResult,
     ...hostedScopes,
   ]),
 })
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
     Access.extend({
-      audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
+      audience: z.enum([
+        PROFILE_AUDIENCE,
+        GATEWAY_AUDIENCE,
+        INGEST_AUDIENCE,
+        EVENT_AUDIENCE,
+        CLOUD_AGENT_AUDIENCE,
+        AUTO_ROUTING_AUDIENCE,
+        AUTO_ROUTING_WORKER_AUDIENCE,
+      ]),
     }),
   ]),
   refresh_token: RefreshToken.optional(),
@@ -197,7 +282,15 @@ type Issued = { answer: z.infer<typeof TokenResponse>; sub: string; sid: string;
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, INGEST_AUDIENCE, EVENT_AUDIENCE, CLOUD_AGENT_AUDIENCE]),
+  aud: z.enum([
+    PROFILE_AUDIENCE,
+    GATEWAY_AUDIENCE,
+    INGEST_AUDIENCE,
+    EVENT_AUDIENCE,
+    CLOUD_AGENT_AUDIENCE,
+    AUTO_ROUTING_AUDIENCE,
+    AUTO_ROUTING_WORKER_AUDIENCE,
+  ]),
   client_id: z.literal(CLIENT),
   scope: Access.shape.scope,
   exp: z.number().int().positive(),
@@ -369,6 +462,7 @@ export type AccountClient = {
     check: () => void,
     dispatchSignal?: () => AbortSignal,
   ) => Promise<Response>
+  autoRouting: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (
@@ -405,8 +499,42 @@ export function client(
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
 ): AccountClient {
   const where = location(env)
-  const grantScope = where.ingest ? `${GRANT_SCOPE} ${RELAY_SCOPE} ${hostedScopes.join(" ")}` : GRANT_SCOPE
-  type Destination = "profile" | "balance" | "gateway" | "ingest" | "policy" | "live" | "registration"
+  const grantScope = [
+    GRANT_SCOPE,
+    where.ingest ? `${RELAY_SCOPE} ${hostedScopes.join(" ")}` : "",
+    AUTO_ROUTING_GRANT_SCOPE,
+  ]
+    .filter(Boolean)
+    .join(" ")
+  type Destination =
+    | "profile"
+    | "balance"
+    | "gateway"
+    | "ingest"
+    | "policy"
+    | "live"
+    | "registration"
+    | "auto-routing-read"
+    | "auto-routing-write"
+    | "auto-routing-decide"
+    | "auto-routing-eval-plan"
+    | "auto-routing-eval-case"
+    | "auto-routing-eval-result"
+  const targets: Record<Destination, Target> = {
+    profile: profileTarget,
+    balance: profileTarget,
+    gateway: gatewayTarget,
+    ingest: ingestTarget,
+    policy: policyTarget,
+    live: liveTarget,
+    registration: ingestTarget,
+    "auto-routing-read": autoRoutingReadTarget,
+    "auto-routing-write": autoRoutingWriteTarget,
+    "auto-routing-decide": autoRoutingDecideTarget,
+    "auto-routing-eval-plan": autoRoutingEvalPlanTarget,
+    "auto-routing-eval-case": autoRoutingEvalCaseTarget,
+    "auto-routing-eval-result": autoRoutingEvalResultTarget,
+  }
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
@@ -645,24 +773,16 @@ export function client(
   ): Promise<ScopedToken> {
     const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
     const target =
-      destination === "policy"
-        ? policyTarget
-        : destination === "ingest" || destination === "registration"
-          ? ingestTarget
-          : destination === "live"
-            ? liveTarget
-            : destination === "roster"
-              ? rosterTarget
-              : destination === "gateway"
-                ? gatewayTarget
-                : destination === "events"
-                  ? eventTarget
-                  : destination === "profile" || destination === "balance"
-                    ? profileTarget
-                    : {
-                        scope: destination,
-                        audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
-                      }
+      destination in targets
+        ? targets[destination as Destination]
+        : destination === "events"
+          ? eventTarget
+          : destination === "roster"
+            ? rosterTarget
+            : {
+                scope: destination,
+                audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
+              }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
@@ -682,6 +802,15 @@ export function client(
         }
         if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
           throw new EventsReauthorizationRequired()
+        }
+        if (
+          typeof destination === "string" &&
+          destination.startsWith("auto-routing") &&
+          error instanceof OAuthError
+        ) {
+          if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
+          if (error.status === 403 || error.code === "invalid_target")
+            throw new AccountError("Kilo refused auto-routing access for this account", "denied")
         }
         if (error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
@@ -883,9 +1012,88 @@ export function client(
     return response
   }
 
-  /**
-   * Mint for exactly one relay socket attempt. Unlike receiver tokens, this is never cached.
-   */
+  function onlyQuery(url: URL, keys: readonly string[]) {
+    return (
+      [...url.searchParams.keys()].every((key) => keys.includes(key)) &&
+      keys.every((key) => url.searchParams.getAll(key).length <= 1)
+    )
+  }
+
+  function autoRoutingDestination(url: URL, method: string): Destination | undefined {
+    if (url.username || url.password || url.hash) return undefined
+    if (url.origin === managedApiBase(env)) {
+      if (url.pathname === "/api/auto-routing/custom-routers" && !url.search)
+        return method === "GET"
+          ? "auto-routing-read"
+          : method === "POST" || method === "DELETE"
+            ? "auto-routing-write"
+            : undefined
+      if (
+        url.pathname === "/api/auto-routing/platform-measurements" &&
+        method === "GET" &&
+        onlyQuery(url, ["router"])
+      )
+        return "auto-routing-read"
+      if (
+        /^\/api\/auto-routing\/custom-routers\/[^/]+\/[^/]+\/client-entries$/.test(url.pathname) &&
+        (method === "POST" || (method === "DELETE" && onlyQuery(url, ["provider", "model"])))
+      )
+        return method === "POST" && url.search ? undefined : "auto-routing-write"
+      return undefined
+    }
+    if (!managedAutoRoutingBase(env) || url.origin !== managedAutoRoutingBase(env) || method !== "POST" || url.search)
+      return undefined
+    switch (url.pathname) {
+      case "/v1/decide":
+        return "auto-routing-decide"
+      case "/v1/eval/plan":
+        return "auto-routing-eval-plan"
+      case "/v1/eval/case":
+        return "auto-routing-eval-case"
+      case "/v1/eval/result":
+        return "auto-routing-eval-result"
+      default:
+        return undefined
+    }
+  }
+
+  async function autoRouting(
+    grant: Grant,
+    input: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
+    const url = new URL(input)
+    const destination = autoRoutingDestination(url, (init.method ?? "GET").toUpperCase())
+    if (!destination) {
+      if (!managedAutoRoutingBase(env))
+        throw new AccountError("Auto routing is unavailable in staging", "not_available_in_this_mode")
+      throw new AccountError("Kilo auto routing request has an unexpected destination")
+    }
+    const token = await scopedToken(grant, destination, signal)
+    signal.throwIfAborted()
+    check()
+    const headers = new Headers(init.headers)
+    headers.delete("x-api-key")
+    headers.delete("proxy-authorization")
+    headers.delete("cookie")
+    headers.set("Authorization", `Bearer ${token.access}`)
+    const response = await request(url.href, {
+      ...init,
+      headers,
+      redirect: "error",
+      signal,
+      ...utsFetchOptions,
+    } satisfies BunFetchRequestInit)
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
+  }
   async function liveConnectCredential(grant: Grant, signal: AbortSignal) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
     const token = await mintScopedToken(grant, "live", signal)
@@ -953,6 +1161,7 @@ export function client(
     profile,
     balance,
     gateway,
+    autoRouting,
     eventTicket,
     ingestCredential,
     hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,

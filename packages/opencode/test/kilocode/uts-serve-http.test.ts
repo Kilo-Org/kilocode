@@ -116,7 +116,6 @@ linux(
           expect(await reply.json()).toMatchObject({
             authenticated: false,
             uts: { state: "signed_out" },
-            legacyAccount: false,
           })
           expect(await Bun.file(relativeProbeRan).exists()).toBe(false)
           expect(await readFile(trustedProbe, "utf8")).toMatch(/^\/:unset:.*Secret.Service.ReadAlias default$/)
@@ -206,7 +205,6 @@ async function hostCompatibility() {
       expect(await status.json()).toEqual({
         authenticated: false,
         uts: { state: "signed_out", version: null },
-        legacyAccount: true,
       })
       expect((await request(base, root, "/kilo/profile?refresh=true", "GET", undefined, basic(password))).status).toBe(401)
       const callback = await request(
@@ -276,7 +274,6 @@ linux(
         expect(await status.json(), prefix.join(" ")).toEqual({
           authenticated: false,
           uts: { state: "signed_out", version: null },
-          legacyAccount: false,
         })
       } finally {
         child?.kill()
@@ -368,7 +365,6 @@ async function fenced() {
     expect(await status.json()).toEqual({
       authenticated: false,
       uts: { state: "signed_out", version: null },
-      legacyAccount: true,
     })
     expect((await authenticated("/kilo/profile")).status).toBe(401)
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
@@ -386,7 +382,6 @@ async function fenced() {
       ["/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }],
       ["/kilocode/provider-usage", "GET"],
       ["/kilo/modes", "GET"],
-      ["/kilo/models/images", "GET"],
       ["/indexing/models", "GET"],
       ["/kilo/cloud-sessions", "GET"],
       ["/kilo/notifications", "GET"],
@@ -395,6 +390,9 @@ async function fenced() {
       expect(response.status, path).toBe(403)
       expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
     }
+    // The managed catalogs are real UTS receivers now: signed out they are unauthorized, not refused.
+    expect((await authenticated("/kilo/models/images")).status).toBe(401)
+    expect((await authenticated("/kilo/models/transcriptions")).status).toBe(401)
     const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
     expect(cancel.status).toBe(409)
     expect(await cancel.json()).toEqual({ error: "invalid_request" })
@@ -410,7 +408,6 @@ async function fenced() {
     expect(await statusWithNull.json()).toEqual({
       authenticated: false,
       uts: { state: "signed_out", version: null },
-      legacyAccount: false,
     })
     expect(legacyRequests).toBe(0)
     expect(catalogRequests).toBe(0)
@@ -700,7 +697,6 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     expect(enrollments).toBe(1)
     const settled = await host("/kilo/auth-status", "GET")
     expect(await settled.json()).toMatchObject({
-      legacyAccount: true,
       uts: { state: "failed", reason: "unavailable", version: null },
     })
 
@@ -718,7 +714,6 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     expect(body).toMatchObject({
       authenticated: true,
       type: "oauth",
-      legacyAccount: false,
       uts: { state: "signed_in", displayName: `${sub}@example.invalid`, version: expect.any(String) },
     })
     const profile = await host("/kilo/profile?refresh=true", "GET")
