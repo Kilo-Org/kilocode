@@ -268,9 +268,15 @@ export const GenerateImageTool = Tool.define(
           }
 
           const finalPath = ensureExtension(params.path, parsed.format)
+          const cancelled = () => ({
+            title: "Image generation cancelled",
+            output: "The image generation was cancelled before the file was written.",
+            metadata: { provider: resolved.provider, error: "aborted" } as Meta,
+          })
+          if (ctx.abort.aborted) return cancelled()
           const absPath = path.isAbsolute(finalPath) ? finalPath : path.join(instance.directory, finalPath)
           yield* assertExternalDirectoryEffect(ctx, absPath)
-          const buf = Buffer.from(parsed.base64, "base64")
+          if (ctx.abort.aborted) return cancelled()
           const written = yield* writeAfterApproval({
             ask: ctx.ask({
               permission: "write",
@@ -279,14 +285,10 @@ export const GenerateImageTool = Tool.define(
               metadata: { filepath: absPath },
             }),
             abort: ctx.abort,
-            write: fs.writeWithDirs(absPath, buf),
+            // Decode only after the final abort check has passed.
+            write: Effect.suspend(() => fs.writeWithDirs(absPath, Buffer.from(parsed.base64, "base64"))),
           })
-          if (!written)
-            return {
-              title: "Image generation cancelled",
-              output: "The image generation was cancelled before the file was written.",
-              metadata: { provider: resolved.provider, error: "aborted" } as Meta,
-            }
+          if (!written) return cancelled()
 
           return {
             title: path.relative(instance.worktree, absPath),
