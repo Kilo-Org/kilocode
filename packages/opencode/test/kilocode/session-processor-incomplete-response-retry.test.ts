@@ -432,8 +432,6 @@ describe("session processor incomplete response retry", () => {
         Effect.gen(function* () {
           const ctx = yield* setup(dir)
           const usage = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
-          // tool-input-start opens a pending part; the stream then ends with a
-          // deliberate `stop` before `tool-call` ever carries the arguments.
           yield* ctx.test.reply(
             LLMEvent.stepStart({ index: 0 }),
             LLMEvent.toolInputStart({ id: "call", name: "read" }),
