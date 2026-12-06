@@ -7,6 +7,8 @@ description: "Configure Kilo Code and connect to your AI providers"
 
 When you install Kilo Code, you'll be prompted to sign in or create a free account. This automatically configures everything you need to get started. You can sign in with your email address, ChatGPT, Claude, Google, Apple, GitHub, GitLab, Discord, LinkedIn, or Anaconda, or through your organization's single sign-on.
 
+If you sign in with an identity that has no Kilo account yet, Kilo shows a **Create your Kilo account** card so you can finish creating it without leaving the sign-in flow.
+
 ## Quick Start with Kilo Account
 
 {% tabs %}

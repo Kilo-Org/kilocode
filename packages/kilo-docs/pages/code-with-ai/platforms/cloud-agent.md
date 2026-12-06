@@ -347,7 +347,7 @@ Agent environment profiles are reusable bundles of environment settings for clou
 - Environment variables (plaintext)
 - Secrets (encrypted at rest; decrypted only by the cloud agent)
 - [Network secrets](#network-secrets) (encrypted at rest; injected only into requests to their allowed domains)
-- Setup commands (which Cloud Agent will execute before starting a session)
+- Setup commands (which Cloud Agent will execute before starting a session). The web and mobile profile editors keep the line breaks you enter, so a command can be a multi-line script such as an `if ... fi` block.
 
 Profiles are owned by either a user or an organization. Names are unique per owner, and each owner can have a single default profile. This lets teams share standard environment setups across multiple sessions and triggers.
 
