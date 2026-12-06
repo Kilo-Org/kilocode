@@ -216,6 +216,7 @@ async function hostCompatibility() {
       expect(status.status).toBe(200)
       expect(await status.json()).toEqual({
         authenticated: false,
+        legacyAccount: true,
         uts: { state: "signed_out", version: null },
       })
       expect((await request(base, root, "/kilo/profile?refresh=true", "GET", undefined, basic(password))).status).toBe(401)
@@ -232,7 +233,7 @@ async function hostCompatibility() {
       const doc = await request(base, root, "/doc", "GET", undefined, basic(password))
       expect(doc.status).toBe(200)
       expect((await doc.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
-      // No legacy row is read, migrated or sent: the persisted token stays only in its old file.
+      // Detect presence without migrating or sending the old token.
       expect(await Bun.file(auth).exists()).toBe(false)
       expect(await Bun.file(utsStore).exists()).toBe(true)
       expect(calls).toBe(0)
@@ -285,6 +286,7 @@ linux(
         expect(status.status, prefix.join(" ")).toBe(200)
         expect(await status.json(), prefix.join(" ")).toEqual({
           authenticated: false,
+          legacyAccount: false,
           uts: { state: "signed_out", version: null },
         })
       } finally {
@@ -376,6 +378,7 @@ async function fenced() {
     const status = await authenticated("/kilo/auth-status")
     expect(await status.json()).toEqual({
       authenticated: false,
+      legacyAccount: true,
       uts: { state: "signed_out", version: null },
     })
     expect((await authenticated("/kilo/profile")).status).toBe(401)
@@ -418,6 +421,7 @@ async function fenced() {
     expect(statusWithNull.status).toBe(200)
     expect(await statusWithNull.json()).toEqual({
       authenticated: false,
+      legacyAccount: false,
       uts: { state: "signed_out", version: null },
     })
     expect(legacyRequests).toBe(0)
