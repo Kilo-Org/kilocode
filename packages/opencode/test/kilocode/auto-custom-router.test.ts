@@ -290,9 +290,10 @@ describe("KiloCustomRouter routing decision", () => {
     await expect(KiloCustomRouter.resolve(resolveInput(fetch, "token-e"))).rejects.toThrow("was not found")
   })
 
-  test("fails without a Kilo token", async () => {
+  test("fails without an account credential or fetch", async () => {
     const { fetch } = respond([])
-    await expect(KiloCustomRouter.resolve(resolveInput(fetch, ""))).rejects.toThrow("Sign in to Kilo")
+    const input = resolveInput(fetch, "")
+    await expect(KiloCustomRouter.resolve({ ...input, fetch: undefined })).rejects.toThrow("Sign in to Kilo")
   })
 
   test("surfaces worker error codes with specific messages", async () => {

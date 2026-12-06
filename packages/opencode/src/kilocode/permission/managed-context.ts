@@ -18,7 +18,6 @@ import {
 } from "@kilocode/kilo-gateway"
 import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { Context, Effect } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs/promises"
@@ -326,13 +325,10 @@ const legacySelection = Effect.fnUntraced(function* (
 })
 
 const select = Effect.fnUntraced(function* (
-  auth: Auth.Interface,
+  _auth: Auth.Interface,
   config: Config.Interface,
   override?: string,
 ): Effect.fn.Return<Selection> {
-  if (!usesManagedKiloAccount()) {
-    return yield* legacySelection(auth, config, override === undefined ? undefined : { organization: override })
-  }
   const scope = yield* managedScope(config, override)
   if (scope.kind === "unavailable") {
     return unavailable(scope.organization ?? scope.current ?? "unknown", "unauthorized")
@@ -432,31 +428,7 @@ export const context = Effect.fn("ManagedPermission.context")(function* (
   const org = options?.organization == null ? options?.organization : normalize(options.organization)
   if (options?.organization != null && !org) return { denial: deny("credential_scope_mismatch") }
   const input = org === undefined ? undefined : { organization: org, switching: true }
-  if (usesManagedKiloAccount()) {
-    return input ? { denial: deny("credential_scope_mismatch") } : {}
-  }
-  const selection = yield* legacySelection(auth, config, input)
-  observe(auth, selection)
-  if (selection.status === "personal") return input ? { denial: deny("credential_scope_mismatch") } : {}
-  if (selection.status === "unavailable") return { denial: invalid(selection) }
-  const use = yield* lookup(selection, options?.refresh)
-  const denial = yield* assess(selection, use)
-  const current = yield* legacySelection(auth, config, input)
-  if (
-    current.status !== "selected" ||
-    current.key !== selection.key ||
-    (use.state.status === "available" && !(yield* fresh(selection, use)))
-  ) {
-    return { denial: deny("context_changed") }
-  }
-  return {
-    state: use.state,
-    profile: use.profile,
-    denial,
-    organization: selection.organization,
-    origin: selection.origin,
-    bearer: selection.bearer,
-  }
+  return input ? { denial: deny("credential_scope_mismatch") } : {}
 })
 
 type Observation = {
@@ -505,7 +477,6 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
       const scope = yield* managedScope(config, override)
       if (
         states.get(lane) !== state ||
-        !usesManagedKiloAccount() ||
         scope.kind === "unavailable" ||
         (scope.kind === "selected" && normalize(scope.organization) !== org)
       )
@@ -515,9 +486,7 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
         catch: () => undefined,
       }).pipe(Effect.orElseSucceed(() => false))
     }
-    if (usesManagedKiloAccount()) return false
-    const selection = yield* select(auth, config, override)
-    return states.get(lane) === state && observeLane(selection) === state
+    return false
   })
   const use = selection.status === "selected" ? yield* lookup(selection) : undefined
   if (selection.status === "selected" && use) {
@@ -607,12 +576,9 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   return { ...snapshot, status: "disabled", ...(policy && { policy }) }
 })
 
-export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
+export const admit = Effect.fn("ManagedPermission.admit")(function* () {
   // UTS dispatch validates its own account version; the organization grant is policy-read only.
-  if (usesManagedKiloAccount()) return undefined
-  const state = yield* resolve(auth, cfg)
-  if (state.status === "unavailable") return yield* new AccountContextError(state.denial ?? invalid(state))
-  return state.binding
+  return undefined
 })
 
 export function matches(expected: WorkPin | null, current?: WorkPin) {
@@ -624,37 +590,6 @@ export function matches(expected: WorkPin | null, current?: WorkPin) {
         expected.organization === current.organization
 }
 
-export const catalog = Effect.fn("ManagedPermission.catalog")(function* (auth: Auth.Interface, cfg: Config.Interface) {
-  if (usesManagedKiloAccount()) return { status: "personal" as const }
-  const selection = yield* legacySelection(auth, cfg)
-  observe(auth, selection)
-  if (selection.status !== "selected") return selection
-  const use = yield* lookup(selection)
-  const denial = yield* assess(selection, use)
-  const current = yield* legacySelection(auth, cfg)
-  if (
-    current.status !== "selected" ||
-    current.key !== selection.key ||
-    (use.state.status === "available" && !(yield* fresh(selection, use)))
-  ) {
-    return unavailable(selection.organization ?? "unknown", "unavailable")
-  }
-  if (
-    selection.organization &&
-    !selection.mismatch &&
-    (!denial ||
-      denial.reason === "context_invalid" ||
-      denial.reason === "context_unavailable" ||
-      denial.reason === "organization_unknown")
-  ) {
-    // The org endpoint still authenticates the bearer and applies Model Access.
-    // A displayable catalog grants no authority to execute.
-    return {
-      status: "member" as const,
-      organization: selection.organization,
-      bearer: selection.bearer,
-      scope: hash(selection.key, use.account),
-    }
-  }
-  return denial ? unavailable(selection.organization ?? "unknown", "unavailable") : { status: "personal" as const }
+export const catalog = Effect.fn("ManagedPermission.catalog")(function* () {
+  return { status: "personal" as const }
 })
