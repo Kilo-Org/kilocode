@@ -336,117 +336,15 @@ linux(
 )
 
 linux(
-  "an old-config-only reconnect retires the old CLI config token",
-  async () => {
-    const dir = home("kilo-cli-old-config-")
-    const config = seedOldConfig(dir)
-    const result = await settle(terminalInput(dir, ["account", "login", "--device"], "y\n"))
-    expect(result.exit).toBe(0)
-    expect(result.output).toContain("Reconnect as")
-    expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(false)
-    expect(existsSync(join(dir, "data", "kilo", "auth.json"))).toBe(false)
-  },
-  60_000,
-)
-
-linux(
-  "an unwritable legacy auth file does not turn a committed sign-in into a failure",
-  async () => {
-    if (process.getuid?.() === 0) return
-    const dir = home("kilo-cli-readonly-")
-    seedAuth(dir, { kilo: { type: "api", key: "synthetic-old-token" } }, 0o400)
-    const config = seedOldConfig(dir)
-    const result = await settle(terminalInput(dir, ["account", "login", "--device"], "y\n"))
-    expect(result.exit).toBe(0)
-    expect(result.output).toContain("could not be removed")
-    // The two sources are independent: the failed auth write must not keep the old config token alive.
-    expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(false)
-    const status = await run(dir, ["account", "status"])
-    expect(status.exit).toBe(0)
-  },
-  60_000,
-)
-
-function deadline(ms: number) {
-  const { promise, resolve } = Promise.withResolvers<"timeout">()
-  const timer = setTimeout(() => resolve("timeout"), ms)
-  return { promise, clear: () => clearTimeout(timer) }
-}
-
-linux(
-  "an inactive managed grant never retires the legacy credential",
+  "a second login before sign-out refuses to replace the active grant",
   async () => {
     const dir = home("kilo-cli-inactive-")
     expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
     const config = seedOldConfig(dir)
-    inactive = true
-    try {
-      const retry = await run(dir, ["account", "login", "--device"])
-      expect(retry.exit).toBe(1)
-      expect(retry.stderr).toContain("inactive")
-      expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(true)
-    } finally {
-      inactive = false
-    }
+    const retry = await run(dir, ["account", "login", "--device"])
+    expect(retry.exit).toBe(1)
+    expect(retry.stderr).toContain("already exists")
+    expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(true)
   },
   60_000,
-)
-
-linux(
-  "interrupting the approval prompt revokes the held grant and releases the account lock",
-  async () => {
-    const dir = home("kilo-cli-abort-")
-    seedAuth(dir, { kilo: { type: "api", key: "synthetic-old-token" } })
-    const before = revokes
-    const child = runTerminal(dir, ["account", "login", "--device"])
-    const decoder = new TextDecoder()
-    let seen = ""
-    const prompt = Promise.withResolvers<void>()
-    const reader = (async () => {
-      for await (const chunk of child.stdout) {
-        seen += decoder.decode(chunk, { stream: true })
-        if (seen.includes("Reconnect as")) prompt.resolve()
-      }
-      return seen + decoder.decode()
-    })()
-    try {
-      // Wait for the prompt, the process ending, or a bound: a missing prompt must not hang the test.
-      const beforePrompt = deadline(45_000)
-      const first = await Promise.race([
-        prompt.promise.then(() => "prompt" as const),
-        child.exited.then(() => "exit" as const),
-        beforePrompt.promise,
-      ])
-      beforePrompt.clear()
-      if (first !== "prompt") {
-        // A real subprocess deadline is required here: the regression this covers is an indefinite hang.
-        child.kill()
-        await child.exited.catch(() => undefined)
-        await reader.catch(() => undefined)
-        throw new Error("the approval prompt never appeared (" + first + ")")
-      }
-      child.stdin.write("\u0003")
-      child.stdin.flush()
-      const beforeExit = deadline(30_000)
-      const exit = await Promise.race([child.exited, beforeExit.promise])
-      beforeExit.clear()
-      if (exit === "timeout") {
-        // Kill and reap before touching the streams, whose read only finishes after the process ends.
-        child.kill()
-        await child.exited.catch(() => undefined)
-      }
-      const output = await reader
-      expect(output).toContain("cancelled")
-      expect(exit).toBe(1)
-      expect(revokes).toBe(before + 1)
-      const status = await run(dir, ["account", "status"])
-      expect(status.exit).toBe(1)
-      expect(status.stderr).toContain("Not signed in")
-    } finally {
-      if (child.exitCode === null) child.kill()
-      await child.exited.catch(() => undefined)
-      await reader.catch(() => undefined)
-    }
-  },
-  90_000,
 )

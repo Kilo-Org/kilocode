@@ -4,10 +4,11 @@ Reads the job's secret bundle from Kilo STS and sets each requested secret as a 
 
 **Callers.** Jobs that read bundle secrets use `kilo-credentials`. Jobs that need a Kilo Maintainer
 GitHub App installation token mint one directly from Kilo STS (`POST /v1/ci/github-app-token`)
-through `.github/actions/sts-github-app-token` (also used by `.github/actions/setup-git-committer`),
-except `kilo-v2.yml` on branch `v2`, which still reads `KILOCODE_MAINTAINER_APP_KEY` from the
-`ci-kilocode-app-key-v2` bundle. Each `kilo-credentials` call requests only the keys in its
-`secrets:` input. That input limits what the action requests, not what STS serves: STS returns the
+through `.github/actions/sts-github-app-token`, which `.github/actions/setup-git-committer` wraps.
+That includes `kilo-v2.yml` on branch `v2`: its `progress-commit` job uses `setup-git-committer`
+under the `ci-kilocode-app-key-v2` policy, which delivers no secret. Each `kilo-credentials` call
+requests only the keys in its `secrets:` input. That input limits what the action requests, not what
+STS serves: STS returns the
 whole bundle of the policy that matches the job. `publish-jetbrains.yml` and
 `publish-jetbrains-bundled.yml` share the policy `ci-kilocode-release-jetbrains`, so the `bundle`
 job, which requests only the signing key, chain and password, can also obtain the Marketplace
@@ -15,7 +16,6 @@ token until that policy is split per workflow.
 
 | Workflow | Job | Workload and environment | Use |
 |---|---|---|---|
-| `.github/workflows/kilo-v2.yml` (branch `v2`) | `progress-commit` | `ci-kilocode-app-key-v2`, `automation` | Commits the v2 progress update on `v2` (app key bundle) |
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key from bundle; Homebrew formula uses `sts-github-app-token`) |
 | `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
 | `.github/workflows/publish-jetbrains-bundled.yml` | `bundle` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds and signs the bundled JetBrains plugin for the GitHub Release (signing key, chain and password); runs only on `workflow_dispatch` from `main` |
@@ -27,10 +27,11 @@ token until that policy is split per workflow.
 | `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Posts the queue to Slack (community triage bot token and webhook; the org-members token uses `sts-github-app-token`) |
 
 The `main` automation and release jobs (`nix-hashes.yml`, `prepare-jetbrains-release.yml`,
-`docs-sync.yml`, `publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) mint
-short-lived Kilo Maintainer installation tokens directly via `.github/actions/sts-github-app-token`
-instead of reading `KILOCODE_MAINTAINER_APP_KEY`. No workflow reads the app key from the GitHub
-secret `KILO_MAINTAINER_APP_SECRET` any more.
+`docs-sync.yml`, `publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) and the
+`progress-commit` job of `kilo-v2.yml` on `v2` mint short-lived Kilo Maintainer installation tokens
+directly via `.github/actions/sts-github-app-token` (or `.github/actions/setup-git-committer`, which
+wraps it) instead of reading `KILOCODE_MAINTAINER_APP_KEY`. No workflow reads that key from a bundle,
+and none reads the GitHub secret `KILO_MAINTAINER_APP_SECRET` any more.
 **Release commit check.** The `release-commit` job of `publish.yml` writes the version commit with
 third-party code (`bun install`, `changeset version`) and holds no secret and no OIDC permission.
 `release-push` pushes a commit with an app token that may bypass the `main` ruleset, so
@@ -126,13 +127,13 @@ so a retry after a transport error can record two delivery audit rows for one ru
 | Input | Required | Description |
 |---|---|---|
 | `workload` | yes | The STS policy name of the job, for example `ci-kilocode-release` |
-| `secrets` | yes | One bundle key per line, spelled as the bundle returns it, for example `KILOCODE_MAINTAINER_APP_KEY` or `KILOCODE_AUR_KEY`. A key missing from the bundle fails the job |
+| `secrets` | yes | One bundle key per line, spelled as the bundle returns it, for example `KILOCODE_AUR_KEY` or `KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK`. A key missing from the bundle fails the job |
 | `sts-url` | no | `https://sts.kiloapps.io` (default) or `https://sts-staging.kiloapps.io`. Any other value fails the job, because that origin would receive the OIDC token |
 
 ## Outputs
 
 A composite action passes on only the outputs that its `action.yml` declares. `action.yml` therefore
-declares one output per bundle key that a kilocode STS policy grants
+declares one output per bundle key that a `main` kilocode STS policy grants
 (`services/sts/policy/ci-kilocode-*.yaml` in `Kilo-Org/cloud`), and the action refuses a requested
 key that has no declared output. Adding a secret means adding one output to `action.yml`, in the
 same pull request as the first workflow that requests it.
@@ -150,7 +151,6 @@ path. The value is still masked.
 | `KILOCODE_AUR_KEY` | `KILOCODE_AUR_KEY_FILE` | `ssh` and `git` read the key from a file (`ssh -i`, `GIT_SSH_COMMAND`). `ssh` needs the key's final newline, so the stored value must end with one; the file keeps the exact bytes |
 | `KILOCODE_JETBRAINS_PRIVATE_KEY` | `KILOCODE_JETBRAINS_PRIVATE_KEY_FILE` | The Gradle signing task reads `JETBRAINS_PRIVATE_KEY_FILE` (`packages/kilo-jetbrains/build.gradle.kts`) |
 | `KILOCODE_JETBRAINS_CERTIFICATE_CHAIN` | `KILOCODE_JETBRAINS_CERTIFICATE_CHAIN_FILE` | The Gradle signing task reads `JETBRAINS_CERTIFICATE_CHAIN_FILE` |
-| `KILOCODE_MAINTAINER_APP_KEY` | `KILOCODE_MAINTAINER_APP_KEY` | `actions/create-github-app-token`, also through `setup-git-committer`, takes the PEM contents in `private-key`, so this key is a value output |
 
 Every other key is a value output of the same name.
 

@@ -20,7 +20,6 @@ import { Bus } from "@/bus"
 import { Config } from "@/config/config"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Auth } from "@/auth"
-import { makeRuntime } from "@/effect/run-service"
 import { InstanceRef } from "@/effect/instance-ref"
 import { registerDisposer } from "@/effect/instance-registry"
 import { Global } from "@opencode-ai/core/global"
@@ -32,9 +31,8 @@ import { Event as IndexingEvent, Warning as IndexingWarningEvent } from "./index
 import { indexingWarningKey, type IndexingWarning } from "./indexing-warning"
 import { IndexingWorker } from "./indexing-worker-client"
 import { LanceDBRuntime } from "./lancedb"
-import { indexingWithKiloDefault, resolveKiloIndexingAuth, type KiloIndexingAuth } from "./indexing-auth"
+import { indexingWithKiloDefault, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
@@ -43,7 +41,6 @@ import { MAX_RETRY_AFTER_SECONDS } from "@/kilocode/account/wire"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 
 const log = Log.create({ service: "kilocode-indexing" })
-const auth = makeRuntime(Auth.Service, Auth.defaultLayer)
 const consent = new Map<string, boolean>()
 const missing = () => disabledIndexingStatus("Indexing plugin is not enabled for this workspace.")
 const noWorkspace = () =>
@@ -162,22 +159,14 @@ function pending(): z.infer<typeof IndexingStatus> {
   }
 }
 
-async function kiloAuth(cfg: Config.Info): Promise<KiloIndexingAuth> {
-  if (usesManagedKiloAccount()) return { managed: true }
-  const info = await auth.runPromise((svc) => svc.get("kilo"))
-  return resolveKiloIndexingAuth({ config: cfg, auth: info })
+function kiloAuth(): KiloIndexingAuth {
+  return { managed: true }
 }
 
 function enrichKilo(input: IndexingConfigInput, auth: KiloIndexingAuth) {
   if (input.embedderProvider !== "kilo") return input
   if (auth.managed) return { ...input, kiloApiKey: undefined, kiloBaseUrl: undefined, kiloOrganizationId: undefined }
-
-  return {
-    ...input,
-    kiloApiKey: input.kiloApiKey ?? auth.apiKey,
-    kiloBaseUrl: input.kiloBaseUrl ?? auth.baseUrl,
-    kiloOrganizationId: input.kiloOrganizationId ?? auth.organizationId,
-  }
+  return input
 }
 
 function embedding(input: IndexingConfigInput) {
@@ -431,7 +420,7 @@ export namespace KiloIndexing {
 
     log.info("initializing project indexing", { workspacePath: dir, baselineDirectory: baseline })
     const root = path.join(Global.Path.state, "indexing")
-    const auth = await kiloAuth(cfg)
+    const auth = kiloAuth()
     const globalConfig = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
     const global = globalConfig.indexing
     const merged = indexingWithKiloDefault({ ...global, ...cfg.indexing }, auth) ?? {}
@@ -826,17 +815,7 @@ export namespace KiloIndexing {
   }
 
   export async function models() {
-    try {
-      const cfg = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
-      const auth = await kiloAuth(cfg)
-      const catalog = await fetchKiloEmbeddingModelCatalog({ baseURL: auth.baseUrl, token: auth.apiKey })
-      if (catalog.models.length > 0 || (!auth.baseUrl && !auth.apiKey)) return catalog
-      const fallback = await fetchKiloEmbeddingModelCatalog()
-      return fallback.models.length > 0 ? fallback : catalog
-    } catch (err) {
-      log.warn("falling back to public Kilo embedding model catalog", { err })
-      return fetchKiloEmbeddingModelCatalog()
-    }
+    return fetchKiloEmbeddingModelCatalog()
   }
 
   export async function warnings(): Promise<IndexingWarning[]> {
