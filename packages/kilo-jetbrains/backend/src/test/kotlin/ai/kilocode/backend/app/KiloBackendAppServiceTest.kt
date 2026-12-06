@@ -1191,7 +1191,9 @@ class KiloBackendAppServiceTest {
     @Test
     fun `parseManagedAuthStatus treats unknown shapes as ineligible`() {
         assertNull(parseManagedAuthStatus("""{"authenticated":false}""")?.account)
-        assertNull(parseManagedAuthStatus("""{"legacyAccount":true,"uts":{"state":"failed","reason":"cancelled"}}""")?.account)
+        val failed = parseManagedAuthStatus("""{"legacyAccount":true,"uts":{"state":"failed","reason":"cancelled"}}""")
+        assertEquals("failed", failed?.account?.state)
+        assertEquals("cancelled", failed?.account?.reason)
         assertNull(parseManagedAuthStatus("""{"legacyAccount":true}""")?.account)
     }
 

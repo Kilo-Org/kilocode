@@ -381,19 +381,17 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       >
                         {notice()}
                       </p>
-                      <Show when={props.reconnectAvailable !== true}>
-                        <Show
-                          when={props.profileStatus === "unavailable"}
-                          fallback={
-                            <Button variant="primary" onClick={handleLogin}>
-                              {language.t("profile.action.login")}
-                            </Button>
-                          }
-                        >
-                          <Button variant="secondary" onClick={handleRefresh}>
-                            {language.t("common.retry")}
+                      <Show
+                        when={props.profileStatus === "unavailable"}
+                        fallback={
+                          <Button variant="primary" onClick={handleLogin}>
+                            {language.t("profile.action.login")}
                           </Button>
-                        </Show>
+                        }
+                      >
+                        <Button variant="secondary" onClick={handleRefresh}>
+                          {language.t("common.retry")}
+                        </Button>
                       </Show>
                       {reconnectCard()}
                     </>

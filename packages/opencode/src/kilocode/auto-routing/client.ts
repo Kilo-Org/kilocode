@@ -1,5 +1,5 @@
 import { serveAccount } from "@/kilocode/account/serve"
-import { environment, managedApiBase } from "@/kilocode/account/uts"
+import { environment, managedApiBase, managedAutoRoutingBase } from "@/kilocode/account/uts"
 import type { AccountFailureReason } from "@/kilocode/account/wire"
 import type { FetchLike } from "@kilocode/kilo-gateway"
 
@@ -28,12 +28,16 @@ export async function operation(): Promise<AutoRoutingOperation> {
     )
   }
   const version = state.version
-  const origin = managedApiBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+  const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
+  const api = managedApiBase(env)
+  const worker = managedAutoRoutingBase(env)
   const fetch: FetchLike = (input, init) => {
     const url = new URL(String(input))
     const target = url.pathname.startsWith("/api/auto-routing/")
-      ? new URL(url.pathname + url.search, origin)
-      : url
+      ? new URL(url.pathname + url.search, api)
+      : worker && (url.pathname === "/v1/decide" || url.pathname.startsWith("/v1/eval/"))
+        ? new URL(url.pathname + url.search, worker)
+        : url
     return serveAccount.autoRouting(version, target.href, init ?? {})
   }
   return { version, fetch, organizationId: (await serveAccount.organization()) ?? undefined }

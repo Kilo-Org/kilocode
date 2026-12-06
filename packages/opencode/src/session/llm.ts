@@ -125,6 +125,10 @@ const live: Layer.Layer<
         try: () => accountOperation(),
         catch: (error) => error,
       })
+      // The selected model's catalog stamp must still belong to the account this operation captured.
+      const verified = UtsGateway.modelVersion(input.model)
+      if (verified === undefined || verified !== account.version)
+        throw new Error("The Kilo account changed while this router was selected. Select the model again.")
       const org = account.organizationId
       const choice = input.model.api.id
       const credential = ManagedInference.router(key, org)
@@ -158,7 +162,7 @@ const live: Layer.Layer<
       const target = KiloCustomRouter.routedModel({ pick, base: input.model, providers })
       if (!target) throw new Error(KiloCustomRouter.errorMessage("custom_router_unavailable", input.model.id))
       const model = { ...target }
-      UtsGateway.recordModel(model, account.version)
+      UtsGateway.recordModel(model, verified)
       ManagedInference.routed.set(model, { scope, choice })
       return { model, variant: pick.variant }
     })

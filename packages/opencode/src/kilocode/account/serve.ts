@@ -513,14 +513,14 @@ export function managedAccount(
     return finished
   }
 
-  async function gateway(
+  async function dispatch(
     accountVersion: string,
-    url: string,
     init: RequestInit,
-    dispatchSignal?: () => AbortSignal,
+    timeoutMs: number,
+    call: (grant: Grant, oauth: AccountClient, signal: AbortSignal, check: () => void) => Promise<Response>,
   ): Promise<Response> {
     const owner = state
-    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    const signal = init.signal ?? AbortSignal.timeout(timeoutMs)
     signal.throwIfAborted()
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
@@ -534,7 +534,13 @@ export function managedAccount(
       }
     }
     check()
-    return oauth.gateway(grant, url, init, signal, check, dispatchSignal)
+    return call(grant, oauth, signal, check)
+  }
+
+  function gateway(accountVersion: string, url: string, init: RequestInit, dispatchSignal?: () => AbortSignal) {
+    return dispatch(accountVersion, init, 300_000, (grant, oauth, signal, check) =>
+      oauth.gateway(grant, url, init, signal, check, dispatchSignal),
+    )
   }
 
   async function autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
@@ -543,22 +549,9 @@ export function managedAccount(
         "Organization-scoped custom auto routing is not available in this account mode. Clear the selected organization to use personal routers.",
         "not_available_in_this_mode",
       )
-    const owner = state
-    const signal = init.signal ?? AbortSignal.timeout(30_000)
-    signal.throwIfAborted()
-    const { state: status } = await waitForAccount(read(), signal)
-    if (owner !== state) throw fail("inactive")
-    if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
-    const snapshot = cached
-    if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
-    const { grant, oauth, version: stamp } = snapshot.lease
-    const check = () => {
-      if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
-        throw fail("inactive")
-      }
-    }
-    check()
-    return oauth.autoRouting(grant, url, init, signal, check)
+    return dispatch(accountVersion, init, 30_000, (grant, oauth, signal, check) =>
+      oauth.autoRouting(grant, url, init, signal, check),
+    )
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.

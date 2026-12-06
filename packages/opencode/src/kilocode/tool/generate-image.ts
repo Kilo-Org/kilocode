@@ -197,18 +197,25 @@ export const GenerateImageTool = Tool.define(
             )
             if (outcome._tag === "Failure") {
               const failure = outcome.failure
+              const credential =
+                failure instanceof GatewayReauthorizationRequired ||
+                (failure instanceof AccountError &&
+                  (failure.reason === "inactive" ||
+                    failure.reason === "reconnect_required" ||
+                    failure.reason === "not_available_in_this_mode"))
               const message =
-                failure instanceof GatewayReauthorizationRequired
-                  ? failure.message
-                  : failure instanceof AccountError && failure.reason === "inactive"
-                    ? "Your Kilo sign-in is inactive. Run `kilo account logout`, then `kilo account login`."
-                    : failure instanceof Error
-                      ? failure.message
-                      : "Image generation request failed."
+                failure instanceof Error ? failure.message : "Image generation request failed."
+              if (credential) {
+                return {
+                  title: "Kilo sign-in required",
+                  output: message,
+                  metadata: { provider: "kilo", error: "reauth" } as Meta,
+                }
+              }
               return {
-                title: "Kilo sign-in required",
+                title: "Kilo image generation is temporarily unavailable",
                 output: message,
-                metadata: { provider: "kilo", error: "reauth" } as Meta,
+                metadata: { provider: "kilo", error: "transient" } as Meta,
               }
             }
             status = outcome.success.status
