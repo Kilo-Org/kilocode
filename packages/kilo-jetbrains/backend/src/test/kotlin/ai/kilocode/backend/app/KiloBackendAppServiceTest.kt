@@ -1181,7 +1181,7 @@ class KiloBackendAppServiceTest {
 
         mock.authStatus = """{"authenticated":false,"uts":{"state":"failed","reason":"account_mismatch"}}"""
         svc.refreshManagedAccount()
-        assertFalse(svc.managedReconnectEligible, "a failed managed account never offers Reconnect")
+        assertTrue(svc.managedReconnectEligible, "a settled failed account can reauthorize")
 
         mock.authStatus = """{"authenticated":false,"uts":{"state":"pending"}}"""
         svc.refreshManagedAccount()

@@ -244,8 +244,12 @@ export function reconnectRefusal(status: unknown): string | undefined {
   }
   const state = typeof uts === "object" && uts !== null && "state" in uts ? uts.state : undefined
   if (state === "signed_in") return "This account is already on the new Kilo sign-in. Nothing to reconnect."
-  // The managed account is the only account protocol; a legacy credential no longer exists to move.
-  return "This Kilo version uses the new Kilo sign-in. There is no legacy account to reconnect."
+  // Reconnect re-enrolls the same account so a device can pick up newer scopes; any settled
+  // signed-out or failed state may start it, and an in-flight operation may not.
+  if (!managedEnrollmentSettled(status)) {
+    return "A Kilo account operation is in progress. Try the reconnect again when it settles."
+  }
+  return undefined
 }
 
 const MISMATCH =

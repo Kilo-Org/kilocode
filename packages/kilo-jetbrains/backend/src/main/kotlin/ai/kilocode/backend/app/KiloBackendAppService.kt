@@ -857,8 +857,8 @@ class KiloBackendAppService private constructor(
     private fun updateManagedAccount(status: ManagedAuthStatus?) {
         val fresh = status?.account
         accounts.observeVersion(status?.version)
-        // The managed account is the only account protocol; there is no legacy credential to move.
-        managedReconnectEligible = false
+        // Reconnect re-enrolls the same account so a device can pick up newer scopes.
+        managedReconnectEligible = fresh != null && (fresh.state == "signed_out" || fresh.state == "failed")
         managedAccount = fresh
     }
 
