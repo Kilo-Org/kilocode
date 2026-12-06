@@ -38,11 +38,14 @@ import ai.kilocode.client.session.ui.SessionMessageListPanel
 import ai.kilocode.client.session.ui.SessionRootPanel
 import ai.kilocode.client.session.ui.SessionView
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
+import ai.kilocode.client.session.background.BackgroundAgent
+import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.session.ui.header.BranchDock
 import ai.kilocode.client.session.ui.header.PrHeaderView
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.testing.FakeWorktreeRpcApi
+import ai.kilocode.client.testing.pumpEdt
 import ai.kilocode.client.ui.layout.Align
 import ai.kilocode.rpc.dto.BranchStatusDto
 import ai.kilocode.rpc.dto.ChatEventDto
@@ -142,6 +145,30 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(container.getComponentZOrder(dock) < container.getComponentZOrder(prompt.parent))
     }
 
+    fun `test background agent toolbar sits in the dock action row`() {
+        val dock = find<BranchDock>(ui)
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        val toolbar = ui.agentToolbar()
+        assertNotNull(toolbar)
+        assertTrue(toolbar!!.isVisible)
+        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(toolbar, dock))
+        assertSame(toolbar, dock.agentToolbar())
+    }
+
     fun `test readonly session omits dock`() {
         val owner = object : SessionManager {
             override fun newSession() {}
@@ -167,6 +194,25 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         settle()
 
         assertNull(find(ui, BranchDock::class.java))
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        val toolbar = ui.agentToolbar()
+        assertNotNull(toolbar)
+        assertTrue(toolbar!!.isVisible)
+        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(toolbar, find<PromptPanel>(ui).parent.parent))
     }
 
     fun `test transcript uses larger standard gap before prompts after first item`() {

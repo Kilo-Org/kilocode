@@ -47,8 +47,6 @@ class SessionHeaderPanel(
     /** Whether the shared agent board icon should show, re-derived on every [update]. */
     private val boardVisible: () -> Boolean = { false },
     private val onShowBoard: () -> Unit = {},
-    /** Opens a background agent's read-only transcript. See [ai.kilocode.client.session.SessionUi.openSubagent]. */
-    private val onOpenSubagent: (String, String) -> Unit = { _, _ -> },
     /** Scrolls the transcript to the step (message id, part id) behind a clicked timeline bar. */
     private val onJumpTimeline: (String, String) -> Unit = { _, _ -> },
 ) : BorderLayoutPanel(), SessionEditorStyleTarget {
@@ -74,16 +72,6 @@ class SessionHeaderPanel(
     }
     private val cost = JBLabel()
     private val context = JBLabel()
-    private val agentStrip = BackgroundAgentStrip(
-        readonly = readonly,
-        onOpen = onOpenSubagent,
-        onCancel = controller::cancelBackgroundAgent,
-        onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
-        onDismiss = controller::dismissBackgroundAgents,
-        // Same source as the foreground task card's palette (all child sessions, not just the
-        // currently visible background rows), so a promoted agent keeps its hue.
-        avatarColor = { id -> ai.kilocode.client.session.AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
-    )
     private val todoStrip = TodoStrip()
     private val compact = HoverIcon().apply {
         icon = COMPRESS_ICON
@@ -173,13 +161,12 @@ class SessionHeaderPanel(
         add(tokens)
         add(bar)
     }
-    // Always visible regardless of [isExpanded] — background agents and to-dos must not require
-    // expanding the metrics body to be seen (they cannot scroll away). See [Strip].
+    // Always visible regardless of [isExpanded] — to-dos must not require expanding the metrics body
+    // to be seen (they cannot scroll away). See [Strip].
     private val strips = JPanel().apply {
         isOpaque = false
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         border = JBUI.Borders.empty(0, UiStyle.Gap.xl(), UiStyle.Gap.md(), UiStyle.Gap.xl())
-        add(agentStrip)
         add(todoStrip)
     }
     private var style = SessionEditorStyle.current()
@@ -225,7 +212,6 @@ class SessionHeaderPanel(
         controller.model.addListener(parent) { event ->
             when (event) {
                 is SessionModelEvent.HeaderUpdated -> update(event.header)
-                is SessionModelEvent.BackgroundAgentsUpdated -> agentStrip.update(event.agents)
 
                 is SessionModelEvent.MessageAdded,
                 is SessionModelEvent.MessageUpdated,
@@ -240,6 +226,7 @@ class SessionHeaderPanel(
                 is SessionModelEvent.SessionUpdated,
                 is SessionModelEvent.RevertChanged,
                 is SessionModelEvent.QueueChanged,
+                is SessionModelEvent.BackgroundAgentsUpdated,
                 is SessionModelEvent.Compacted,
                 is SessionModelEvent.HistoryLoaded,
                 is SessionModelEvent.Cleared,
@@ -283,9 +270,6 @@ class SessionHeaderPanel(
         context.toolTipText = contextTip(header.context)
         setTokens(header.tokens)
         todoStrip.update(header.todos.items)
-        // Driven from here as well as from BackgroundAgentsUpdated: the model suppresses a no-change
-        // event, so a session that never had a background agent would otherwise never sync the strip.
-        agentStrip.update(controller.model.backgroundAgents)
 
         compact.isVisible = !readonly && compactVisible()
         compact.isEnabled = compact.isVisible && header.canCompact
@@ -317,7 +301,6 @@ class SessionHeaderPanel(
         cost.icon = null
         context.font = style.regularFont
         context.foreground = style.editorForeground
-        agentStrip.applyStyle(style)
         todoStrip.applyStyle(style)
         tokenTitle.font = style.smallFont
         tokenTitle.foreground = style.editorForeground
@@ -350,10 +333,6 @@ class SessionHeaderPanel(
     internal fun tokenText(): String = listOf(tokenTitle, input, output, cacheWrite, cacheRead)
         .filter { it.isVisible }
         .joinToString(" ") { it.text }
-
-    // ------ background agents strip test accessors ------
-
-    internal fun agentStripPanel(): BackgroundAgentStrip = agentStrip
 
     // ------ todo strip test accessors (delegate to TodoStrip; kept for existing tests) ------
 

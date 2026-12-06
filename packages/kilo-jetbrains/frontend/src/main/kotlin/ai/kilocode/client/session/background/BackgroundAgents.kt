@@ -3,8 +3,8 @@ package ai.kilocode.client.session.background
 import ai.kilocode.rpc.dto.BackgroundJobDto
 
 /**
- * Pure derivation for the background-agents strip. Platform-free and RPC-free by design — the
- * strip's Swing view must never touch these lists except through [ai.kilocode.client.session.model.SessionModel].
+ * Pure derivation for the background-agent toolbar and popup. Platform-free and RPC-free by design —
+ * the Swing view must never touch these lists except through [ai.kilocode.client.session.model.SessionModel].
  *
  * Mirrors `packages/kilo-vscode/webview-ui/src/components/chat/background-agents.ts`.
  */

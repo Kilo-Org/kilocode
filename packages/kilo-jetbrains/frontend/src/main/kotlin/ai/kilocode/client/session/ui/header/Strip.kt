@@ -35,10 +35,8 @@ import javax.swing.ToolTipManager
 /**
  * Shared chrome for a collapsible, one-line-when-collapsed status strip in the session header: an
  * arrow, an optional leading [glyph], a summary [label], optional trailing [actions], and a
- * lazily-created expanded body. [TodoStrip] and [BackgroundAgentStrip] both render an identical
- * collapsed row and expand/collapse control, so the header shows one consistent chrome for either
- * kind of strip — see `packages/kilo-vscode/docs/features/background-agent-visibility.md`'s "same
- * slot as the to-do strip" precedent.
+ * lazily-created expanded body. [TodoStrip] is the current implementation; the base keeps the
+ * collapsed row and expand/collapse control reusable for future header strips.
  *
  * Retained mode like the rest of the session UI: [expanded] is derived from containment (the body's
  * parent), never a separate boolean, and [createBody] runs at most once per instance.
@@ -87,7 +85,7 @@ abstract class Strip : JPanel(), SessionEditorStyleTarget {
         override fun componentRemoved(event: ContainerEvent) = unwatch(event.child)
     }
 
-    /** Todo bodies remain horizontal; background-agent rows opt into width-tracking vertical scroll. */
+    /** Todo bodies remain horizontal; callers may opt into width-tracking vertical scroll. */
     protected open val vertical = false
 
     /** Current style snapshot, kept for subclasses that recompute a color outside [applyStyle] (e.g. on [update]). */
@@ -251,10 +249,9 @@ abstract class Strip : JPanel(), SessionEditorStyleTarget {
 
 /**
  * Scroll host for a strip body. Todo strips use the horizontal default, so a long to-do line stays
- * reachable instead of being clipped by the tool window width. Background-agent rows opt into
- * [vertical] scrolling instead: the body tracks the viewport width (see
- * `BackgroundAgentStrip.Body`), and the vertical bar caps how many rows show before scrolling so the
- * trailing action button never leaves the viewport.
+ * reachable instead of being clipped by the tool window width. A caller can opt into [vertical]
+ * scrolling, where the body tracks the viewport width and the vertical bar caps how many rows show
+ * before scrolling so trailing actions never leave the viewport.
  *
  * In horizontal mode the overlapping scrollbar floats over the content rather than taking its own
  * row, so an expanded strip's height never jumps when the bar appears. Preferred width is reported as
@@ -286,8 +283,8 @@ private class Scroller(view: JComponent, private val vertical: Boolean) : JBScro
     }
 
     // Width is always supplied by the strip's parent, never by an unclipped title inside the
-    // viewport. In vertical mode `BackgroundAgentStrip.Body` tracks that viewport width; its
-    // scrollable preferred size only decides the capped five-row height.
+    // viewport. In vertical mode the body tracks that viewport width; its scrollable preferred size
+    // only decides the capped height.
     override fun getPreferredSize() = Dimension(0, super.getPreferredSize().height)
 
     override fun getMinimumSize() = Dimension(0, preferredSize.height)

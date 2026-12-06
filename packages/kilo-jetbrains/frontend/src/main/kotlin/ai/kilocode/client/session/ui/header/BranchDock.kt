@@ -36,6 +36,8 @@ internal class BranchDock @RequiresEdt constructor(
      * tab) takes just the action row, and leaves that reporting to the header it already has.
      */
     private val header: Boolean = true,
+    /** Optional background-agent trigger shown as the first item in the action row. */
+    private val agents: BackgroundAgentToolbar? = null,
 ) : BorderLayoutPanel(), SessionEditorStyleTarget, UiDataProvider {
     private val core = PrHeaderView(titleStyle = titleStyle, mode = ChangesPanel.Mode.COMPACT, openDiff = openDiff)
     private val changes = ChangesPanel(ChangesPanel.Mode.COMPACT, onBase = openDiff)
@@ -44,10 +46,14 @@ internal class BranchDock @RequiresEdt constructor(
         ActionManager.getInstance().getAction("Kilo.Chat.MoveToWorktree")?.let { add(it) }
     }
     private val toolbar = ActionManager.getInstance().createActionToolbar(PLACE, group, true)
-    private val actionRow = Stack.horizontal(UiStyle.Gap.sm())
+    private val branchRow = Stack.horizontal(UiStyle.Gap.sm())
         .next(toolbar.component)
         .next(changes.align(HAlign.CENTER, VAlign.CENTER))
         .align(HAlign.CENTER, VAlign.CENTER)
+    private val actionRow = Stack.horizontal(UiStyle.Gap.sm()).apply {
+        agents?.let { next(it) }
+        next(branchRow)
+    }.align(HAlign.CENTER, VAlign.CENTER)
     private var files = emptyList<DiffFileDto>()
     private var local = 0
     private var branch: BranchStatusDto? = null
@@ -59,6 +65,7 @@ internal class BranchDock @RequiresEdt constructor(
         isOpaque = true
         toolbar.targetComponent = this
         toolbar.component.isOpaque = false
+        agents?.onVisibilityChange = { sync() }
         addToCenter(Stack.vertical().next(core).next(actionRow).align(HAlign.TRACK, VAlign.CENTER))
         isVisible = false
         sync()
@@ -160,10 +167,13 @@ internal class BranchDock @RequiresEdt constructor(
         core.update(count, additions, deletions, pull, branch?.branch.orEmpty())
         changes.update(count, additions, deletions)
         if (core.isVisible != (pull != null)) core.isVisible = pull != null
-        val visible = pull == null && gitAvailable() && !busy &&
+        val branchVisible = pull == null && gitAvailable() && !busy &&
             (files.isNotEmpty() || hasMessages || newWorktreeEnabled() || moveEnabled())
-        if (actionRow.isVisible != visible) actionRow.isVisible = visible
-        val next = pull != null || visible
+        if (branchRow.isVisible != branchVisible) branchRow.isVisible = branchVisible
+        val agentsVisible = agents?.isVisible == true
+        val rowVisible = branchVisible || agentsVisible
+        if (actionRow.isVisible != rowVisible) actionRow.isVisible = rowVisible
+        val next = pull != null || rowVisible
         if (isVisible != next) isVisible = next
         syncToolbar()
         revalidate()
@@ -197,7 +207,11 @@ internal class BranchDock @RequiresEdt constructor(
         core.applyStyle(style)
         changes.font = style.smallFont
         changes.foreground = SessionUiStyle.Text.Secondary.foreground()
+        agents?.applyStyle(style)
     }
+
+    @RequiresEdt
+    internal fun agentToolbar(): BackgroundAgentToolbar? = agents
 
     private companion object {
         const val ROW_HEIGHT = 34
