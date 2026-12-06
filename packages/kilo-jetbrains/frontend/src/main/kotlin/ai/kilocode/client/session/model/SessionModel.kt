@@ -109,7 +109,7 @@ class SessionModel {
     var todos: List<TodoDto> = emptyList()
         private set
 
-    /** Already dismissal-filtered, already-ordered rows for the background-agents strip. */
+    /** Already dismissal-filtered, already-ordered rows for the background-agent toolbar and popup. */
     var backgroundAgents: List<BackgroundAgent> = emptyList()
         private set
 

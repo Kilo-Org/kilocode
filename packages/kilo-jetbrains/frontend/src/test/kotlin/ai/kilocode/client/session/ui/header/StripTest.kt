@@ -17,9 +17,9 @@ import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 
 /**
- * Base-class coverage for [Strip], the shared chrome behind [TodoStrip] and [BackgroundAgentStrip].
- * Both strips must expose identical collapsed chrome and expand/collapse mechanics, so this asserts
- * the mechanics once here rather than duplicating them in every subclass test.
+ * Base-class coverage for [Strip], the shared chrome behind [TodoStrip] (and any future header
+ * strip). The collapsed chrome and expand/collapse mechanics are asserted once here rather than
+ * duplicated in every subclass test.
  */
 class StripTest : BasePlatformTestCase() {
 
@@ -84,21 +84,15 @@ class StripTest : BasePlatformTestCase() {
         assertEquals(JBUI.scale(900), scroll.viewport.view.preferredSize.width)
     }
 
-    fun `test todo strip scrolls horizontally, background-agent strip scrolls vertically`() {
+    fun `test todo strip scrolls horizontally`() {
         val todo = TodoStrip()
-        val agents = BackgroundAgentStrip(false, { _, _ -> }, {}, {}, {})
 
         click(todo.rowPanel())
-        click(agents.rowPanel())
 
-        val todoScroll = todo.bodyComponent() as JBScrollPane
-        val agentsScroll = agents.bodyComponent() as JBScrollPane
+        val scroll = todo.bodyComponent() as JBScrollPane
 
-        assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED, todoScroll.horizontalScrollBarPolicy)
-        assertEquals(ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER, todoScroll.verticalScrollBarPolicy)
-
-        assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER, agentsScroll.horizontalScrollBarPolicy)
-        assertEquals(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, agentsScroll.verticalScrollBarPolicy)
+        assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED, scroll.horizontalScrollBarPolicy)
+        assertEquals(ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER, scroll.verticalScrollBarPolicy)
     }
 
     fun `test the shared summary actions cluster stays vertically centered at the east edge`() {
