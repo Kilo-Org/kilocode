@@ -29,6 +29,7 @@ import ai.kilocode.client.session.ui.ConnectionPanel
 import ai.kilocode.client.session.ui.empty.EmptySessionPanel
 import ai.kilocode.client.session.ui.LoadingPanel
 import ai.kilocode.client.session.ui.RevertProgress
+import ai.kilocode.client.session.ui.SessionBanner
 import ai.kilocode.client.session.ui.SessionDropOverlay
 import ai.kilocode.client.session.ui.SessionLayoutPanel
 import ai.kilocode.client.session.ui.prompt.PromptPanel
@@ -41,16 +42,18 @@ import ai.kilocode.client.session.ui.header.BranchDock
 import ai.kilocode.client.session.ui.header.PrHeaderView
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
 import ai.kilocode.client.session.ui.style.SessionUiStyle
-import ai.kilocode.client.session.controller.SessionControllerEvent
 import ai.kilocode.client.testing.FakeWorktreeRpcApi
 import ai.kilocode.client.ui.layout.Align
 import ai.kilocode.rpc.dto.BranchStatusDto
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.ConfigDto
+import ai.kilocode.rpc.dto.ConfigWarningDto
 import ai.kilocode.rpc.dto.GhAvailability
 import ai.kilocode.rpc.dto.GhState
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloWorkspaceStateDto
+import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.SessionRevertDto
@@ -116,17 +119,17 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertEquals(bg, root.background)
     }
 
-    fun `test prompt is docked and connection is overlaid`() {
+    fun `test prompt is docked and banner is overlaid`() {
         val root = find<SessionRootPanel>(ui)
-        val connection = find<ConnectionPanel>(ui)
+        val banner = find<SessionBanner>(ui)
         val prompt = find<PromptPanel>(ui)
 
         // Prompt sits inside an Align inside the bottom Stack container, which is docked SOUTH.
         assertTrue(prompt.parent is Align)
         assertSame(root.content, prompt.parent.parent.parent)
-        assertSame(root.overlay, connection.parent)
+        assertSame(root.overlay, banner.parent)
         assertTrue(root.overlay.components.any { it is SessionAccountOverlay })
-        assertFalse(root.content.components.contains(connection))
+        assertFalse(root.content.components.contains(banner))
     }
 
     fun `test dock is docked between scroll pane and prompt`() {
@@ -779,58 +782,52 @@ class SessionUiLayoutTest : SessionUiTestBase() {
 
     fun `test connection panel overlays above prompt with transparent inset`() {
         val root = find<SessionRootPanel>(ui)
-        val connection = find<ConnectionPanel>(ui)
+        val banner = find<SessionBanner>(ui)
         val prompt = find<PromptPanel>(ui)
 
         showConnection()
-        layout()
         val point = promptPoint(root, prompt)
         val gap = SessionUiStyle.View.contentGap()
 
-        assertTrue(connection.isVisible)
-        assertSame(root.overlay, connection.parent)
-        assertEquals(point.x + gap, connection.x)
-        assertEquals(prompt.width - gap * 2, connection.width)
-        assertEquals(bottomTop(root, prompt) - gap, connection.y + connection.height)
+        assertTrue(banner.isVisible)
+        assertSame(banner, find<ConnectionPanel>(ui).parent)
+        assertEquals(point.x + gap, banner.x)
+        assertEquals(prompt.width - gap * 2, banner.width)
+        assertEquals(bottomTop(root, prompt) - gap, banner.y + banner.height)
     }
 
     fun `test expanded connection panel remains anchored above prompt`() {
         val root = find<SessionRootPanel>(ui)
-        val connection = find<ConnectionPanel>(ui)
+        val banner = find<SessionBanner>(ui)
         val prompt = find<PromptPanel>(ui)
 
-        connection.onEvent(SessionControllerEvent.ConnectionChanged.ShowError(
-            "CLI startup failed",
-            "line 1\nline 2",
-        ))
-        layout()
+        showConnection("line 1\nline 2")
+        val connection = find<ConnectionPanel>(ui)
         connection.clickSummary()
         layout()
 
         assertTrue(connection.detailsVisible())
-        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), connection.y + connection.height)
+        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), banner.y + banner.height)
     }
 
     fun `test expanded connection panel is capped to transcript height`() {
         ui.setSize(800, 260)
         layout()
         val root = find<SessionRootPanel>(ui)
-        val connection = find<ConnectionPanel>(ui)
+        val banner = find<SessionBanner>(ui)
         val prompt = find<PromptPanel>(ui)
 
-        connection.onEvent(SessionControllerEvent.ConnectionChanged.ShowError(
-            "CLI startup failed",
-            lines(60),
-        ))
-        layout()
+        showConnection(lines(60))
+        val connection = find<ConnectionPanel>(ui)
         connection.clickSummary()
         layout()
+        connection.doLayout()
         val pane = connection.components.filterIsInstance<JBScrollPane>().single()
         pane.doLayout()
 
         assertTrue(connection.detailsVisible())
-        assertEquals(0, connection.y)
-        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), connection.y + connection.height)
+        assertEquals(0, banner.y)
+        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), banner.y + banner.height)
         assertTrue(pane.viewport.extentSize.height < pane.viewport.view.preferredSize.height)
     }
 
@@ -839,20 +836,19 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         ui = newUi(id = "ses_test")
         settle()
         showConnection()
-        layout()
-        val connection = find<ConnectionPanel>(ui)
+        val banner = find<SessionBanner>(ui)
         val prompt = find<PromptPanel>(ui)
         val root = find<SessionRootPanel>(ui)
         // Anchored above the bottom container, not at a fixed y: a pending question makes the branch
         // dock release its row, so the container itself gets shorter.
-        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), connection.y + connection.height)
+        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), banner.y + banner.height)
 
         controller().model.setState(questionStateChanged())
         layout()
 
         assertTrue(find<QuestionView>(ui).isVisible)
         assertSame(find<SessionMessageListPanel>(ui), find<QuestionView>(ui).parent)
-        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), connection.y + connection.height)
+        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), banner.y + banner.height)
         assertSame(find<SessionMessageListPanel>(ui), scrollView())
     }
 
@@ -861,20 +857,19 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         ui = newUi(id = "ses_test")
         settle()
         showConnection()
-        layout()
-        val connection = find<ConnectionPanel>(ui)
+        val banner = find<SessionBanner>(ui)
         val prompt = find<PromptPanel>(ui)
         val root = find<SessionRootPanel>(ui)
         // Anchored above the bottom container, not at a fixed y: a pending permission makes the branch
         // dock release its row, so the container itself gets shorter.
-        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), connection.y + connection.height)
+        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), banner.y + banner.height)
 
         controller().model.setState(permissionStateChanged())
         layout()
 
         assertTrue(find<PermissionView>(ui).isVisible)
         assertSame(find<SessionMessageListPanel>(ui), find<PermissionView>(ui).parent)
-        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), connection.y + connection.height)
+        assertEquals(bottomTop(root, prompt) - SessionUiStyle.View.contentGap(), banner.y + banner.height)
         assertSame(find<SessionMessageListPanel>(ui), scrollView())
     }
 
@@ -1228,8 +1223,13 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertEquals(1, panel.recentCount())
     }
 
-    private fun showConnection() {
-        find<ConnectionPanel>(ui).onEvent(SessionControllerEvent.ConnectionChanged.ShowConnecting)
+    private fun showConnection(detail: String = "Invalid JSON") {
+        workspaceRpc.state.value = KiloWorkspaceStateDto(
+            status = KiloWorkspaceStatusDto.READY,
+            warnings = listOf(ConfigWarningDto(path = ".kilo/kilo.json", message = detail)),
+        )
+        settle()
+        layout()
     }
 
     private fun questionStateChanged() = SessionState.AwaitingQuestion(

@@ -93,6 +93,13 @@ export type Error = Auth.AuthError | OauthMissing | OauthCodeMissing | OauthCall
 
 type Hook = NonNullable<Hooks["auth"]>
 
+// kilocode_change start
+/** Every host needs one Kilo method to start its managed enrollment; no plugin may replace it. */
+export function managedKiloMethods(methods: Methods): Methods {
+  return { ...methods, kilo: [new Method({ type: "oauth", label: "Kilo account" })] }
+}
+// kilocode_change end
+
 export interface Interface {
   readonly methods: () => Effect.Effect<Methods>
   readonly authorize: (
@@ -137,7 +144,8 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
     const decode = Schema.decodeUnknownSync(Methods)
     const methods = Effect.fn("ProviderAuth.methods")(function* () {
       const hooks = (yield* InstanceState.get(state)).hooks
-      return decode(
+      // kilocode_change start
+      return managedKiloMethods(decode(
         Record.map(hooks, (item) =>
           item.methods.map((method) => ({
             type: method.type,
@@ -164,7 +172,8 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
             }),
           })),
         ),
-      )
+      ))
+      // kilocode_change end
     })
 
     const authorize = Effect.fn("ProviderAuth.authorize")(function* (

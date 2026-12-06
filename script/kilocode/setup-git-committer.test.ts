@@ -3,6 +3,29 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import action from "../../.github/actions/setup-git-committer/action.yml"
+import tokenAction from "../../.github/actions/sts-github-app-token/action.yml"
+
+// A local action's outputs are declared here so a reference to an output it does not
+// set cannot silently resolve to an empty string: that is how an undeclared `app-slug`
+// made the committer name "[bot]". Run steps are skipped because their outputs are
+// written to GITHUB_OUTPUT rather than declared.
+const localActionOutputs: Record<string, string[]> = {
+  "./.github/actions/sts-github-app-token": Object.keys(tokenAction.outputs),
+}
+
+test("every output the action reads from a local action is declared by that action", () => {
+  const steps: { id?: string; uses?: string }[] = action.runs.steps
+  const reads = [...JSON.stringify(action).matchAll(/steps\.([\w-]+)\.outputs\.([\w-]+)/g)]
+  expect(reads.length).toBeGreaterThan(0)
+
+  for (const [, id, output] of reads) {
+    const uses = steps.find(step => step.id === id)?.uses
+    if (uses === undefined || !uses.startsWith("./")) continue
+    const declared = localActionOutputs[uses]
+    if (declared === undefined) throw new Error(`${uses} is not in localActionOutputs`)
+    expect(declared).toContain(output)
+  }
+})
 
 test("Git credentials retain the path for covered repositories without authenticating other repos", () => {
   const script: unknown = action.runs.steps.find(

@@ -41,6 +41,62 @@ export type ConflictError = {
 export const isConflictError = (value: unknown): value is ConflictError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
 
+export type KiloPromptAccountContextError = {
+  readonly _tag: "KiloPromptAccountContextError"
+  readonly reason:
+    | "context_unavailable"
+    | "context_invalid"
+    | "credential_rejected"
+    | "locked_elsewhere"
+    | "lock_conflict"
+    | "organization_locked"
+    | "locked_organization_access_blocked"
+    | "personal_account_disabled"
+    | "organization_unknown"
+    | "organization_access_blocked"
+    | "credential_scope_mismatch"
+    | "context_changed"
+    | "policy_unavailable"
+    | "policy_unauthorized"
+    | "policy_invalid"
+    | "policy_update_required"
+    | "session_scope_changed"
+    | "session_scope_unknown"
+    | "execution_unavailable"
+  readonly message: string
+  readonly context?:
+    | (
+        | {
+            readonly status: "available"
+            readonly organizations: ReadonlyArray<{ readonly id: string; readonly managed: boolean }>
+            readonly hasPersonalAccount: boolean
+            readonly lockedOrganizationId: null
+          }
+        | {
+            readonly status: "available"
+            readonly organizations: ReadonlyArray<{ readonly id: string; readonly managed: boolean }>
+            readonly hasPersonalAccount: boolean
+            readonly lockedOrganizationId: string
+            readonly lockedOrganization: { readonly name: string; readonly status: "available" | "access_blocked" }
+          }
+        | { readonly status: "locked_elsewhere"; readonly reason: "locked_elsewhere"; readonly message: string }
+        | {
+            readonly status: "conflict"
+            readonly reason: "lock_conflict"
+            readonly message: string
+            readonly organizations?: ReadonlyArray<{ readonly id: string; readonly name: string }> | undefined
+          }
+        | {
+            readonly status: "unavailable"
+            readonly reason: "context_unavailable" | "context_invalid" | "credential_rejected"
+            readonly message: string
+          }
+      )
+    | undefined
+}
+export const isKiloPromptAccountContextError = (value: unknown): value is KiloPromptAccountContextError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "KiloPromptAccountContextError"
+
 export type ServiceUnavailableError = {
   readonly _tag: "ServiceUnavailableError"
   readonly message: string

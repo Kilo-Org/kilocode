@@ -1,5 +1,30 @@
 # kilo-code
 
+## 7.8.43
+
+### Minor Changes
+
+- [#16698](https://github.com/Kilo-Org/kilocode/pull/16698) [`9fc5c19`](https://github.com/Kilo-Org/kilocode/commit/9fc5c19de62c34b0ae17d1c932e674c5211e09cb) - Remove autocomplete, because Mistral is retiring Codestral, its only model, on December 31. Inline suggestions, chat ghost text, the Autocomplete settings tab and the `kilo-code.new.autocomplete.*` settings are gone. The SDK no longer has `client.kilo.fim`, and `@kilocode/kilo-gateway` no longer exports `./autocomplete` or `./fim`.
+
+### Patch Changes
+
+- [#16569](https://github.com/Kilo-Org/kilocode/pull/16569) [`10e05ff`](https://github.com/Kilo-Org/kilocode/commit/10e05ff0552e5dbbc867d77ba648a34e9821b0e9) Thanks [@WebReflection](https://github.com/WebReflection)! - Route all Agent Manager sign-in actions to the Kilo Profile panel (including paid-model, promotion-limit, and speech-to-text auth prompts, and workspaces without an active project) and show the device-auth card over stale cached profile data when re-authenticating.
+
+- [#16640](https://github.com/Kilo-Org/kilocode/pull/16640) [`e7a6dcf`](https://github.com/Kilo-Org/kilocode/commit/e7a6dcf29a52d0263018408f48ab714e7f3e676a) - Prevent Agent Manager and other VS Code webview panels from collapsing to a 300x150 layout and flashing in the top-left corner when switching back from a file tab.
+
+- [#16673](https://github.com/Kilo-Org/kilocode/pull/16673) [`7871278`](https://github.com/Kilo-Org/kilocode/commit/7871278fb86b591ce766b2808c1143af94664a16) - Keep the selected external model when it becomes unavailable. Ask users to reconnect or choose another model instead of silently switching to Kilo Gateway.
+
+- [#16568](https://github.com/Kilo-Org/kilocode/pull/16568) [`cef1cc0`](https://github.com/Kilo-Org/kilocode/commit/cef1cc07b8e11a9ce259572ae1813fab305256ce) Thanks [@WebReflection](https://github.com/WebReflection)! - Reconcile Agent Manager session statuses, pending prompts, retries, and worktree activity after logout or re-login disposal so sessions recover without reopening Agent Manager.
+
+- Updated dependencies [[`9fc5c19`](https://github.com/Kilo-Org/kilocode/commit/9fc5c19de62c34b0ae17d1c932e674c5211e09cb)]:
+  - @kilocode/sdk@7.9.0
+  - @kilocode/kilo-gateway@7.9.0
+  - @kilocode/kilo-ui@7.8.41
+  - @kilocode/plugin@7.8.41
+  - @opencode-ai/ui@7.8.41
+  - @opencode-ai/core@7.8.41
+  - @kilocode/kilo-indexing@7.8.41
+
 ## 7.8.36
 
 ### Patch Changes

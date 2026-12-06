@@ -144,19 +144,26 @@ const layer = Layer.effect(
       yield* sessions.updateMessage(target.info)
     })
 
-    const diff = Effect.fn("SessionSummary.diff")(function* (input: DiffInput) { // kilocode_change - full-content detail input
+    const diff = Effect.fn("SessionSummary.diff")(function* (input: DiffInput) {
+      // kilocode_change - full-content detail input
       // kilocode_change start - authoritative full-content detail for one file (editor diff tabs)
       if (input.full && input.file) {
         const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
         const messages = input.messageID
           ? all.filter(
-              (m) => m.info.id === input.messageID || (m.info.role === "assistant" && m.info.parentID === input.messageID),
+              (m) =>
+                m.info.id === input.messageID || (m.info.role === "assistant" && m.info.parentID === input.messageID),
             )
           : all
         let from: string | undefined
         let to: string | undefined
         for (const item of messages) {
-          if (!from) for (const part of item.parts) if (part.type === "step-start" && part.snapshot) { from = part.snapshot; break }
+          if (!from)
+            for (const part of item.parts)
+              if (part.type === "step-start" && part.snapshot) {
+                from = part.snapshot
+                break
+              }
           for (const part of item.parts) if (part.type === "step-finish" && part.snapshot) to = part.snapshot
         }
         if (!from || !to) return []

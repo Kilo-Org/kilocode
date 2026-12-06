@@ -37,6 +37,7 @@ import { FileIgnore } from "../../file/ignore"
 import { Log } from "../../util/log"
 import type { WorktreeOverlay } from "../worktree-overlay"
 import { sanitizeErrorMessage } from "../shared/validation-helpers"
+import { EmbeddingProblem } from "../shared/embedding-problem"
 import type { IgnoreMatcher } from "../shared/load-ignore"
 import { isBinary } from "../shared/is-binary"
 
@@ -798,6 +799,8 @@ export class FileWatcher implements IFileWatcher {
 
     const resultError = batchResults.find((item) => item.status === "error" || item.status === "local_error")?.error
     overallBatchError ??= resultError
+    overallBatchError =
+      batchResults.find((result) => result.error instanceof EmbeddingProblem)?.error ?? overallBatchError
     await this.cacheManager.flush()
 
     for (const event of eventsToProcess.values()) {

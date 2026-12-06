@@ -55,4 +55,4 @@ A member's effective access is the organization ceiling intersected with the def
 - Group grants cannot exceed the organization-wide [Model Access Controls](/docs/collaborate/enterprise/model-access-controls). Models and providers blocked there stay blocked for everyone, and the policy editor marks out-of-ceiling entries as unavailable.
 - Only an explicit **None** mode, or a **Selected** mode with nothing selected, results in no access.
 
-Policy changes are enforced everywhere members use models, including the extension, the CLI, autocomplete, and the Slack, Discord, Linear, and GitHub integrations.
+Policy changes are enforced everywhere members use models, including the extension, the CLI, and the Slack, Discord, Linear, and GitHub integrations.

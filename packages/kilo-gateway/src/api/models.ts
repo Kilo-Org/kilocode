@@ -87,13 +87,16 @@ function parseApiPrice(price: string | null | undefined): number | undefined {
  * @param options - Configuration options
  * @returns Typed result with models and optional error info
  */
+type ManagedCatalog = { baseURL: string; fetch: (url: string, init: RequestInit) => Promise<Response> }
+
 export async function fetchKiloModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
   memberOnly?: boolean
+  managed?: ManagedCatalog
 }): Promise<KiloModelsResult> {
-  const raw = await fetchRawKiloModels(options)
+  const raw = options?.managed ? await fetchManagedModels(options.managed) : await fetchRawKiloModels(options)
   if (raw.error) return { models: {}, error: raw.error }
 
   // Transform models to ModelsDev.Model format
@@ -140,8 +143,9 @@ export async function fetchKiloImageModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
+  managed?: ManagedCatalog
 }): Promise<KiloImageModelsResult> {
-  const raw = await fetchRawKiloModels(options)
+  const raw = options?.managed ? await fetchManagedModels(options.managed) : await fetchRawKiloModels(options)
   if (raw.error) return { models: [], error: raw.error }
 
   const models: KiloImageModel[] = []
@@ -159,18 +163,25 @@ export async function fetchKiloTranscriptionModels(options?: {
   kilocodeToken?: string
   kilocodeOrganizationId?: string
   baseURL?: string
+  managed?: ManagedCatalog
 }): Promise<KiloTranscriptionModelsResult> {
   const token = options?.kilocodeToken
   const organizationId = options?.kilocodeOrganizationId
   const url = new URL("transcription-models", resolveKiloGatewayBaseUrl({ baseURL: options?.baseURL, token }))
-  const response = await fetch(url, {
-    headers: {
-      ...getDefaultHeaders(),
-      ...buildKiloHeaders(undefined, { kilocodeOrganizationId: organizationId }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
-  }).catch((err: unknown) => err as Error)
+  const response = await (options?.managed
+    ? options.managed.fetch(`${options.managed.baseURL}/transcription-models`, {
+        headers: getDefaultHeaders(),
+        signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
+      })
+    : fetch(url, {
+        headers: {
+          ...getDefaultHeaders(),
+          ...buildKiloHeaders(undefined, { kilocodeOrganizationId: organizationId }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
+      })
+  ).catch((err: unknown) => err as Error)
 
   if (response instanceof Error) return { models: [], error: { kind: "network" } }
   if (!response.ok) {
@@ -243,10 +254,24 @@ async function fetchRawKiloModels(options?: {
     return { error: { kind: "network" } }
   }
 
+  return readModels(response)
+}
+
+async function fetchManagedModels({ baseURL, fetch }: ManagedCatalog) {
+  return readModels(
+    await fetch(`${baseURL}/models`, {
+      headers: getDefaultHeaders(),
+      signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
+    }),
+  )
+}
+
+async function readModels(
+  response: Response,
+): Promise<
+  { data: OpenRouterModel[]; error?: undefined } | { data?: undefined; error: NonNullable<KiloModelsResult["error"]> }
+> {
   if (!response.ok) {
-    if (response.status === 401 && token && !organizationId && !finalBaseURL.includes("/organizations/")) {
-      return fetchRawKiloModels({})
-    }
     const kind = response.status === 401 || response.status === 403 ? "unauthorized" : "http"
     const header = response.headers.get("retry-after")
     const seconds =

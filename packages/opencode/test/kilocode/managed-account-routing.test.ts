@@ -1,12 +1,10 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect, test } from "bun:test"
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import {
-  Etag,
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
-  HttpPlatform,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
@@ -22,14 +20,10 @@ import type { WorkspaceAdapter } from "../../src/control-plane/types"
 import { Workspace } from "../../src/control-plane/workspace"
 import { Project } from "../../src/project/project"
 import { Session } from "../../src/session/session"
-import { fimTargetStaysLocal, isLocalAccountRoute, isManagedFimRoute } from "../../src/kilocode/account/local-routing"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
-import * as Attachments from "../../src/kilocode/server/hosted-attachments"
+import { isLocalAccountRoute } from "../../src/kilocode/account/local-routing"
 import { ServerAuth } from "../../src/server/auth"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import {
-  FIM_INSPECT_LIMIT,
-  inspectFimRequest,
   WorkspaceRoutingMiddleware,
   WorkspaceRoutingQuery,
   WorkspaceRouteContext,
@@ -39,7 +33,6 @@ import { resetDatabase } from "../fixture/db"
 import { tmpdirScoped } from "../fixture/fixture"
 import { workspaceLayerWithRuntimeFlags } from "../fixture/workspace"
 import { testEffect } from "../lib/effect"
-import { hosted, provider } from "./server/hosted-fixture"
 
 const testStateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -141,20 +134,9 @@ const startRemoteWorkspaceHttpServer = <E, R>(
   )
 
 const Local = Schema.Struct({ local: Schema.Literal(true), path: Schema.String })
-const FimProbeBody = Schema.Struct({
-  prefix: Schema.String,
-  suffix: Schema.String,
-  provider: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-})
 const AccountProbeApi = HttpApi.make("managed-account-routing-probe").add(
   HttpApiGroup.make("account")
     .add(
-      HttpApiEndpoint.post("fim", "/kilo/fim", {
-        query: WorkspaceRoutingQuery,
-        payload: FimProbeBody,
-        success: Local,
-      }),
       HttpApiEndpoint.post("authorize", "/provider/:providerID/oauth/authorize", {
         params: { providerID: Schema.String },
         query: WorkspaceRoutingQuery,
@@ -254,10 +236,9 @@ const localResponse = Effect.gen(function* () {
 
 const probeHandlers = HttpApiBuilder.group(AccountProbeApi, "account", (handlers) =>
   handlers
-    .handle("fim", () => localResponse)
     .handle("authorize", () => localResponse)
     .handle("callback", () => localResponse)
-    .handle("cancel", () => (usesManagedKiloAccount() ? localResponse : Effect.fail(new HttpApiError.NotFound({}))))
+    .handle("cancel", () => localResponse)
     .handle("logout", () => localResponse)
     .handle("authSet", () => localResponse)
     .handle("authStatus", () => localResponse)
@@ -286,21 +267,6 @@ const serveProbe = HttpApiBuilder.layer(AccountProbeApi).pipe(
   Layer.build,
 )
 
-// The socket-based probe aborts a large upload when the router answers before
-// draining it, so the 413 proof uses the in-memory web handler instead. The
-// hosted attachment path never reaches Workspace in this test.
-const webProbeRoutes = HttpApiBuilder.layer(AccountProbeApi).pipe(
-  Layer.provide(probeHandlers),
-  Layer.provide(routingLayer),
-  Layer.provide(authorizationLayer),
-  Layer.provide(Layer.mock(Session.Service)({})),
-  Layer.provide(Layer.mock(Workspace.Service)({})),
-  Layer.provide(ServerAuth.Config.configLayer({ password: Option.some("secret"), username: "kilo" })),
-  Layer.provide(Etag.layer),
-  Layer.provide(HttpPlatform.layer),
-  Layer.provide(NodeServices.layer),
-)
-
 const ACCOUNT_REQUESTS = [
   ["POST", "/provider/kilo/oauth/authorize"],
   ["POST", "/provider/kilo/oauth/callback"],
@@ -323,12 +289,6 @@ const ACCOUNT_REQUESTS = [
   ["POST", "/kilocode/provider-usage/refresh"],
 ] as const
 
-// The cancel endpoint exists in legacy mode too; it must answer its local 404
-// instead of forwarding to a remote workspace.
-const LEGACY_FORWARDED_REQUESTS = ACCOUNT_REQUESTS.filter(
-  ([method, target]) => !(method === "DELETE" && target === "/provider/kilo/oauth"),
-)
-
 const AUTH_HEADER = { authorization: `Basic ${Buffer.from("kilo:secret").toString("base64")}` }
 
 function issue(method: string, target: string, payload?: unknown) {
@@ -346,22 +306,6 @@ function issue(method: string, target: string, payload?: unknown) {
       HttpClient.execute(HttpClientRequest.setHeaders(AUTH_HEADER)(value)),
     ),
   )
-}
-
-function issueRaw(target: string, body: string) {
-  return HttpClientRequest.post(target).pipe(
-    HttpClientRequest.bodyText(body, "application/json"),
-    HttpClientRequest.setHeaders(AUTH_HEADER),
-    HttpClient.execute,
-  )
-}
-
-const FIM_DIRECT = { prefix: "before", suffix: "after", provider: "mistral", model: "codestral-2508" }
-
-// JSON permits trailing whitespace, so padding reaches an exact byte budget.
-function fimBodyAtBudget(limit: number, patch: Record<string, unknown> = {}) {
-  const base = JSON.stringify({ ...FIM_DIRECT, ...patch })
-  return base + " ".repeat(limit - base.length)
 }
 
 const MANAGED_ENV = {
@@ -407,7 +351,7 @@ const managedMode = (managed: boolean) =>
   )
 
 describe("managed account route matcher", () => {
-  test("recognizes the account lifecycle routes only in opt-in mode", () => {
+  test("recognizes the account lifecycle routes", () => {
     withManagedMode(true, () => {
       for (const [method, target] of ACCOUNT_REQUESTS) {
         expect(isLocalAccountRoute(method, target)).toBe(true)
@@ -425,24 +369,12 @@ describe("managed account route matcher", () => {
       expect(isLocalAccountRoute("POST", "/kilo/modes")).toBe(false)
       expect(isLocalAccountRoute("POST", "/kilo/cloud-sessions")).toBe(false)
       expect(isLocalAccountRoute("GET", "/kilo/cloud/session")).toBe(false)
-      expect(isLocalAccountRoute("POST", "/kilo/fim")).toBe(false)
       expect(isLocalAccountRoute("POST", "/kilo/models/images")).toBe(false)
       expect(isLocalAccountRoute("GET", "/kilo/audio/transcriptions")).toBe(false)
       expect(isLocalAccountRoute("POST", "/indexing/models")).toBe(false)
       expect(isLocalAccountRoute("GET", "/kilocode/provider-usage/refresh")).toBe(false)
       expect(isLocalAccountRoute("GET", "/probe")).toBe(false)
       expect(isLocalAccountRoute("HEAD", "/kilo/profile")).toBe(true)
-      // FIM routing follows the payload's actual target, not the path alone.
-      expect(isManagedFimRoute("POST", "/kilo/fim")).toBe(true)
-      expect(isManagedFimRoute("GET", "/kilo/fim")).toBe(false)
-      expect(isManagedFimRoute("POST", "/kilo/fim/other")).toBe(false)
-      expect(fimTargetStaysLocal()).toBe(true)
-      expect(fimTargetStaysLocal("kilo", "mistralai/codestral-2508")).toBe(true)
-      expect(fimTargetStaysLocal(undefined, "mistralai/codestral-2508")).toBe(true)
-      expect(fimTargetStaysLocal("mistral", "codestral-2508")).toBe(false)
-      // An explicit provider without its direct model resolves to Kilo.
-      expect(fimTargetStaysLocal("mistral")).toBe(true)
-      expect(fimTargetStaysLocal("retired", "whatever")).toBe(true)
       // Router-matched equivalence: decoded params decide the dynamic id, so
       // an escaped provider id cannot bypass the local managed handler.
       expect(
@@ -470,78 +402,6 @@ describe("managed account route matcher", () => {
         }),
       ).toBe(false)
     })
-
-    withManagedMode(false, () => {
-      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
-        expect(isLocalAccountRoute(method, target)).toBe(false)
-      }
-      expect(isLocalAccountRoute("DELETE", "/provider/kilo/oauth")).toBe(true)
-      expect(isLocalAccountRoute("POST", "/provider/kilo/oauth/confirm")).toBe(true)
-      expect(
-        isLocalAccountRoute("DELETE", "/provider/%6Bilo/oauth", {
-          path: "/provider/:providerID/oauth",
-          params: { providerID: "kilo" },
-        }),
-      ).toBe(true)
-      expect(
-        isLocalAccountRoute("POST", "/provider/%6Bilo/oauth/authorize", {
-          path: "/provider/:providerID/oauth/authorize",
-          params: { providerID: "kilo" },
-        }),
-      ).toBe(false)
-      expect(isManagedFimRoute("POST", "/kilo/fim")).toBe(false)
-    })
-  })
-})
-
-describe("managed FIM inspection budget", () => {
-  test("stops reading the body as soon as the byte budget is crossed", async () => {
-    let pulls = 0
-    const stream = Stream.fromIterable([new Uint8Array(FIM_INSPECT_LIMIT + 1), new Uint8Array([1])]).pipe(
-      Stream.mapEffect((chunk) =>
-        Effect.sync(() => {
-          pulls += 1
-          return chunk
-        }),
-      ),
-    )
-    const inspection = await Effect.runPromise(
-      inspectFimRequest({ stream } as unknown as HttpServerRequest.HttpServerRequest),
-    )
-    expect(inspection._tag).toBe("TooLarge")
-    expect(pulls).toBe(1)
-  })
-
-  test("forwards a direct-provider body at the exact budget and refuses one byte more", async () => {
-    const atCap = fimBodyAtBudget(FIM_INSPECT_LIMIT)
-    expect(Buffer.byteLength(atCap)).toBe(FIM_INSPECT_LIMIT)
-    const bytes = new TextEncoder().encode(atCap)
-    const forwarded = await Effect.runPromise(
-      inspectFimRequest({
-        stream: Stream.fromIterable([bytes.subarray(0, 1024), bytes.subarray(1024)]),
-      } as unknown as HttpServerRequest.HttpServerRequest),
-    )
-    expect(forwarded._tag).toBe("Forward")
-    if (forwarded._tag !== "Forward") throw new Error("expected forwarding")
-    expect(await Effect.runPromise(forwarded.request.text)).toBe(atCap)
-
-    const overCap = await Effect.runPromise(
-      inspectFimRequest({
-        stream: Stream.fromIterable([new TextEncoder().encode(fimBodyAtBudget(FIM_INSPECT_LIMIT + 1))]),
-      } as unknown as HttpServerRequest.HttpServerRequest),
-    )
-    expect(overCap._tag).toBe("TooLarge")
-  })
-
-  test("keeps default, fallback, and explicit Kilo targets local at the budget", async () => {
-    for (const patch of [{ provider: undefined, model: undefined }, { model: undefined }, { provider: "kilo" }]) {
-      const inspection = await Effect.runPromise(
-        inspectFimRequest({
-          stream: Stream.fromIterable([new TextEncoder().encode(fimBodyAtBudget(FIM_INSPECT_LIMIT, patch))]),
-        } as unknown as HttpServerRequest.HttpServerRequest),
-      )
-      expect(inspection._tag).toBe("Local")
-    }
   })
 })
 
@@ -573,37 +433,7 @@ describe("managed account workspace routing", () => {
       // the router-decoded params, not the raw pathname.
       const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
       expect(escaped.status).toBe(200)
-      // FIM follows the payload target: Kilo/default stay local for the typed
-      // refusal, while an explicit direct provider forwards unchanged.
-      const fim = `/kilo/fim?workspace=${workspace.id}`
-      const defaultFim = yield* issue("POST", fim, { prefix: "before", suffix: "after" })
-      expect(defaultFim.status).toBe(200)
-      const kiloFim = yield* issue("POST", fim, {
-        prefix: "before",
-        suffix: "after",
-        provider: "kilo",
-        model: "mistralai/codestral-2508",
-      })
-      expect(kiloFim.status).toBe(200)
-      // An explicit provider without its direct model resolves to Kilo too.
-      const fallbackFim = yield* issue("POST", fim, { prefix: "before", suffix: "after", provider: "mistral" })
-      expect(fallbackFim.status).toBe(200)
-      const malformed = yield* issueRaw(fim, "{not-json")
-      // The local HttpApi JSON decoder fails the request; it must not reach
-      // the remote workspace.
-      expect(malformed.status).toBe(500)
       expect(seen).toHaveLength(0)
-      const directBody = {
-        prefix: "before",
-        suffix: "after",
-        provider: "mistral",
-        model: "codestral-2508",
-      }
-      const direct = yield* issue("POST", fim, directBody)
-      expect(direct.status).toBe(202)
-      expect(seen).toHaveLength(1)
-      expect(requestURL(seen[0]!).pathname).toBe("/base/kilo/fim")
-      expect(seen[0]!.body).toBe(JSON.stringify(directBody))
       // The account routes keep their existing Basic auth guard while the
       // managed local routing decision is applied.
       const denied = yield* HttpClientRequest.get(`/kilo/auth-status?workspace=${workspace.id}`).pipe(
@@ -615,7 +445,7 @@ describe("managed account workspace routing", () => {
       const response = yield* issue("GET", `/probe?workspace=${workspace.id}`)
       expect(response.status).toBe(202)
       expect(yield* response.json).toEqual({ forwarded: true })
-      expect(seen.map((request) => requestURL(request).pathname)).toEqual(["/base/kilo/fim", "/base/probe"])
+      expect(seen.map((request) => requestURL(request).pathname)).toEqual(["/base/probe"])
     }),
   )
 
@@ -631,181 +461,6 @@ describe("managed account workspace routing", () => {
         expect(response.status).toBe(200)
         expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
       }
-      // The managed FIM target decision also runs ahead of the selector: a
-      // Kilo/default/fallback/malformed body stays local instead of turning
-      // into an unknown-attachment 404.
-      const fim = `/kilo/fim?workspace=${attachment}`
-      for (const payload of [
-        { prefix: "before", suffix: "after" },
-        { prefix: "before", suffix: "after", provider: "mistral" },
-      ]) {
-        const response = yield* issue("POST", fim, payload)
-        expect(response.status).toBe(200)
-        expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
-      }
-      const malformed = yield* issueRaw(fim, "{not-json")
-      expect(malformed.status).toBe(500)
-    }),
-  )
-
-  it.live("decides the managed FIM target before a hosted attachment forwards", () =>
-    Effect.gen(function* () {
-      const fake = provider("alpha")
-      const entry = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Attachments.store.mint({
-            provider: fake.value,
-            session: hosted(fake.value.id, "ses_00000000000000000000000009"),
-            expiresAt: Date.now() + 60_000,
-          }),
-        ),
-        (minted) => Effect.sync(() => Attachments.store.dispose(minted.id)),
-      )
-      yield* managedMode(true)
-      yield* serveProbe
-      const fim = `/kilo/fim?workspace=${entry.id}`
-      // Kilo/default/fallback bodies stay local for the managed refusal even
-      // though a live hosted attachment selector is present.
-      for (const payload of [
-        { prefix: "before", suffix: "after" },
-        { prefix: "before", suffix: "after", provider: "kilo", model: "mistralai/codestral-2508" },
-        { prefix: "before", suffix: "after", provider: "mistral" },
-      ]) {
-        const response = yield* issue("POST", fim, payload)
-        expect(response.status).toBe(200)
-        expect(yield* response.json).toEqual({ local: true, path: process.cwd() })
-      }
-      expect(fake.calls).toHaveLength(0)
-      // A direct-provider FIM body still forwards through the attachment with
-      // the original bytes.
-      const raw = '{"prefix":"before",  "suffix":"after","provider":"mistral","model":"codestral-2508"}'
-      const forwarded = yield* issueRaw(fim, raw)
-      expect(forwarded.status).toBe(200)
-      expect(yield* forwarded.json).toEqual({ ok: true, path: "/kilo/fim" })
-      expect(fake.calls).toHaveLength(1)
-      expect(new TextDecoder().decode(fake.calls[0].body)).toBe(raw)
-      // A malformed body still fails locally after the target decision.
-      const malformed = yield* issueRaw(fim, "{not-json")
-      expect(malformed.status).toBe(500)
-      expect(fake.calls).toHaveLength(1)
-      // An unknown selector keeps the Kilo target local, while a direct
-      // provider keeps the existing unknown-attachment failure.
-      const unknown = `/kilo/fim?workspace=${Attachments.createID()}`
-      const unknownDefault = yield* issue("POST", unknown, { prefix: "before", suffix: "after" })
-      expect(unknownDefault.status).toBe(200)
-      const unknownFallback = yield* issue("POST", unknown, { prefix: "before", suffix: "after", provider: "mistral" })
-      expect(unknownFallback.status).toBe(200)
-      const unknownMalformed = yield* issueRaw(unknown, "{not-json")
-      expect(unknownMalformed.status).toBe(500)
-      const unknownDirect = yield* issue("POST", unknown, FIM_DIRECT)
-      expect(unknownDirect.status).toBe(404)
-      expect(yield* unknownDirect.json).toMatchObject({ code: "unknown" })
-    }),
-  )
-
-  it.live("forwards a managed FIM body at the exact inspection budget", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const seen: ProxiedRequest[] = []
-      const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
-        seen.push(request)
-        return HttpServerResponse.json({ forwarded: true }, { status: 202 })
-      })
-      const workspace = yield* createRemoteWorkspace({
-        dir,
-        projectID: project.project.id,
-        type: "managed-fim-budget-remote",
-        url: `${remoteUrl}/base`,
-      })
-      yield* managedMode(true)
-      yield* serveProbe
-      const atCap = fimBodyAtBudget(FIM_INSPECT_LIMIT)
-      const forwarded = yield* issueRaw(`/kilo/fim?workspace=${workspace.id}`, atCap)
-      expect(forwarded.status).toBe(202)
-      expect(seen).toHaveLength(1)
-      expect(seen[0].body).toBe(atCap)
-    }),
-  )
-
-  it.live("returns 413 and stops reading a managed FIM body over the budget", () =>
-    Effect.gen(function* () {
-      const fake = provider("alpha")
-      const entry = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Attachments.store.mint({
-            provider: fake.value,
-            session: hosted(fake.value.id, "ses_00000000000000000000000010"),
-            expiresAt: Date.now() + 60_000,
-          }),
-        ),
-        (minted) => Effect.sync(() => Attachments.store.dispose(minted.id)),
-      )
-      yield* managedMode(true)
-      const handler = HttpRouter.toWebHandler(webProbeRoutes, { disableLogger: true }).handler
-      let pulls = 0
-      const body = new ReadableStream<Uint8Array>({
-        pull(controller) {
-          pulls += 1
-          controller.enqueue(new Uint8Array(1024 * 1024))
-          if (pulls >= 20) controller.close()
-        },
-      })
-      const response = yield* Effect.promise(() =>
-        handler(
-          new Request(new URL(`/kilo/fim?workspace=${entry.id}`, "http://localhost"), {
-            method: "POST",
-            headers: { "content-type": "application/json", ...AUTH_HEADER },
-            body,
-          }),
-        ),
-      )
-      expect(response.status).toBe(413)
-      expect(yield* Effect.promise(() => response.text())).toContain("16 MiB")
-      // The 17th megabyte crosses the budget and the handler never pulls the
-      // remaining chunks or reaches the attachment.
-      expect(pulls).toBeGreaterThanOrEqual(17)
-      expect(pulls).toBeLessThan(20)
-      expect(fake.calls).toHaveLength(0)
-    }),
-  )
-
-  it.live("forwards account requests when managed mode is not opted in", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const seen: string[] = []
-      const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
-        seen.push(`${request.method} ${requestURL(request).pathname}`)
-        return HttpServerResponse.json({ forwarded: true }, { status: 202 })
-      })
-      const workspace = yield* createRemoteWorkspace({
-        dir,
-        projectID: project.project.id,
-        type: "legacy-account-remote",
-        url: `${remoteUrl}/base`,
-      })
-
-      yield* managedMode(false)
-      yield* serveProbe
-      for (const [method, target] of LEGACY_FORWARDED_REQUESTS) {
-        const response = yield* issue(method, `${target}?workspace=${workspace.id}`)
-        expect(response.status).toBe(202)
-        expect(yield* response.json).toEqual({ forwarded: true })
-      }
-      // The new cancel endpoint exists in legacy mode too: it answers its local
-      // 404 and never reaches the remote workspace.
-      const cancel = yield* issue("DELETE", `/provider/kilo/oauth?workspace=${workspace.id}`)
-      expect(cancel.status).toBe(404)
-      expect(seen).toEqual(LEGACY_FORWARDED_REQUESTS.map(([method, target]) => `${method} /base${target}`))
-      // Legacy mode has no local managed handler, so the escaped provider id
-      // still forwards; only the cancel route is local in every mode.
-      const escaped = yield* issue("POST", `/provider/%6Bilo/oauth/callback?workspace=${workspace.id}`)
-      expect(escaped.status).toBe(202)
-      expect(seen.at(-1)).toBe("POST /base/provider/%6Bilo/oauth/callback")
-      // Without managed mode even the default Kilo FIM target forwards.
-      const legacyFim = yield* issue("POST", `/kilo/fim?workspace=${workspace.id}`, { prefix: "a", suffix: "b" })
-      expect(legacyFim.status).toBe(202)
     }),
   )
 })
