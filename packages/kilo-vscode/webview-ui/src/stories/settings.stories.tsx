@@ -150,13 +150,13 @@ export const ProvidersDisabledExpanded: Story = {
   ),
 }
 
-export const ModelsAutocompleteOpen: Story = {
-  name: "ModelsTab — autocomplete model picker open",
+export const ProvidersLoadFailure: Story = {
+  name: "ProvidersTab — load failure",
   render: () => (
-    <StoryProviders config={{} as any}>
-      <OpenModelPicker>
-        <ModelsTab />
-      </OpenModelPicker>
+    <StoryProviders loadFailed>
+      <div style={{ "max-height": "700px", overflow: "auto" }}>
+        <ProvidersTab />
+      </div>
     </StoryProviders>
   ),
 }
@@ -201,20 +201,6 @@ function ScrollToSpeechModels() {
   return (
     <div ref={ref} style={{ "max-height": "700px", overflow: "auto" }}>
       <ModelsTab />
-    </div>
-  )
-}
-
-function OpenModelPicker(props: { children: any }) {
-  let ref: HTMLDivElement | undefined
-  onMount(() => {
-    requestAnimationFrame(() => {
-      ref?.querySelector<HTMLButtonElement>('button[title="mistralai/codestral-2508"]')?.click()
-    })
-  })
-  return (
-    <div ref={ref} style={{ "max-height": "700px", overflow: "auto" }}>
-      {props.children}
     </div>
   )
 }

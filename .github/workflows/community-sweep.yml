@@ -28,10 +28,22 @@ permissions:
 jobs:
   sweep:
     if: github.repository == 'Kilo-Org/kilocode'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 30
+    # The Slack credentials come from the STS bundle of ci-kilocode-community and the org-members
+    # GitHub App token is minted directly by STS, which needs environment automation (the STS
+    # policy accepts only this file at refs/heads/main) and id-token: write. The job therefore
+    # installs no packages and runs only this repository's code: read
+    # .github/actions/kilo-credentials/README.md before adding a step.
+    environment: automation
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
@@ -39,40 +51,54 @@ jobs:
         with:
           install: false
 
+      - name: Read the STS bundle
+        id: creds
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-community
+          secrets: |
+            KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN
+            KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK
+
+      # GITHUB_TOKEN cannot see private org members. STS mints a token that can only read org
+      # membership.
+      - name: Mint an org membership token
+        id: member-token
+        uses: ./.github/actions/sts-github-app-token
+        with:
+          repositories: Kilo-Org/kilocode
+          permissions: |
+            members: read
+      # A manual run with Slack turned off posts nothing. The script posts with the bot token
+      # only when the channel is set too.
+      - name: Check Slack
+        id: slack
+        env:
+          POST: ${{ github.event_name != 'workflow_dispatch' || inputs.slack }}
+          SLACK_CHANNEL: ${{ vars.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
+        run: |
+          echo "post=$POST" >> "$GITHUB_OUTPUT"
+          if [ -n "$SLACK_CHANNEL" ]; then echo "api=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Sweep
         id: sweep
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          MEMBER_TOKEN: ${{ secrets.COMMUNITY_TRIAGE_MEMBER_TOKEN }}
+          MEMBER_TOKEN: ${{ steps.member-token.outputs.token }}
           SLACK_PAYLOAD: ${{ runner.temp }}/slack-payload.json
-          # Optional. With both set, the sweep posts a short summary and puts
-          # the lists in a thread. Without them, or if that post fails, the
-          # webhook below is used.
-          # Both stay empty when a manual run turns Slack off.
-          SLACK_TOKEN: ${{ (github.event_name != 'workflow_dispatch' || inputs.slack) && secrets.COMMUNITY_TRIAGE_SLACK_TOKEN || '' }}
-          SLACK_CHANNEL: ${{ (github.event_name != 'workflow_dispatch' || inputs.slack) && secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL || '' }}
-        run: bun run script/kilocode/community-triage.ts sweep
-
-      # A step cannot read its own env in `if`, so a small step exposes the
-      # secret to itself only and passes on whether it is set.
-      - name: Check Slack webhook
-        id: slack
-        env:
-          SLACK_WEBHOOK: ${{ secrets.COMMUNITY_TRIAGE_SLACK_WEBHOOK }}
-          SLACK_TOKEN: ${{ secrets.COMMUNITY_TRIAGE_SLACK_TOKEN }}
-          SLACK_CHANNEL: ${{ secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
-        # The script posts with the bot token only when the token and the channel are both set.
-        run: |
-          echo "post=${{ github.event_name != 'workflow_dispatch' || inputs.slack }}" >> "$GITHUB_OUTPUT"
-          echo "webhook=${{ env.SLACK_WEBHOOK != '' }}" >> "$GITHUB_OUTPUT"
-          echo "api=${{ env.SLACK_TOKEN != '' && env.SLACK_CHANNEL != '' }}" >> "$GITHUB_OUTPUT"
+          # With both set, the sweep posts a short summary and puts the lists
+          # in a thread. Without them, or if that post fails, the webhook
+          # below is used. Both stay empty when a manual run turns Slack off.
+          SLACK_TOKEN: ${{ steps.slack.outputs.post == 'true' && steps.creds.outputs.KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN || '' }}
+          SLACK_CHANNEL: ${{ steps.slack.outputs.post == 'true' && vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || '' }}
+        run: bun --no-install script/kilocode/community-triage.ts sweep
 
       - name: Notify Slack
         # Use the webhook when the bot API is not set up, or when its post failed.
-        if: steps.slack.outputs.post == 'true' && steps.slack.outputs.webhook == 'true' && (steps.slack.outputs.api != 'true' || steps.sweep.outputs.slack_failed == 'true')
-        uses: slackapi/slack-github-action@v2.0.0
+        if: steps.slack.outputs.post == 'true' && (steps.slack.outputs.api != 'true' || steps.sweep.outputs.slack_failed == 'true')
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
         with:
-          webhook: ${{ secrets.COMMUNITY_TRIAGE_SLACK_WEBHOOK }}
+          webhook: ${{ steps.creds.outputs.KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK }}
           webhook-type: incoming-webhook
           payload-file-path: ${{ runner.temp }}/slack-payload.json

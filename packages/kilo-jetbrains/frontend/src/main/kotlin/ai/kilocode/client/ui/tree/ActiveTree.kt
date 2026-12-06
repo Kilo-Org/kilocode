@@ -7,6 +7,7 @@ import ai.kilocode.client.ui.active.ActiveConfig
 import ai.kilocode.client.ui.active.ActiveDeleteOptions
 import ai.kilocode.client.ui.active.ActiveEditOptions
 import ai.kilocode.client.ui.active.ActiveHit
+import ai.kilocode.client.ui.active.ActiveHover
 import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.active.ActiveMenu
 import ai.kilocode.client.ui.active.ActiveMove
@@ -19,6 +20,7 @@ import ai.kilocode.client.ui.active.ActiveSurface
 import ai.kilocode.client.ui.active.activeInvalidate
 import ai.kilocode.client.ui.active.activeUpdateUI
 import ai.kilocode.client.ui.active.activeToolWindowBackground
+import ai.kilocode.client.ui.active.activeHoverable
 import ai.kilocode.client.ui.active.activeVisibleCells
 import ai.kilocode.client.ui.active.showActiveDeletePopup
 import ai.kilocode.client.ui.active.showActiveEditPopup
@@ -74,6 +76,7 @@ import javax.swing.tree.TreeSelectionModel
 internal data class ActiveTreeNode(
     val item: ActiveItem,
     val children: List<ActiveTreeNode>? = null,
+    val color: Color? = null,
 ) {
     val branch: Boolean get() = children != null
 }
@@ -83,6 +86,8 @@ internal class ActiveEntry(
     var item: ActiveItem,
     branch: Boolean,
 ) : DefaultMutableTreeNode(null, branch) {
+    var color: Color? = null
+
     init {
         // The tree renderer receives the node's user object; keep the entry itself so it can resolve
         // hierarchy state (branch/leaf) as well as the row payload.
@@ -127,6 +132,8 @@ internal class ActiveTree(
     /** Called when the tree scrolls or a row changes position under an anchored popup. */
     var onScroll: (() -> Unit)? = null
 
+    var onExpand: (() -> Unit)? = null
+
     /** Called when a row drag starts, before the native drag loop takes over. */
     var onDragStart: (() -> Unit)? = null
 
@@ -136,6 +143,7 @@ internal class ActiveTree(
     init {
         view.onSelect = actions.select
         view.onGeometry = { onScroll?.invoke() }
+        view.onExpand = { onExpand?.invoke() }
         view.onDragStart = { onDragStart?.invoke() }
         view.onDragEnd = { onDragEnd?.invoke() }
         scroll.verticalScrollBar.addAdjustmentListener { view.geometry() }
@@ -160,7 +168,10 @@ internal class ActiveTree(
     }
 
     @RequiresEdt
-    fun select(key: String, scroll: Boolean = true): Boolean = view.select(key, scroll)
+    fun select(key: String, scroll: Boolean = true, expand: Boolean = true): Boolean = view.select(key, scroll, expand)
+
+    @RequiresEdt
+    fun hidden(): List<ActiveItem> = view.hidden()
 
     @RequiresEdt
     fun reveal(key: String): Boolean = view.reveal(key)
@@ -264,10 +275,12 @@ internal class ActiveTreeView(
     private val entries get() = hierarchy.entries
     private val expandedOnce = HashSet<String>()
     private var hoveredKey: String? = null
+    private val button = ActiveHover()
     private var anchorKey: String? = null
     private var pending: String? = null
     private var pendingRefresh = false
     private var pendingScroll = true
+    private var pendingExpand = true
     private var revision = 0
     private var popups = 0
     private var popupProperty: Any? = null
@@ -282,6 +295,7 @@ internal class ActiveTreeView(
     private val heights = HashMap<String, Pair<ActiveItem, Int>>()
     internal var onSelect: (() -> Unit)? = null
     internal var onGeometry: (() -> Unit)? = null
+    internal var onExpand: (() -> Unit)? = null
     internal var onDragStart: (() -> Unit)? = null
     internal var onDragEnd: (() -> Unit)? = null
 
@@ -325,7 +339,8 @@ internal class ActiveTreeView(
         putClientProperty(RenderingHelper.SHRINK_LONG_SELECTION, true)
         putClientProperty(Control.Painter.KEY, ActiveTreePainter)
         // Native layout and gestures share the owned painter's disclosure and row geometry.
-        RenderingUtil.setHoverPaintingDisabled(this, true)
+        // The public key mirrors RenderingUtil.setHoverPaintingDisabled, which is internal API.
+        putClientProperty(RenderingUtil.PAINT_HOVERED_BACKGROUND, false)
         setModel(treeModel)
         setCellRenderer(renderer)
         if (surface == ActiveSurface.ToolWindow) isOpaque = true
@@ -337,9 +352,12 @@ internal class ActiveTreeView(
             onSelect?.invoke()
         }
         addTreeExpansionListener(object : javax.swing.event.TreeExpansionListener {
-            override fun treeExpanded(event: javax.swing.event.TreeExpansionEvent) = changed()
+            override fun treeExpanded(event: javax.swing.event.TreeExpansionEvent) {
+                changed()
+                if (!restoring) onExpand?.invoke()
+            }
             override fun treeCollapsed(event: javax.swing.event.TreeExpansionEvent) {
-                cancelDrag()
+                if (!restoring) cancelDrag()
                 changed()
             }
             private fun changed() {
@@ -382,8 +400,18 @@ internal class ActiveTreeView(
             JComponent.WHEN_FOCUSED,
         )
         addMouseMotionListener(object : MouseMotionAdapter() {
-            override fun mouseMoved(e: MouseEvent) { cursor = cursorAt(e.point) }
+            override fun mouseMoved(e: MouseEvent) {
+                val hit = hoverCell(e.point)
+                cursor = hit?.let { Cursor.getPredefinedCursor(it.cursor) } ?: baseCursor
+            }
+
             override fun mouseDragged(e: MouseEvent) { cursor = cursorAt(e.point) }
+        })
+        addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mouseExited(e: MouseEvent) {
+                setHovered(null)
+                cursor = baseCursor
+            }
         })
         ToolTipManager.sharedInstance().registerComponent(this)
         installReorder()
@@ -481,7 +509,6 @@ internal class ActiveTreeView(
         scrollsOnExpand = false
         try {
             hierarchy.update(nodes)
-            ordering.refresh()
             if (measure()) TreeUtil.invalidateCacheAndRepaint(ui as? javax.swing.plaf.TreeUI)
             expanded.forEach { key ->
                 entries[key]?.takeIf { it.allowsChildren }?.let { expandPath(TreePath(it.path)) }
@@ -489,6 +516,7 @@ internal class ActiveTreeView(
             entries.values.filter { it.allowsChildren && expandedOnce.add(it.key) }.forEach {
                 expandPath(TreePath(it.path))
             }
+            ordering.refresh()
             restore(selection, selected, viewport, neighbors, parent)
         } finally {
             expandsSelectedPaths = expands
@@ -510,7 +538,7 @@ internal class ActiveTreeView(
         pending?.let { key ->
             val entry = entries[key] ?: return@let
             pending = null
-            reveal(entry, scroll = pendingScroll)
+            reveal(entry, scroll = pendingScroll, expand = pendingExpand)
             return
         }
         val target = when (selection) {
@@ -519,9 +547,9 @@ internal class ActiveTreeView(
             ActiveSelection.Slide -> (previous + neighbors).firstNotNullOfOrNull { entries[it] }
         }
         if (target != null) {
-            val path = TreePath(target.path)
+            val path = visible(TreePath(target.path))
             if (selectionPath != path) selectionModel.selectionPath = path
-            anchorKey = target.key
+            anchorKey = entry(path)?.key
         } else if (previous.isEmpty()) {
             selectionModel.clearSelection()
             anchorKey = null
@@ -532,6 +560,7 @@ internal class ActiveTreeView(
                 parent?.let { entries[it]?.childCount == 0 } == true
             pending = if (empty) previous.firstOrNull() else null
             pendingRefresh = empty
+            pendingExpand = false
             selectionModel.clearSelection()
             anchorKey = null
         }
@@ -568,18 +597,18 @@ internal class ActiveTreeView(
     }
 
     @RequiresEdt
-    fun select(key: String, scroll: Boolean = true): Boolean {
+    fun select(key: String, scroll: Boolean = true, expand: Boolean = true): Boolean {
         checkEdt()
         revision++
         pendingRefresh = false
         val entry = entries[key] ?: run {
             pending = key
             pendingScroll = scroll
+            pendingExpand = expand
             return false
         }
         pending = null
-        anchorKey = key
-        reveal(entry, scroll)
+        reveal(entry, scroll, expand = expand)
         return true
     }
 
@@ -591,8 +620,15 @@ internal class ActiveTreeView(
         return true
     }
 
-    private fun reveal(entry: ActiveEntry, scroll: Boolean, selected: Boolean = true) {
+    private fun visible(path: TreePath): TreePath =
+        generateSequence(path) { it.parentPath }.first(::isVisible)
+
+    @RequiresEdt
+    fun hidden(): List<ActiveItem> = entries.values.filterNot { isVisible(TreePath(it.path)) }.map { it.item }
+
+    private fun reveal(target: ActiveEntry, scroll: Boolean, selected: Boolean = true, expand: Boolean = true) {
         revision++
+        val path = TreePath(target.path).let { if (expand) it else visible(it) }
         val port = parent as? JViewport
         val viewport = port?.viewPosition
         val expands = expandsSelectedPaths
@@ -600,22 +636,18 @@ internal class ActiveTreeView(
         expandsSelectedPaths = false
         scrollsOnExpand = false
         try {
-            var path: TreePath? = TreePath(entry.path)
-            while (path != null && path.pathCount > 1) {
-                path = path.parentPath
-                if (path != null) expandPath(path)
-            }
-            if (selected) selectionModel.selectionPath = TreePath(entry.path)
+            if (expand) makeVisible(path)
+            if (selected) selectionModel.selectionPath = path
         } finally {
             expandsSelectedPaths = expands
             scrollsOnExpand = scrolls
         }
-        if (scroll) scrollPathToVisible(TreePath(entry.path))
+        if (scroll) scrollPathToVisible(path)
         if (!scroll && viewport != null) {
             val stamp = revision
             SwingUtilities.invokeLater { if (stamp == revision) port.viewPosition = viewport }
         }
-        if (selected) anchorKey = entry.key
+        if (selected) anchorKey = entry(path)?.key
     }
 
     @RequiresEdt
@@ -756,17 +788,19 @@ internal class ActiveTreeView(
     internal fun bounds(entry: ActiveEntry): Rectangle? = regions.bounds(entry)
 
 
+    @RequiresEdt
     internal fun state(
         entry: ActiveEntry, selected: Boolean, focused: Boolean, width: Int = regions.width(entry),
     ): ActiveRenderState {
         val active = selected && (focused || popups > 0)
         val enabled = isEnabled && !entry.item.disabled
         val hovered = hoveredKey == entry.key
-        val fg = UIUtil.getTreeForeground(active, active || focused)
+        val cell = if (hovered) button.cell?.takeIf { button.row == getRowForPath(TreePath(entry.path)) } else null
+        val fg = if (entry.allowsChildren) UIUtil.getListForeground()
+            else UIUtil.getTreeForeground(active, active || focused)
         val background = background
-        val selection = UIUtil.getTreeBackground(true, focused || popups > 0)
-        val hover = if (hovered) JBUI.CurrentTheme.Tree.Hover.background(active || focused) else null
-        val backdrop = if (selected) selection else hover ?: background
+        val highlight = highlight(entry, selected, active, hovered, focused)
+        val backdrop = highlight ?: background
         val actions = actionsVisible(enabled, selected, hovered, active)
         return ActiveRenderState(
             item = entry.item,
@@ -776,7 +810,7 @@ internal class ActiveTreeView(
             hovered = hovered,
             enabled = enabled,
             background = background,
-            selectionColor = if (selected) selection else hover,
+            selectionColor = highlight,
             paintSelection = false,
             backdrop = backdrop,
             foreground = fg,
@@ -784,11 +818,22 @@ internal class ActiveTreeView(
             width = width,
             actionsVisible = actions && ui is CustomBoundsTreeUI,
             menuVisible = menuVisible(entry, enabled, hovered),
+            hoveredCell = cell,
             opaque = false,
             bodyHeight = if (entry.allowsChildren) null else height,
             interactive = ui is CustomBoundsTreeUI,
         )
     }
+
+    // Section fills stay fixed; the geometry painter underlines the selected header.
+    @RequiresEdt
+    private fun highlight(entry: ActiveEntry, selected: Boolean, active: Boolean, hovered: Boolean, focused: Boolean) =
+        when {
+            entry.allowsChildren -> if (entry.item.fixedBackdrop) UIUtil.getTreeBackground(true, false) else null
+            selected -> UIUtil.getTreeBackground(true, active)
+            hovered -> JBUI.CurrentTheme.Tree.Hover.background(focused)
+            else -> null
+        }
 
     private fun actionsVisible(enabled: Boolean, selected: Boolean, hovered: Boolean, active: Boolean): Boolean =
         enabled && when {
@@ -804,6 +849,7 @@ internal class ActiveTreeView(
         // A drag owns the pointer; row hover would reopen the popup after the drag started.
         val next = if (dragging) null else key
         if (next == null) {
+            button.clear()
             TreeHoverListener.DEFAULT.mouseExited(this)
             hover.mouseExited(this)
         }
@@ -814,6 +860,44 @@ internal class ActiveTreeView(
         next?.let { entries[it] }?.let { repaintEntry(it) }
         actions.hover?.invoke(next?.let { entries[it]?.item })
         animation.update()
+    }
+
+    /**
+     * Updates row and button-cell hover for [point], answering the enabled button under it.
+     *
+     * The row's hit regions are cached by [button] until the row or its selection changes, so moving
+     * across one row does not re-render its stamp for every mouse event.
+     */
+    private fun hoverCell(point: Point): ActiveHit? {
+        if (dragging) return null
+        val row = getClosestRowForLocation(point.x, point.y)
+        // The row is chosen by the vertical band alone. A trailing button can sit outside the painted
+        // selection frame or the native path bounds, and an x-based rejection there would drop the
+        // row hover exactly where the menu lives.
+        val entry = row.takeIf { it >= 0 }?.let(::entryAt)?.takeIf {
+            val cell = regions.cell(it) ?: return@takeIf false
+            point.y >= cell.y && point.y < cell.y + cell.height
+        }
+        if (entry == null) {
+            setHovered(null)
+            return null
+        }
+        if (hoveredKey != entry.key) setHovered(entry.key)
+        val selected = selectionModel.isPathSelected(TreePath(entry.path))
+        val old = button.cell
+        val hit = button.move(row, selected, point) { hoverCells(entry) }
+        if (old != button.cell) {
+            repaintEntry(entry)
+            animation.update()
+        }
+        return hit
+    }
+
+    /** Hit regions of [entry]'s buttons, or none when the row has nothing interactive. */
+    private fun hoverCells(entry: ActiveEntry): List<ActiveHit> {
+        val item = entry.item
+        if (!isEnabled || item.progress != null || item.disabled || !activeHoverable(item, menu)) return emptyList()
+        return regions.hits(entry)
     }
 
     private fun repaintEntry(entry: ActiveEntry) {
@@ -871,7 +955,7 @@ internal class ActiveTreeView(
     }
 
     private fun showSelectedMenu() {
-        selectedEntry()?.takeIf { !it.allowsChildren && menuEligible(it) }?.let { entry ->
+        selectedEntry()?.takeIf(::menuEligible)?.let { entry ->
             point(entry.key, null, false)?.let { anchor -> popup(entry)?.show(anchor) }
         }
     }
@@ -971,6 +1055,7 @@ internal class ActiveTreeView(
             .install()
     }
 
+    @RequiresEdt
     internal fun pickable(point: Point): String? {
         return ordering.pick(point)
     }
@@ -980,15 +1065,27 @@ internal class ActiveTreeView(
     }
 
     @RequiresEdt
-    internal fun preview(change: () -> Unit) {
+    internal fun preview(collapsed: Set<String> = emptySet(), change: () -> Unit) {
         pointer.clear()
         setHovered(null)
+        val expanded = expandedKeys() - collapsed
+        val previous = restoring
+        val scrolls = scrollsOnExpand
         restoring = true
+        scrollsOnExpand = false
         try {
             change()
+            expanded.forEach { key ->
+                entries[key]?.takeIf { it.root === root && it.allowsChildren }?.let { expandPath(TreePath(it.path)) }
+            }
+            collapsed.forEach { key ->
+                entries[key]?.takeIf { it.root === root && it.allowsChildren }?.let { collapsePath(TreePath(it.path)) }
+            }
         } finally {
-            restoring = false
+            scrollsOnExpand = scrolls
+            restoring = previous
         }
+        if (previous) return
         onGeometry?.invoke()
         animation.update()
         repaint()
@@ -1089,6 +1186,9 @@ internal class ActiveTreeRenderer(
     }
 
     fun component(state: ActiveRenderState): JComponent = active.render(state)
+
+    /** Hit regions of the current render's buttons, in tree coordinates. */
+    fun buttons(x: Int, y: Int): List<ActiveHit> = active.buttons(x, y)
 
     fun preferredHeight(state: ActiveRenderState, width: Int): Int =
         active.bodyPreferredHeight(state.copy(width = width))

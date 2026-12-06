@@ -5,10 +5,10 @@
 
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import { Effect } from "effect"
 import { Database } from "@opencode-ai/core/database/database"
-import { aggregateSessionStats } from "../../src/cli/cmd/stats"
+import { aggregateSessionStats, displayStats } from "../../src/cli/cmd/stats"
 import { MessageV2 } from "../../src/session/message-v2"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -120,6 +120,23 @@ describe("stats subagent cost", () => {
         expect(model.messages).toBe(2)
         expect(model.tokens.input).toBe(20)
         expect(model.tokens.output).toBe(10)
+        expect(model.cost).toBeCloseTo(1.5, 6)
+
+        stats.visibility = { status: "restricted" }
+        const log = spyOn(console, "log").mockImplementation(() => undefined)
+        const lines = (() => {
+          try {
+            displayStats(stats, undefined, Infinity)
+            return log.mock.calls.flat().join("\n")
+          } finally {
+            log.mockRestore()
+          }
+        })()
+        expect(lines).toContain("Input Tokens")
+        expect(lines).toContain("Output Tokens")
+        expect(lines).not.toContain("$")
+        expect(lines).not.toContain("Cost")
+        expect(stats.totalCost).toBeCloseTo(1.5, 6)
         expect(model.cost).toBeCloseTo(1.5, 6)
       }),
     { git: true },

@@ -1,8 +1,10 @@
 package ai.kilocode.backend.cli
 
-import ai.kilocode.KiloPlugin
 import ai.kilocode.backend.dev.KiloDevMode
+
+import ai.kilocode.KiloPlugin
 import ai.kilocode.log.KiloLog
+import ai.kilocode.rpc.dto.ManagedAccountWire
 import com.intellij.execution.process.OSProcessUtil
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.PathManager
@@ -597,7 +599,9 @@ internal fun buildKiloCliEnv(
     log: KiloLog = KiloLog.create(KiloBackendCliManager::class.java),
     pinned: Boolean = KiloProps.pinned(),
 ): Map<String, String> = buildMap {
-    putAll(base)
+    // The managed account wire is always on. Drop an inherited legacy issuer opt-in in any casing,
+    // because Windows environment names are case-insensitive.
+    putAll(base.filterKeys { !it.equals("KILO_CLI_TOKEN_ISSUER", ignoreCase = true) })
     // A pinned release CLI can be a pre-release built with channel "rc", which would otherwise
     // open its own opencode-rc.db / kilo-rc.db and hide every session in the production kilo.db.
     // Stable and RC plugin builds must share the production database, so this overrides the
@@ -608,11 +612,13 @@ internal fun buildKiloCliEnv(
     // The CLI watches this PID and exits if the IDE process is hard-killed without a chance
     // to signal or run the JVM shutdown hook, so it is never orphaned. See parent-watchdog.ts.
     put("KILO_PARENT_PID", ProcessHandle.current().pid().toString())
+    // Host capability: this build understands the managed account wire. Older CLIs ignore it.
+    put(ManagedAccountWire.CAPABILITY_ENV, "1")
     put("KILO_CLIENT", "jetbrains")
     put("KILO_ENABLE_QUESTION_TOOL", "true")
     put("KILO_PLATFORM", "jetbrains")
     put("KILO_APP_NAME", "kilo-code")
-    put("KILO_TELEMETRY_LEVEL", if (KiloDevMode.enabled()) "off" else "all")
+    if (KiloDevMode.enabled()) put("KILO_TELEMETRY_LEVEL", "off")
     if (!KiloClaudeCompatSettings.get()) put("KILO_DISABLE_CLAUDE_CODE", "true")
     put("KILOCODE_FEATURE", "jetbrains-plugin")
     ideEnv(log).forEach { entry -> put(entry.key, entry.value) }

@@ -1,14 +1,13 @@
-import { Auth } from "@/auth"
+import type { HostedAccount } from "@/kilocode/account/serve"
+import { AccountError, HostedScopes, utsFetchOptions, type HostedScope } from "@/kilocode/account/uts"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { AgentStartRequestSchema, AgentStartResponseSchema } from "@/kilocode/cloud/contracts"
-import { ControlTokenError, createControlTokenClient, type ControlTokenClient } from "@/kilocode/cloud/control-token"
 import { createBearerHttpClient, type BearerRequest } from "@/kilocode/cloud/http"
 import { createMessageId } from "@/kilocode/cloud/message-id"
-import { resolveCloudAgentOrigin, resolveKiloApiOrigin, resolveWebAppOrigin } from "@/kilocode/cloud/origin"
 import { readBoundedJson } from "@/kilocode/cloud/response-json"
 import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
-import { Effect, Redacted, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import z from "zod"
 import {
   AttachInput,
@@ -25,10 +24,35 @@ import {
   WorkspaceDeleteInput,
   WorkspaceGetInput,
   WorkspaceListInput,
+  WorkspaceChangeFileInput,
+  WorkspaceChanges,
+  WorkspaceChangesInput,
+  WorkspaceChangesRefresh,
+  WorkspaceChangeComparison,
+  WorkspaceChangeFileResult,
+  WorkspacePullRequestDiff,
+  WorkspacePullRequestDiffInput,
+  WorkspacePullRequestDiffFileInput,
+  WorkspacePullRequestDiffFileResult,
+  WorkspaceProfileDefaultInput,
   WorkspaceProfileListInput,
+  WorkspacePullRequestInput,
+  WorkspacePullRequestRefresh,
+  WorkspacePullRequestResult,
+  WorkspacePullRequestSummary,
+  WorkspaceRepositoryCatalog,
+  WorkspaceRepositoryCatalogInput,
+  WorkspaceRepositoryFailureCode,
+  WorkspaceRepositoryFailures,
+  WorkspaceRepositoryListInput,
+  WorkspaceRepositoryPage,
   WorkspaceSessionStartInput,
   WorkspaceStatusInput,
   markDeletionDispatched,
+  pullRequestFailure,
+  refreshState,
+  workspaceRepositoryFailure,
+  workspaceRepositorySelection,
   type Attachment,
   type Availability,
   type ContinueWorkspaceSession,
@@ -48,6 +72,7 @@ import {
   type Profile,
   type StartResult,
   type Transport,
+  type WorkspaceProfileDefaultResult,
   type WorkspaceProfilePage,
   type WorkspaceSessionStartResult,
 } from "./types"
@@ -63,6 +88,18 @@ const MEMBERSHIP_PAGE_LIMIT = 20
 const MEMBERSHIP_SESSION_PAGE_LIMIT = 10
 
 const Envelope = z.object({ result: z.object({ data: z.unknown() }) })
+const WebRepositories = z.object({
+  integrationInstalled: z.boolean(),
+  partial: z.boolean().optional(),
+  errorMessage: z.string().optional(),
+  unavailableReason: z.string().optional(),
+  repositories: z.array(z.object({ fullName: z.string(), platformIntegrationId: z.uuid().optional() })),
+})
+const WebRepositoryCatalog = Schema.Struct({
+  repositories: WorkspaceRepositoryCatalog.fields.repositories,
+  integrationInstalled: Schema.Boolean,
+  partial: Schema.optional(Schema.Boolean),
+})
 
 const WorkspaceSessionSummary = z.object({
   kiloSessionId: z.string().min(1),
@@ -99,6 +136,12 @@ const WorkspaceSummary = z.object({
 const WorkspacePage = z.object({
   items: z.array(WorkspaceSummary),
   nextCursor: z.string().nullable(),
+})
+
+const PullRequestProjection = z.object({
+  workspaceId: z.string(),
+  pullRequest: z.unknown().optional(),
+  refresh: z.unknown().optional(),
 })
 
 const CloudWorkspaceStatus = z.object({
@@ -155,11 +198,183 @@ const CloudWorkspaceStatus = z.object({
   }),
 })
 
+const CloudRevision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+const CloudCommit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+const CloudBaseRef = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine((ref) => !ref.startsWith("-") && !ref.includes("\0"), "Invalid comparison ref")
+const CloudCapturedAt = z.iso.datetime({ offset: true })
+const CloudOmissionReason = z.enum([
+  "binary",
+  "unsupported",
+  "invalid_utf8",
+  "too_large",
+  "line_limit",
+  "budget_exhausted",
+  "inconsistent",
+  "capture_failed",
+])
+const CloudChangeScope = z.enum(["uncommitted", "against-base-branch"])
+
+const CloudDiffAvailability = z.union([
+  z.object({ status: z.literal("available") }),
+  z.object({ status: z.literal("omitted"), reason: CloudOmissionReason }),
+])
+
+const CloudContentAvailability = z.union([
+  z.object({ status: z.literal("available"), source: z.enum(["current", "deleted-original"]) }),
+  z.object({ status: z.literal("unavailable"), reason: CloudOmissionReason }),
+])
+
+const CloudChangeRepository = z.object({
+  path: z.string().max(4096),
+  repoFullName: z.string().min(1).max(500),
+})
+
+const CloudComparison = z.object({
+  baseRef: CloudBaseRef,
+  mergeBase: CloudCommit,
+  head: CloudCommit,
+  baseRefFallback: z
+    .object({
+      requested: CloudBaseRef,
+      used: CloudBaseRef,
+    })
+    .optional(),
+})
+
+const CloudChangeFile = z.object({
+  path: z.string().min(1).max(4096),
+  status: z.enum(["added", "modified", "deleted"]),
+  scope: CloudChangeScope.optional(),
+  additions: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  deletions: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  tracked: z.boolean(),
+  binary: z.boolean(),
+  countsComplete: z.boolean(),
+  revision: CloudRevision,
+  repository: CloudChangeRepository.nullable(),
+  diff: CloudDiffAvailability,
+  content: CloudContentAvailability,
+})
+
+const CloudChangeComparison = z.object({
+  repository: CloudChangeRepository.nullable(),
+  comparison: CloudComparison,
+  truncated: z.boolean(),
+  files: z.array(CloudChangeFile),
+})
+
+const CloudWorkspaceChanges = z.object({
+  status: z.enum(["captured", "not_captured", "inconsistent"]),
+  workspaceId: z.string().min(1),
+  revision: CloudRevision.nullable(),
+  capturedAt: CloudCapturedAt.nullable(),
+  truncated: z.boolean(),
+  comparisons: z.array(CloudChangeComparison).nullable(),
+})
+
+const CloudWorkspaceChangesRefresh = z.object({
+  status: z.enum(["refreshed", "offline", "failed"]),
+  changes: CloudWorkspaceChanges,
+})
+
+const CloudFileRecord = z.object({
+  schemaVersion: z.literal(1),
+  revision: CloudRevision,
+  path: z.string().min(1).max(4096),
+  scope: CloudChangeScope.optional(),
+  diff: z.union([
+    z.object({ status: z.literal("available"), patch: z.string().min(1) }),
+    z.object({ status: z.literal("omitted"), reason: CloudOmissionReason }),
+  ]),
+  content: z.union([
+    z.object({
+      status: z.literal("available"),
+      source: z.enum(["current", "deleted-original"]),
+      text: z.string(),
+    }),
+    z.object({ status: z.literal("unavailable"), reason: CloudOmissionReason }),
+  ]),
+})
+
+const CloudWorkspaceChangeFileResult = z.object({
+  status: z.enum(["available", "omitted", "not_captured", "no_longer_listed", "stale"]),
+  file: CloudFileRecord.nullable(),
+  capturedAt: CloudCapturedAt.nullable(),
+  comparison: CloudComparison.nullable(),
+  currentRevision: CloudRevision.nullable(),
+})
+
+const CloudPullRequestReason = z.enum([
+  "no_pull_request",
+  "pull_request_not_found",
+  "head_ref_mismatch",
+  "repository_mismatch",
+  "installation_unavailable",
+  "connected_user_required",
+  "github_access_denied",
+  "github_rate_limited",
+  "github_unavailable",
+  "pull_request_changed",
+  "unsupported_repository",
+])
+
+const CloudPullRequestFile = z.object({
+  path: z.string().min(1).max(4096),
+  previousPath: z.string().min(1).max(4096).nullable(),
+  status: z.enum(["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]),
+  additions: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  deletions: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  patchAvailable: z.boolean(),
+})
+
+const CloudPullRequestIdentity = z.object({
+  number: z.number().int().positive(),
+  url: z.string().min(1).max(2048),
+  state: z.enum(["open", "closed"]),
+  draft: z.boolean(),
+  headSha: CloudCommit,
+  baseRef: CloudBaseRef,
+  repository: CloudChangeRepository,
+  cacheStale: z.boolean(),
+})
+
+const CloudWorkspacePullRequestDiff = z.object({
+  status: z.enum(["linked", "stale", "not_linked", "unverified", "credential_required", "unavailable", "not_github"]),
+  workspaceId: z.string().min(1),
+  reason: CloudPullRequestReason.nullable(),
+  pullRequest: CloudPullRequestIdentity.nullable(),
+  truncated: z.boolean(),
+  files: z.array(CloudPullRequestFile),
+})
+
+const CloudWorkspacePullRequestDiffFile = z.object({
+  status: z.enum([
+    "available",
+    "omitted",
+    "not_listed",
+    "stale",
+    "not_linked",
+    "unverified",
+    "credential_required",
+    "unavailable",
+    "not_github",
+  ]),
+  path: z.string().min(1).max(4096),
+  reason: CloudPullRequestReason.nullable(),
+  omissionReason: z.literal("provider_omitted").nullable(),
+  headSha: CloudCommit.nullable(),
+  patch: z.string().min(1).nullable(),
+})
+
 const WorkspaceCreate = z.object({
   workspaceId: z.string().min(1),
   cloudAgentSessionId: z.string().min(1),
   kiloSessionId: z.string().min(1),
-  messageId: z.string().min(1),
+  messageId: z.string().min(1).optional(),
   replayed: z.boolean().optional(),
 })
 
@@ -206,11 +421,21 @@ const CloudProfile = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().nullable(),
-  isDefault: z.boolean(),
+  ownerType: z.enum(["user", "organization"]),
+  isPersonalDefault: z.boolean(),
+  isOrganizationDefault: z.boolean(),
+})
+
+const CloudProfilePage = z.object({
+  personalProfiles: z.array(CloudProfile),
+  organizationProfiles: z.array(CloudProfile),
+  personalDefaultProfileId: z.string().nullable(),
+  organizationDefaultProfileId: z.string().nullable(),
+  effectiveDefaultProfileId: z.string().nullable(),
 })
 
 export interface Options {
-  readonly auth: Auth.Interface
+  readonly account?: CloudAuth.LoadHostedAccount
   readonly env?: CloudAuth.Environment
   readonly fetch?: typeof globalThis.fetch
   readonly clock?: () => number
@@ -225,11 +450,9 @@ export function provider(options: Options): Provider {
   const env = options.env ?? process.env
   const clock = options.clock ?? Date.now
   const transport: { current: Transport } = { current: { state: "unknown" } }
+  const responseAccounts = new WeakMap<Response, HostedAccount>()
 
-  const provided = <A, E>(effect: Effect.Effect<A, E, Auth.Service>) =>
-    Effect.provideService(effect, Auth.Service, options.auth)
-
-  const resolveRaw = (orgID?: string) => provided(CloudAuth.resolve({ orgID, env }))
+  const resolveRaw = (orgID?: string, personal = false) => CloudAuth.hosted({ orgID, env, personal }, options.account)
 
   const authFailure = (error: CloudAuth.ResolutionError) => {
     if (error.kind === "missing") {
@@ -238,19 +461,19 @@ export function provider(options: Options): Provider {
     if (error.kind === "unavailable") {
       return new HostedFailure({ code: "auth_unavailable", message: error.message, retryable: true })
     }
-    return new HostedFailure({ code: "rejected", message: error.message, retryable: false })
+    return error.kind === "organization"
+      ? new HostedFailure({ code: "organization_sign_in_required", message: error.message, retryable: false })
+      : new HostedFailure({ code: "unauthorized", message: error.message, retryable: false, status: 403 })
   }
 
   const resolve = (orgID?: string) => resolveRaw(orgID).pipe(Effect.mapError(authFailure))
 
-  // Continuation resolves the bearer only: Cloud takes the organization from the
-  // source sessions' ingest rows, so no organization is attached here.
-  const resolveToken: Effect.Effect<CloudAuth.Resolved, HostedFailure> = provided(CloudAuth.token(env)).pipe(
-    Effect.map((token) => ({ token }) satisfies CloudAuth.Resolved),
-    Effect.mapError(authFailure),
-  )
+  // Explicitly personal requests and continuation need the bearer without an inferred organization.
+  const resolveToken = resolveRaw(undefined, true).pipe(Effect.mapError(authFailure))
 
   const availability: Effect.Effect<Availability> = Effect.suspend(() => resolveRaw()).pipe(
+    Effect.tap(() => origin),
+    Effect.flatMap((auth) => CloudAuth.hostedBearer(auth, HostedScopes.read)),
     Effect.as({ state: "available" } as Availability),
     Effect.catchTag("CloudAuthResolutionError", (error) =>
       Effect.succeed({
@@ -258,6 +481,9 @@ export function provider(options: Options): Provider {
         reason: error.kind === "missing" ? "signed_out" : error.kind === "unavailable" ? "unreachable" : "rejected",
         message: error.message,
       } as Availability),
+    ),
+    Effect.catchTag("SessionHostFailure", (error) =>
+      Effect.succeed({ state: "unavailable", reason: "rejected", message: error.message } as Availability),
     ),
   )
 
@@ -270,131 +496,130 @@ export function provider(options: Options): Provider {
   }
 
   const origin = Effect.try({
-    try: () => resolveCloudAgentOrigin(env),
-    catch: () => new HostedFailure({ code: "rejected", message: "Kilo Cloud base URL is invalid", retryable: false }),
+    try: () => CloudAuth.hostedOrigin("worker", env),
+    catch: () =>
+      new HostedFailure({
+        code: "unauthorized",
+        message: "Hosted sessions are unavailable in this environment; check your Kilo endpoint settings",
+        retryable: false,
+        status: 403,
+      }),
   })
 
   const webOrigin = Effect.try({
-    try: () => resolveWebAppOrigin(env),
+    try: () => CloudAuth.hostedOrigin("web", env),
     catch: () => new HostedFailure({ code: "rejected", message: "Kilo web app URL is invalid", retryable: false }),
   })
 
-  const apiOrigin = Effect.try({
-    try: () => resolveKiloApiOrigin(env),
-    catch: () => new HostedFailure({ code: "rejected", message: "Kilo API base URL is invalid", retryable: false }),
-  })
+  const dispatch = (auth: CloudAuth.Hosted, scope: HostedScope, origin: string, req: BearerRequest) =>
+    CloudAuth.hostedBearer(auth, scope).pipe(
+      Effect.mapError(authFailure),
+      Effect.flatMap((token) =>
+        Effect.suspend(() => {
+          // The account stays watched until the response body is read, fails, or is cancelled.
+          const release = auth.account.hold()
+          return Effect.tryPromise({
+            try: async (signal) => {
+              auth.account.check()
+              const fetcher = options.fetch ?? globalThis.fetch
+              const response = await createBearerHttpClient({
+                origin,
+                apiKey: token,
+                fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
+                  ...init,
+                  signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
+                  ...utsFetchOptions,
+                }), { preconnect: fetcher.preconnect }),
+              }).request(req)
+              try {
+                auth.account.check()
+              } catch (error) {
+                void response.body?.cancel().catch(() => undefined)
+                throw error
+              }
+              return response
+            },
+            catch: (error) =>
+              auth.account.signal.aborted
+                ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
+                : error instanceof AccountError
+                  ? authFailure(CloudAuth.hostedFailure(error))
+                  : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
+          }).pipe(
+            Effect.map((response) => {
+              const held = heldUntilConsumed(response, release)
+              responseAccounts.set(held, auth.account)
+              return held
+            }),
+            Effect.onError(() => Effect.sync(release)),
+          )
+        }),
+      ),
+    )
 
-  const controlTokens: ControlTokenClient = createControlTokenClient({
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    clock,
-  })
-
-  const controlError = (error: unknown): HostedFailure => {
-    if (error instanceof ControlTokenError) {
-      if (error.reason === "unauthorized") {
-        return new HostedFailure({ code: "unauthorized", message: error.message, retryable: false })
-      }
-      if (error.reason === "invalid_response") {
-        return new HostedFailure({ code: "invalid_response", message: error.message, retryable: false })
-      }
-    }
-    unreachable()
-    return new HostedFailure({
-      code: "unavailable",
-      message: error instanceof ControlTokenError ? error.message : "Kilo control token could not be issued",
-      retryable: true,
-    })
-  }
-
-  /**
-   * Every Worker call exchanges the original user source credential for a
-   * short-lived control token first. The source credential is presented only to
-   * the issuer; the Worker sees only the control token.
-   */
-  const request = (auth: CloudAuth.Resolved, req: BearerRequest, retryable = true) =>
+  const request = (auth: CloudAuth.Hosted, req: BearerRequest, retryable = true) =>
     Effect.gen(function* () {
       const base = yield* origin
-      const issuer = yield* webOrigin
-      const control = yield* Effect.tryPromise({
-        try: () =>
-          controlTokens.exchange({
-            source: auth.token,
-            ...(auth.organizationID ? { organizationID: auth.organizationID } : {}),
-            issuer,
-            worker: base,
-          }),
-        catch: controlError,
-      })
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          createBearerHttpClient({
-            origin: base,
-            apiKey: Redacted.value(control.token),
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          }).request(req),
-        catch: () => {
+      const scope =
+        req.method === "GET" ? HostedScopes.read : req.path === "/trpc/deleteWorktree" ? HostedScopes.delete : HostedScopes.write
+      const response = yield* dispatch(auth, scope, base, req).pipe(
+        Effect.mapError((error) => {
+          if (error.code !== "unavailable") return error
           unreachable()
-          return new HostedFailure({
-            code: "unavailable",
-            message: retryable
-              ? "Kilo Cloud is unreachable"
-              : "Kilo Cloud start outcome is unknown; retry with the same operation key and message ID",
-            retryable,
-          })
-        },
-      })
+          return retryable
+            ? error
+            : new HostedFailure({
+                code: "unavailable",
+                message: "Kilo Cloud start outcome is unknown; retry with the same operation key and message ID",
+                retryable: false,
+              })
+        }),
+      )
       reachable()
       return response
     })
 
-  /**
-   * Account API calls use the source credential directly at the API origin.
-   * They never pass through the Worker control-token exchange.
-   */
-  const apiRequest = (auth: CloudAuth.Resolved, req: BearerRequest) =>
-    Effect.gen(function* () {
-      const base = yield* apiOrigin
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          createBearerHttpClient({
-            origin: base,
-            apiKey: Redacted.value(auth.token),
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          }).request(req),
-        catch: () => {
-          unreachable()
-          return new HostedFailure({
-            code: "unavailable",
-            message: "Kilo API is unreachable",
-            retryable: true,
-          })
-        },
-      })
-      reachable()
-      return response
-    })
-
-  const headers = (auth: CloudAuth.Resolved) =>
+  const headers = (auth: CloudAuth.Hosted) =>
     buildKiloHeaders(undefined, auth.organizationID ? { kilocodeOrganizationId: auth.organizationID } : undefined)
 
   const decodeBody = (response: Response) =>
     Effect.tryPromise({
-      try: () => readBoundedJson(response),
-      catch: () =>
-        new HostedFailure({
-          code: "invalid_response",
-          message: "Kilo Cloud returned an invalid response",
-          retryable: false,
-        }),
+      try: async () => {
+        const account = responseAccounts.get(response)
+        try {
+          return await readBoundedJson(response)
+        } finally {
+          account?.check()
+        }
+      },
+      catch: (error) =>
+        error instanceof AccountError
+          ? authFailure(CloudAuth.hostedFailure(error))
+          : new HostedFailure({
+              code: "invalid_response",
+              message: "Kilo Cloud returned an invalid response",
+              retryable: false,
+            }),
     })
+
+  const decodeErrorBody = (response: Response) =>
+    decodeBody(response).pipe(
+      Effect.catch((error) =>
+        error.code === "invalid_response" ? Effect.succeed(undefined) : Effect.fail(error),
+      ),
+    )
 
   const failure = (response: Response, body: unknown) => {
     const code = errorCode(body)
     if (response.status === 401 || response.status === 403) {
       return new HostedFailure({
         code: "unauthorized",
-        message: "Kilo Cloud rejected these credentials",
+        message:
+          response.status === 401
+            ? "Kilo Cloud did not accept your sign-in; sign in to Kilo again"
+            : "Kilo Cloud refused access; check the selected organization and your permissions",
         retryable: false,
+        status: response.status,
       })
     }
     if (response.status === 402) {
@@ -417,7 +642,7 @@ export function provider(options: Options): Provider {
     if (response.status === 503 || response.status >= 500) {
       return new HostedFailure({
         code: "unavailable",
-        message: "Kilo Cloud is temporarily unavailable",
+        message: "Kilo Cloud is temporarily unavailable; try again",
         retryable: true,
       })
     }
@@ -427,7 +652,7 @@ export function provider(options: Options): Provider {
   const consume = (response: Response) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response)
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       return yield* Effect.fail(failure(response, body))
     })
 
@@ -455,7 +680,11 @@ export function provider(options: Options): Provider {
       })
     }
     if (code === "operation_key_reuse_mismatch") {
-      return new HostedFailure({ code, message: "This operation key was used for a different request", retryable: false })
+      return new HostedFailure({
+        code,
+        message: "This operation key was used for a different request",
+        retryable: false,
+      })
     }
     if (code === "creation_in_progress") {
       return new HostedFailure({ code, message: "Kilo Cloud is still completing this workspace", retryable: true })
@@ -483,7 +712,7 @@ export function provider(options: Options): Provider {
   const consumeContinuation = (response: Response) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response)
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       return yield* Effect.fail(continuationFailure(response, body))
     })
 
@@ -652,22 +881,160 @@ export function provider(options: Options): Provider {
       return envelope.data.result.data
     })
 
-  const query = (auth: CloudAuth.Resolved, procedure: string, input: unknown) =>
+  const query = (auth: CloudAuth.Hosted, procedure: string, input: unknown) =>
     request(auth, {
       method: "GET",
       path: `/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}`,
       headers: headers(auth),
     }).pipe(Effect.flatMap(consume), Effect.flatMap(data))
 
-  const mutation = (auth: CloudAuth.Resolved, procedure: string, input: unknown) =>
+  const repositoryResponse = (response: Response, catalog = false) =>
+    Effect.gen(function* () {
+      if (response.ok) return yield* decodeBody(response).pipe(Effect.flatMap(data))
+      const body = yield* decodeErrorBody(response)
+      for (const candidate of errorCandidates(body)) {
+        if (
+          Schema.is(WorkspaceRepositoryFailureCode)(candidate) &&
+          WorkspaceRepositoryFailures[candidate] === response.status
+        ) {
+          return yield* Effect.fail(workspaceRepositoryFailure(candidate))
+        }
+        if (
+          response.status === 409 &&
+          (candidate === "creation_in_progress" || candidate === "operation_key_reuse_mismatch")
+        ) {
+          return yield* Effect.fail(
+            new HostedFailure({
+              code: candidate,
+              message: candidate,
+              retryable: candidate === "creation_in_progress",
+              status: 409,
+            }),
+          )
+        }
+      }
+      if (catalog && response.status === 404) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_unsupported"))
+      }
+      return yield* Effect.fail(failure(response, body))
+    })
+
+  const mutation = (auth: CloudAuth.Hosted, procedure: string, input: unknown, repositories = false) =>
     request(auth, {
       method: "POST",
       path: `/trpc/${procedure}`,
       headers: { ...headers(auth), "content-type": "application/json" },
       body: JSON.stringify(input),
-    }).pipe(Effect.flatMap(consume), Effect.flatMap(data))
+    }).pipe(
+      Effect.flatMap((response) =>
+        repositories ? repositoryResponse(response) : consume(response).pipe(Effect.flatMap(data)),
+      ),
+    )
 
-  const continuationMutation = (auth: CloudAuth.Resolved, input: unknown) =>
+  const webRepositories = (auth: CloudAuth.Hosted, input: { organizationId?: string; forceRefresh?: boolean }) =>
+    Effect.gen(function* () {
+      const base = yield* webOrigin
+      const payload = encodeURIComponent(JSON.stringify(input))
+      const response = yield* dispatch(auth, HostedScopes.repositories, base, {
+        method: "GET",
+        path: input.organizationId
+          ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
+          : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
+        headers: headers({ account: auth.account }),
+      }).pipe(
+        Effect.mapError((error) =>
+          error.code === "unavailable" ? workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable") : error,
+        ),
+      )
+      const body = yield* repositoryResponse(response, true)
+      const wrapped = z.object({ json: z.unknown() }).safeParse(body)
+      return wrapped.success ? wrapped.data.json : body
+    })
+
+  const discoverIntegration = (auth: CloudAuth.Hosted, input: WorkspaceRepositoryListInput) =>
+    Effect.gen(function* () {
+      const body = yield* webRepositories(auth, { organizationId: auth.organizationID })
+      const parsed = WebRepositories.safeParse(body)
+      if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported repository inventory"))
+      const inventory = parsed.data
+      if (inventory.partial || inventory.errorMessage || inventory.unavailableReason) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"))
+      }
+      const matches = inventory.repositories.filter(
+        (repo) => repo.fullName.toLowerCase() === input.primaryRepo.toLowerCase(),
+      )
+      if (!inventory.integrationInstalled || !matches.length) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_unavailable"))
+      }
+      const pins = new Set(matches.map((repo) => repo.platformIntegrationId?.toLowerCase()))
+      const pin = pins.values().next().value
+      if (pins.size !== 1 || !pin) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_integration_ambiguous"))
+      }
+      return pin
+    })
+
+  const repositoryPage = (auth: CloudAuth.Hosted, input: WorkspaceRepositoryListInput, pin: string) =>
+    Effect.gen(function* () {
+      const payload = encodeURIComponent(
+        JSON.stringify({
+          organizationId: input.organizationID,
+          integrationId: pin,
+          primaryRepo: input.primaryRepo,
+          ...(input.page === undefined ? {} : { page: input.page }),
+        }),
+      )
+      const response = yield* request(auth, {
+        method: "GET",
+        path: `/trpc/listHostedWorkspaceRepositories?input=${payload}`,
+        headers: headers(auth),
+      })
+      const body = yield* repositoryResponse(response, true)
+      const version = z.looseObject({ hostedAdditionalRepositoriesVersion: z.literal(1) }).safeParse(body)
+      if (!version.success) {
+        return yield* Effect.fail(workspaceRepositoryFailure("hosted_workspace_repository_unsupported"))
+      }
+      return yield* decode(
+        WorkspaceRepositoryPage,
+        { ...version.data, integrationID: pin },
+        "Kilo Cloud returned an unsupported repository page",
+      )
+    })
+
+  const listWorkspaceRepositories = (raw: WorkspaceRepositoryListInput) =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceRepositoryListInput, raw)
+      const auth = yield* resolve(input.organizationID)
+      const pin = input.integrationID ?? (yield* discoverIntegration(auth, input))
+      return yield* repositoryPage(auth, input, pin)
+    })
+
+  const listWorkspaceRepositoryCatalog = (raw: WorkspaceRepositoryCatalogInput) =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceRepositoryCatalogInput, raw)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      const body = yield* webRepositories(auth, {
+        organizationId: auth.organizationID,
+        forceRefresh: false,
+      }).pipe(
+        Effect.mapError((error) =>
+          error.status === 403 ? workspaceRepositoryFailure("hosted_workspace_repository_access_denied") : error,
+        ),
+      )
+      const inventory = yield* decode(
+        WebRepositoryCatalog,
+        body,
+        "Kilo Cloud returned an unsupported repository inventory",
+      )
+      return {
+        ...(auth.organizationID === undefined ? {} : { organizationID: auth.organizationID }),
+        repositories: inventory.repositories,
+        hasIntegration: inventory.integrationInstalled,
+        partial: inventory.partial === true,
+      }
+    })
+
+  const continuationMutation = (auth: CloudAuth.Hosted, input: unknown) =>
     request(auth, {
       method: "POST",
       path: "/trpc/continueHostedWorkspace",
@@ -715,7 +1082,7 @@ export function provider(options: Options): Provider {
     })
 
   const nested = (
-    auth: CloudAuth.Resolved,
+    auth: CloudAuth.Hosted,
     raw: z.infer<typeof WorkspaceSummary>,
     kiloSessionID: string,
   ): Effect.Effect<string | undefined, HostedFailure> =>
@@ -793,7 +1160,7 @@ export function provider(options: Options): Provider {
   const listWorkspaces = (raw: WorkspaceListInput = {}): Effect.Effect<HostedWorkspacePage, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceListInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const payload: Record<string, unknown> = {}
       if (input.limit !== undefined) payload.limit = input.limit
       if (input.sessionLimit !== undefined) payload.sessionLimit = input.sessionLimit
@@ -802,8 +1169,14 @@ export function provider(options: Options): Provider {
       const body = yield* query(auth, "listHostedWorkspaces", payload)
       const parsed = WorkspacePage.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace page"))
-      const items = yield* Effect.forEach(parsed.data.items, workspace)
-      return { items, ...(parsed.data.nextCursor == null ? {} : { cursor: parsed.data.nextCursor }) }
+      const rows = input.personal ? parsed.data.items.filter((row) => row.organizationId === null) : parsed.data.items
+      const items = yield* Effect.forEach(rows, workspace)
+      // Keep the Cloud cursor even if filtering removed every row on this page.
+      const cursor = parsed.data.nextCursor
+      return {
+        items: input.personal ? items.map((item) => ({ ...item, organizationID: null })) : items,
+        ...(cursor == null ? {} : { cursor }),
+      }
     })
 
   const getWorkspace = (raw: WorkspaceGetInput): Effect.Effect<HostedWorkspace, HostedFailure> =>
@@ -880,6 +1253,277 @@ export function provider(options: Options): Provider {
       } satisfies HostedWorkspaceStatus
     })
 
+  const pullRequest = (
+    raw: WorkspacePullRequestInput,
+    refresh: boolean,
+  ): Effect.Effect<WorkspacePullRequestResult, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspacePullRequestInput, raw)
+      if (input.id.providerID !== PROVIDER) {
+        return yield* Effect.fail(
+          new HostedFailure({
+            code: "invalid_request",
+            message: "Session host provider does not match",
+            retryable: false,
+          }),
+        )
+      }
+      return yield* Effect.gen(function* () {
+        const auth = yield* resolve(input.organizationID)
+        const payload = { workspaceId: input.id.workspaceID }
+        const response = yield* request(
+          auth,
+          refresh
+            ? {
+                method: "POST",
+                path: "/trpc/refreshHostedWorkspacePullRequest",
+                headers: { ...headers(auth), "content-type": "application/json" },
+                body: JSON.stringify(payload),
+                // The Worker allows 110 seconds for its internal refresh call.
+                timeoutMs: 120_000,
+              }
+            : {
+                method: "GET",
+                path: `/trpc/getHostedWorkspace?input=${encodeURIComponent(JSON.stringify({ ...payload, sessionLimit: 1 }))}`,
+                headers: headers(auth),
+              },
+        )
+        const body = yield* consume(response).pipe(
+          Effect.mapError(
+            (err) =>
+              new HostedFailure({
+                code: err.code,
+                message: err.message,
+                retryable: err.retryable,
+                status: response.status,
+              }),
+          ),
+          Effect.flatMap(data),
+        )
+        const parsed = PullRequestProjection.safeParse(body)
+        if (!parsed.success || parsed.data.workspaceId !== input.id.workspaceID) {
+          return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace PR projection"))
+        }
+        if (!refresh && parsed.data.pullRequest === undefined) {
+          return { id: input.id, state: "unsupported", pullRequest: null } as const
+        }
+        const summary = yield* decode(
+          Schema.NullOr(WorkspacePullRequestSummary),
+          parsed.data.pullRequest,
+          "Kilo Cloud returned an unsupported PR summary",
+        )
+        if (summary !== null) {
+          const url = yield* Effect.try({
+            try: () => new URL(summary.url),
+            catch: () => invalid("Kilo Cloud returned an unsupported PR URL"),
+          })
+          const match = /^\/[A-Za-z\d_.-]+\/[A-Za-z\d_.-]+\/pull\/([1-9]\d*)$/.exec(url.pathname)
+          if (
+            url.origin !== "https://github.com" ||
+            summary.url !== `${url.origin}${url.pathname}` ||
+            match?.at(1) !== String(summary.number)
+          ) {
+            return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported PR URL"))
+          }
+        }
+        if (!refresh) {
+          return { id: input.id, state: summary === null ? "no_pr" : "available", pullRequest: summary } as const
+        }
+        const metadata = yield* decode(
+          WorkspacePullRequestRefresh,
+          parsed.data.refresh,
+          "Kilo Cloud returned an unsupported PR refresh result",
+        )
+        const state = refreshState(metadata.status)
+        return yield* decode(
+          WorkspacePullRequestResult,
+          { id: input.id, state, pullRequest: summary, refresh: metadata },
+          "Kilo Cloud returned an inconsistent PR refresh result",
+        )
+      }).pipe(Effect.catch((err) => pullRequestFailure(input.id, err)))
+    })
+
+  const workspaceScope = (input: { id: HostedWorkspaceID; organizationID?: string }) => ({
+    workspaceId: input.id.workspaceID,
+    ...(input.organizationID === undefined ? {} : { kilocodeOrganizationId: input.organizationID }),
+  })
+
+  const providerMismatch = (id: HostedWorkspaceID) =>
+    id.providerID === PROVIDER
+      ? undefined
+      : new HostedFailure({
+          code: "invalid_request",
+          message: "Session host provider does not match",
+          retryable: false,
+        })
+
+  const changeComparison = (raw: z.infer<typeof CloudChangeComparison>): WorkspaceChangeComparison => ({
+    repository: raw.repository,
+    comparison: raw.comparison,
+    truncated: raw.truncated,
+    files: raw.files,
+  })
+
+  const changePayload = (id: HostedWorkspaceID, raw: z.infer<typeof CloudWorkspaceChanges>) => ({
+    id,
+    status: raw.status,
+    revision: raw.revision,
+    capturedAt: raw.capturedAt,
+    truncated: raw.truncated,
+    comparisons: raw.comparisons === null ? null : raw.comparisons.map(changeComparison),
+  })
+
+  const getWorkspaceChanges = (raw: WorkspaceChangesInput): Effect.Effect<WorkspaceChanges, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceChangesInput, raw)
+      const mismatch = providerMismatch(input.id)
+      if (mismatch !== undefined) return yield* Effect.fail(mismatch)
+      const auth = yield* resolve(input.organizationID)
+      const body = yield* query(auth, "getHostedWorkspaceChanges", workspaceScope(input))
+      const parsed = CloudWorkspaceChanges.safeParse(body)
+      if (!parsed.success || parsed.data.workspaceId !== input.id.workspaceID) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace change snapshot"))
+      }
+      return yield* decode(
+        WorkspaceChanges,
+        changePayload(input.id, parsed.data),
+        "Kilo Cloud returned an inconsistent workspace change snapshot",
+      )
+    })
+
+  const refreshWorkspaceChanges = (raw: WorkspaceChangesInput): Effect.Effect<WorkspaceChangesRefresh, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceChangesInput, raw)
+      const mismatch = providerMismatch(input.id)
+      if (mismatch !== undefined) return yield* Effect.fail(mismatch)
+      const auth = yield* resolve(input.organizationID)
+      const body = yield* mutation(auth, "refreshHostedWorkspaceChanges", workspaceScope(input))
+      const parsed = CloudWorkspaceChangesRefresh.safeParse(body)
+      if (!parsed.success || parsed.data.changes.workspaceId !== input.id.workspaceID) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace change refresh"))
+      }
+      return yield* decode(
+        WorkspaceChangesRefresh,
+        {
+          status: parsed.data.status,
+          changes: changePayload(input.id, parsed.data.changes),
+        },
+        "Kilo Cloud returned an inconsistent workspace change refresh",
+      )
+    })
+
+  const getWorkspaceChangeFile = (
+    raw: WorkspaceChangeFileInput,
+  ): Effect.Effect<WorkspaceChangeFileResult, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceChangeFileInput, raw)
+      const mismatch = providerMismatch(input.id)
+      if (mismatch !== undefined) return yield* Effect.fail(mismatch)
+      const auth = yield* resolve(input.organizationID)
+      const body = yield* query(auth, "getHostedWorkspaceChangeFile", {
+        ...workspaceScope(input),
+        path: input.path,
+        ...(input.scope === undefined ? {} : { scope: input.scope }),
+        expectedRevision: input.expectedRevision,
+      })
+      const parsed = CloudWorkspaceChangeFileResult.safeParse(body)
+      if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace file"))
+      const result = parsed.data
+      if (
+        (result.status === "available" || result.status === "omitted") &&
+        (result.file === null ||
+          result.file.revision !== input.expectedRevision ||
+          result.file.path !== input.path ||
+          (input.scope !== undefined && result.file.scope !== input.scope))
+      ) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned a file for a different path or revision"))
+      }
+      return yield* decode(
+        WorkspaceChangeFileResult,
+        result,
+        "Kilo Cloud returned an inconsistent workspace file result",
+      )
+    })
+
+  const pullRequestURL = (url: string, number: number) => {
+    try {
+      const parsed = new URL(url)
+      const match = /^\/[^/]+\/[^/]+\/pull\/([1-9]\d*)$/.exec(parsed.pathname)
+      return (
+        parsed.origin === "https://github.com" &&
+        parsed.search === "" &&
+        parsed.hash === "" &&
+        url === `${parsed.origin}${parsed.pathname}` &&
+        Number(match?.[1]) === number
+      )
+    } catch {
+      return false
+    }
+  }
+
+  const getWorkspacePullRequestDiff = (
+    raw: WorkspacePullRequestDiffInput,
+  ): Effect.Effect<WorkspacePullRequestDiff, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspacePullRequestDiffInput, raw)
+      const mismatch = providerMismatch(input.id)
+      if (mismatch !== undefined) return yield* Effect.fail(mismatch)
+      const auth = yield* resolve(input.organizationID)
+      const body = yield* query(auth, "getHostedWorkspacePullRequest", workspaceScope(input))
+      const parsed = CloudWorkspacePullRequestDiff.safeParse(body)
+      if (!parsed.success || parsed.data.workspaceId !== input.id.workspaceID) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace pull request diff"))
+      }
+      const pullRequest = parsed.data.pullRequest
+      if (pullRequest !== null && !pullRequestURL(pullRequest.url, pullRequest.number)) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported pull request URL"))
+      }
+      return yield* decode(
+        WorkspacePullRequestDiff,
+        {
+          id: input.id,
+          status: parsed.data.status,
+          reason: parsed.data.reason,
+          pullRequest,
+          truncated: parsed.data.truncated,
+          files: parsed.data.files,
+        },
+        "Kilo Cloud returned an inconsistent workspace pull request diff",
+      )
+    })
+
+  const getWorkspacePullRequestDiffFile = (
+    raw: WorkspacePullRequestDiffFileInput,
+  ): Effect.Effect<WorkspacePullRequestDiffFileResult, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspacePullRequestDiffFileInput, raw)
+      const mismatch = providerMismatch(input.id)
+      if (mismatch !== undefined) return yield* Effect.fail(mismatch)
+      const auth = yield* resolve(input.organizationID)
+      const body = yield* query(auth, "getHostedWorkspacePullRequestFile", {
+        ...workspaceScope(input),
+        path: input.path,
+        expectedHeadSha: input.expectedHeadSha,
+      })
+      const parsed = CloudWorkspacePullRequestDiffFile.safeParse(body)
+      if (!parsed.success) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported pull request file"))
+      }
+      const result = parsed.data
+      if (
+        result.path !== input.path ||
+        ((result.status === "available" || result.status === "omitted") &&
+          result.headSha?.toLowerCase() !== input.expectedHeadSha.toLowerCase())
+      ) {
+        return yield* Effect.fail(invalid("Kilo Cloud returned a pull request file from a different head"))
+      }
+      return yield* decode(
+        WorkspacePullRequestDiffFileResult,
+        result,
+        "Kilo Cloud returned an inconsistent pull request file result",
+      )
+    })
+
   const deleteWorkspace = (raw: WorkspaceDeleteInput): Effect.Effect<DeleteWorkspaceResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceDeleteInput, raw)
@@ -911,38 +1555,47 @@ export function provider(options: Options): Provider {
   const createWorkspace = (raw: CreateWorkspaceInput): Effect.Effect<CreateWorkspaceResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(CreateWorkspaceInput, raw)
-      const auth = yield* resolve(input.organizationID)
-      const body = yield* mutation(auth, "createHostedWorkspace", {
+      const selection = yield* workspaceRepositorySelection(input)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      if (selection) {
+        yield* repositoryPage(auth, { ...selection, page: 1 }, selection.integrationID)
+      }
+      const payload = {
         operationKey: input.operationKey,
         clientProvenance: "agent-manager",
-        repository: repositoryPayload(input.repository),
-        profile: profilePayload(input.profile),
-        message: { prompt: input.prompt, id: input.messageID },
+        repository: {
+          ...repositoryPayload(input.repository),
+          ...(selection ? { githubIntegrationId: selection.integrationID } : {}),
+        },
+        ...(selection ? { additionalRepositoryIds: selection.ids } : {}),
+        ...(input.profile === undefined ? {} : { profile: profilePayload(input.profile) }),
+        ...(input.prompt === undefined || input.messageID === undefined
+          ? {}
+          : { message: { prompt: input.prompt, id: input.messageID } }),
         agent: agentPayload(input.agent),
         ...(auth.organizationID ? { options: { kilocodeOrganizationId: auth.organizationID } } : {}),
-      })
+      }
+      const body = yield* mutation(auth, "createHostedWorkspace", payload, selection !== undefined)
       const parsed = WorkspaceCreate.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace result"))
-      if (parsed.data.messageId !== input.messageID) {
+      if (input.messageID !== undefined && parsed.data.messageId !== input.messageID) {
         return yield* Effect.fail(invalid("Kilo Cloud returned a different message identity"))
       }
       return {
         workspace: yield* workspaceIdentity(parsed.data.workspaceId),
         session: yield* identity(parsed.data.kiloSessionId),
-        messageID: input.messageID,
+        ...(input.messageID === undefined ? {} : { messageID: input.messageID }),
         replayed: parsed.data.replayed === true,
       }
     })
 
   const continueWorkspace = (
     raw: ProviderContinueWorkspaceInput,
-    opts?: { readonly token?: Redacted.Redacted },
+    account?: HostedAccount,
   ): Effect.Effect<ProviderContinueWorkspaceResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(ProviderContinueWorkspaceInput, raw)
-      // Pin the bearer: the caller may pass the same credential it used to read
-      // the principal, so identity and dispatch cannot resolve different tokens.
-      const auth = opts?.token ? ({ token: opts.token } satisfies CloudAuth.Resolved) : yield* resolveToken
+      const auth = account ? { account } : yield* resolveToken
       const body = yield* continuationMutation(auth, input)
       const parsed = ContinuationOutput.safeParse(body)
       if (!parsed.success) {
@@ -999,7 +1652,7 @@ export function provider(options: Options): Provider {
   ): Effect.Effect<WorkspaceSessionStartResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceSessionStartInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
       const body = yield* mutation(auth, "createHostedWorkspaceSession", {
         workspaceId: input.id.workspaceID,
         operationKey: input.operationKey,
@@ -1024,38 +1677,55 @@ export function provider(options: Options): Provider {
       }
     })
 
-  const unwrap = (value: unknown) =>
-    value !== null && typeof value === "object" && "json" in value ? (value as { json: unknown }).json : value
-
   const listWorkspaceProfiles = (
     raw: WorkspaceProfileListInput = {},
   ): Effect.Effect<WorkspaceProfilePage, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(WorkspaceProfileListInput, raw)
       const auth = yield* resolve(input.organizationID)
-      const params = new URLSearchParams()
-      params.set(
-        "input",
-        JSON.stringify(input.organizationID === undefined ? {} : { organizationId: input.organizationID }),
+      const body = yield* query(
+        auth,
+        "listHostedWorkspaceProfiles",
+        input.organizationID === undefined ? {} : { kilocodeOrganizationId: input.organizationID },
       )
-      const response = yield* apiRequest(auth, {
-        method: "GET",
-        path: `/api/trpc/agentProfiles.list?${params.toString()}`,
-        headers: headers(auth),
-      })
-      const body = yield* consume(response)
-      const value = unwrap(yield* data(body))
-      const parsed = z.array(CloudProfile).safeParse(value)
+      const parsed = CloudProfilePage.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned unsupported profile summaries"))
+      const summary = (profile: z.infer<typeof CloudProfile>) => ({
+        id: profile.id,
+        name: profile.name,
+        description: profile.description,
+        ownerType: profile.ownerType,
+        isPersonalDefault: profile.isPersonalDefault,
+        isOrganizationDefault: profile.isOrganizationDefault,
+      })
       return {
-        items: parsed.data.map((profile) => ({
-          id: profile.id,
-          name: profile.name,
-          description: profile.description,
-          isDefault: profile.isDefault,
-        })),
+        personalProfiles: parsed.data.personalProfiles.map(summary),
+        organizationProfiles: parsed.data.organizationProfiles.map(summary),
+        personalDefaultProfileID: parsed.data.personalDefaultProfileId,
+        organizationDefaultProfileID: parsed.data.organizationDefaultProfileId,
+        effectiveDefaultProfileID: parsed.data.effectiveDefaultProfileId,
       }
     })
+
+  const profileDefault = (
+    procedure: "setHostedWorkspacePersonalDefaultProfile" | "clearHostedWorkspacePersonalDefaultProfile",
+    raw: WorkspaceProfileDefaultInput,
+  ): Effect.Effect<WorkspaceProfileDefaultResult, HostedFailure> =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceProfileDefaultInput, raw)
+      const auth = yield* resolve(input.organizationID)
+      const body = yield* mutation(auth, procedure, { profileId: input.id })
+      const parsed = z.object({ success: z.literal(true) }).safeParse(body)
+      if (!parsed.success)
+        return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported profile default result"))
+      return { success: true }
+    })
+
+  const setWorkspacePersonalDefaultProfile = (raw: WorkspaceProfileDefaultInput) =>
+    profileDefault("setHostedWorkspacePersonalDefaultProfile", raw)
+
+  const clearWorkspacePersonalDefaultProfile = (raw: WorkspaceProfileDefaultInput) =>
+    profileDefault("clearHostedWorkspacePersonalDefaultProfile", raw)
 
   /**
    * Maps one allowlisted native request onto the merged `/kilo` facade. Cloud
@@ -1092,7 +1762,7 @@ export function provider(options: Options): Provider {
       }
       for (const [key, value] of input.headers.entries()) headers[key] = value
       const query = mapped.query.toString()
-      return yield* request(auth, {
+      const response = yield* request(auth, {
         method: mapped.method,
         path: query.length === 0 ? mapped.remote : `${mapped.remote}?${query}`,
         headers,
@@ -1100,7 +1770,29 @@ export function provider(options: Options): Provider {
         // Both native event streams are long-lived; every other call keeps the default bound.
         ...(mapped.remote === "/kilo/event" || mapped.remote === "/kilo/cloud-agent/event" ? { timeoutMs: 0 } : {}),
       })
+      if (response.status === 401 || response.status === 403) {
+        void response.body?.cancel().catch(() => undefined)
+        return yield* failure(response, undefined)
+      }
+      return response
     })
+
+  const continuationDefaultModel = Effect.gen(function* () {
+    const base = yield* webOrigin
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        (options.fetch ?? globalThis.fetch)(`${base}/api/defaults`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
+        }),
+      catch: () =>
+        new HostedFailure({ code: "unavailable", message: "Kilo model defaults are unavailable; try again", retryable: true }),
+    })
+    const value = yield* consume(response)
+    const model = z.object({ defaultModel: z.string().min(1) }).safeParse(value)
+    if (!model.success) return yield* invalid("Kilo Cloud returned unsupported model defaults")
+    return model.data.defaultModel
+  })
 
   return {
     id: PROVIDER,
@@ -1116,11 +1808,24 @@ export function provider(options: Options): Provider {
     listWorkspaces,
     getWorkspace,
     getWorkspaceStatus,
+    getWorkspacePullRequest: (input) => pullRequest(input, false),
+    refreshWorkspacePullRequest: (input) => pullRequest(input, true),
+    getWorkspaceChanges,
+    refreshWorkspaceChanges,
+    getWorkspaceChangeFile,
+    getWorkspacePullRequestDiff,
+    getWorkspacePullRequestDiffFile,
     deleteWorkspace,
     createWorkspace,
+    listWorkspaceRepositories,
+    listWorkspaceRepositoryCatalog,
     continueWorkspace,
+    continuationAccount: resolveToken.pipe(Effect.map((auth) => auth.account)),
+    continuationDefaultModel,
     startWorkspaceSession,
     listWorkspaceProfiles,
+    setWorkspacePersonalDefaultProfile,
+    clearWorkspacePersonalDefaultProfile,
     route: native,
   }
 }
@@ -1147,4 +1852,37 @@ function omittedCount(value: string | null) {
   if (value === null || !/^\d+$/.test(value)) return undefined
   const count = Number(value)
   return Number.isSafeInteger(count) ? count : undefined
+}
+
+/** The same response, whose `release` runs once its body is read to the end, fails, or is cancelled. */
+function heldUntilConsumed(response: Response, release: () => void): Response {
+  const body = response.body
+  if (!body) {
+    release()
+    return response
+  }
+  const reader = body.getReader()
+  return new Response(
+    new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            const next = await reader.read()
+            if (!next.done) return controller.enqueue(next.value)
+            release()
+            controller.close()
+          } catch (error) {
+            release()
+            controller.error(error)
+          }
+        },
+        cancel(reason) {
+          release()
+          return reader.cancel(reason)
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+    response,
+  )
 }

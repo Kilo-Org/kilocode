@@ -1,3 +1,5 @@
+import { QueryBooleanOpenApi } from "@/server/routes/instance/httpapi/groups/query"
+
 type Schema = {
   $ref?: string
   additionalProperties?: Schema | boolean
@@ -54,6 +56,16 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   const profileSummary = spec.components?.schemas?.SessionHostWorkspaceProfileSummary?.properties
   if (profileSummary?.description) profileSummary.description = nullable(profileSummary.description)
 
+  const profilePage = spec.components?.schemas?.SessionHostWorkspaceProfilePage?.properties
+  for (const field of [
+    "personalDefaultProfileID",
+    "organizationDefaultProfileID",
+    "effectiveDefaultProfileID",
+  ] as const) {
+    const value = profilePage?.[field]
+    if (profilePage && value) profilePage[field] = nullable(value)
+  }
+
   const workspaceStatus = spec.components?.schemas?.SessionHostWorkspaceStatus?.properties
   const compute = workspaceStatus?.compute?.properties
   if (compute?.estimatedSleepAt) compute.estimatedSleepAt = nullable(compute.estimatedSleepAt)
@@ -67,6 +79,56 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   const deletion = workspaceStatus?.deletion?.properties
   if (deletion?.startedAt) deletion.startedAt = nullable(deletion.startedAt)
 
+  const pr = spec.components?.schemas?.SessionHostWorkspacePullRequestSummary?.properties
+  for (const field of ["title", "headSha"] as const) {
+    if (pr?.[field]) pr[field] = nullable(pr[field])
+  }
+  const review = pr?.review?.properties
+  if (review?.decision) review.decision = nullable(review.decision)
+  const conversations = pr?.conversations?.properties
+  if (conversations?.unresolved) conversations.unresolved = nullable(conversations.unresolved)
+  const mergeability = pr?.mergeability?.properties
+  for (const field of ["mergeable", "state"] as const) {
+    if (mergeability?.[field]) mergeability[field] = nullable(mergeability[field])
+  }
+  const refresh = spec.components?.schemas?.SessionHostWorkspacePullRequestRefresh?.properties
+  if (refresh?.retryAt) refresh.retryAt = nullable(refresh.retryAt)
+  const result = spec.components?.schemas?.SessionHostWorkspacePullRequestResult?.properties
+  if (result?.pullRequest) result.pullRequest = nullable(result.pullRequest)
+
+  const workspaceChanges = spec.components?.schemas?.SessionHostWorkspaceChanges?.properties
+  for (const field of ["revision", "capturedAt", "comparisons"] as const) {
+    const value = workspaceChanges?.[field]
+    if (workspaceChanges && value) workspaceChanges[field] = nullable(value)
+  }
+
+  const changeFileResult = spec.components?.schemas?.SessionHostWorkspaceChangeFileResult?.properties
+  for (const field of ["file", "capturedAt", "comparison", "currentRevision"] as const) {
+    const value = changeFileResult?.[field]
+    if (changeFileResult && value) changeFileResult[field] = nullable(value)
+  }
+
+  const changeFile = spec.components?.schemas?.SessionHostWorkspaceChangeFile?.properties
+  if (changeFile?.repository) changeFile.repository = nullable(changeFile.repository)
+
+  const changeComparison = spec.components?.schemas?.SessionHostWorkspaceChangeComparison?.properties
+  if (changeComparison?.repository) changeComparison.repository = nullable(changeComparison.repository)
+
+  const pullRequestDiff = spec.components?.schemas?.SessionHostWorkspacePullRequestDiff?.properties
+  for (const field of ["reason", "pullRequest"] as const) {
+    const value = pullRequestDiff?.[field]
+    if (pullRequestDiff && value) pullRequestDiff[field] = nullable(value)
+  }
+
+  const pullRequestFile = spec.components?.schemas?.SessionHostWorkspacePullRequestDiffFile?.properties
+  if (pullRequestFile?.previousPath) pullRequestFile.previousPath = nullable(pullRequestFile.previousPath)
+
+  const pullRequestFileResult = spec.components?.schemas?.SessionHostWorkspacePullRequestDiffFileResult?.properties
+  for (const field of ["reason", "omissionReason", "headSha", "patch"] as const) {
+    const value = pullRequestFileResult?.[field]
+    if (pullRequestFileResult && value) pullRequestFileResult[field] = nullable(value)
+  }
+
   const body = spec.paths?.["/kilo/organization"]?.post?.requestBody?.content?.["application/json"]?.schema
   const ref = body?.$ref?.replace("#/components/schemas/", "")
   const props = ref ? spec.components?.schemas?.[ref]?.properties : body?.properties
@@ -79,6 +141,14 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   if (profile?.balance) profile.balance = nullable(profile.balance)
   if (profile?.kiloPass) profile.kiloPass = nullable(profile.kiloPass)
   if (profile?.currentOrgId) profile.currentOrgId = nullable(profile.currentOrgId)
+  if (profile?.accountVersion) profile.accountVersion = nullable(profile.accountVersion)
+
+  for (const path of ["/kilo/profile", "/kilo/auth-status"]) {
+    const refresh = spec.paths?.[path]?.get?.parameters?.find(
+      (param) => param.in === "query" && param.name === "refresh",
+    )
+    if (refresh) refresh.schema = QueryBooleanOpenApi
+  }
 
   const sessions = json("/kilo/cloud-sessions")?.schema?.properties
   const session = sessions?.cliSessions?.items?.properties
@@ -101,44 +171,6 @@ export function matchLegacyKiloOpenApi(input: Record<string, unknown>) {
   const name = update?.$ref?.replace("#/components/schemas/", "")
   const fields = name ? spec.components?.schemas?.[name]?.properties : update?.properties
   if (fields?.sessionID) fields.sessionID = nullable(fields.sessionID)
-
-  const fim = spec.paths?.["/kilo/fim"]?.post?.responses
-  if (!fim) return
-  fim["200"] = {
-    description: "Streaming FIM completion response",
-    content: {
-      "text/event-stream": {
-        schema: {
-          type: "object",
-          properties: {
-            choices: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  delta: {
-                    type: "object",
-                    properties: {
-                      content: { type: "string" },
-                    },
-                  },
-                  text: { type: "string" },
-                },
-              },
-            },
-            usage: {
-              type: "object",
-              properties: {
-                prompt_tokens: { type: "number" },
-                completion_tokens: { type: "number" },
-              },
-            },
-            cost: { type: "number" },
-          },
-        },
-      },
-    },
-  }
 }
 
 function rebrand(value: unknown): void {

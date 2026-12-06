@@ -1,10 +1,12 @@
-import { Auth } from "@/auth"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
-import { deletionDispatched } from "@/kilocode/session-hosting/types"
+import { HostedScopes } from "@/kilocode/account/uts"
+import { deletionDispatched, HostedFailure } from "@/kilocode/session-hosting/types"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
-import { expect } from "bun:test"
+import { describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { testEffect } from "../../lib/effect"
+import contract from "./fixtures/hosted-workspace-v5.json"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
@@ -35,7 +37,7 @@ type State = {
   status: "ok" | "mismatch" | "invalid" | "unauthorized" | "conflict" | "unavailable"
   create: "ok" | "forbidden" | "conflict" | "notfound" | "payment" | "unavailable" | "mismatch"
   session: "ok" | "mismatch"
-  profiles: "ok" | "direct" | "unauthorized" | "unavailable" | "invalid"
+  profiles: "ok" | "unauthorized" | "unavailable" | "invalid"
   membership: "default" | "nested" | "outer" | "wrong" | "flat" | "failure"
   remove: "ok" | "invalid"
   creates: number
@@ -148,9 +150,6 @@ function harness() {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       const body = request.method === "POST" ? await request.text() : ""
       calls.push({
         method: request.method,
@@ -165,30 +164,47 @@ function harness() {
         return Response.json(sessionInfo(SESSION))
       }
 
-      if (url.pathname === "/api/trpc/agentProfiles.list") {
+      if (url.pathname === "/trpc/listHostedWorkspaceProfiles") {
         if (state.profiles === "unauthorized") return error("UNAUTHORIZED", 401)
         if (state.profiles === "unavailable") return error("SERVICE_UNAVAILABLE", 503)
-        if (state.profiles === "invalid") return envelope({ json: [{ nope: true }] })
-        if (state.profiles === "direct") {
-          return Response.json({
-            result: { data: [{ id: "profile_2", name: "Direct", description: "Visible", isDefault: false }] },
-          })
-        }
+        if (state.profiles === "invalid") return envelope({ personalProfiles: [{ nope: true }] })
+        const scoped = Object(JSON.parse(new URL(url).searchParams.get("input") ?? "{}")).kilocodeOrganizationId
         return envelope({
-          json: [
+          personalProfiles: [
             {
               id: "profile_1",
-              name: "Default",
+              name: "Personal",
               description: null,
-              isDefault: true,
-              varCount: 2,
-              varValues: ["SECRET_VALUE"],
-              envVars: { SECRET: "SECRET_VALUE" },
-              setupCommands: ["echo SECRET_VALUE"],
-              appendSystemPrompt: "SECRET_VALUE",
+              ownerType: "user",
+              isPersonalDefault: true,
+              isOrganizationDefault: false,
             },
           ],
+          organizationProfiles:
+            scoped === undefined
+              ? []
+              : [
+                  {
+                    id: "profile_2",
+                    name: "Organization",
+                    description: "Visible",
+                    ownerType: "organization",
+                    isPersonalDefault: false,
+                    isOrganizationDefault: true,
+                  },
+                ],
+          personalDefaultProfileId: "profile_1",
+          organizationDefaultProfileId: scoped === undefined ? null : "profile_2",
+          effectiveDefaultProfileId: "profile_1",
         })
+      }
+
+      if (url.pathname === "/trpc/setHostedWorkspacePersonalDefaultProfile") {
+        return envelope({ success: true })
+      }
+
+      if (url.pathname === "/trpc/clearHostedWorkspacePersonalDefaultProfile") {
+        return envelope({ success: true })
       }
 
       if (url.pathname === "/trpc/listHostedWorkspaces") {
@@ -282,7 +298,9 @@ function harness() {
           workspaceId: WORKSPACE,
           cloudAgentSessionId: CLOUD,
           kiloSessionId: SESSION,
-          messageId: state.create === "mismatch" ? "msg_000000000000000000000000ff" : input.message.id,
+          ...(input.message === undefined
+            ? {}
+            : { messageId: state.create === "mismatch" ? "msg_000000000000000000000000ff" : input.message.id }),
           replayed: state.creates > 1,
         })
       }
@@ -305,21 +323,7 @@ function harness() {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-function auth(info: Auth.Info | undefined) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
-
-const signedIn = () => new Auth.Api({ type: "api", key: TOKEN })
-const client = (url: string, info: Auth.Info | undefined = signedIn()) =>
-  kiloCloud({
-    auth: auth(info),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  })
+const client = (url: string) => kiloCloud({ env: testHostedEnv(url), account: testAccount(CONTROL) })
 
 const membership = (cloud: ReturnType<typeof client>) => {
   if (!cloud.membership) throw new Error("Kilo Cloud must resolve workspace membership")
@@ -329,11 +333,11 @@ const membership = (cloud: ReturnType<typeof client>) => {
 const repo = { type: "github" as const, repo: "Kilo-Org/kilocode", branch: "main" }
 const agent = { mode: "build", model: "test/fake" }
 
-it.effect("lists workspaces with cursor preservation and an organization scope", () => {
+it.effect("lists personal workspaces with cursor preservation", () => {
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url)
-    const page = yield* cloud.listWorkspaces({ limit: 5, sessionLimit: 2, organizationID: ORG })
+    const page = yield* cloud.listWorkspaces({ limit: 5, sessionLimit: 2 })
     expect(page.cursor).toBe("cursor-2")
     expect(page.items[0].id).toEqual({ providerID: PROVIDER, workspaceID: WORKSPACE })
     expect(page.items[0].repository).toEqual({
@@ -348,7 +352,7 @@ it.effect("lists workspaces with cursor preservation and an organization scope",
       method: "GET",
       path: "/trpc/listHostedWorkspaces",
       auth: `Bearer ${CONTROL}`,
-      org: ORG,
+      org: null,
     })
     expect(app.calls[0].search).toContain("limit%22%3A5")
     expect(app.calls[0].search).toContain("sessionLimit%22%3A2")
@@ -388,13 +392,12 @@ it.effect("reads a workspace, preserves its nested session cursor, and rejects a
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("reads passive workspace status with the exact organization input and no private identifiers", () => {
+it.effect("reads passive workspace status with no private identifiers", () => {
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url)
     const status = yield* cloud.getWorkspaceStatus({
       id: { providerID: PROVIDER, workspaceID: WORKSPACE },
-      organizationID: ORG,
     })
     expect(status).toEqual({
       id: { providerID: PROVIDER, workspaceID: WORKSPACE },
@@ -428,11 +431,10 @@ it.effect("reads passive workspace status with the exact organization input and 
       method: "GET",
       path: "/trpc/getHostedWorkspaceStatus",
       auth: `Bearer ${CONTROL}`,
-      org: ORG,
+      org: null,
     })
     expect(JSON.parse(new URL(app.calls[0].search, app.url).searchParams.get("input")!)).toEqual({
       workspaceId: WORKSPACE,
-      kilocodeOrganizationId: ORG,
     })
 
     const text = JSON.stringify(status)
@@ -469,8 +471,8 @@ it.effect("maps signed-out, unauthorized, conflict, unavailable and malformed st
   const app = harness()
   return Effect.gen(function* () {
     const signedOut = kiloCloud({
-      auth: auth(undefined),
-      env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url, KILO_API_URL: app.url },
+      account: testAccount(undefined),
+      env: testHostedEnv(app.url),
     })
     expect(
       yield* signedOut.getWorkspaceStatus({ id: { providerID: PROVIDER, workspaceID: WORKSPACE } }).pipe(Effect.flip),
@@ -501,7 +503,6 @@ it.effect("creates a workspace with a fixed provenance and never returns a Cloud
       agent,
       operationKey: OPERATION,
       messageID: MESSAGE,
-      organizationID: ORG,
     })
     expect(result).toEqual({
       workspace: { providerID: PROVIDER, workspaceID: WORKSPACE },
@@ -511,7 +512,7 @@ it.effect("creates a workspace with a fixed provenance and never returns a Cloud
     })
 
     const call = app.calls[0]
-    expect(call).toMatchObject({ method: "POST", path: "/trpc/createHostedWorkspace", org: ORG })
+    expect(call).toMatchObject({ method: "POST", path: "/trpc/createHostedWorkspace", org: null })
     const body = Object(JSON.parse(call.body))
     expect(body).toMatchObject({
       operationKey: OPERATION,
@@ -520,13 +521,66 @@ it.effect("creates a workspace with a fixed provenance and never returns a Cloud
       profile: { id: PROFILE },
       message: { prompt: "Do the thing", id: MESSAGE },
       agent,
-      options: { kilocodeOrganizationId: ORG },
     })
+    expect(body).not.toHaveProperty("options")
 
     const text = JSON.stringify(result)
     for (const secret of [app.url, TOKEN, CLOUD, "cloudAgentSessionId"]) expect(text).not.toContain(secret)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
+
+it.effect("creates an empty workspace without a profile or initial prompt", () => {
+  const app = harness()
+  return Effect.gen(function* () {
+    const cloud = client(app.url)
+    const result = yield* cloud.createWorkspace({
+      repository: repo,
+      agent,
+      operationKey: OPERATION,
+    })
+    expect(result).toEqual({
+      workspace: { providerID: PROVIDER, workspaceID: WORKSPACE },
+      session: { providerID: PROVIDER, sessionID: SESSION },
+      replayed: false,
+    })
+
+    const body = Object(JSON.parse(app.calls[0].body))
+    expect(body).toMatchObject({
+      operationKey: OPERATION,
+      clientProvenance: "agent-manager",
+      repository: { type: "github", repo: "Kilo-Org/kilocode", branch: "main" },
+      agent,
+    })
+    expect(body).not.toHaveProperty("profile")
+    expect(body).not.toHaveProperty("message")
+  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
+})
+
+it.effect("rejects a workspace create that supplies only one of prompt and messageID", () =>
+  Effect.gen(function* () {
+    const cloud = client("http://127.0.0.1:1")
+    expect(
+      yield* cloud
+        .createWorkspace({
+          repository: repo,
+          prompt: "Do the thing",
+          agent,
+          operationKey: OPERATION,
+        })
+        .pipe(Effect.flip),
+    ).toMatchObject({ code: "invalid_request", retryable: false })
+    expect(
+      yield* cloud
+        .createWorkspace({
+          repository: repo,
+          messageID: MESSAGE,
+          agent,
+          operationKey: OPERATION,
+        })
+        .pipe(Effect.flip),
+    ).toMatchObject({ code: "invalid_request", retryable: false })
+  }),
+)
 
 it.effect("replays an idempotent create and rejects a different message identity", () => {
   const app = harness()
@@ -585,23 +639,21 @@ it.effect("starts another session in a workspace and rejects a mismatched worksp
     expect(body).not.toHaveProperty("kilocodeOrganizationId")
     expect(body).not.toHaveProperty("options")
 
-    // The Cloud input is strict and carries the organization at the top level, unlike start and createWorkspace.
+    // An organization-selected session start is refused before any Cloud request.
     app.calls.length = 0
-    yield* cloud.startWorkspaceSession({
-      id: { providerID: PROVIDER, workspaceID: WORKSPACE },
-      prompt: "More work",
-      agent,
-      operationKey: OPERATION,
-      messageID: MESSAGE,
-      organizationID: ORG,
-    })
-    const scoped = app.calls.find((call) => call.path === "/trpc/createHostedWorkspaceSession")
-    expect(Object(JSON.parse(scoped?.body ?? "{}"))).toMatchObject({
-      workspaceId: WORKSPACE,
-      kilocodeOrganizationId: ORG,
-    })
-    expect(Object(JSON.parse(scoped?.body ?? "{}"))).not.toHaveProperty("options")
-    expect(scoped?.org).toBe(ORG)
+    expect(
+      yield* cloud
+        .startWorkspaceSession({
+          id: { providerID: PROVIDER, workspaceID: WORKSPACE },
+          prompt: "More work",
+          agent,
+          operationKey: OPERATION,
+          messageID: MESSAGE,
+          organizationID: ORG,
+        })
+        .pipe(Effect.flip),
+    ).toMatchObject({ code: "organization_sign_in_required", retryable: false })
+    expect(app.calls).toHaveLength(0)
 
     app.state.session = "mismatch"
     expect(
@@ -652,46 +704,70 @@ it.effect("maps membership, payment, conflict, not-found and unavailable failure
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("lists authorized profile summaries with the resolved organization and no secret inputs", () => {
+it.effect("lists personal profiles with their default flags and no secret inputs, and refuses an organization", () => {
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url)
-    const page = yield* cloud.listWorkspaceProfiles({ organizationID: ORG })
-    expect(page).toEqual({
-      items: [{ id: "profile_1", name: "Default", description: null, isDefault: true }],
-    })
-
+    const page = yield* cloud.listWorkspaceProfiles()
+    expect(page.personalProfiles).toEqual([
+      {
+        id: "profile_1",
+        name: "Personal",
+        description: null,
+        ownerType: "user",
+        isPersonalDefault: true,
+        isOrganizationDefault: false,
+      },
+    ])
+    expect(page.organizationProfiles).toEqual([])
+    expect(page.organizationDefaultProfileID).toBe(null)
+    expect(page.effectiveDefaultProfileID).toBe("profile_1")
     expect(app.calls).toHaveLength(1)
-    const scoped = app.calls[0]
-    expect(scoped).toMatchObject({
+    expect(app.calls[0]).toMatchObject({
       method: "GET",
-      path: "/api/trpc/agentProfiles.list",
-      auth: `Bearer ${TOKEN}`,
-      org: ORG,
+      path: "/trpc/listHostedWorkspaceProfiles",
+      auth: `Bearer ${CONTROL}`,
+      org: null,
     })
-    expect(JSON.parse(new URL(scoped.search, app.url).searchParams.get("input")!)).toEqual({ organizationId: ORG })
-
-    const unscoped = yield* cloud.listWorkspaceProfiles()
-    expect(unscoped.items).toEqual(page.items)
-    expect(JSON.parse(new URL(app.calls[1].search, app.url).searchParams.get("input")!)).toEqual({})
-    expect(app.calls[1].org).toBe(null)
+    expect(JSON.parse(new URL(app.calls[0].search, app.url).searchParams.get("input")!)).toEqual({})
 
     const text = JSON.stringify(page)
     for (const secret of ["SECRET_VALUE", "varCount", "varValues", "envVars", "setupCommands", "appendSystemPrompt"]) {
       expect(text).not.toContain(secret)
     }
+
+    expect(yield* cloud.listWorkspaceProfiles({ organizationID: ORG }).pipe(Effect.flip)).toMatchObject({
+      code: "organization_sign_in_required",
+      retryable: false,
+    })
+    expect(app.calls).toHaveLength(1)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("accepts a result.data profile array and maps profile failures", () => {
+it.effect("sets and clears the personal default profile with the caller identity", () => {
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url)
 
-    app.state.profiles = "direct"
-    expect((yield* cloud.listWorkspaceProfiles()).items).toEqual([
-      { id: "profile_2", name: "Direct", description: "Visible", isDefault: false },
+    expect(yield* cloud.setWorkspacePersonalDefaultProfile({ id: PROFILE })).toEqual({ success: true })
+    expect(yield* cloud.clearWorkspacePersonalDefaultProfile({ id: PROFILE })).toEqual({ success: true })
+
+    expect(app.calls).toMatchObject([
+      { method: "POST", path: "/trpc/setHostedWorkspacePersonalDefaultProfile" },
+      { method: "POST", path: "/trpc/clearHostedWorkspacePersonalDefaultProfile" },
     ])
+    expect(JSON.parse(app.calls[0].body)).toEqual({ profileId: PROFILE })
+    expect(JSON.parse(app.calls[1].body)).toEqual({ profileId: PROFILE })
+    expect(app.calls[0].auth).toBe(`Bearer ${CONTROL}`)
+    expect(app.calls[0].org).toBe(null)
+    expect(app.calls[1].org).toBe(null)
+  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
+})
+
+it.effect("maps profile failures", () => {
+  const app = harness()
+  return Effect.gen(function* () {
+    const cloud = client(app.url)
 
     app.state.profiles = "unauthorized"
     expect(yield* cloud.listWorkspaceProfiles().pipe(Effect.flip)).toMatchObject({
@@ -716,8 +792,8 @@ it.effect("accepts a result.data profile array and maps profile failures", () =>
 it.effect("reports a signed-out host and performs no Cloud request", () => {
   let requests = 0
   const cloud = kiloCloud({
-    auth: auth(undefined),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: "http://127.0.0.1:1" },
+    account: testAccount(undefined),
+    env: testHostedEnv("http://127.0.0.1:1"),
     fetch: Object.assign(
       () => {
         requests += 1
@@ -832,14 +908,11 @@ it.effect("propagates a membership lookup failure instead of treating it as lega
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("deletes a workspace with an organization scope and hides deleted session ids", () => {
+it.effect("deletes a personal workspace, hides deleted session ids, and refuses an organization", () => {
   const app = harness()
   return Effect.gen(function* () {
     const cloud = client(app.url)
-    const result = yield* cloud.deleteWorkspace({
-      id: { providerID: PROVIDER, workspaceID: WORKSPACE },
-      organizationID: ORG,
-    })
+    const result = yield* cloud.deleteWorkspace({ id: { providerID: PROVIDER, workspaceID: WORKSPACE } })
     expect(result).toEqual({
       workspace: { providerID: PROVIDER, workspaceID: WORKSPACE },
       success: true,
@@ -848,14 +921,15 @@ it.effect("deletes a workspace with an organization scope and hides deleted sess
     expect(JSON.stringify(result)).not.toContain(SESSION)
 
     const call = app.calls[0]
-    expect(call).toMatchObject({ method: "POST", path: "/trpc/deleteWorktree", auth: `Bearer ${CONTROL}`, org: ORG })
-    expect(Object(JSON.parse(call.body))).toEqual({
-      worktreeId: WORKSPACE,
-      kilocodeOrganizationId: ORG,
-    })
+    expect(call).toMatchObject({ method: "POST", path: "/trpc/deleteWorktree", auth: `Bearer ${CONTROL}`, org: null })
+    expect(Object(JSON.parse(call.body))).toEqual({ worktreeId: WORKSPACE })
 
-    yield* cloud.deleteWorkspace({ id: { providerID: PROVIDER, workspaceID: OTHER_WORKSPACE } })
-    expect(Object(JSON.parse(app.calls[1].body))).toEqual({ worktreeId: OTHER_WORKSPACE })
+    expect(
+      yield* cloud
+        .deleteWorkspace({ id: { providerID: PROVIDER, workspaceID: OTHER_WORKSPACE }, organizationID: ORG })
+        .pipe(Effect.flip),
+    ).toMatchObject({ code: "organization_sign_in_required", retryable: false })
+    expect(app.calls).toHaveLength(1)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
@@ -870,4 +944,91 @@ it.effect("rejects a malformed deletion response after dispatch", () => {
     expect(error).toMatchObject({ code: "invalid_response", retryable: false })
     expect(deletionDispatched(error)).toBe(true)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
+})
+
+describe("Kilo Cloud v5 hosted workspace repositories", () => {
+  const [list, create] = contract.requests.map((entry) => entry.example)
+  const scope = { organizationID: list.organizationId!, primaryRepo: list.primaryRepo! }
+  const pin = list.integrationId!
+  const repository = { type: "github" as const, repo: create.repository!.repo, branch: create.repository!.branch }
+  const input = {
+    organizationID: scope.organizationID,
+    integrationID: pin,
+    repository,
+    additionalRepositoryIDs: create.additionalRepositoryIds!,
+    operationKey: create.operationKey!,
+    agent: create.agent!,
+  }
+
+  const upstream = Effect.acquireRelease(
+    Effect.sync(() => {
+      const calls: Call[] = []
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const url = new URL(request.url)
+          calls.push({
+            method: request.method,
+            path: url.pathname,
+            search: url.search,
+            auth: request.headers.get("authorization"),
+            org: request.headers.get("x-kilocode-organizationid"),
+            body: "",
+          })
+          return new Response("Unexpected Cloud request", { status: 400 })
+        },
+      })
+      const cloud = kiloCloud({
+        account: testAccount((scope) => scope === HostedScopes.repositories ? TOKEN : CONTROL),
+        env: testHostedEnv(server.url.origin, server.url.origin),
+        clock: () => Date.parse("2026-11-21T00:00:00.000Z"),
+      })
+      return { calls, cloud, stop: () => server.stop(true) }
+    }),
+    (app) => Effect.promise(app.stop),
+  )
+
+  // Additional repositories are scoped to an organization, which needs an organization sign-in.
+  it.live("refuses organization repository discovery and a selected create before any Cloud request", () =>
+    Effect.gen(function* () {
+      const app = yield* upstream
+      const refused = { code: "organization_sign_in_required", retryable: false }
+      expect(yield* app.cloud.listWorkspaceRepositories!(scope).pipe(Effect.flip)).toMatchObject(refused)
+      expect(yield* app.cloud.listWorkspaceRepositories!({ ...scope, integrationID: pin }).pipe(Effect.flip)).toMatchObject(
+        refused,
+      )
+      expect(yield* app.cloud.createWorkspace(input).pipe(Effect.flip)).toMatchObject(refused)
+      expect(app.calls).toEqual([])
+    }),
+  )
+
+  it.live("rejects invalid selected create inputs without any Cloud request", () =>
+    Effect.gen(function* () {
+      const app = yield* upstream
+      const unscoped = { reason: "hosted_workspace_repository_scope_required", status: 400 }
+      const duplicate = { reason: "hosted_workspace_repository_duplicate", status: 400 }
+      const invalid = { code: "invalid_request" }
+      for (const [patch, expected] of [
+        [{ organizationID: undefined }, unscoped],
+        [{ organizationID: "not-a-uuid" }, unscoped],
+        [{ integrationID: undefined }, unscoped],
+        [{ integrationID: "not-a-uuid" }, invalid],
+        [{ repository: { type: "gitlab", url: "https://gitlab.com/example/primary" } }, unscoped],
+        [{ repository: { ...repository, repo: "not-owner-and-repo" } }, unscoped],
+        [{ additionalRepositoryIDs: [1002, 1002] }, duplicate],
+        [{ additionalRepositoryIDs: [0] }, invalid],
+        [{ additionalRepositoryIDs: [-1] }, invalid],
+        [{ additionalRepositoryIDs: [1.5] }, invalid],
+        [{ additionalRepositoryIDs: [Number.MAX_SAFE_INTEGER + 1] }, invalid],
+        [{ additionalRepositoryIDs: [1, 2, 3, 4, 5, 6] }, invalid],
+      ] as const) {
+        expect(yield* app.cloud.createWorkspace({ ...input, ...patch }).pipe(Effect.flip)).toMatchObject({
+          ...expected,
+          retryable: false,
+        })
+      }
+      expect(app.calls).toEqual([])
+    }),
+  )
 })

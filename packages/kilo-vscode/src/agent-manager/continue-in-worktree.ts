@@ -21,7 +21,11 @@ export interface ContinueContext {
   registerWorktreeSession: (sessionId: string, directory: string) => void
   registerSession: (session: Session) => void
   notifyReady: (sessionId: string, result: CreateWorktreeResult, worktreeId: string) => void
-  capture: (event: string, props: Record<string, unknown>) => void
+  capture: (
+    event: string,
+    props: Record<string, unknown>,
+    target?: Pick<Session, "id" | "directory" | "workspaceID">,
+  ) => void
   log: (...args: unknown[]) => void
 }
 
@@ -130,7 +134,7 @@ export function registerSession(
   // managedSessions (and thus worktreeSessionIds) hadn't been updated yet.
   ctx.notifyReady(session.id, result, worktreeId)
   ctx.registerSession(session)
-  ctx.capture("Continue in Worktree", { source: PLATFORM, sessionId: session.id, worktreeId })
+  ctx.capture("Continue in Worktree", { source: PLATFORM }, session)
   ctx.log(`Continued sidebar session ${sourceId} → worktree ${worktreeId} (session ${session.id})`)
 }
 

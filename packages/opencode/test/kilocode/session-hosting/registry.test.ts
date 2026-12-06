@@ -36,14 +36,72 @@ function provider(name: string, session: string, options: { default?: boolean; a
     transcript: () => Effect.succeed({ items: [] }),
     start: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     listWorkspaces: () => Effect.succeed({ items: [] }),
-    listWorkspaceProfiles: () => Effect.succeed({ items: [] }),
+    listWorkspaceProfiles: () =>
+      Effect.succeed({
+        personalProfiles: [],
+        organizationProfiles: [],
+        personalDefaultProfileID: null,
+        organizationDefaultProfileID: null,
+        effectiveDefaultProfileID: null,
+      }),
+    setWorkspacePersonalDefaultProfile: () => Effect.succeed({ success: true }),
+    clearWorkspacePersonalDefaultProfile: () => Effect.succeed({ success: true }),
     getWorkspace: (input) =>
       Effect.fail(new HostedFailure({ code: "not_found", message: input.id.workspaceID, retryable: false })),
     getWorkspaceStatus: (input) =>
       Effect.fail(new HostedFailure({ code: "not_found", message: input.id.workspaceID, retryable: false })),
+    getWorkspaceChanges: (input) =>
+      Effect.succeed({
+        id: input.id,
+        status: "not_captured",
+        revision: null,
+        capturedAt: null,
+        truncated: false,
+        comparisons: null,
+      }),
+    refreshWorkspaceChanges: (input) =>
+      Effect.succeed({
+        status: "failed",
+        changes: {
+          id: input.id,
+          status: "not_captured",
+          revision: null,
+          capturedAt: null,
+          truncated: false,
+          comparisons: null,
+        },
+      }),
+    getWorkspaceChangeFile: () =>
+      Effect.succeed({
+        status: "not_captured",
+        file: null,
+        capturedAt: null,
+        comparison: null,
+        currentRevision: null,
+      }),
+    getWorkspacePullRequestDiff: (input) =>
+      Effect.succeed({
+        id: input.id,
+        status: "not_linked",
+        reason: "no_pull_request",
+        pullRequest: null,
+        truncated: false,
+        files: [],
+      }),
+    getWorkspacePullRequestDiffFile: (input) =>
+      Effect.succeed({
+        status: "not_linked",
+        path: input.path,
+        reason: "no_pull_request",
+        omissionReason: null,
+        headSha: null,
+        patch: null,
+      }),
     deleteWorkspace: (input) => Effect.succeed({ workspace: input.id, success: true }),
     createWorkspace: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     continueWorkspace: () => Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
+    continuationAccount: Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
+    continuationDefaultModel: Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     startWorkspaceSession: () =>
       Effect.fail(new HostedFailure({ code: "rejected", message: "unused", retryable: false })),
     attach: (input) => Effect.succeed({ session: input.id, expiresAt: 1 }),
@@ -101,33 +159,5 @@ it.effect("fails an unregistered provider instead of borrowing another provider"
     const error = yield* registry.require(brand("missing")).pipe(Effect.flip)
     expect(error.code).toBe("unknown_provider")
     expect(error.retryable).toBe(false)
-  }),
-)
-
-it.effect("selects the default provider only while it is available", () =>
-  Effect.gen(function* () {
-    const primary = provider("kilo-cloud", SESSION, { default: true })
-    const secondary = provider("other", SESSION)
-    const registry = create([primary.value, secondary.value])
-
-    expect(String((yield* registry.default)?.id)).toBe("kilo-cloud")
-
-    primary.availability.current = {
-      state: "unavailable",
-      reason: "signed_out",
-      message: "Sign in to Kilo to use cloud sessions",
-    }
-    expect(yield* registry.default).toBeUndefined()
-  }),
-)
-
-it.effect("does not promote a non-default provider when the default is unavailable", () =>
-  Effect.gen(function* () {
-    const primary = provider("kilo-cloud", SESSION, {
-      default: true,
-      availability: { state: "unavailable", reason: "signed_out", message: "Sign in to Kilo to use cloud sessions" },
-    })
-    const registry = create([primary.value, provider("other", SESSION).value])
-    expect(yield* registry.default).toBeUndefined()
   }),
 )

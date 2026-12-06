@@ -269,11 +269,22 @@ describe("PublicApi OpenAPI v2 errors", () => {
       ["post", "/session/{sessionID}/unrevert"],
       ["delete", "/session/{sessionID}/message/{messageID}"],
     ] as const) {
-      expect(componentName(responseRef(spec.paths[route[1]]?.[route[0]]?.responses?.["409"]) ?? "")).toBe(
-        "SessionBusyError",
+      // kilocode_change start - shell also declares account context denial
+      expect(componentNames(spec.paths[route[1]]?.[route[0]]?.responses?.["409"])).toContain("SessionBusyError")
+    }
+  })
+  // kilocode_change end
+
+  // kilocode_change start
+  test("documents typed account context denial for local execution", () => {
+    const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
+    for (const route of ["message", "prompt_async", "command", "shell", "summarize"]) {
+      expect(componentNames(spec.paths[`/session/{sessionID}/${route}`]?.post?.responses?.["409"])).toContain(
+        "KiloAccountContextError",
       )
     }
   })
+  // kilocode_change end
 
   test("documents permission and question not-found errors", () => {
     const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec

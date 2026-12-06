@@ -1673,6 +1673,9 @@ const usageProvider = {
   authStates: () => ({}),
   isModelValid: () => true,
   kiloUnavailable: () => false,
+  failures: () => [],
+  loadFailed: () => false,
+  trackDialog: () => {},
 }
 
 const usageStory = (open: boolean) => () => (
@@ -1682,6 +1685,7 @@ const usageStory = (open: boolean) => () => (
         <TaskUsage
           defaultOpen={open}
           usage={usageData}
+          showCosts
           tokens={{
             input: usageData.totals.tokens.input,
             output: usageData.totals.tokens.output,

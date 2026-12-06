@@ -1,7 +1,7 @@
 package ai.kilocode.client.ui.tree
 
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveHit
-import ai.kilocode.client.ui.active.activeHitCells
 import ai.kilocode.client.ui.active.activeLayout
 import ai.kilocode.client.ui.active.activePlaceholder
 import ai.kilocode.client.session.ui.PickerRow
@@ -11,7 +11,7 @@ import com.intellij.ui.render.RenderingUtil
 import com.intellij.ui.tree.ui.CustomBoundsTreeUI
 import com.intellij.ui.tree.ui.DefaultControl
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.tree.TreeUtil
 import java.awt.Component
 import java.awt.Graphics
@@ -42,23 +42,24 @@ internal class ActiveTreeGeometry(private val view: ActiveTreeView, private val 
 
     @RequiresEdt
     private fun paint(g: Graphics, entry: ActiveEntry, row: Int) {
+        val frame = frame(entry) ?: return
         val state = view.state(entry, view.isRowSelected(row), view.hasFocus())
-        val frame = frame(entry)
-        val content = bounds(entry)
-        if (frame == null || content == null || g.clipBounds?.intersects(frame) == false) return
-        if (view.placeholder(entry)) {
-            activePlaceholder(g, cell(entry))
+        val placeholder = view.placeholder(entry)
+        if (placeholder || g.clipBounds?.intersects(frame) == false) {
+            if (placeholder) activePlaceholder(g, area(entry, cell(entry)))
+            rail(g, entry, frame)
             return
         }
         if (state.selectionColor != null) {
             surface.update(view.background, state.selectionColor, true, true)
-            paintLocal(g, surface, frame)
+            if (entry.allowsChildren) surface.selectionArc = 0
+            paintLocal(g, surface, area(entry, frame))
         }
         val path = TreePath(entry.path)
         ActiveTreePainter.paint(
             view, g, view.insets.left, frame.y, frame.width, frame.height,
             DefaultControl(), TreeUtil.getNodeDepth(view, path), !entry.allowsChildren,
-            view.isExpanded(path), state.active,
+            view.isExpanded(path), false,
         )
         val stamp = renderer.getTreeCellRendererComponent(
             view, entry, state.selected, view.isExpanded(path), !entry.allowsChildren, row, view.hasFocus(),
@@ -68,10 +69,38 @@ internal class ActiveTreeGeometry(private val view: ActiveTreeView, private val 
         stamp.setBounds(0, 0, cell.width, cell.height)
         activeLayout(stamp)
         paintLocal(g, stamp, cell)
+        rail(g, entry, frame)
+        if (entry.allowsChildren && state.selected) {
+            val box = area(entry, frame)
+            g.color = UIUtil.getTreeBackground(true, true)
+            g.fillRect(box.x, box.y + box.height - 1, box.width, 1)
+        }
         val lead = !SystemInfo.isMac && !state.selected && view.leadSelectionPath?.lastPathComponent === entry
         if (lead && RenderingUtil.isFocused(view) && g is Graphics2D) {
+            val bounds = area(entry, frame)
             g.color = RenderingUtil.getSelectionBackground(view)
-            RectanglePainter.DRAW.paint(g, frame.x, frame.y, frame.width, frame.height, 0)
+            RectanglePainter.DRAW.paint(g, bounds.x, bounds.y, bounds.width, bounds.height, 0)
+        }
+    }
+
+    /** Section spacing affects paint only, never native row sizes or hit regions. */
+    @RequiresEdt
+    private fun area(entry: ActiveEntry, bounds: Rectangle) = Rectangle(bounds).apply {
+        if (entry.allowsChildren) grow(0, -UiStyle.Gap.xs())
+    }
+
+    @RequiresEdt
+    private fun rail(g: Graphics, entry: ActiveEntry, bounds: Rectangle) {
+        for (section in generateSequence(entry) { it.parent as? ActiveEntry }) {
+            val color = section.color?.takeIf { section.allowsChildren } ?: continue
+            frame(section)?.let { frame ->
+                val box = area(section, frame)
+                val top = if (section === entry) box.y else bounds.y
+                val last = section === entry && (section.childCount == 0 || !view.isExpanded(TreePath(section.path)))
+                val bottom = if (last) box.y + box.height else bounds.y + bounds.height
+                g.color = color
+                g.fillRect(box.x, top, UiStyle.Gap.xs(), (bottom - top).coerceAtLeast(0))
+            }
         }
     }
 
@@ -167,7 +196,7 @@ internal class ActiveTreeGeometry(private val view: ActiveTreeView, private val 
             val comp = renderer.component(view.state(entry, selected, view.hasFocus(), cell.width))
             comp.setBounds(0, 0, cell.width, cell.height)
             activeLayout(comp)
-            activeHitCells(comp, cell.x, cell.y)
+            renderer.buttons(cell.x, cell.y)
         }.orEmpty()
     }
 

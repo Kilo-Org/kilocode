@@ -230,6 +230,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "자동 승인이 켜져 있습니다. 권한 요청이 자동으로 승인됩니다.",
   "prompt.action.autoApprove.disabled": "자동 승인이 꺼져 있습니다. 클릭하면 권한 요청을 자동으로 승인합니다.",
   "prompt.action.autoApprove.sandboxExcluded": "샌드박스 에스컬레이션 프롬프트는 항상 제외됩니다.",
+  "prompt.action.autoApprove.managed": "조직에서 수동 승인을 요구합니다. 저장된 설정은 변경되지 않았습니다.",
+  "prompt.action.autoApprove.unavailable": "권한 정책을 확인할 수 있을 때까지 자동 승인을 사용할 수 없습니다.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "조직에서 '제한 없음' 모드를 허용하지 않습니다.",
   "prompt.action.enhanceDescription":
     "'프롬프트 향상' 버튼은 추가 컨텍스트, 명확화 또는 재구성을 제공하여 요청을 개선합니다. 여기에 요청을 입력한 다음 버튼을 다시 클릭하여 작동 방식을 확인해보세요.",
   "prompt.action.sandbox.enable": "샌드박스 활성화",
@@ -305,6 +308,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "이 명령에만 적용되며, 파일 시스템 및 네트워크 제한을 해제하고 명령 전체를 실행합니다. Git은 .git에 기록해야 하며, 이 경로는 샌드박스에서 읽기 전용이고 연결된 worktree에서는 해당 worktree 밖에 있습니다. Bash 허용 규칙과 자동 승인은 이 프롬프트를 자동으로 승인하지 않습니다.",
   "ui.permission.manageAutoApprove": "자동 승인 규칙 관리",
+  "ui.permission.managedApproval": "이 작업을 수행하려면 조직 정책에 따라 일회성 승인이 필요합니다.",
   "ui.permission.reject": "거부",
   "ui.permission.feedbackPlaceholder": "Kilo가 다르게 하길 원하는 내용을 알려주세요",
   "ui.permission.feedbackHint": "Enter로 거부, Esc로 취소",
@@ -314,6 +318,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "허용 목록에서 제거",
   "ui.permission.rule.addToDenied": "거부 목록에 추가",
   "ui.permission.rule.removeFromDenied": "거부 목록에서 제거",
+  "ui.permission.rule.fromConfig": "구성 파일에서 관리됨",
   "ui.permission.toolLabel.read": "읽기",
   "ui.permission.toolLabel.edit": "편집",
   "ui.permission.toolLabel.write": "쓰기",
@@ -449,6 +454,8 @@ export const dict = {
   "settings.providers.section.popular": "인기 공급자",
   "settings.providers.select.placeholder": "공급자 선택...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "조직에서 추론에 로컬 자격 증명을 사용하는 것을 제한합니다. 이 컨텍스트에서는 조직의 모델을 선택하세요.",
   "settings.providers.tag.environment": "환경",
   "settings.providers.tag.config": "구성",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -639,6 +646,7 @@ export const dict = {
   "deviceAuth.status.waiting": "인증 대기 중...",
   "deviceAuth.status.success": "로그인 성공!",
   "deviceAuth.status.failed": "로그인 실패",
+  "deviceAuth.error.rateLimited": "로그인 시도가 너무 많습니다. {{delay}} 후에 다시 시도해 주세요.",
   "deviceAuth.error.detailsTitle": "로그인 오류 상세 정보",
   "deviceAuth.status.cancelled": "로그인 취소됨",
   "deviceAuth.action.tryAgain": "다시 시도",
@@ -652,7 +660,16 @@ export const dict = {
 
   "profile.title": "프로필",
   "profile.notLoggedIn": "로그인하지 않음",
+  "profile.expired": "Kilo 로그인이 만료되었거나 취소되었습니다. 계속하려면 다시 로그인하세요.",
+  "profile.unavailable": "Kilo 프로필을 불러올 수 없습니다. 지금은 Kilo에 연결할 수 없을 수 있습니다.",
+  "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
   "profile.action.login": "Kilo Code로 로그인",
+  "profile.reconnect.confirm.title": "이 Kilo 계정이 맞나요?",
+  "profile.reconnect.confirm.description":
+    "Kilo가 이 기기에 저장된 계정을 확인하지 못해 로그인한 계정을 확인했습니다. 승인하면 동일한 계정이 유지됩니다.",
+  "profile.reconnect.confirm.account": "{account}(으)로 다시 연결",
+  "profile.reconnect.cancel": "취소",
+  "deviceAuth.title.reconnect": "Kilo 계정을 다시 연결하는 중",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
   "profile.usage.title": "요금제 및 사용량",
@@ -712,9 +729,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "모든 제공업체의 모델에서 웹 검색을 사용할 수 있도록 합니다.",
   "settings.checkpoints.title": "체크포인트",
   "settings.display.title": "디스플레이",
-  "settings.autocomplete.title": "자동 완성",
-  "settings.autocomplete.model.title": "자동 완성 모델",
-  "settings.autocomplete.model.description": "인라인 코드 완성에 사용되는 모델 선택",
   "settings.notifications.title": "알림",
   "settings.context.title": "컨텍스트",
 
@@ -803,6 +817,7 @@ export const dict = {
   "session.costAlert.header": "세션 비용 알림",
   "session.costAlert.continue": "계속",
   "session.costAlert.question": "이 세션이 세션별 알림 기준 {{limit}}을 방금 넘었고 비용은 {{cost}}입니다. 계속할까요?",
+  "session.costAlert.question.hidden": "이 세션의 비용이 알림 기준에 도달했습니다. 계속할까요?",
   "session.costAlert.stop": "중지",
 
   "ui.sessionTurn.cancel": "취소",
@@ -811,6 +826,9 @@ export const dict = {
 
   "dialog.model.noProviders": "공급자 없음",
   "dialog.model.unavailable": "Kilo 모델을 사용할 수 없음",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) 모델을 사용할 수 없습니다. 공급자에 다시 연결하거나 다른 모델을 선택하세요.",
+  "dialog.model.loadFailed": "이 프로젝트의 공급자를 불러올 수 없습니다.",
 
   "prompt.placeholder.connecting": "서버에 연결 중...",
   "prompt.placeholder.error": "연결에 실패했습니다. 출력 패널을 확인하거나 확장 프로그램을 다시 시작하세요.",
@@ -860,8 +878,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "원격 측정",
   "settings.aboutKiloCode.telemetry.description":
-    '원격 측정은 VS Code에 내장된 원격 측정 설정으로 제어됩니다. 비활성화하려면 설정 > 원격 측정 > 원격 측정 수준으로 이동하여 "off"로 설정하세요. 변경 사항을 적용하려면 VS Code를 다시 시작하세요.',
-  "settings.aboutKiloCode.telemetry.openSettings": "원격 측정 설정 열기",
+    "이 스위치로 Kilo의 원격 측정 설정을 변경할 수 있습니다. VS Code나 실행 환경에서 원격 측정을 비활성화하면 계속 꺼진 상태로 유지됩니다.",
+  "settings.aboutKiloCode.telemetry.toggle": "원격 측정 사용",
+  "settings.aboutKiloCode.telemetry.saveFailed": "원격 측정 설정을 업데이트하지 못했습니다",
 
   "settings.agentBehaviour.subtab.agents": "에이전트",
   "settings.agentBehaviour.subtab.mcpServers": "MCP 서버",
@@ -885,13 +904,6 @@ export const dict = {
 
   "common.add": "추가",
 
-  "settings.autocomplete.autoTrigger.title": "자동 인라인 완성 활성화",
-  "settings.autocomplete.autoTrigger.description": "입력 시 인라인 완성 제안을 자동으로 표시",
-  "settings.autocomplete.smartKeybinding.title": "스마트 인라인 작업 키바인딩 활성화",
-  "settings.autocomplete.smartKeybinding.description": "인라인 작업을 트리거하는 스마트 키바인딩 사용",
-  "settings.autocomplete.chatAutocomplete.title": "채팅 텍스트 영역 자동완성 활성화",
-  "settings.autocomplete.chatAutocomplete.description": "채팅 텍스트 영역에서 자동완성 제안 표시",
-  "settings.autocomplete.modelsHint": "자동 완성에 사용되는 모델을 선택하려면 모델 설정을 참조하세요.",
   "settings.notifications.sounds": "소리",
   "settings.notifications.enable.title": "소리 알림 활성화",
   "settings.notifications.enable.description":
@@ -1310,7 +1322,17 @@ export const dict = {
   "settings.providers.notSet": "설정되지 않음 (서버 기본값 사용)",
   "dialog.model.notSet": "설정되지 않음",
   "profile.personalAccount": "개인 계정",
+  "profile.policyOrganization": "조직 정책",
+  "profile.policyOrganization.hint":
+    "선택한 조직에 따라 로컬에서 적용되는 정책과 Kilo Gateway에서 사용할 수 있는 모델이 결정됩니다. Kilo Gateway 요청과 요금은 해당 조직에 귀속됩니다. 클라우드 기록은 변경되지 않습니다.",
+  "profile.policyOrganization.switchFailed": "조직 정책 변경을 확인하지 못했습니다.",
+  "profile.policyOrganization.denied": "브라우저에서 조직 정책 변경이 승인되지 않았습니다.",
+  "profile.policyOrganization.expired":
+    "브라우저에서 승인할 수 있는 시간이 지났습니다. 조직 정책을 다시 변경해 보세요.",
+  "profile.policyOrganization.accountMismatch": "브라우저에서 VS Code와 동일한 Kilo 계정으로 변경을 승인하세요.",
   "profile.switchingAccount": "계정 전환 중…",
+  "profile.unavailableAccount": "사용할 수 없는 계정",
+  "profile.switchFailed": "계정 전환을 확인하지 못했습니다.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ko.ts
 
   "question.summary": "{{total}}개 질문 중 {{n}}번째",
@@ -1395,6 +1417,9 @@ export const dict = {
   "settings.saveBar.cancel": "취소",
   "settings.saveBar.saving": "저장 중…",
   "settings.saveBar.saveFailed": "설정을 저장할 수 없습니다",
+  "settings.saveBar.dismissError": "닫기",
+  "settings.saveBar.unconfirmedWrite": "확장 프로그램 호스트가 “{{name}}”을(를) 확인하지 않았습니다.",
+  "settings.saveBar.unconfirmedSave": "확장 프로그램 호스트가 저장을 확인하지 않았습니다. 다시 시도하세요.",
   "notifications.action.next": "다음",
   "notifications.action.close": "닫기",
   "notifications.action.tryModel": "{{model}} 시도",

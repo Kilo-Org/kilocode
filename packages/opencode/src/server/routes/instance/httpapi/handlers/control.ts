@@ -2,7 +2,6 @@ import { Auth } from "@/auth"
 // kilocode_change start
 import {
   invalidateAfterProviderAuthChange,
-  invalidatePresence,
 } from "@/kilocode/server/provider-auth-lifecycle"
 // kilocode_change end
 import { Effect } from "effect"
@@ -11,6 +10,8 @@ import { RootHttpApi } from "../api"
 import { LogInput } from "../groups/control"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { remove as removeAuth } from "@/kilocode/auth/remove" // kilocode_change
+import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kilocode_change
+import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 
 export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (handlers) =>
   Effect.gen(function* () {
@@ -20,9 +21,9 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
       params: { providerID: ProviderV2.ID }
       payload: Auth.Info
     }) {
+      if (isKiloAuthKey(ctx.params.providerID)) yield* denyUnsupportedKiloOperation // kilocode_change
       yield* auth.set(ctx.params.providerID, ctx.payload).pipe(Effect.orDie)
       // kilocode_change start - drop old presence socket before instance disposal on Kilo auth changes
-      if (ctx.params.providerID === "kilo") yield* invalidatePresence()
       yield* invalidateAfterProviderAuthChange(ctx.params.providerID)
       // kilocode_change end
       return true
@@ -32,8 +33,11 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
       params: { providerID: ProviderV2.ID }
     }) {
       // kilocode_change start
+      if (isKiloAuthKey(ctx.params.providerID)) {
+        const outcome = yield* managedAccountOperation((account) => account.logout())
+        return outcome === "local_reset" ? outcome : true
+      }
       yield* removeAuth(ctx.params.providerID)
-      if (ctx.params.providerID === "kilo") yield* invalidatePresence()
       yield* invalidateAfterProviderAuthChange(ctx.params.providerID)
       // kilocode_change end
       return true

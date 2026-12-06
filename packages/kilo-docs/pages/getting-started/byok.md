@@ -1,6 +1,6 @@
 ---
 title: "Bring Your Own Key (BYOK)"
-description: "Use your own API keys or connect a ChatGPT subscription with Kilo Gateway while retaining platform features"
+description: "Use your own API keys, connect a ChatGPT subscription, or link Claude billing with Kilo Gateway while retaining platform features"
 ---
 
 # Bring Your Own Key (BYOK)
@@ -8,6 +8,8 @@ description: "Use your own API keys or connect a ChatGPT subscription with Kilo 
 Bring Your Own Key (BYOK) lets you use your own API keys when using the Kilo Gateway, while retaining Kilo platform features like Code Reviews and Cloud Agents.
 
 You can also connect a ChatGPT subscription from this page without an API key. [ChatGPT connections](/docs/getting-started/byok#connect-a-chatgpt-subscription) and [provider API keys](/docs/getting-started/byok#add-a-byok-key) have different setup and billing behavior.
+
+For Claude models, we recommend [linking a Claude API organization](/docs/getting-started/byok#link-claude-billing) instead of saving an Anthropic API key. Anthropic bills your organization directly and no key leaves it.
 
 A user or organization may want to use BYOK to:
 
@@ -67,6 +69,14 @@ Connect **OpenAI (ChatGPT subscription)** on the [BYOK page](https://app.kilo.ai
 
 See [ChatGPT subscription setup](/docs/ai-providers/openai-chatgpt-plus-pro#connect-your-subscription-to-kilo) for connection steps, personal and organization scope, and billing details.
 
+## Link Claude billing
+
+Link a Claude API organization on the [BYOK page](https://app.kilo.ai/byok) with the **Claude (linked billing)** card. Anthropic then bills that organization directly for Claude models used through the Kilo Gateway. No Anthropic API key is needed.
+
+Linked billing uses API pricing, not a Claude Pro or Max subscription. In an organization, only owners and admins can set it up, and one link covers every member.
+
+See [Claude linked billing](/docs/ai-providers/claude-linked-billing) for setup steps.
+
 ## Add a BYOK key
 
 1. Log into the Kilo platform and select the account or organization you want to add the BYOK key to.
@@ -110,7 +120,7 @@ Your IAM user or role must have the following permissions:
 
 ### Azure Foundry configuration
 
-Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint, such as `my-resource` from `my-resource.openai.azure.com`:
+Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint only, such as `my-resource` from `https://my-resource.openai.azure.com`, not the full URL:
 
 ```json
 {
@@ -119,7 +129,16 @@ Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourc
 }
 ```
 
-If your deployment names differ from the gateway model IDs, add `modelMappings` to map each model to its Azure deployment:
+Before you add the key:
+
+- Keep key-based (local) authentication enabled on the Azure resource. Kilo authenticates with the API key.
+- Deploy the models you want to use on that resource. Not every model is available in every Azure region or deployment type, so check Microsoft's [model region availability](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) before you create the resource. Newer models are the most likely to be missing from a region. For example, as of December 2026 the GPT-6.2 models can't be deployed in East US 2 or North Europe. Treat the Microsoft page as the source of truth.
+
+#### Deployment names
+
+Without a mapping, Kilo calls the Azure deployment named after the Kilo model ID without the `openai/` prefix. For example, `openai/gpt-6.2-sol` calls the deployment `gpt-6.2-sol`. If you name each deployment exactly after the model, you don't need `modelMappings`.
+
+If your deployment names differ from the model names, add `modelMappings` to map each model to its Azure deployment:
 
 ```json
 {
@@ -127,19 +146,50 @@ If your deployment names differ from the gateway model IDs, add `modelMappings` 
   "resourceName": "my-resource",
   "modelMappings": [
     {
-      "gatewayModelSlug": "openai/gpt-5.4-nano",
-      "customModelId": "my-gpt-5-4-nano-deployment"
+      "gatewayModelSlug": "openai/gpt-6.2-sol",
+      "customModelId": "my-sol-deployment"
     }
   ]
 }
 ```
 
+| Field | Description |
+|---|---|
+| `gatewayModelSlug` | The Kilo model ID |
+| `customModelId` | Your Azure deployment name |
+
+Models without a mapping still use the default deployment name when other models in the same credential are mapped. To change mappings later, update the key and paste the full JSON again.
+
+To confirm that traffic uses your key, open the resource in Azure Monitor, go to **Metrics**, and split **Azure OpenAI Requests** by deployment.
+
+#### Troubleshooting
+
+If a request fails with this error, Azure found no deployment with the requested name on your resource:
+
+```text
+[BYOK] The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again.
+```
+
+Kilo returns Azure's error and doesn't fall back to Kilo's keys. Check these causes:
+
+- **The model isn't deployed.** For example, `gpt-6.2-sol` is deployed but `gpt-6.2-astra` is selected. Deploy the model or select the deployed one.
+- **The deployment has a custom name.** Add a `modelMappings` entry, or rename the deployment to the model name.
+- **`resourceName` points to a different resource.** Correct it.
+- **The resource is in a region where the model isn't available.** Create the resource in a supported region.
+- **The deployment is new.** Wait about 5 minutes and retry.
+
+To list the deployment names on a resource, run:
+
+```bash
+az cognitiveservices account deployment list -n <resource> -g <resource-group> --query "[].{deployment:name, model:properties.model.name}" -o table
+```
+
 ## How Bring Your Own Key works
 
-These rules apply to saved API keys. Eligible requests use a connected ChatGPT subscription first.
+These rules apply to saved API keys. Eligible requests use a connected ChatGPT subscription or a Claude billing link first.
 
 - When you use the **Kilo Gateway** provider, Kilo checks if there's a BYOK key for the selected model's provider.
-- If a matching BYOK key exists and the request is not served by a connected subscription like ChatGPT, the request is routed using your key.
+- If a matching BYOK key exists and the request is not served by a connected subscription like ChatGPT or a Claude billing link, the request is routed using your key.
 - If the key is invalid, the request fails. It does not fall back to using Kilo's keys.
 - Subscription-based providers (such as the Z.ai Coding Plan or Kimi Code) only expose the models included in that plan. Select one of those models to route traffic through your subscription.
 

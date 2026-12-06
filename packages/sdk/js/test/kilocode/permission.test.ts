@@ -5,6 +5,35 @@ import { permissionSettled, respondToPermission } from "../../src/kilocode/permi
 const route = { requestID: "p1", directory: "/worktree" }
 
 describe("respondToPermission", () => {
+  it.each(["always-rules", "reply"])("reports a boolean refusal from %s without replaying it", async (endpoint) => {
+    const paths: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname
+        paths.push(path)
+        return Response.json(!path.endsWith(endpoint))
+      },
+    })
+    try {
+      const result = await respondToPermission(createKiloClient({ baseUrl: server.url.href }), {
+        ...route,
+        reply: "once",
+        approvedAlways: ["bun *"],
+        deniedAlways: [],
+      })
+      expect(result.refused).toBe(true)
+      expect(result.error).toBeInstanceOf(Error)
+      expect(paths).toEqual(
+        endpoint === "reply"
+          ? ["/permission/p1/always-rules", "/permission/p1/reply"]
+          : ["/permission/p1/always-rules"],
+      )
+    } finally {
+      await server.stop(true)
+    }
+  })
+
   it("saves rules then replies", async () => {
     const paths: string[] = []
     const server = Bun.serve({
@@ -23,6 +52,33 @@ describe("respondToPermission", () => {
       })
       expect(result.error).toBeUndefined()
       expect(paths).toEqual(["/permission/p1/always-rules", "/permission/p1/reply"])
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  it("sends the cleared patterns with the rule save", async () => {
+    const bodies: unknown[] = []
+    const paths: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        paths.push(new URL(request.url).pathname)
+        if (request.method === "POST") bodies.push(await request.json())
+        return Response.json(true)
+      },
+    })
+    try {
+      const result = await respondToPermission(createKiloClient({ baseUrl: server.url.href }), {
+        ...route,
+        reply: "once",
+        approvedAlways: [],
+        deniedAlways: [],
+        removedAlways: ["bun *"],
+      })
+      expect(result.error).toBeUndefined()
+      expect(paths).toEqual(["/permission/p1/always-rules", "/permission/p1/reply"])
+      expect(bodies[0]).toMatchObject({ approvedAlways: [], deniedAlways: [], removedAlways: ["bun *"] })
     } finally {
       await server.stop(true)
     }

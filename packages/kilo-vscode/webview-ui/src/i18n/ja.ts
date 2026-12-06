@@ -228,6 +228,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自動承認が有効です。権限リクエストは自動的に承認されます。",
   "prompt.action.autoApprove.disabled": "自動承認が無効です。クリックすると権限リクエストを自動的に承認します。",
   "prompt.action.autoApprove.sandboxExcluded": "サンドボックスからの脱出プロンプトは常に対象外です。",
+  "prompt.action.autoApprove.managed": "所属する組織では手動での承認が必要です。保存済みの設定は変更されていません。",
+  "prompt.action.autoApprove.unavailable": "権限ポリシーを確認できるまで、自動承認は利用できません。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "所属する組織では「制限なし」モードを使用できません。",
   "prompt.action.enhanceDescription":
     "「プロンプトを強化」ボタンは、追加コンテキスト、説明、または言い換えを提供することで、リクエストを改善します。ここにリクエストを入力し、ボタンを再度クリックして動作を確認してください。",
   "prompt.action.indexing": "インデックス設定",
@@ -305,6 +308,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "このコマンドに限り、ファイルシステムとネットワークの制限を外してコマンド全体を実行します。Git は .git に書き込む必要があります。.git はサンドボックス内では読み取り専用で、リンクされた worktree では worktree の外にあります。Bash の許可ルールと自動承認がこのプロンプトを自動で承認することはありません。",
   "ui.permission.manageAutoApprove": "自動承認ルールを管理",
+  "ui.permission.managedApproval": "所属する組織では、この操作に対して一度限りの承認が必要です。",
   "ui.permission.reject": "拒否",
   "ui.permission.feedbackPlaceholder": "Kilo にどう変更してほしいか伝える",
   "ui.permission.feedbackHint": "Enter で拒否、Esc でキャンセル",
@@ -314,6 +318,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "許可リストから削除",
   "ui.permission.rule.addToDenied": "拒否リストに追加",
   "ui.permission.rule.removeFromDenied": "拒否リストから削除",
+  "ui.permission.rule.fromConfig": "構成ファイルで管理されています",
   "ui.permission.toolLabel.read": "読み取り",
   "ui.permission.toolLabel.edit": "編集",
   "ui.permission.toolLabel.write": "書き込み",
@@ -489,6 +494,8 @@ export const dict = {
   "settings.providers.section.popular": "人気のプロバイダー",
   "settings.providers.select.placeholder": "プロバイダーを選択...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "所属する組織では、ローカルに設定した認証情報を推論に使用することが制限されています。このコンテキストでは、組織のモデルを選択してください。",
   "settings.providers.tag.environment": "環境",
   "settings.providers.tag.config": "設定",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -680,6 +687,7 @@ export const dict = {
   "deviceAuth.status.waiting": "認証を待っています...",
   "deviceAuth.status.success": "ログイン成功！",
   "deviceAuth.status.failed": "ログイン失敗",
+  "deviceAuth.error.rateLimited": "ログインの試行回数が多すぎます。{{delay}}後にもう一度お試しください。",
   "deviceAuth.error.detailsTitle": "ログインエラーの詳細",
   "deviceAuth.status.cancelled": "ログインがキャンセルされました",
   "deviceAuth.action.tryAgain": "再試行",
@@ -693,7 +701,16 @@ export const dict = {
 
   "profile.title": "プロフィール",
   "profile.notLoggedIn": "ログインしていません",
+  "profile.expired": "Kilo のログインの有効期限が切れたか、取り消されました。続行するには再度サインインしてください。",
+  "profile.unavailable": "Kilo プロフィールを読み込めませんでした。現在 Kilo に接続できない可能性があります。",
+  "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
   "profile.action.login": "Kilo Codeでログイン",
+  "profile.reconnect.confirm.title": "これはあなたの Kilo アカウントですか？",
+  "profile.reconnect.confirm.description":
+    "Kilo はこのデバイスに保存されたアカウントを確認できなかったため、サインインしたアカウントを確認しました。承認すると同じアカウントが維持されます。",
+  "profile.reconnect.confirm.account": "{account} として再接続",
+  "profile.reconnect.cancel": "キャンセル",
+  "deviceAuth.title.reconnect": "Kilo アカウントを再接続しています",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
   "profile.usage.title": "プランと使用状況",
@@ -753,9 +770,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "すべてのプロバイダーのモデルでウェブ検索を利用できるようにします。",
   "settings.checkpoints.title": "チェックポイント",
   "settings.display.title": "表示",
-  "settings.autocomplete.title": "オートコンプリート",
-  "settings.autocomplete.model.title": "オートコンプリートモデル",
-  "settings.autocomplete.model.description": "インラインでのコード補完に使用するモデルを選択します",
   "settings.notifications.title": "通知",
   "settings.context.title": "コンテキスト",
 
@@ -805,6 +819,7 @@ export const dict = {
   "session.costAlert.continue": "続行",
   "session.costAlert.question":
     "このセッションは、セッションごとのアラートしきい値 {{limit}} を超え、現在のコストは {{cost}} です。続行しますか？",
+  "session.costAlert.question.hidden": "このセッションのコストがアラートしきい値に達しました。続行しますか？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "キャンセル",
@@ -813,6 +828,9 @@ export const dict = {
 
   "dialog.model.noProviders": "プロバイダーなし",
   "dialog.model.unavailable": "Kilo モデルを利用できません",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) を利用できません。プロバイダーに再接続するか、別のモデルを選択してください。",
+  "dialog.model.loadFailed": "このプロジェクトのプロバイダーを読み込めませんでした。",
 
   "prompt.placeholder.connecting": "サーバーに接続中...",
   "prompt.placeholder.error": "接続に失敗しました。出力パネルを確認するか、拡張機能を再起動してください。",
@@ -864,8 +882,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "テレメトリ",
   "settings.aboutKiloCode.telemetry.description":
-    "テレメトリは VS Code の組み込みテレメトリ設定によって制御されます。無効にするには、設定 > テレメトリ > Telemetry Level に移動して「off」に設定してください。変更を適用するには、VS Code を再起動してください。",
-  "settings.aboutKiloCode.telemetry.openSettings": "テレメトリ設定を開く",
+    "このスイッチで Kilo のテレメトリ設定を変更できます。VS Code や実行環境でテレメトリが無効になっている場合は、無効のままです。",
+  "settings.aboutKiloCode.telemetry.toggle": "テレメトリを有効にする",
+  "settings.aboutKiloCode.telemetry.saveFailed": "テレメトリ設定を更新できませんでした",
 
   "settings.agentBehaviour.subtab.agents": "エージェント",
   "settings.agentBehaviour.subtab.mcpServers": "MCPサーバー",
@@ -890,13 +909,6 @@ export const dict = {
 
   "common.add": "追加",
 
-  "settings.autocomplete.autoTrigger.title": "自動インライン補完を有効にする",
-  "settings.autocomplete.autoTrigger.description": "入力時にインライン補完の提案を自動的に表示",
-  "settings.autocomplete.smartKeybinding.title": "スマートインラインタスクキーバインドを有効にする",
-  "settings.autocomplete.smartKeybinding.description": "インラインタスクをトリガーするスマートキーバインドを使用",
-  "settings.autocomplete.chatAutocomplete.title": "チャットの自動補完を有効にする",
-  "settings.autocomplete.chatAutocomplete.description": "チャットテキストエリアに自動補完の提案を表示",
-  "settings.autocomplete.modelsHint": "オートコンプリートに使用するモデルを選択するには、モデル設定をご覧ください。",
   "settings.notifications.sounds": "サウンド",
   "settings.notifications.enable.title": "サウンド通知を有効にする",
   "settings.notifications.enable.description":
@@ -1327,7 +1339,18 @@ export const dict = {
   "settings.providers.notSet": "未設定（サーバーのデフォルトを使用）",
   "dialog.model.notSet": "未設定",
   "profile.personalAccount": "個人アカウント",
+  "profile.policyOrganization": "組織ポリシー",
+  "profile.policyOrganization.hint":
+    "選択した組織によって、ローカルで適用されるポリシーと Kilo Gateway で利用できるモデルが決まります。Kilo Gateway へのリクエストとその請求は、その組織に紐づきます。クラウド上の履歴は変わりません。",
+  "profile.policyOrganization.switchFailed": "組織ポリシーの変更を確認できませんでした。",
+  "profile.policyOrganization.denied": "ブラウザーで組織ポリシーの変更が承認されませんでした。",
+  "profile.policyOrganization.expired":
+    "ブラウザーでの承認期限が切れました。組織ポリシーの変更をもう一度お試しください。",
+  "profile.policyOrganization.accountMismatch":
+    "VS Code と同じ Kilo アカウントを使い、ブラウザーで変更を承認してください。",
   "profile.switchingAccount": "アカウントを切り替え中…",
+  "profile.unavailableAccount": "利用できないアカウント",
+  "profile.switchFailed": "アカウントの切り替えを確認できませんでした。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ja.ts
 
   "question.summary": "{{total}} 問中 {{n}} 問目",
@@ -1412,6 +1435,9 @@ export const dict = {
   "settings.saveBar.cancel": "キャンセル",
   "settings.saveBar.saving": "保存中…",
   "settings.saveBar.saveFailed": "設定を保存できませんでした",
+  "settings.saveBar.dismissError": "閉じる",
+  "settings.saveBar.unconfirmedWrite": "「{{name}}」 は拡張機能ホストによって確認されませんでした。",
+  "settings.saveBar.unconfirmedSave": "保存は拡張機能ホストによって確認されませんでした。もう一度お試しください。",
   "notifications.action.next": "次へ",
   "notifications.action.close": "閉じる",
   "notifications.action.tryModel": "{{model}}を試す",

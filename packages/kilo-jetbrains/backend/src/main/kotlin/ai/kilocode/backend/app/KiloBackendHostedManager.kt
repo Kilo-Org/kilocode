@@ -9,12 +9,31 @@ import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.HostedAgentDto
+import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
+import ai.kilocode.rpc.dto.HostedDeleteResultDto
+import ai.kilocode.rpc.dto.HostedDeletionDto
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedIDs
+import ai.kilocode.rpc.dto.HostedMutationResultDto
+import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
+import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
+import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
+import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
@@ -36,26 +55,31 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -63,6 +87,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -84,9 +109,29 @@ class KiloBackendHostedManager(
         private const val SESSION_LIMIT = "50"
         private const val MAX_BACKOFF_MS = 10_000L
         private const val INITIAL_BACKOFF_MS = 500L
+        private const val OUTPUT_LIMIT = 65_536
+        private const val ATTEMPT_LIMIT = 2
+        internal const val COLLECTOR_CAPACITY = 128
         private val MODEL = Regex("[a-zA-Z0-9._/\\-:~]{1,255}")
         private val AGENT = Regex("[a-z][a-z0-9-]{0,49}")
         private val MESSAGE = Regex("msg_[0-9a-f]{12}[0-9A-Za-z]{14}")
+        private val GITHUB = Regex("[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+")
+        private val UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+        private const val MAX_REPOSITORY_ID = 9_007_199_254_740_991L
+        private const val UNSUPPORTED = "hosted_workspace_repository_unsupported"
+        private const val ACCESS_DENIED = "hosted_workspace_repository_access_denied"
+        private const val CATALOG_UNAVAILABLE = "hosted_workspace_repository_catalog_unavailable"
+        private val REPOSITORY_ERRORS = mapOf(
+            "hosted_workspace_repository_scope_required" to 400,
+            "hosted_workspace_repository_duplicate" to 400,
+            "hosted_workspace_repository_path_conflict" to 400,
+            ACCESS_DENIED to 403,
+            "hosted_workspace_repository_unavailable" to 404,
+            "hosted_workspace_repository_integration_ambiguous" to 409,
+            CATALOG_UNAVAILABLE to 503,
+            UNSUPPORTED to 503,
+        )
+        private val CREATE_CONFLICTS = setOf("creation_in_progress", "operation_key_reuse_mismatch", "session_create_intent_conflict")
     }
 
     private class Attachment(
@@ -112,9 +157,145 @@ class KiloBackendHostedManager(
         var snapshot = false
         var generation: String? = null
         val revision = java.util.concurrent.atomic.AtomicLong()
+        private val replay = linkedMapOf<Triple<String, String?, String?>, HostedSystemEventDto>()
+        private val attempts = linkedMapOf<String, Double>()
+        private val collectors = mutableSetOf<Collector>()
 
         val retained: Boolean get() = retainers > 0
         val unused: Boolean get() = retainers == 0 && subscribers == 0 && calls == 0
+
+        @Synchronized
+        fun subscribe(collector: Collector) {
+            replay.values.forEach(collector::offer)
+            collectors.add(collector)
+        }
+
+        @Synchronized
+        fun unsubscribe(collector: Collector) {
+            collectors.remove(collector)
+            collector.close()
+        }
+
+        @Synchronized
+        fun publish(event: HostedSystemEventDto) {
+            val attempt = event.attemptID
+            if (event.kind == "preparing" && attempt != null) {
+                if (attempt !in attempts && attempts.size == ATTEMPT_LIMIT) {
+                    val oldest = attempts.entries.first()
+                    // Cloud replays every attempt before its independent steps. An evicted
+                    // historical step must not displace the current attempt's diagnostics.
+                    if (event.observedAt > 0 && oldest.value > event.observedAt) return
+                    attempts.remove(oldest.key)
+                    replay.keys.removeAll { it.second == oldest.key }
+                }
+                attempts[attempt] = maxOf(attempts[attempt] ?: 0.0, event.observedAt)
+            }
+            // Keep the latest envelope for every attempt/step, not the last N events globally.
+            val step = event.stepID ?: event.step?.takeUnless { event.action?.startsWith("attempt_") == true }
+            val key = Triple(event.kind, event.attemptID, step)
+            val previous = replay[key]
+            val failed = event.action in setOf("failed", "step_failed", "attempt_failed")
+            val before = previous?.revision
+            val revision = event.revision
+            if (event.kind == "preparing") {
+                if (previous?.action in setOf("failed", "step_failed", "attempt_failed") && !failed) return
+                if (before != null && revision != null) {
+                    if (before > revision) return
+                    if (before == revision && event.action == "step_output") return
+                }
+            }
+            val value = if (event.kind == "preparing" && step != null) {
+                val output = when {
+                    event.action == "step_started" -> event.output
+                    event.action == "step_output" && event.output != null -> previous?.output.orEmpty() + event.output
+                    event.output != null -> event.output
+                    else -> previous?.output
+                }
+                val bytes = output?.toByteArray(Charsets.UTF_8)
+                var offset = ((bytes?.size ?: 0) - OUTPUT_LIMIT).coerceAtLeast(0)
+                // A byte-tail cut may land inside a UTF-8 code point.
+                while (bytes?.getOrNull(offset)?.toInt()?.and(0xC0) == 0x80) offset++
+                val tail = bytes?.decodeToString(startIndex = offset)
+                event.copy(
+                    stepKind = event.stepKind ?: previous?.stepKind,
+                    output = tail,
+                    outputTruncated = event.outputTruncated || (bytes?.size ?: 0) > OUTPUT_LIMIT ||
+                        (event.action != "step_started" && (event.output == null || event.action == "step_output") &&
+                            previous?.outputTruncated == true),
+                    detail = if (!failed || tail == null || tail.isEmpty()) event.detail else {
+                        val header = event.detail?.removeSuffix(event.output?.let { "\n$it" }.orEmpty())
+                            ?: previous?.detail?.removeSuffix(previous.output?.let { "\n$it" }.orEmpty())
+                            ?: "${event.message ?: previous?.message ?: "Preparation step"} failed"
+                        "$header\n$tail"
+                    },
+                )
+            } else event
+            replay.remove(key)
+            replay[key] = value
+            collectors.forEach { it.offer(value) }
+        }
+
+        @Synchronized
+        fun close() {
+            val channels = collectors.toList()
+            collectors.clear()
+            replay.clear()
+            attempts.clear()
+            channels.forEach { it.close() }
+        }
+    }
+
+    internal class Collector {
+        private val queue = ArrayDeque<HostedSystemEventDto>()
+        private val wake = Channel<Unit>(Channel.CONFLATED)
+        private var closed = false
+
+        @Synchronized
+        fun offer(event: HostedSystemEventDto) {
+            if (closed) return
+            if (event.action == "step_output") {
+                val step = event.stepID ?: event.step
+                val index = queue.indexOfLast {
+                    it.action == "step_output" && it.attemptID == event.attemptID && (it.stepID ?: it.step) == step
+                }
+                if (index >= 0) {
+                    queue[index] = event
+                    wake.trySend(Unit)
+                    return
+                }
+            }
+            queue.addLast(event)
+            while (queue.size > COLLECTOR_CAPACITY) {
+                val index = queue.indexOfFirst {
+                    it.action == "step_output" || (it.kind == "preparing" && !terminal(it))
+                }
+                // The bound is hard even when every queued event is protected. Keep the newest
+                // event by evicting the oldest protected one once no coalescible event remains.
+                queue.removeAt(if (index >= 0) index else 0)
+            }
+            wake.trySend(Unit)
+        }
+
+        suspend fun receive(): HostedSystemEventDto? {
+            while (true) {
+                synchronized(this) {
+                    if (queue.isNotEmpty()) return queue.removeAt(0)
+                    if (closed) return null
+                }
+                wake.receive()
+            }
+        }
+
+        @Synchronized
+        fun close() {
+            closed = true
+            wake.trySend(Unit)
+        }
+
+        private fun terminal(event: HostedSystemEventDto): Boolean =
+            event.failure != null ||
+                event.action in setOf("failed", "step_failed", "attempt_failed", "attempt_completed") ||
+                (event.kind == "cloud.status" && event.cloudStatus == "error")
     }
 
     private class HostedHttpException(val code: Int, message: String) : RuntimeException(message)
@@ -133,10 +314,6 @@ class KiloBackendHostedManager(
     private val _statuses = MutableStateFlow<Map<String, SessionStatusDto>>(emptyMap())
     val statuses: StateFlow<Map<String, SessionStatusDto>> = _statuses.asStateFlow()
 
-    // Replayed so a workspace editor opened just after attach still gets the latest preparation step.
-    private val _system = MutableSharedFlow<HostedSystemEventDto>(replay = 8, extraBufferCapacity = 64)
-    val systemEvents = _system.asSharedFlow()
-
     private var api: DefaultApi? = null
     private var http: OkHttpClient? = null
     private var base: String? = null
@@ -146,6 +323,10 @@ class KiloBackendHostedManager(
     @Volatile
     private var started = false
 
+    // start/stop/close are serialized on the manager monitor: the app service calls them from the
+    // app load coroutine (a CLI restart) and from sign-out/shutdown at the same time, and an
+    // interleaved pair would leave `started` true with null transport fields.
+    @Synchronized
     fun start(api: DefaultApi, http: OkHttpClient, port: Int, chat: KiloBackendChatManager) {
         val endpoint = "http://127.0.0.1:$port"
         val changed = started && (this.api !== api || this.http !== http || base != endpoint || this.chat !== chat)
@@ -157,6 +338,15 @@ class KiloBackendHostedManager(
         if (started && !changed) return
         if (started) rebind(previous)
         started = true
+        begin(chat)
+        log.info("Hosted session manager started")
+    }
+
+    private fun begin(chat: KiloBackendChatManager) {
+        statusJob?.cancel()
+        statusJob = null
+        lifecycle?.cancel()
+        lifecycle = null
         lifecycle = CoroutineScope(cs.coroutineContext + SupervisorJob(cs.coroutineContext[Job]))
         statusJob = lifecycle!!.launch(start = CoroutineStart.UNDISPATCHED) {
             chat.events.collect { event ->
@@ -166,6 +356,19 @@ class KiloBackendHostedManager(
                     }
                     is ChatEventDto.SessionIdle -> if (HostedIDs.isSession(event.sessionID)) {
                         _statuses.update { it + (event.sessionID to SessionStatusDto("idle")) }
+                    }
+                    // Local sessions get `busy` from the server's session.status stream; the Cloud
+                    // session host only reliably emits the turn lifecycle. Derive the same status
+                    // from it so the shared statuses map — and every running indicator built on it
+                    // (tree row, session rows, tab) — treats a Cloud turn exactly like a local one.
+                    is ChatEventDto.TurnOpen -> if (HostedIDs.isSession(event.sessionID)) {
+                        _statuses.update { it + (event.sessionID to SessionStatusDto("busy")) }
+                    }
+                    is ChatEventDto.TurnClose -> if (HostedIDs.isSession(event.sessionID)) {
+                        _statuses.update { current ->
+                            if (current[event.sessionID]?.type == "busy") current + (event.sessionID to SessionStatusDto("idle"))
+                            else current
+                        }
                     }
                     is ChatEventDto.PermissionAsked -> if (HostedIDs.isSession(event.sessionID)) {
                         permissionOwner[event.request.id] = event.sessionID
@@ -180,10 +383,9 @@ class KiloBackendHostedManager(
                 }
             }
         }
-        // A restart calls stop() first, which keeps retained owners but closes transports. Reattach
-        // them here even though the manager was not "started" at entry.
-        if (changed || continuity.isNotEmpty()) continuity.entries.forEach { restore(it.key, it.value) }
-        log.info("Hosted session manager started")
+        // A restart calls stop() first, which keeps retained owners but closes transports; a context
+        // reset drops them. Either way, reattach whatever continuity is present.
+        continuity.entries.forEach { restore(it.key, it.value) }
     }
 
     /**
@@ -192,6 +394,7 @@ class KiloBackendHostedManager(
      * the replacement transport. Cached transcript/status data is dropped and rebuilt from the new
      * CLI. Use [reset] only when ownership itself is gone.
      */
+    @Synchronized
     fun stop() {
         if (!started && attachments.isEmpty()) return
         started = false
@@ -207,7 +410,27 @@ class KiloBackendHostedManager(
         log.info("Hosted session manager stopped")
     }
 
+    /**
+     * Starts a fresh hosted context: attachments, retained owners and statuses are dropped. When the
+     * manager is running it keeps serving on the same transport; when it is not, the observation
+     * still lands, so the next [start] finds no retained owners to restore.
+     *
+     * The whole reset is serialized on [lock], which [ensure] holds across the attach call, so a reset
+     * cannot interleave with an attach that is already installing an attachment. It is also
+     * serialized on the manager monitor, against [start], [stop] and [close], so the `started` and
+     * `chat` it reads cannot change under it: a reset racing a stop leaves nothing for the next
+     * [start] to restore.
+     */
+    suspend fun resetContext() = lock.withLock {
+        synchronized(this@KiloBackendHostedManager) {
+            reset(detach = true)
+            val chat = this.chat
+            if (started && chat != null) begin(chat)
+        }
+    }
+
     /** Full teardown for application disposal, where no RPC collector can survive the service. */
+    @Synchronized
     fun close() {
         started = false
         reset(detach = true)
@@ -271,40 +494,288 @@ class KiloBackendHostedManager(
 
     suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?): HostedWorkspaceDto =
         withContext(Dispatchers.IO) {
-            val model = requireApi().sessionHostGetWorkspace(
-                providerID = ref.providerID,
-                workspaceID = ref.workspaceID,
-                sessionLimit = SESSION_LIMIT,
-                sessionCursor = sessionCursor,
-                organizationID = organizationID,
-            )
-            val dto = dto(model)
-            dto.sessions.forEach { sessions[it.id] = it }
-            dto
+            val workspace = readWorkspace(ref, sessionCursor, organizationID)
+            workspace.sessions.forEach { sessions[it.id] = it }
+            workspace
         }
+
+    private suspend fun readWorkspace(ref: HostedWorkspaceRefDto, cursor: String?, organizationID: String?): HostedWorkspaceDto =
+        dto(requireApi().sessionHostGetWorkspace(
+            providerID = ref.providerID,
+            workspaceID = ref.workspaceID,
+            sessionLimit = SESSION_LIMIT,
+            sessionCursor = cursor,
+            organizationID = organizationID,
+        ))
 
     suspend fun workspaceStatus(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspaceStatusDto =
         withContext(Dispatchers.IO) {
             dto(requireApi().sessionHostGetWorkspaceStatus(ref.providerID, ref.workspaceID, organizationID), ref)
         }
 
+    suspend fun workspaceProfiles(organizationID: String?): HostedWorkspaceProfileListDto =
+        withContext(Dispatchers.IO) {
+            val path = buildString {
+                append("/kilocode/session-host/workspace/profiles")
+                organizationID?.let { append("?organizationID=").append(encode(it)) }
+            }
+            val response = control("GET", path, null)
+            if (response.code !in 200..299) {
+                return@withContext HostedWorkspaceProfileListDto(error = failure(response, "profile list"))
+            }
+            val root = parse(response.body) ?: return@withContext HostedWorkspaceProfileListDto(
+                error = HostedFailureDto("invalid_response", "Cloud profiles unavailable", retryable = true),
+            )
+            val personal = root["personalProfiles"]?.jsonArray.orEmpty().mapNotNull { profile(it.jsonObject) }
+            val organization = root["organizationProfiles"]?.jsonArray.orEmpty().mapNotNull { profile(it.jsonObject) }
+            val items = if (personal.isNotEmpty() || organization.isNotEmpty()) {
+                personal + organization
+            } else {
+                root["items"]?.jsonArray.orEmpty().mapNotNull { profile(it.jsonObject) }
+            }
+            HostedWorkspaceProfileListDto(
+                items = items,
+                personalDefaultProfileID = root.string("personalDefaultProfileID"),
+                organizationDefaultProfileID = root.string("organizationDefaultProfileID"),
+                effectiveDefaultProfileID = root.string("effectiveDefaultProfileID"),
+            )
+        }
+
+    suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto =
+        withContext(Dispatchers.IO) {
+            val pin = request.integrationID
+            val page = request.page ?: 1
+            if (!UUID.matches(request.organizationID) || !GITHUB.matches(request.primaryRepo) ||
+                pin != null && !UUID.matches(pin) || page !in 1..100 || page > 1 && pin == null
+            ) {
+                return@withContext HostedWorkspaceRepositoryPageDto(failure = repositoryScopeFailure())
+            }
+            val path = buildString {
+                append("/kilocode/session-host/workspace/repositories?organizationID=").append(encode(request.organizationID))
+                append("&primaryRepo=").append(encode(request.primaryRepo))
+                pin?.let { append("&integrationID=").append(encode(it)) }
+                request.page?.let { append("&page=").append(it) }
+            }
+            val response = control("GET", path, null)
+            if (response.code !in 200..299) {
+                return@withContext HostedWorkspaceRepositoryPageDto(failure = repositoryFailure(response, "repository catalog"))
+            }
+            val root = parse(response.body) ?: return@withContext invalidRepositoryPage()
+            if (root["hostedAdditionalRepositoriesVersion"] != JsonPrimitive(1)) {
+                return@withContext HostedWorkspaceRepositoryPageDto(failure = HostedFailureDto(UNSUPPORTED, "Repository selection is unavailable"))
+            }
+            val wire = try {
+                json.decodeFromJsonElement<RepositoryPage>(root)
+            } catch (_: SerializationException) {
+                return@withContext invalidRepositoryPage()
+            }
+            if (!UUID.matches(wire.integrationID) || pin != null && wire.integrationID != pin ||
+                wire.nextPage?.let { it !in (page + 1)..100 } == true || wire.repositories.size > 100 ||
+                wire.repositories.any { it.id !in 1L..MAX_REPOSITORY_ID || !GITHUB.matches(it.fullName) }
+            ) {
+                return@withContext invalidRepositoryPage()
+            }
+            HostedWorkspaceRepositoryPageDto(
+                wire.repositories.map { HostedWorkspaceRepositoryDto(it.id, it.fullName, it.isPrivate) },
+                wire.integrationID,
+                wire.nextPage,
+            )
+        }
+
+    suspend fun workspacePullRequest(
+        ref: HostedWorkspaceRefDto,
+        organizationID: String?,
+    ): HostedWorkspacePullRequestDto = pullRequest(http, base, ref, organizationID, refresh = false)
+
+    suspend fun refreshWorkspacePullRequest(
+        ref: HostedWorkspaceRefDto,
+        organizationID: String?,
+    ): HostedWorkspacePullRequestDto = pullRequest(http, base, ref, organizationID, refresh = true)
+
+    suspend fun workspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): HostedWorkspaceChangesDto =
+        HostedDiffTransport(http, base).workspaceChanges(ref, organizationID)
+
+    suspend fun refreshWorkspaceChanges(
+        ref: HostedWorkspaceRefDto,
+        organizationID: String?,
+    ): HostedWorkspaceChangesRefreshDto = HostedDiffTransport(http, base).refreshWorkspaceChanges(ref, organizationID)
+
+    suspend fun workspaceChangeFile(
+        ref: HostedWorkspaceRefDto,
+        path: String,
+        scope: String?,
+        expectedRevision: Long,
+        organizationID: String?,
+    ): HostedWorkspaceChangeFileResultDto =
+        HostedDiffTransport(http, base).workspaceChangeFile(ref, path, scope, expectedRevision, organizationID)
+
+    suspend fun workspacePullRequestDiff(
+        ref: HostedWorkspaceRefDto,
+        organizationID: String?,
+    ): HostedWorkspacePullRequestDiffDto = HostedDiffTransport(http, base).workspacePullRequestDiff(ref, organizationID)
+
+    suspend fun workspacePullRequestDiffFile(
+        ref: HostedWorkspaceRefDto,
+        path: String,
+        expectedHeadSha: String,
+        organizationID: String?,
+    ): HostedWorkspacePullRequestDiffFileResultDto =
+        HostedDiffTransport(http, base).workspacePullRequestDiffFile(ref, path, expectedHeadSha, organizationID)
+
+    suspend fun setPersonalDefaultProfile(profileID: String, organizationID: String?): HostedProfileDefaultDto =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("id", profileID)
+                organizationID?.let { put("organizationID", it) }
+            }.toString()
+            val response = control("POST", "/kilocode/session-host/workspace/profiles/personal-default", body)
+            if (response.code !in 200..299) {
+                return@withContext HostedProfileDefaultDto(failure = failure(response, "set default profile"))
+            }
+            val root = parse(response.body)
+                ?: return@withContext HostedProfileDefaultDto(
+                    failure = HostedFailureDto("invalid_response", "Cloud profile default unavailable", retryable = true),
+                )
+            HostedProfileDefaultDto(success = root["success"]?.jsonPrimitive?.booleanOrNull == true)
+        }
+
+    private fun profile(obj: JsonObject): HostedWorkspaceProfileDto? {
+        val id = obj.string("id") ?: return null
+        return HostedWorkspaceProfileDto(
+            id = id,
+            name = obj.string("name") ?: id,
+            description = obj["description"]?.jsonPrimitive?.contentOrNull,
+            ownerType = obj.string("ownerType"),
+            isPersonalDefault = obj["isPersonalDefault"]?.jsonPrimitive?.booleanOrNull == true,
+            isOrganizationDefault = obj["isOrganizationDefault"]?.jsonPrimitive?.booleanOrNull == true,
+            isDefault = obj["isDefault"]?.jsonPrimitive?.booleanOrNull == true,
+        )
+    }
+
+    internal suspend fun createWorkspace(
+        request: HostedCreateWorkspaceDto,
+        scope: () -> HostedFailureDto? = { null },
+    ): HostedMutationResultDto =
+        withContext(Dispatchers.IO) {
+            scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
+            val selected = request.additionalRepositoryIDs.isNotEmpty()
+            if (selected && (request.organizationID?.let(UUID::matches) != true ||
+                    request.integrationID?.let(UUID::matches) != true || request.repository.type != "github" ||
+                    request.repository.repo?.let(GITHUB::matches) != true)
+            ) {
+                return@withContext HostedMutationResultDto(failure = repositoryScopeFailure())
+            }
+            val body = createBody(request)
+            val response = control("POST", "/kilocode/session-host/workspace", body)
+            scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
+            if (response.code !in 200..299) {
+                if (!selected) return@withContext mutationFailure(response, "create workspace")
+                return@withContext HostedMutationResultDto(failure = repositoryFailure(response, "create workspace"))
+            }
+            val result = parseResult(response.body, request.messageID)
+            if (result == null) {
+                if (!selected) return@withContext mutationFailure(response, "create workspace")
+                return@withContext HostedMutationResultDto(
+                    failure = HostedFailureDto("invalid_response", "Cloud did not confirm creation", retryable = true),
+                )
+            }
+            val ref = HostedWorkspaceRefDto(result.provider, result.workspace)
+            val workspace = runCatching { readWorkspace(ref, null, request.organizationID) }.getOrElse {
+                if (it is CancellationException) throw it
+                null
+            } ?: HostedWorkspaceDto(ref)
+            scope()?.let { return@withContext HostedMutationResultDto(failure = it) }
+            workspace.sessions.forEach { sessions[it.id] = it }
+            val session = workspacesession(ref, result.session, workspace)
+            HostedMutationResultDto(
+                workspace = workspace,
+                session = session,
+                messageID = result.messageID,
+                replayed = result.replayed,
+            )
+        }
+
+    suspend fun startWorkspaceSession(
+        ref: HostedWorkspaceRefDto,
+        request: HostedStartSessionDto,
+    ): HostedMutationResultDto = withContext(Dispatchers.IO) {
+        val body = startBody(request)
+        val response = control(
+            "POST",
+            "/kilocode/session-host/workspace/${encode(ref.providerID)}/${encode(ref.workspaceID)}/session",
+            body,
+        )
+        if (response.code !in 200..299) return@withContext mutationFailure(response, "start session")
+        val result = parseResult(response.body, request.messageID)
+            ?: return@withContext mutationFailure(response, "start session")
+        val workspace = runCatching { workspace(ref, null, request.organizationID) }.getOrElse {
+            if (it is CancellationException) throw it
+            null
+        } ?: HostedWorkspaceDto(ref)
+        HostedMutationResultDto(
+            workspace = workspace,
+            session = workspacesession(ref, result.session, workspace),
+            messageID = result.messageID,
+            replayed = result.replayed,
+        )
+    }
+
+    suspend fun deleteWorkspace(
+        ref: HostedWorkspaceRefDto,
+        organizationID: String?,
+    ): HostedDeleteResultDto = withContext(Dispatchers.IO) {
+        val path = buildString {
+            append("/kilocode/session-host/workspace/${encode(ref.providerID)}/${encode(ref.workspaceID)}")
+            organizationID?.let { append("?organizationID=").append(encode(it)) }
+        }
+        val response = control("DELETE", path, null)
+        if (response.code !in 200..299) {
+            // Cloud already removed the workspace, so local attachments and statuses are stale.
+            if (response.code == 404) {
+                disposeWorkspace(ref)
+                return@withContext HostedDeleteResultDto(ref, success = true)
+            }
+            return@withContext HostedDeleteResultDto(ref, failure = failure(response, "delete workspace"))
+        }
+        val root = parse(response.body)
+        val success = root?.get("success")?.jsonPrimitive?.contentOrNull == "true"
+        if (!success) {
+            // The request may have been dispatched before Cloud returned an unreadable body.
+            disposeWorkspace(ref)
+            return@withContext HostedDeleteResultDto(
+                ref,
+                failure = HostedFailureDto("invalid_response", "Cloud did not confirm deletion", retryable = true),
+            )
+        }
+        disposeWorkspace(ref)
+        HostedDeleteResultDto(ref, success = true)
+    }
+
     suspend fun systemEvents(ref: HostedWorkspaceRefDto, native: String, organizationID: String?): Flow<HostedSystemEventDto> {
         val composite = HostedIDs.session(ref.providerID, ref.workspaceID, native)
         return flow {
+            // Register before ensure() can start the passive feed. Slow RPC collectors must not
+            // drop a preparation failure or prevent another session's replay from progressing.
+            val collector = Collector()
             val state = lock.withLock {
                 continuity.computeIfAbsent(composite) { Continuity() }.also {
+                    it.subscribe(collector)
                     it.subscribers++
-                    it.organizationID = organizationID ?: it.organizationID
+                    it.organizationID = organizationID
                 }
             }
             try {
                 ensure(composite, organizationID)
-                systemEvents.filter { it.sessionID == composite }.collect { emit(it) }
+                while (true) {
+                    val event = collector.receive() ?: break
+                    emit(event)
+                }
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable) {
                     lock.withLock {
+                        state.unsubscribe(collector)
                         state.subscribers--
-                        if (state.subscribers == 0) {
+                        if (continuity[composite] === state && state.subscribers == 0) {
                             attachments[composite]?.let { attachment ->
                                 attachment.system?.cancel()
                                 attachment.system = null
@@ -342,8 +813,11 @@ class KiloBackendHostedManager(
 
     suspend fun messages(id: String, organizationID: String?): List<MessageWithPartsDto> =
         attached(id, organizationID) { attachment ->
-            val raw = get("/session/${attachment.native}/message?workspace=${encode(attachment.id)}", "messages")
-                ?: return@attached emptyList()
+            val raw = get(
+                "/session/${attachment.native}/message?workspace=${encode(attachment.id)}",
+                "messages",
+                strict = true,
+            ) ?: error("Hosted messages response missing")
             HostedEventMapper.messages(KiloCliDataParser.parseMessages(raw), id)
         }
 
@@ -478,7 +952,9 @@ class KiloBackendHostedManager(
         reply: PermissionReplyDto,
     ) {
         val session = permissionOwner[requestId] ?: findOwner(requestId, directory, question = false)
-        val body = KiloCliDataParser.buildPermissionReplyJson(reply)
+        // The hosted transport accepts the decision and its message only; the human-answered flag is
+        // a local CLI field with no hosted equivalent, and sending it would be rejected.
+        val body = KiloCliDataParser.buildPermissionReplyJson(reply.copy(interactive = false))
         if (session != null) {
             attached(session, organizationID) { attachment ->
                 post("/permission/$requestId/reply?workspace=${encode(attachment.id)}", body, "replyPermission")
@@ -523,7 +999,7 @@ class KiloBackendHostedManager(
         val state = lock.withLock {
             continuity.computeIfAbsent(id) { Continuity() }.also {
                 it.retainers++
-                it.organizationID = organizationID ?: it.organizationID
+                it.organizationID = organizationID
             }
         }
         try {
@@ -574,7 +1050,9 @@ class KiloBackendHostedManager(
             val state = continuity.computeIfAbsent(id) { Continuity() }
             val existing = attachments[id]
             // expiresAt describes the provider descriptor, not the opaque CLI attachment lease.
-            if (existing != null && !existing.invalid) {
+            // Each lease serves the organization it was minted for, so a call for another
+            // organization mints its own lease.
+            if (existing != null && !existing.invalid && existing.organizationID == organizationID) {
                 if (state.retained && existing.events == null) startNative(existing)
                 if (state.subscribers > 0 && existing.system == null) startSystem(existing)
                 return@withLock existing
@@ -615,7 +1093,7 @@ class KiloBackendHostedManager(
         val state = lock.withLock {
             continuity.computeIfAbsent(id) { Continuity() }.also {
                 it.calls++
-                it.organizationID = organizationID ?: it.organizationID
+                it.organizationID = organizationID
             }
         }
         try {
@@ -712,6 +1190,7 @@ class KiloBackendHostedManager(
         val state = continuity[attachment.session] ?: return
         while (started && attachments[attachment.session] === attachment) {
             val normalizer = KiloCliDataParser.ChatEventNormalizer()
+            val projector = HostedConversationProjector()
             val opened = stream(
                 "/event?workspace=${encode(attachment.id)}",
                 onOpen = {
@@ -734,12 +1213,27 @@ class KiloBackendHostedManager(
                         state.generation = (props["generation"] as? JsonPrimitive)?.contentOrNull
                         refresh(attachment)
                         if (attachments[attachment.session] !== attachment) return@stream
+                        projector.finishReplay(attachment.native).forEach {
+                            chat?.publishAwait(HostedEventMapper.event(it, attachment.session, attachment.ref.key))
+                        }
                         state.snapshot = false
                         chat?.publishAwait(ChatEventDto.Resnapshot(attachment.session))
                     }
                     return@stream
                 }
-                val parsed = runCatching { normalizer.parse(kind, data) }.getOrElse {
+                val parsed = if (HostedConversationProjector.owns(kind)) {
+                    runCatching {
+                        // A per-session feed must never carry another session's transcript; the
+                        // composite rewrite in HostedEventMapper would otherwise relabel it.
+                        val frame = obj?.let { (it["payload"] as? JsonObject) ?: it }
+                        val frameSession = (frame?.get("properties") as? JsonObject)?.get("sessionID")?.jsonPrimitive?.contentOrNull
+                        if (frameSession != null && frameSession != attachment.native) emptyList()
+                        else projector.project(kind, obj ?: JsonObject(emptyMap()), replay = state.snapshot)
+                    }.getOrElse {
+                        log.warn("hosted conversation projection failed kind=$kind message=${it.message}")
+                        emptyList()
+                    }
+                } else runCatching { normalizer.parse(kind, data) }.getOrElse {
                     log.warn("hosted event parse failed kind=$kind message=${it.message}")
                     null
                 }
@@ -769,9 +1263,20 @@ class KiloBackendHostedManager(
         var backoff = INITIAL_BACKOFF_MS
         while (started && attachments[attachment.session] === attachment) {
             val opened = stream("/cloud-agent/event?workspace=${encode(attachment.id)}") { type, data ->
-                runCatching { HostedSystemEventParser.parse(attachment.session, attachment.native, type, data) }
+                val event = runCatching { HostedSystemEventParser.parse(attachment.session, attachment.native, type, data) }
                     .onFailure { log.warn("hosted system event parse failed message=${it.message}") }
-                    .getOrNull()?.let { _system.tryEmit(it) }
+                    .getOrNull()
+                if (event == null) {
+                    log.debug { "hosted system event ignored session=${attachment.session} type=${type ?: "message"}" }
+                    return@stream
+                }
+                log.debug {
+                    "hosted system event session=${attachment.session} kind=${event.kind} " +
+                        "action=${event.action} attempt=${event.attemptID} revision=${event.revision}"
+                }
+                lock.withLock {
+                    if (attachments[attachment.session] === attachment) continuity[attachment.session]?.publish(event)
+                }
             }
             if (!started || attachments[attachment.session] !== attachment) return
             if (opened in setOf(404, 410)) {
@@ -808,6 +1313,7 @@ class KiloBackendHostedManager(
             override fun onOpen(eventSource: EventSource, response: okhttp3.Response) {
                 source.set(eventSource)
                 code.set(response.code)
+                log.debug { "hosted stream connected path=$path code=${response.code}" }
                 frames.trySend(Frame(null, null))
             }
 
@@ -868,9 +1374,10 @@ class KiloBackendHostedManager(
     }
 
     private fun discard(id: String, state: Continuity) {
-        if (!state.unused) return
+        if (!state.unused || continuity[id] !== state) return
         attachments.remove(id)?.let { close(it) }
         continuity.remove(id, state)
+        state.close()
         _statuses.update { it - id }
     }
 
@@ -879,6 +1386,7 @@ class KiloBackendHostedManager(
         statusJob = null
         attachments.values.forEach { close(it, detach, client = client) }
         attachments.clear()
+        continuity.values.forEach { it.close() }
         continuity.clear()
         lifecycle?.cancel()
         lifecycle = null
@@ -898,6 +1406,187 @@ class KiloBackendHostedManager(
     }
 
     // ------ helpers ------
+
+    private data class Result(
+        val provider: String,
+        val workspace: String,
+        val session: String,
+        val messageID: String,
+        val replayed: Boolean,
+    )
+
+    @Serializable
+    private data class RepositoryPage(
+        val integrationID: String,
+        val repositories: List<Repository>,
+        val nextPage: Int? = null,
+    )
+
+    @Serializable
+    private data class Repository(val id: Long, val fullName: String, @SerialName("private") val isPrivate: Boolean)
+
+    private fun invalidRepositoryPage() = HostedWorkspaceRepositoryPageDto(
+        failure = HostedFailureDto("invalid_response", "Cloud returned an invalid repository page", retryable = true),
+    )
+
+    private fun repositoryScopeFailure() = HostedFailureDto(
+        "hosted_workspace_repository_scope_required", "An organization, GitHub primary, and pinned integration for subsequent pages or create are required",
+    )
+
+    private fun createBody(request: HostedCreateWorkspaceDto): String = buildJsonObject {
+        putJsonObject("repository") {
+            put("type", request.repository.type)
+            when (request.repository.type) {
+                "github" -> put("repo", request.repository.repo ?: request.repository.url.orEmpty())
+                else -> put("url", request.repository.url ?: request.repository.repo.orEmpty())
+            }
+            request.repository.branch?.takeIf { it.isNotBlank() }?.let { put("branch", it) }
+        }
+        request.profileID?.let { putJsonObject("profile") { put("id", it) } }
+        if (request.prompt.isNotBlank()) {
+            put("prompt", request.prompt)
+            put("messageID", request.messageID)
+        }
+        putJsonObject("agent") {
+            put("mode", request.agent.mode)
+            put("model", request.agent.model)
+            request.agent.variant?.takeIf { it.isNotBlank() }?.let { put("variant", it) }
+        }
+        put("operationKey", request.operationKey)
+        request.organizationID?.takeIf { it.isNotBlank() }?.let { put("organizationID", it) }
+        if (request.personal) put("personal", true)
+        if (request.additionalRepositoryIDs.isNotEmpty()) {
+            put("additionalRepositoryIDs", JsonArray(request.additionalRepositoryIDs.map { JsonPrimitive(it) }))
+            put("integrationID", request.integrationID)
+        }
+    }.toString()
+
+    private fun startBody(request: HostedStartSessionDto): String = buildJsonObject {
+        put("prompt", request.prompt)
+        putJsonObject("agent") {
+            put("mode", request.agent.mode)
+            put("model", request.agent.model)
+            request.agent.variant?.takeIf { it.isNotBlank() }?.let { put("variant", it) }
+        }
+        put("operationKey", request.operationKey)
+        put("messageID", request.messageID)
+        request.organizationID?.takeIf { it.isNotBlank() }?.let { put("organizationID", it) }
+    }.toString()
+
+    private fun parseResult(raw: String?, messageID: String): Result? {
+        val root = parse(raw) ?: return null
+        val workspace = root["workspace"] as? JsonObject ?: return null
+        val session = root["session"] as? JsonObject ?: return null
+        val provider = workspace.wireString("providerID") ?: return null
+        val workspaceID = workspace.wireString("workspaceID") ?: return null
+        val sessionID = session.wireString("sessionID") ?: return null
+        return Result(
+            provider = provider,
+            workspace = workspaceID,
+            session = sessionID,
+            messageID = root.wireString("messageID") ?: messageID,
+            replayed = (root["replayed"] as? JsonPrimitive)?.contentOrNull == "true",
+        )
+    }
+
+    private fun workspacesession(
+        ref: HostedWorkspaceRefDto,
+        native: String,
+        workspace: HostedWorkspaceDto,
+    ): HostedWorkspaceSessionDto =
+        workspace.sessions.firstOrNull { it.nativeSessionID == native }
+            ?: HostedWorkspaceSessionDto(
+                id = HostedIDs.session(ref.providerID, ref.workspaceID, native),
+                nativeSessionID = native,
+            )
+
+    private fun mutationFailure(response: Control, op: String): HostedMutationResultDto =
+        HostedMutationResultDto(failure = failure(response, op))
+
+    private fun repositoryFailure(response: Control, op: String): HostedFailureDto {
+        val root = parse(response.body)
+        val message = root?.wireString("message")
+        val code = root?.wireString("code")
+        val retryable = (root?.get("retryable") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        if (response.code == 409 && code != null && code in CREATE_CONFLICTS && message != null && retryable != null) {
+            return HostedFailureDto(code, message.take(300), retryable)
+        }
+        // The pinned CLI uses kind/message for repository reasons, with the 404 message nested in data.
+        val reason = sequenceOf(root?.wireString("kind"), message, (root?.get("data") as? JsonObject)?.wireString("message"))
+            .filterNotNull().firstOrNull { REPOSITORY_ERRORS[it] == response.code }
+        if (reason != null) return HostedFailureDto(reason, reason, retryable = reason == CATALOG_UNAVAILABLE)
+        return failure(response.copy(body = null), op)
+    }
+
+    private fun JsonObject.wireString(name: String): String? =
+        (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    private fun failure(response: Control, op: String): HostedFailureDto {
+        val kind = when (response.code) {
+            400 -> "invalid_request"
+            401 -> "signed_out"
+            402 -> "payment_required"
+            404 -> "not_found"
+            409 -> "conflict"
+            502 -> "invalid_response"
+            503 -> "unavailable"
+            else -> if (response.code >= 500) "unavailable" else "rejected"
+        }
+        val message = parse(response.body)?.string("message")
+            ?: parse(response.body)?.string("code")
+            ?: "$op failed: HTTP ${response.code}"
+        log.warn("hosted $op failed status=${response.code} code=$kind")
+        return HostedFailureDto(
+            code = kind,
+            message = message.take(300),
+            retryable = response.code == 502 || response.code == 503 || response.code >= 500,
+        )
+    }
+
+    private fun parse(raw: String?): JsonObject? =
+        raw?.let { runCatching { json.parseToJsonElement(it).jsonObject }.getOrNull() }
+
+    private data class Control(val code: Int, val body: String?)
+
+    private fun control(method: String, path: String, body: String?): Control {
+        val client = http ?: throw IllegalStateException("Hosted session manager not started")
+        val url = base ?: throw IllegalStateException("Hosted session manager not started")
+        val builder = Request.Builder().url("$url$path")
+        when (method) {
+            "GET" -> builder.get()
+            "DELETE" -> builder.delete()
+            else -> builder.method(method, body.orEmpty().toRequestBody(media))
+        }
+        return try {
+            client.newCall(builder.build()).execute().use { response ->
+                Control(response.code, response.body?.string())
+            }
+        } catch (e: IOException) {
+            log.warn("hosted $method request failed", e)
+            Control(503, null)
+        }
+    }
+
+    private suspend fun disposeWorkspace(ref: HostedWorkspaceRefDto) {
+        lock.withLock {
+            val ids = attachments.entries.filter { it.value.ref == ref }.map { it.key }
+            ids.forEach { id ->
+                attachments[id]?.let { attachment ->
+                    attachment.invalid = true
+                    attachment.events?.cancel()
+                    attachment.system?.cancel()
+                    attachment.recovery?.cancel()
+                }
+                attachments.remove(id)
+                continuity.remove(id)?.close()
+                sessions.remove(id)
+            }
+            _statuses.update { statuses -> statuses.filterKeys { id ->
+                HostedIDs.parseSession(id)?.let { it.first != ref.providerID || it.second != ref.workspaceID } ?: true
+            } }
+        }
+    }
+
 
     private suspend fun refresh(attachment: Attachment) {
         val state = continuity[attachment.session] ?: return
@@ -1027,6 +1716,16 @@ class KiloBackendHostedManager(
             wakeBlockedReason = model.wakeOnInput.blockedReason?.value,
             rateMicrodollarsPerHour = model.billing.rate?.estimatedHourlyMicrodollars,
             billingBlocked = model.billing.blocked,
+            deletion = HostedDeletionDto(
+                started = model.deletion.started,
+                completed = model.deletion.completed,
+                startedAt = model.deletion.startedAt,
+                phase = model.deletion.phase.value,
+                sessionCount = model.deletion.sessionCount.toInt(),
+                runtimeLocationCount = model.deletion.runtimeLocationCount.toInt(),
+                completedRuntimeLocationCount = model.deletion.completedRuntimeLocationCount.toInt(),
+                remainingRuntimeLocationCount = model.deletion.remainingRuntimeLocationCount.toInt(),
+            ),
         )
 
     private fun JsonObject.string(name: String): String? =

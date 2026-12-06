@@ -11,6 +11,8 @@ import {
 } from "./shared/custom-provider"
 import { isCustomProviderPackage, KILO_AUTO, KILO_PROVIDER_ID, parseModelString } from "./shared/provider-model"
 import { configFeatures, serverFeatures } from "./features"
+import { byok, byokError, byokUnavailable, readPolicy } from "./kilo-provider/managed-policy"
+import { fetchOpenAIModels, FetchModelsError } from "./shared/fetch-models"
 
 /**
  * Compute the default model selection from CLI config, VS Code settings, or hardcoded fallback.
@@ -64,10 +66,11 @@ export async function fetchProviderData(client: KiloClient, dir: string) {
     .then((r) => r.data)
     .catch(() => undefined)
 
-  const [{ data: response }, authMethods, kiloAuth] = await Promise.all([
+  const [{ data: response }, authMethods, kiloAuth, policy] = await Promise.all([
     client.provider.list({ directory: dir }, { throwOnError: true }),
     authRequest,
     kiloRequest,
+    readPolicy(client, dir),
   ])
   const authStates: Record<string, AuthState> = {}
   const storedKeys: Record<string, StoredProviderKey> = {}
@@ -100,6 +103,7 @@ export async function fetchProviderData(client: KiloClient, dir: string) {
     if (!model) delete defaults[KILO_PROVIDER_ID]
   }
   if (!kiloAuth) delete defaults[KILO_PROVIDER_ID]
+  const restriction = byok(policy)
   return {
     response: {
       ...response,
@@ -113,6 +117,7 @@ export async function fetchProviderData(client: KiloClient, dir: string) {
     organizationId,
     ready: !!kiloAuth,
     unavailable: catalogUnavailable(response.failed, all, organizationId),
+    byokRestricted: restriction === "unavailable" ? undefined : restriction === "restricted",
   }
 }
 
@@ -142,6 +147,28 @@ export function resolveStoredKey(
   if (!stored) return undefined
   const normalize = (value: string) => value.trim().replace(/\/+$/, "")
   return normalize(stored.baseURL) === normalize(url) ? stored.key : undefined
+}
+
+export async function fetchCustomModels(
+  client: KiloClient | null,
+  dir: string,
+  current: () => boolean,
+  options: () => Parameters<typeof fetchOpenAIModels>[0] & {
+    providerID: unknown
+    storedKeys: Record<string, StoredProviderKey>
+  },
+) {
+  const unavailable = () => new FetchModelsError(byokUnavailable)
+  if (!client || !current()) throw unavailable()
+  const status = byok(await readPolicy(client, dir))
+  if (!current()) throw unavailable()
+  const error = byokError(status)
+  if (error) throw new FetchModelsError(error)
+  const opts = options()
+  const key = opts.apiKey ?? resolveStoredKey(opts.storedKeys, opts.providerID, opts.baseURL)
+  const models = await fetchOpenAIModels({ baseURL: opts.baseURL, apiKey: key, headers: opts.headers })
+  if (!current()) throw unavailable()
+  return models
 }
 
 export function buildActionContext(

@@ -460,19 +460,31 @@ module.exports = [
   // ============================================
   {
     source: "/docs/basic-usage/autocomplete",
-    destination: "/docs/code-with-ai/features/autocomplete",
+    destination: "/docs/code-with-ai",
     basePath: false,
     permanent: true,
   },
   {
     source: "/docs/basic-usage/autocomplete/index",
-    destination: "/docs/code-with-ai/features/autocomplete",
+    destination: "/docs/code-with-ai",
     basePath: false,
     permanent: true,
   },
   {
     source: "/docs/basic-usage/autocomplete/mistral-setup",
-    destination: "/docs/code-with-ai/features/autocomplete/mistral-setup",
+    destination: "/docs/ai-providers/mistral",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/code-with-ai/features/autocomplete",
+    destination: "/docs/code-with-ai",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/code-with-ai/features/autocomplete/mistral-setup",
+    destination: "/docs/ai-providers/mistral",
     basePath: false,
     permanent: true,
   },

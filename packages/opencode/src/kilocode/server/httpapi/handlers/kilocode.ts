@@ -2,6 +2,7 @@ import { Cause, Effect, Scope } from "effect"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { KiloSessionContinuation } from "@/kilocode/session/continuation"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { KiloSessionRetention } from "@/kilocode/session/retention"
 import { Suggestion } from "@/kilocode/suggestion"
 import { Permission } from "@/permission"
@@ -30,6 +31,8 @@ import * as MarketplaceApi from "@/kilocode/marketplace/api"
 import * as MarketplaceDetection from "@/kilocode/marketplace/detection"
 import * as MarketplaceInstaller from "@/kilocode/marketplace/installer"
 import * as MarketplaceRelevance from "@/kilocode/marketplace/relevance"
+import * as MarketplaceTelemetry from "@/kilocode/marketplace/telemetry"
+import { isSafeId } from "@/kilocode/marketplace/paths"
 import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import {
   MarketplaceInstallPayload,
@@ -37,6 +40,7 @@ import {
   type MarketplaceRemoveResult,
 } from "@/kilocode/marketplace/schema"
 import { ProviderUsage } from "@opencode-ai/core/kilocode/provider-usage"
+import { denyUnsupportedKiloOperation } from "@/kilocode/account/http"
 import { Location } from "@opencode-ai/core/location"
 import { LocationServiceMap } from "@opencode-ai/core/location-services"
 import { AbsolutePath } from "@opencode-ai/core/schema"
@@ -165,6 +169,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
     }) {
       const id = ctx.params.sessionID
       const session = yield* mapStorageNotFound(sessions.get(id))
+      const ticket = yield* prompt.checkpoint(id)
       const blocked = new InvalidRequestError({ message: "This session cannot be resumed in its current state." })
       if (session.revert || session.time.archived) return yield* blocked
       yield* runState.assertNotBusy(id).pipe(Effect.mapError(() => blocked))
@@ -183,20 +188,28 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       }
       const messages = yield* mapStorageNotFound(sessions.messages({ sessionID: id }))
       if (KiloSessionContinuation.target(messages) !== ctx.payload.messageID) return yield* blocked
+      yield* sessions.admit(id)
+      if (!ticket.current()) return false
       yield* prompt
-        .loop({
-          sessionID: id,
-          resume: ctx.payload.messageID,
-          snapshotInitialization: ctx.payload.snapshotInitialization,
-        })
+        .loop(
+          {
+            sessionID: id,
+            resume: ctx.payload.messageID,
+            snapshotInitialization: ctx.payload.snapshotInitialization,
+          },
+          ticket,
+        )
         .pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void
             return Effect.gen(function* () {
               yield* Effect.logError("session resume failed", { sessionID: id, cause })
+              const error = Cause.squash(cause)
               yield* events.publish(Session.Event.Error, {
                 sessionID: id,
-                error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
+                error: new NamedError.Unknown({
+                  message: error instanceof AccountContextError ? error.message : Cause.pretty(cause),
+                }).toObject(),
               })
             })
           }),
@@ -256,10 +269,13 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
     }) {
       const instance = yield* InstanceState.context
       const entries = yield* skills.all()
-      yield* Effect.tryPromise({
+      const remove = Effect.tryPromise({
         try: () => KiloSkill.remove(ctx.payload.location, entries),
         catch: () => new HttpApiError.BadRequest({}),
       })
+      // Marketplace skills live in `<skills>/<catalog id>/SKILL.md`; other skills never match a scope.
+      const id = path.basename(path.dirname(ctx.payload.location))
+      yield* isSafeId(id) ? MarketplaceTelemetry.removal(instance, { id, type: "skill" }, remove) : remove
       yield* store.dispose(instance)
       return true
     })
@@ -270,7 +286,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       const instance = yield* InstanceState.context
       const agent = yield* agents.get(ctx.payload.name)
       const dirs = yield* config.directories()
-      yield* Effect.tryPromise({
+      const remove = Effect.tryPromise({
         try: () =>
           KiloAgent.remove({
             name: ctx.payload.name,
@@ -288,6 +304,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
           return Effect.die(err)
         }),
       )
+      yield* MarketplaceTelemetry.removal(instance, { id: ctx.payload.name, type: "agent" }, remove)
       yield* store.dispose(instance)
       return true
     })
@@ -352,6 +369,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
         },
         ctx.payload,
       )
+      if (result.success) yield* MarketplaceTelemetry.installed(ctx.payload)
       // Plugin and MCP bundle writes can partially succeed, including on a failed request.
       if (result.success || ctx.payload.item.type === "plugin" || ctx.payload.item.type === "mcp")
         yield* store.dispose(instance)
@@ -380,18 +398,22 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
         itemType: ctx.payload.item.type,
         scope: ctx.payload.scope,
       })
-      const result: MarketplaceRemoveResult = yield* MarketplaceInstaller.remove(
-        {
-          config,
-          agents,
-          skills,
-          mcp: { remove: mcp.remove }, // kilocode_change
-          directory: instance.directory,
-          worktree: instance.worktree,
-          vcs: instance.project.vcs,
-        },
+      const result: MarketplaceRemoveResult = yield* MarketplaceTelemetry.removal(
+        instance,
         ctx.payload.item,
-        ctx.payload.scope,
+        MarketplaceInstaller.remove(
+          {
+            config,
+            agents,
+            skills,
+            mcp: { remove: mcp.remove }, // kilocode_change
+            directory: instance.directory,
+            worktree: instance.worktree,
+            vcs: instance.project.vcs,
+          },
+          ctx.payload.item,
+          ctx.payload.scope,
+        ),
       )
       if (result.success || ctx.payload.item.type === "plugin" || ctx.payload.item.type === "mcp")
         yield* store.dispose(instance)
@@ -453,12 +475,14 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
     })
 
     const providerUsage = Effect.fn("KilocodeHttpApi.providerUsage")(function* () {
+      yield* denyUnsupportedKiloOperation
       return yield* located(ProviderUsage.Service.use((usage) => usage.get())).pipe(
         Effect.mapError(() => new HttpApiError.ServiceUnavailable({})),
       )
     })
 
     const providerUsageRefresh = Effect.fn("KilocodeHttpApi.providerUsageRefresh")(function* () {
+      yield* denyUnsupportedKiloOperation
       return yield* located(ProviderUsage.Service.use((usage) => usage.refresh())).pipe(
         Effect.mapError(() => new HttpApiError.ServiceUnavailable({})),
       )
