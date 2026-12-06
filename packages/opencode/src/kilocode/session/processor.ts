@@ -41,6 +41,8 @@ export namespace KiloSessionProcessor {
     usage: boolean
     finished: boolean
     finish?: string
+    /** A tool call began streaming but never produced a complete `tool-call`. */
+    framed: boolean
   }
   export const OUTPUT_LENGTH_WARNING = "The model hit its output limit, so this response may be incomplete."
   export const REASONING_LENGTH_WARNING =
@@ -369,7 +371,7 @@ export namespace KiloSessionProcessor {
   }
 
   export function attempt(): Attempt {
-    return { text: false, reasoning: false, tool: false, usage: false, finished: false }
+    return { text: false, reasoning: false, tool: false, usage: false, finished: false, framed: false }
   }
 
   /**
@@ -430,6 +432,7 @@ export namespace KiloSessionProcessor {
   export function observe(attempt: Attempt, event: LLMEvent) {
     if (event.type === "text-delta" && event.text.trim()) attempt.text = true
     if (event.type === "reasoning-delta" && event.text.trim()) attempt.reasoning = true
+    if (event.type === "tool-input-start") attempt.framed = true
     if (event.type === "tool-call" || event.type === "tool-result" || event.type === "tool-error") attempt.tool = true
     if (event.type === "step-finish") {
       attempt.finished = true
@@ -448,7 +451,16 @@ export namespace KiloSessionProcessor {
     reasoning: boolean
     tool: boolean
     usage: boolean
+    framed?: boolean
   }) {
+    // A stream that opens a tool call and then ends with `stop` abandoned that
+    // call mid-flight: `tool-input-start` created a pending part, `tool-call`
+    // never arrived, so the part carries no input and settles as an aborted
+    // tool while the turn ends as if it had finished. Retry it through the
+    // same bounded budget as any other incomplete response. `tool-calls` is
+    // excluded on purpose: it is a finished tool step, and the empty-tools
+    // guard below already downgrades it to `stop` (#7756).
+    if (input.framed && !input.tool && input.finish === "stop") return true
     if (input.finish !== undefined && input.finish !== "unknown") return false
     if (input.text || input.tool) return false
     // Reasoning without text or tools has no actionable output. Retry it through

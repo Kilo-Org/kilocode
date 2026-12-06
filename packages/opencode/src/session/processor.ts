@@ -619,6 +619,7 @@ const layer = Layer.effect(
                 reasoning: attempt.reasoning,
                 tool: attempt.tool,
                 usage: attempt.usage,
+                framed: attempt.framed,
               })
             )
               return yield* Effect.fail(
@@ -1113,6 +1114,7 @@ const layer = Layer.effect(
                   reasoning: attempt.reasoning,
                   tool: attempt.tool,
                   usage: attempt.usage,
+                  framed: attempt.framed,
                 }),
               discard: () => discard(baseline),
               set: setRetry,

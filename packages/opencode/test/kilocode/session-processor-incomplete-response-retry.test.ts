@@ -426,6 +426,69 @@ describe("session processor incomplete response retry", () => {
     ),
   )
 
+  it.effect("retries a tool call that ends with a deliberate finish before its input arrives", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const usage = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          // tool-input-start opens a pending part; the stream then ends with a
+          // deliberate `stop` before `tool-call` ever carries the arguments.
+          yield* ctx.test.reply(
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage }),
+            LLMEvent.finish({ reason: "stop", usage }),
+          )
+          yield* ctx.test.reply(...success())
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            expect(yield* ctx.handle.process(ctx.input)).toBe("continue")
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(2)
+          const parts = yield* MessageV2.parts(ctx.msg.id)
+          expect(parts.some((part) => part.type === "tool" && part.state.status === "error")).toBe(false)
+          expect(parts.find((part) => part.type === "text")?.text).toBe("Recovered")
+        }),
+      { git: true },
+    ),
+  )
+
+  it.effect("bounds retries when every attempt truncates the same tool call", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const usage = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          const truncated = () => [
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage }),
+            LLMEvent.finish({ reason: "stop", usage }),
+          ]
+          yield* ctx.test.reply(...truncated())
+          yield* ctx.test.reply(...truncated())
+          yield* ctx.test.reply(...truncated())
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            yield* ctx.handle.process(ctx.input)
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(3)
+          expect(ctx.handle.message.finish).toBe("unknown")
+          expect(ctx.handle.message.error).toBeDefined()
+        }),
+      { git: true },
+    ),
+  )
+
   it.effect("does not retry partial visible output", () =>
     provideTmpdirProject(
       (dir) =>
