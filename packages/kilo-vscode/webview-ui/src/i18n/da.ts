@@ -229,6 +229,10 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatisk godkendelse er deaktiveret. Klik for at godkende tilladelsesanmodninger automatisk.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox-eskaleringsanmodninger er altid udelukket.",
+  "prompt.action.autoApprove.managed": "Din organisation kræver manuel godkendelse. Din gemte indstilling er uændret.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatisk godkendelse er ikke tilgængelig, før politikken for tilladelser kan verificeres.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Din organisation tillader ikke ubegrænset tilstand.",
   "prompt.action.enhanceDescription":
     "Knappen 'Forbedr prompt' hjælper med at forbedre din forespørgsel ved at give ekstra kontekst, præcisering eller omformulering. Prøv at skrive en forespørgsel her og klik på knappen igen for at se hvordan det virker.",
   "prompt.action.sandbox.enable": "Aktivér sandbox",
@@ -304,6 +308,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dette kører hele kommandoen uden begrænsninger for filsystem og netværk, kun for denne kommando. Git skal skrive til .git, som er skrivebeskyttet i sandkassen og ligger uden for worktreet i et linket worktree. Bash-tilladelsesregler og automatisk godkendelse godkender aldrig denne anmodning automatisk.",
   "ui.permission.manageAutoApprove": "Administrer regler for automatisk godkendelse",
+  "ui.permission.managedApproval": "Din organisation kræver en engangsgodkendelse for denne handling.",
   "ui.permission.reject": "Afvis",
   "ui.permission.feedbackPlaceholder": "Fortæl Kilo, hvad den skal gøre anderledes",
   "ui.permission.feedbackHint": "Enter for at afvise, Esc for at annullere",
@@ -492,6 +497,8 @@ export const dict = {
   "settings.providers.section.popular": "Populære udbydere",
   "settings.providers.select.placeholder": "Vælg udbyder...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Din organisation begrænser brugen af lokale legitimationsoplysninger til inferens. Vælg en model fra din organisation til denne kontekst.",
   "settings.providers.tag.environment": "Miljø",
   "settings.providers.tag.config": "Konfiguration",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -703,10 +710,6 @@ export const dict = {
   "profile.unavailable": "Din Kilo-profil kunne ikke indlæses. Kilo er muligvis ikke tilgængelig lige nu.",
   "profile.stale": "Din profil kunne ikke opdateres. Viser de senest indlæste oplysninger.",
   "profile.action.login": "Log ind med Kilo Code",
-  "profile.reconnect.title": "Kilo-kontotilstand",
-  "profile.reconnect.description":
-    "Genforbind Kilo for at flytte denne konto til den nye sikre logind. Din konto forbliver den samme.",
-  "profile.reconnect.action": "Genforbind Kilo",
   "profile.reconnect.confirm.title": "Er dette din Kilo-konto?",
   "profile.reconnect.confirm.description":
     "Kilo kunne ikke bekræfte den konto, der er gemt på denne enhed, og kontrollerede derfor den konto, du loggede ind med. Godkendelse beholder samme konto.",
@@ -820,6 +823,7 @@ export const dict = {
   "session.costAlert.continue": "Fortsæt",
   "session.costAlert.question":
     "Denne session er lige kommet over din advarselsgrænse pr. session på {{limit}} og koster {{cost}}. Fortsæt?",
+  "session.costAlert.question.hidden": "Omkostningen for denne session har nået advarselsgrænsen. Fortsæt?",
   "session.costAlert.stop": "Stop",
 
   "ui.sessionTurn.cancel": "Annuller",
@@ -1339,6 +1343,15 @@ export const dict = {
   "settings.providers.notSet": "Ikke angivet (brug serverstandard)",
   "dialog.model.notSet": "Ikke angivet",
   "profile.personalAccount": "Personlig konto",
+  "profile.policyOrganization": "Organisationspolitik",
+  "profile.policyOrganization.hint":
+    "Den valgte organisation bestemmer den lokale politik og hvilke modeller der er tilgængelige i Kilo Gateway. Kilo Gateway bruger organisationen til anmodninger og fakturering. Historikken i skyen ændres ikke.",
+  "profile.policyOrganization.switchFailed": "Kunne ikke bekræfte ændringen af organisationspolitikken.",
+  "profile.policyOrganization.denied": "Ændringen af organisationspolitikken blev ikke godkendt i din browser.",
+  "profile.policyOrganization.expired":
+    "Fristen for godkendelse i browseren er udløbet. Prøv at ændre organisationspolitikken igen.",
+  "profile.policyOrganization.accountMismatch":
+    "Godkend ændringen i din browser med den samme Kilo-konto som i VS Code.",
   "profile.switchingAccount": "Skifter konto…",
   "profile.unavailableAccount": "Utilgængelig konto",
   "profile.switchFailed": "Kunne ikke bekræfte kontoskiftet.",
