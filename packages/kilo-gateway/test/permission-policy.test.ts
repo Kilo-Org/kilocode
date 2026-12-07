@@ -262,6 +262,71 @@ describe("member policy fetch and cache", () => {
     expect(seen).toEqual([null, tag])
   })
 
+  test("reload revalidates a fresh policy and does not reuse it after Cloud rejects the refresh", async () => {
+    const seen: (string | null)[] = []
+    const replies = [
+      () => ok(),
+      () => ok(enabled, '"new"'),
+      () => new Response(null, { status: 503 }),
+      () => new Response(null, { status: 503 }),
+      () => notModified('"new"'),
+    ]
+    using http = serve((req) => {
+      seen.push(req.headers.get("if-none-match"))
+      return replies.shift()?.() ?? new Response(null, { status: 500 })
+    })
+    const disk = new Map<string, PolicyEntry>()
+    const create = () =>
+      createPolicyClient({
+        storage: {
+          async read(key) {
+            return disk.get(key)
+          },
+          async write(key, entry) {
+            disk.set(key, entry)
+          },
+        },
+      })
+    const client = create()
+    const first = await client.get(http.scope)
+    expect(first).toMatchObject({ status: "ok", entry: { etag: tag } })
+    expect(await client.get(http.scope)).toEqual(first)
+    const revised = await client.get(http.scope, undefined, true)
+    expect(revised).toMatchObject({ status: "ok", entry: { etag: '"new"', policy: enabled } })
+    expect(await client.get(http.scope)).toEqual(revised)
+    expect(await client.get(http.scope, undefined, true)).toMatchObject({ status: "unavailable" })
+    expect(await create().get(http.scope)).toMatchObject({ status: "unavailable" })
+    expect(await client.get(http.scope)).toMatchObject({ status: "ok", entry: { etag: '"new"' } })
+    expect(seen).toEqual([null, tag, '"new"', '"new"', '"new"'])
+  })
+
+  test("reload cannot reuse a normal cache read already in flight", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    using http = serve(() => ok(enabled, '"new"'))
+    const client = createPolicyClient({
+      storage: {
+        async read() {
+          entered.resolve()
+          await release.promise
+          return { policy: layered, etag: tag, validatedAt: Date.now() }
+        },
+        async write() {
+          // The test covers publication in the shared in-memory cache.
+        },
+      },
+    })
+    const normal = client.get(http.scope)
+    await entered.promise
+    const reload = client.get(http.scope, undefined, true)
+    const duplicate = client.get(http.scope, undefined, true)
+    release.resolve()
+    expect(await normal).toMatchObject({ status: "ok", entry: { etag: tag } })
+    expect(await reload).toMatchObject({ status: "ok", entry: { etag: '"new"' } })
+    expect(await duplicate).toEqual(await reload)
+    expect(await client.get(http.scope)).toEqual(await reload)
+  })
+
   test("revalidates across managed bearer rotation with bounded, version-isolated retention", async () => {
     const seen: Array<[string | null, string | null]> = []
     using http = serve((req) => {

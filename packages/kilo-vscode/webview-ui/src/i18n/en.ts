@@ -225,6 +225,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "Auto-approve is enabled. Permission prompts will be approved automatically.",
   "prompt.action.autoApprove.disabled": "Auto-approve is disabled. Click to approve permission prompts automatically.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox escalation prompts are always excluded.",
+  "prompt.action.autoApprove.managed": "Your organization requires manual approvals. Your saved setting is unchanged.",
+  "prompt.action.autoApprove.unavailable": "Auto-approve is unavailable until the permission policy can be verified.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Your organization does not allow unrestricted mode.",
   "prompt.action.sandbox.enable": "Enable sandbox",
   "prompt.action.sandbox.disable": "Disable sandbox",
   "prompt.action.sandbox.enabled":
@@ -299,6 +302,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "This runs the whole command with filesystem and network restrictions removed, for this command only. Git must write to .git, which is read-only in the sandbox and outside the worktree in a linked worktree. Bash allow rules and auto-approve never approve this prompt automatically.",
   "ui.permission.manageAutoApprove": "Manage Auto-Approve Rules",
+  "ui.permission.managedApproval": "Your organization requires a one-time approval for this action.",
   "ui.permission.reject": "Reject",
   "ui.permission.feedbackPlaceholder": "Tell Kilo what to do differently",
   "ui.permission.feedbackHint": "Enter to reject, Esc to cancel",
@@ -412,6 +416,8 @@ export const dict = {
   "settings.providers.connected.empty": "No connected providers",
   "settings.providers.section.popular": "Popular providers",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Your organization restricts local inference credentials. Select an organization model for this context.",
   "settings.providers.tag.environment": "Environment",
   "settings.providers.tag.config": "Config",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -612,10 +618,6 @@ export const dict = {
   "profile.unavailable": "Couldn't load your Kilo profile. Kilo may be unreachable right now.",
   "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
   "profile.action.login": "Login with Kilo Code",
-  "profile.reconnect.title": "Kilo account mode",
-  "profile.reconnect.description":
-    "Reconnect Kilo to move this account onto the new secure sign-in. Your account stays the same.",
-  "profile.reconnect.action": "Reconnect Kilo",
   "profile.reconnect.confirm.title": "Is this your Kilo account?",
   "profile.reconnect.confirm.description":
     "Kilo could not verify the account saved on this device, so it checked the account you signed in with. Approving keeps that same account.",
@@ -768,6 +770,7 @@ export const dict = {
   "session.costAlert.continue": "Continue",
   "session.costAlert.question":
     "This session just went above your {{limit}} per-session alert threshold and cost {{cost}}. Keep going?",
+  "session.costAlert.question.hidden": "This session reached its cost alert threshold. Keep going?",
   "session.costAlert.stop": "Stop",
   "sidebar.topBar.label": "Kilo Code navigation",
   "sidebar.topBar.newTask": "New Task",
@@ -1336,6 +1339,14 @@ export const dict = {
   "dialog.model.notSet": "Not set",
 
   "profile.personalAccount": "Personal Account",
+  "profile.policyOrganization": "Organization policy",
+  "profile.policyOrganization.hint":
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
+  "profile.policyOrganization.switchFailed": "Could not confirm the organization policy change.",
+  "profile.policyOrganization.denied": "The organization policy change was not approved in your browser.",
+  "profile.policyOrganization.expired": "Browser approval expired. Try changing the organization policy again.",
+  "profile.policyOrganization.accountMismatch":
+    "Approve the change in your browser using the same Kilo account as in VS Code.",
   "profile.switchingAccount": "Switching account…",
   "profile.unavailableAccount": "Unavailable account",
   "profile.switchFailed": "Could not confirm the account switch.",

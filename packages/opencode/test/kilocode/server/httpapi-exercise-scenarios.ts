@@ -1560,13 +1560,13 @@ export const kiloScenarios: Scenario[] = [
     }))
     .status(400),
   http.protected
-    .post("/telemetry/capture", "telemetry.capture")
+    .post("/telemetry/capture", "telemetry.capture.unrecognized")
     .at((ctx) => ({
       path: "/telemetry/capture",
       headers: ctx.headers(),
       body: { event: "httpapi_exercise", properties: { source: "httpapi" } },
     }))
-    .json(200, (body) => check(body === true, "telemetry capture should return true")),
+    .json(200, (body) => check(body === false, "unrecognized telemetry must not be captured")),
   http.protected
     .post("/telemetry/setEnabled", "telemetry.setEnabled")
     .mutating()

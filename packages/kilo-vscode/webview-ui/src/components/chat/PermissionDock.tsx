@@ -60,7 +60,8 @@ export const PermissionDock: Component<{
   const skillShellCommands = () =>
     skillShell() && props.request.toolName === "bash" ? (props.request.args?.commands ?? []) : []
   // Bash sends fine-grained rules via metadata.rules; other tools use the always array.
-  const rules = () => props.request.args?.rules ?? props.request.always ?? []
+  const managed = () => !!props.request.managed
+  const rules = () => (managed() ? [] : (props.request.args?.rules ?? props.request.always ?? []))
   // Rules like "git *" or "git log *" — strip the trailing wildcard for display.
   // A bare "*" (global wildcard) becomes empty so only the tool name shows.
   // The rule text is model-supplied, so escape it before it reaches the card.
@@ -127,6 +128,8 @@ export const PermissionDock: Component<{
 
   createEffect(() => {
     void props.request.id
+    void managed()
+    setDecisions({})
     setRejecting(false)
     setFeedback("")
   })
@@ -209,7 +212,7 @@ export const PermissionDock: Component<{
 
   const submit = (response: "once" | "reject") => {
     if (props.responding) return
-    const { approved, denied, removed } = collectRules()
+    const { approved, denied, removed } = hasRules() ? collectRules() : { approved: [], denied: [], removed: [] }
     props.onDecide(
       props.request.id,
       response,
@@ -498,6 +501,12 @@ export const PermissionDock: Component<{
             </Show>
           </div>
         </div>
+
+        <Show when={managed()}>
+          <div data-slot="permission-hint" data-wrap>
+            {language.t("ui.permission.managedApproval")}
+          </div>
+        </Show>
 
         <Show when={rejecting()}>
           <div data-slot="permission-feedback">

@@ -66,4 +66,17 @@ describe("Agent Manager telemetry", () => {
     expect(messages[0]?.properties?.action).toBe("stop")
     expect(order).toEqual(["telemetry", "action"])
   })
+
+  it("uses the current scoped session as a separate target before running the action", () => {
+    const messages: TelemetryRequest[] = []
+    let session = "ses_original"
+    const metrics = tracker({ postMessage: (message) => messages.push(message) }, () => session)
+    const click = metrics.click("run_script", "tab_toolbar", () => {
+      session = "ses_after"
+    })
+    session = "ses_current"
+    click()
+    expect(messages[0]?.target).toEqual({ sessionID: "ses_current" })
+    expect(messages[0]?.properties?.sessionID).toBeUndefined()
+  })
 })

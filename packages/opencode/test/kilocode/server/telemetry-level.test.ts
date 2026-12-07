@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import { Identity } from "@kilocode/kilo-telemetry"
+import { Client } from "../../../../kilo-telemetry/src/client"
 import { Global } from "@opencode-ai/core/global"
-import { ConfigProvider, Layer } from "effect"
+import { ConfigProvider, Effect, Layer } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { parse } from "jsonc-parser"
 import path from "node:path"
@@ -9,6 +11,7 @@ import { HttpApiApp } from "../../../src/server/routes/instance/httpapi/server"
 import { ServerAuth } from "../../../src/server/auth"
 import { resetDatabase } from "../../fixture/db"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
+import { TestLLMServer } from "../../lib/llm-server"
 
 const original = {
   password: Flag.KILO_SERVER_PASSWORD,
@@ -96,5 +99,148 @@ describe("telemetry level", () => {
     const request = app("secret")
     const res = await request(`/telemetry/level?directory=${encodeURIComponent(tmp.path)}`)
     expect(res.status).toBe(401)
+  }, 20_000)
+
+  test("accepts only shaped neutral analytics or a verified admitted session target", async () => {
+    const batches: { event: string; properties: Record<string, unknown> }[][] = []
+    using sink = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        batches.push((await request.json()).batch)
+        return new Response(null, { status: 204 })
+      },
+    })
+    const selected = Identity.getOrganizationId()
+    Client.init("", { host: sink.url.origin })
+    Client.setEnabled(true)
+    Identity.setOrganizationId("selected-org")
+    try {
+      await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
+      const request = app("secret")
+      const route = `/telemetry/capture?directory=${encodeURIComponent(tmp.path)}`
+      const send = async (data: Record<string, unknown>, url = route) => {
+        const res = await request(url, {
+          method: "POST",
+          headers: {
+            authorization: ServerAuth.header({ username: "kilo", password: "secret" }) ?? "",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(data),
+        })
+        expect(res.status).toBe(200)
+        return res.json()
+      }
+      const sid = "ses_123456789012abcdef"
+      const mid = "msg_123456789012abcdef"
+      expect(await send({ event: "httpapi_exercise", properties: { source: "httpapi" } })).toBe(false)
+      expect(
+        await send({ event: "Feedback Submitted", properties: { sessionID: sid, messageID: mid, rating: "up" } }),
+      ).toBe(false)
+      expect(
+        await send({
+          event: "Feedback Submitted",
+          target: { sessionID: sid, messageID: mid },
+          properties: { rating: "up" },
+        }),
+      ).toBe(false)
+      expect(await send({ event: "LLM Completion", properties: { sessionID: sid } })).toBe(false)
+      expect(await send({ event: "Work Style Selected", target: { sessionID: sid } })).toBe(false)
+      expect(
+        await send({ event: "Work Style Selected" }, `${route}&workspace=wrk_att_00000000000000000000000000`),
+      ).toBe(false)
+      expect(
+        await send({
+          event: "Work Style Selected",
+          properties: { style: "autonomous", sessionID: sid, kilocodeOrganizationId: "forged" },
+        }),
+      ).toBe(true)
+      await Client.shutdown(2_000)
+      expect(batches.flat()).toHaveLength(1)
+      expect(batches[0]?.[0]).toMatchObject({ event: "Work Style Selected", properties: { style: "autonomous" } })
+      expect(batches[0]?.[0]?.properties).not.toHaveProperty("sessionID")
+      expect(batches[0]?.[0]?.properties).not.toHaveProperty("kilocodeOrganizationId")
+    } finally {
+      await Client.shutdown()
+      Identity.setOrganizationId(selected)
+    }
+  }, 20_000)
+
+  test("preserves personal completion and feedback without forwarding BYOK identifiers", async () => {
+    const events: { event: string; properties: Record<string, unknown> }[] = []
+    using sink = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        events.push(...(await request.json()).batch)
+        return new Response(null, { status: 204 })
+      },
+    })
+    Client.init("", { host: sink.url.origin })
+    Client.setEnabled(true)
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const llm = yield* TestLLMServer
+          yield* llm.text("successful answer", { usage: { input: 20, output: 10 } })
+          yield* Effect.promise(async () => {
+            await using tmp = await tmpdir({
+              git: true,
+              config: {
+                lsp: false,
+                formatter: false,
+                enabled_providers: ["local-test"],
+                model: "local-test/example",
+                provider: {
+                  "local-test": {
+                    npm: "@ai-sdk/openai-compatible",
+                    options: { apiKey: "test", baseURL: llm.url },
+                    models: { example: { name: "Example", limit: { context: 50_000, output: 1_000 } } },
+                  },
+                },
+              },
+            })
+            await using other = await tmpdir({ git: true })
+            const request = app("secret")
+            const send = async (path: string, body: unknown, directory = tmp.path) => {
+              const res = await request(`${path}?directory=${encodeURIComponent(directory)}`, {
+                method: "POST",
+                headers: {
+                  authorization: ServerAuth.header({ username: "kilo", password: "secret" }) ?? "",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify(body),
+              })
+              expect(res.status).toBe(200)
+              return res.json()
+            }
+            const session = await send("/session", { title: "Local telemetry fixture" })
+            const answer = await send(`/session/${session.id}/message`, {
+              parts: [{ type: "text", text: "Provide an answer" }],
+            })
+            expect(answer.parts).toEqual(
+              expect.arrayContaining([expect.objectContaining({ text: "successful answer" })]),
+            )
+            expect(answer.info.tokens).toMatchObject({ input: 20, output: 10 })
+            const feedback = {
+              event: "Feedback Submitted",
+              target: { sessionID: session.id, messageID: answer.info.id },
+              properties: { rating: "up", providerID: "kilo", sessionID: "forged" },
+            }
+            expect(await send("/telemetry/capture", feedback, other.path)).toBe(false)
+            expect(await send("/telemetry/capture", feedback)).toBe(true)
+          })
+        }).pipe(Effect.provide(TestLLMServer.layer)),
+      )
+      await Client.shutdown(2_000)
+      expect(events.map((event) => event.event)).toContain("LLM Completion")
+      const feedback = events.find((item) => item.event === "Feedback Submitted")
+      expect(feedback?.properties).toMatchObject({ rating: "up", providerID: "local-test", modelID: "example" })
+      expect(feedback?.properties).not.toHaveProperty("sessionID")
+      expect(feedback?.properties).not.toHaveProperty("messageID")
+      expect(feedback?.properties).not.toHaveProperty("kilocodeOrganizationId")
+    } finally {
+      await Client.shutdown()
+    }
   }, 20_000)
 })

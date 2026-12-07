@@ -1,14 +1,20 @@
-import { Component, Show, createSignal, createMemo, onMount, onCleanup } from "solid-js"
+import { Component, Show, createSignal, createMemo, createUniqueId, onMount, onCleanup } from "solid-js"
 import { Button } from "@kilocode/kilo-ui/button"
-import { Card } from "@kilocode/kilo-ui/card"
+import { Card, CardDescription } from "@kilocode/kilo-ui/card"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Select } from "@kilocode/kilo-ui/select"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useVSCode } from "../../context/vscode"
 import { useLanguage } from "../../context/language"
 import DeviceAuthCard from "./DeviceAuthCard"
-import type { ProfileData, ProviderUsageData, DeviceAuthState } from "../../types/messages"
+import type {
+  ProfileData,
+  ProviderUsageData,
+  DeviceAuthState,
+  OrganizationSwitchResultMessage,
+} from "../../types/messages"
 import { ProviderUsageCards } from "./ProviderUsageCards"
+import { allowsPersonal, switchError } from "./organization"
 
 export type { ProfileData }
 
@@ -18,8 +24,6 @@ export interface ProfileViewProps {
   profileStatus?: "expired" | "unavailable"
   deviceAuth: DeviceAuthState
   /** The CLI verified no prior account; the user must approve the account it shows. */
-  /** Only a managed CLI with no active managed grant may offer Reconnect Kilo. */
-  reconnectAvailable?: boolean
   reconnectConfirm?: {
     attemptID: string
     account?: { email: string; name?: string }
@@ -41,6 +45,7 @@ const formatBalance = (amount: number): string => {
 }
 
 const PERSONAL = "personal"
+const UNAVAILABLE = "unavailable"
 
 interface OrgOption {
   value: string
@@ -48,31 +53,27 @@ interface OrgOption {
   description?: string
 }
 
-/**
- * The account the selector shows, and the one its options are compared against:
- * the explicit organization, else personal when the profile has one, else the
- * first organization the selector lists (and personal when it lists none).
- * Both the displayed value and a switch attempt's recorded origin come from
- * here, so the panel never compares one derivation against another.
- */
-const shownAccount = (profile: ProfileData | null | undefined): string => {
+/** Managed policy scope is explicit. Only the legacy picker defaults to the first organization. */
+const shownAccount = (profile: ProfileData | null | undefined): string | undefined => {
   if (profile?.currentOrgId) return profile.currentOrgId
-  if (profile?.profile.hasPersonalAccount !== false) return PERSONAL
+  if (allowsPersonal(profile)) return PERSONAL
+  if (profile?.policyOrganization) return undefined
   return profile?.profile.organizations?.[0]?.id ?? PERSONAL
 }
 
 /** One switch attempt: awaiting its correlated result, or failed with its message and target kept for retry. */
 type Attempt =
   | { kind: "idle" }
-  | { kind: "pending"; requestID: string; target: string; origin: string }
-  | { kind: "failed"; message: string; target: string; origin: string }
+  | { kind: "pending"; requestID: string; target: string }
+  | { kind: "failed"; result: OrganizationSwitchResultMessage; target: string; origin: string | undefined }
 
 const ProfileView: Component<ProfileViewProps> = (props) => {
   const vscode = useVSCode()
   const language = useLanguage()
+  const hint = createUniqueId()
   const [attempt, setAttempt] = createSignal<Attempt>({ kind: "idle" })
 
-  const personal = createMemo(() => props.profileData?.profile.hasPersonalAccount !== false)
+  const policy = () => props.profileData?.policyOrganization === true
   const signed = createMemo(() => (props.deviceAuth.status === "idle" ? props.profileData : null))
   const pendingAuth = () => {
     const auth = props.deviceAuth
@@ -86,7 +87,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   // Load current profile and usage when navigating to this view.
   onMount(() => {
     vscode.postMessage({ type: "refreshProfile" })
-    vscode.postMessage({ type: "requestReconnectAvailability" })
     props.onRequestProviderUsage?.()
   })
 
@@ -94,11 +94,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   // request may clear the pending state, so a late reply is ignored. A null
   // profile means the session ended, so no attempt may outlive it either. A
   // failed attempt also ends once a later profile read makes the selector show
-  // an account other than the one it started from: a push that still resolves to
-  // the origin leaves it unconfirmed, while any other account means the applied
-  // context moved on (here or in the other surface), so a stale alert and a
-  // Retry for an applied switch cannot survive. Both sides go through
-  // `shownAccount`, so the comparison matches what the selector displays.
+  // a different selection than the one shown when the failure arrived.
   const unsubscribe = vscode.onMessage((message) => {
     const state = attempt()
     if (message.type === "profileData") {
@@ -113,19 +109,19 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     }
     if (message.type !== "organizationSwitchResult") return
     if (state.kind !== "pending" || state.requestID !== message.requestID) return
-    if (message.ok) {
+    if (message.ok || message.cancelled) {
       setAttempt({ kind: "idle" })
       return
     }
-    setAttempt({ kind: "failed", message: message.error ?? "", target: state.target, origin: state.origin })
+    setAttempt({ kind: "failed", result: message, target: state.target, origin: shownAccount(props.profileData) })
   })
   onCleanup(unsubscribe)
 
   const orgOptions = createMemo<OrgOption[]>(() => {
     const orgs = props.profileData?.profile.organizations ?? []
-    if (orgs.length === 0) return []
+    if (orgs.length === 0 && (!policy() || !props.profileData?.currentOrgId)) return []
     return [
-      ...(personal() ? [{ value: PERSONAL, label: language.t("profile.personalAccount") }] : []),
+      ...(allowsPersonal(props.profileData) ? [{ value: PERSONAL, label: language.t("profile.personalAccount") }] : []),
       ...orgs.map((org) => ({ value: org.id, label: org.name, description: org.role })),
     ]
   })
@@ -140,17 +136,19 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const failure = createMemo(() => {
     const state = attempt()
     if (state.kind !== "failed") return undefined
-    const message = state.message.trim()
-    return message || language.t("profile.switchFailed")
+    return switchError(state.result, language.t, policy())
   })
 
   const currentOrg = createMemo(() => {
-    return orgOptions().find((o) => o.value === currentId())
+    const option = orgOptions().find((o) => o.value === currentId())
+    if (option || !policy()) return option
+    // Keep Select controlled even with no verified selection; a pick cannot fill an uncontrolled value.
+    return { value: UNAVAILABLE, label: language.t("profile.unavailableAccount") }
   })
 
   const submit = (target: string) => {
     const requestID = crypto.randomUUID()
-    setAttempt({ kind: "pending", requestID, target, origin: shownAccount(props.profileData) })
+    setAttempt({ kind: "pending", requestID, target })
     vscode.postMessage({
       type: "setOrganization",
       organizationId: target === PERSONAL ? null : target,
@@ -166,8 +164,16 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const retry = () => {
     const state = attempt()
-    if (state.kind !== "failed") return
+    if (state.kind !== "failed" || !canRetry()) return
     submit(state.target)
+  }
+
+  const canRetry = () => {
+    const state = attempt()
+    return (
+      state.kind === "failed" &&
+      (!policy() || (state.target !== currentId() && orgOptions().some((o) => o.value === state.target)))
+    )
   }
 
   const handleLogin = () => {
@@ -230,42 +236,10 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
       kiloPass={props.profileData?.kiloPass}
       showKiloPass={
         !!props.profileData &&
-        (props.profileData.currentOrgId ?? null) === null &&
-        props.profileData.profile.hasPersonalAccount !== false
+        (policy() || ((props.profileData.currentOrgId ?? null) === null && allowsPersonal(props.profileData)))
       }
       onGetKiloPass={handleGetPass}
     />
-  )
-
-  /** The Reconnect entry, shown with a profile (legacy grant) and without one (the CLI answers no profile). */
-  const reconnectCard = () => (
-    <Show when={props.reconnectAvailable === true}>
-      <Card style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
-        <p
-          style={{
-            "font-size": "var(--kilo-font-size-11)",
-            "text-transform": "uppercase",
-            "letter-spacing": "0.5px",
-            color: "var(--vscode-descriptionForeground)",
-            margin: 0,
-          }}
-        >
-          {language.t("profile.reconnect.title")}
-        </p>
-        <p
-          style={{
-            "font-size": "var(--kilo-font-size-12)",
-            color: "var(--vscode-descriptionForeground)",
-            margin: 0,
-          }}
-        >
-          {language.t("profile.reconnect.description")}
-        </p>
-        <Button variant="primary" size="small" onClick={reconnect}>
-          {language.t("profile.reconnect.action")}
-        </Button>
-      </Card>
-    </Show>
   )
 
   return (
@@ -393,7 +367,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                           {language.t("common.retry")}
                         </Button>
                       </Show>
-                      {reconnectCard()}
                     </>
                   }
                 >
@@ -449,10 +422,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 </p>
               </Card>
 
-              {reconnectCard()}
-
               {/* Organization selector */}
-              <Show when={orgOptions().length > 0}>
+              <Show when={orgOptions().length > 0 || (policy() && !!data().currentOrgId)}>
                 <Card>
                   <p
                     style={{
@@ -463,8 +434,13 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       margin: "0 0 8px 0",
                     }}
                   >
-                    Account
+                    {policy() ? language.t("profile.policyOrganization") : "Account"}
                   </p>
+                  <Show when={policy()}>
+                    <CardDescription id={hint} class="profile-policy-hint">
+                      {language.t("profile.policyOrganization.hint")}
+                    </CardDescription>
+                  </Show>
                   <Select
                     options={orgOptions()}
                     current={currentOrg()}
@@ -474,7 +450,13 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     variant="secondary"
                     size="small"
                     triggerVariant="settings"
-                    disabled={switching()}
+                    triggerProps={{
+                      "aria-busy": switching(),
+                      ...(policy()
+                        ? { "aria-label": language.t("profile.policyOrganization"), "aria-describedby": hint }
+                        : {}),
+                    }}
+                    disabled={switching() || orgOptions().length === 0}
                   />
                   <Show when={failure()}>
                     {(message) => (
@@ -496,9 +478,11 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                         >
                           {message()}
                         </p>
-                        <Button class="profile-switch-retry" variant="ghost" size="small" onClick={retry}>
-                          {language.t("common.retry")}
-                        </Button>
+                        <Show when={canRetry()}>
+                          <Button class="profile-switch-retry" variant="ghost" size="small" onClick={retry}>
+                            {language.t("common.retry")}
+                          </Button>
+                        </Show>
                       </div>
                     )}
                   </Show>
