@@ -134,14 +134,14 @@ The `kilo console` command and its browser interface are deprecated and will be 
 | `/about` | - | Show version, runtime, configuration paths, and provider details; press `c` to copy diagnostics |
 | `/themes` | - | Switch theme |
 | `/help` | - | Show help |
-| `/reload` | - | Reload every instance of the project from disk (config, skills, agents, and commands) |
+| `/reload` | - | Reload every instance of the project from disk (config, skills, agents, and commands) and revalidate the organization policy |
 | `/editor` | - | Open external editor |
 | `/auto-approve` | `/autoapprove`, `/approve-all`, `/approveall` | Toggle auto-approve mode for all permission prompts (saved to global config) |
 | `/caffeinate` | `/caffenate` | Toggle Keep Awake: prevent system sleep while Kilo sessions run |
 | `/privacy` | - | Toggle privacy mode (blurs PII in the TUI) |
 | `/exit` | `/quit`, `/q` | Exit the app |
 
-`/reload` reloads every instance of the project, including the main checkout and sibling worktrees. Kilo refuses the reload while any session in the project is running; wait for it to finish or abort it first.
+`/reload` reloads every instance of the project, including the main checkout and sibling worktrees, and revalidates the organization permission policy. Kilo refuses the reload while any session in the project is running; wait for it to finish or abort it first. If the project reloads but the organization policy cannot be refreshed, Kilo reports the failure so you can retry.
 
 #### Kilo Gateway Commands (when connected)
 

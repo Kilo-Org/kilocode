@@ -18,6 +18,10 @@ This page covers product telemetry shared with Kilo. [OpenTelemetry export](#opt
 | Kilo Desktop | **Settings > General > Privacy > Share usage analytics and crash reports** | Desktop's preference overrides the CLI controls for its embedded Kilo service. |
 | JetBrains | Not available; see [JetBrains](#jetbrains) | Product telemetry is currently always on in the plugin. |
 
+## Organization policy
+
+When your active organization's permission policy disables telemetry, Kilo stops sending product telemetry for that organization's work, including events already queued or being retried. This applies on top of the controls above: even when a client is otherwise set to share, nothing is uploaded for that organization. It does not change usage accounting, authentication, or billing, and personal use is unaffected.
+
 ## VS Code
 
 1. Open VS Code **Settings** and search for `telemetry.telemetryLevel`.

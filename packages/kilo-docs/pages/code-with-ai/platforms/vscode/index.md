@@ -104,6 +104,21 @@ Product telemetry helps us understand feature usage and improve reliability. Tur
 
 See [VS Code product telemetry settings](/docs/getting-started/settings/product-telemetry#vs-code) for the JSON setting and full instructions.
 
+## Organization policies
+
+When the organization selected in your Kilo profile enforces a permission policy, the extension applies that policy. The selected organization determines your local policy and which Kilo Gateway models are available; the Gateway uses that organization for requests and billing, and hosted history is unchanged.
+
+The policy can change these parts of the extension:
+
+- **Auto-approve** — if the organization disables auto-approve, turning on runtime auto-approve is blocked with a message that your saved setting is unchanged. The organization can also disallow unrestricted mode.
+- **Local provider credentials (BYOK)** — if the organization disables client BYOK, models that use your own credentials and the local provider connection options are hidden. Fetching custom models and using speech-to-text then fail with a message to select an organization model.
+- **Permission prompts** — when the organization requires a manual decision, the prompt asks for a one-time approval and does not offer a saved "always allow" rule, so your saved auto-approve preferences are unchanged.
+- **Session cost** — dollar amounts are hidden from session views when the organization restricts cost visibility or the policy cannot be verified. Token counts, step counts, alert actions, and billing are unchanged.
+- **Product telemetry** — if the organization disables telemetry, the extension stops sending product analytics for its sessions, including events already queued or being retried. See [Product telemetry](/docs/getting-started/settings/product-telemetry#organization-policy).
+- **Organization switches** — changing organizations may require browser approval. When Kilo cannot confirm the change, it explains the reason, such as browser approval not granted, an expired approval, or a signed-in account that does not match, instead of reporting a generic failure.
+
+To revalidate the organization policy without restarting VS Code, run `/reload`. The reload also refreshes the project config from disk, and reports a failed policy refresh explicitly so you can retry.
+
 ## Interface Language
 
 The extension UI follows VS Code's display language by default. Override it with the `kilo-code.new.language` setting (for example `en`, `de`, `ja`, or `fa`). Right-to-left languages such as Arabic and Persian switch the layout direction automatically.
